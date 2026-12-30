@@ -2,8 +2,8 @@
 
 use mergemap_contracts::{
     AnalyzerMessage, Anchor, AnchorState, AnchorTarget, ApiError, BehaviorChange, Comparison,
-    ContractError, Coverage, FileChange, FilePatch, Pattern, ReviewMark, ReviewPath, SCHEMA_VERSION, Side,
-    SnapshotManifest, read_snapshot_manifest,
+    ContractError, Coverage, FileChange, FilePatch, Pattern, ReviewMark, ReviewPath,
+    SCHEMA_VERSION, Side, SnapshotManifest, read_snapshot_manifest,
 };
 use serde_json::{Value, json};
 
