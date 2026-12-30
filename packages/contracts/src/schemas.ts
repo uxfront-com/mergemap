@@ -6,6 +6,7 @@ import common from "../schemas/common.schema.json" with { type: "json" };
 import comparison from "../schemas/comparison.schema.json" with { type: "json" };
 import coverage from "../schemas/coverage.schema.json" with { type: "json" };
 import fileChange from "../schemas/file-change.schema.json" with { type: "json" };
+import filePatch from "../schemas/file-patch.schema.json" with { type: "json" };
 import pattern from "../schemas/pattern.schema.json" with { type: "json" };
 import reviewMark from "../schemas/review-mark.schema.json" with { type: "json" };
 import reviewPath from "../schemas/review-path.schema.json" with { type: "json" };
@@ -21,6 +22,7 @@ export const schemas = [
 	comparison,
 	coverage,
 	fileChange,
+	filePatch,
 	pattern,
 	reviewMark,
 	reviewPath,
@@ -37,6 +39,7 @@ export const references = {
 	coverage: "coverage.schema.json",
 	evidence: "common.schema.json#/$defs/Evidence",
 	"file-change": "file-change.schema.json",
+	"file-patch": "file-patch.schema.json",
 	pattern: "pattern.schema.json",
 	"review-mark": "review-mark.schema.json",
 	"review-path": "review-path.schema.json",

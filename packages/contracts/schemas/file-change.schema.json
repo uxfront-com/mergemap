@@ -90,6 +90,26 @@
 		"coverage": {
 			"type": "string",
 			"enum": ["complete", "partial"]
+		},
+		"changedLines": {
+			"title": "ChangedLines",
+			"description": "How many lines the change adds and removes. Left out when the text isn't there to count.",
+			"type": "object",
+			"required": ["added", "removed"],
+			"properties": {
+				"added": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"removed": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
+				}
+			}
 		}
 	},
 	"$defs": {
