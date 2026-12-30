@@ -30,7 +30,7 @@ interface Body {
 	name?: unknown;
 }
 
-/** The body as an object, or nothing when it isn't one sent as JSON. */
+/** The body, or nothing when it isn't sent as JSON. One that isn't an object has none of the fields. */
 async function readBody(c: Context): Promise<Body | undefined> {
 	const [mediaType] = (c.req.header("content-type") ?? "").split(";");
 	if (mediaType?.trim().toLowerCase() !== "application/json") {
@@ -39,7 +39,7 @@ async function readBody(c: Context): Promise<Body | undefined> {
 	const text = await c.req.text();
 	try {
 		const body: Body | null = JSON.parse(text);
-		return typeof body === "object" && body !== null ? body : undefined;
+		return body ?? undefined;
 	} catch {
 		// Text that isn't JSON gets the same answer as any other wrong body.
 		return undefined;

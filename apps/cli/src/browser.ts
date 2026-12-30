@@ -7,8 +7,8 @@ export const findOpener = async (platform = process.platform): Promise<string | 
 	platform === "darwin" ? "/usr/bin/open" : findProgram("xdg-open");
 
 /** Opens an address in the browser. When it can't, the printed link is enough, so it says nothing. */
-export async function openBrowser(address: string): Promise<void> {
-	const program = await findOpener();
+export async function openBrowser(address: string, find = findOpener): Promise<void> {
+	const program = await find();
 	if (program === undefined) {
 		return;
 	}

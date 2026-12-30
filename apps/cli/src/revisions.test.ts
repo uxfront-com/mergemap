@@ -62,3 +62,23 @@ test("C1: with several remotes and no origin, the target has to be named", async
 	// With no remote that counts, the repository goes by its own folder.
 	expect(await remoteUsed(repository, remotes, "main")).toBeUndefined();
 });
+
+test("C14: the review keeps its ID as its target moves, and a tag is no branch", async () => {
+	const repository = withRemotes([{ remote: "origin", branch: "main" }]);
+	const choose = async (head = "HEAD") =>
+		chooseComparison(await openRepository(repository.folder), {
+			target: "origin/main",
+			head,
+			base: undefined,
+		});
+	const { reviewId, title } = await choose();
+	const commit = repository.git("rev-parse", "HEAD");
+	expect(title).toBe("feature");
+	repository.git("tag", "v1");
+	const [tagged, named] = [await choose("v1"), await choose(commit)];
+	expect([tagged.title, tagged.reviewId]).toEqual([commit.slice(0, 7), named.reviewId]);
+
+	repository.git("update-ref", "refs/remotes/origin/main", "HEAD");
+	repository.git("commit", "--quiet", "--allow-empty", "-m", "third");
+	expect((await choose()).reviewId).toBe(reviewId);
+});

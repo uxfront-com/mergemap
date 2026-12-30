@@ -647,6 +647,20 @@ test("C13: a draft or a milestone that isn't one is refused", { timeout: TIME_LI
 
 	expect((await session.call(drafts, "PUT", { anchor, body: "Why?" })).status).toBe(204);
 	expect(JSON.parse((await session.call(drafts)).text)).toEqual([{ anchor, body: "Why?" }]);
+	const elsewhere = await session.call("/api/local/reviews/rev_x/drafts", "PUT", {
+		anchor,
+		body: "a",
+	});
+	expect(expectError(elsewhere, "not_found")).toBe(404);
+	// The one media type that another site can't send without asking first.
+	const { origin, cookie } = session;
+	const plain = await ask(origin, drafts, {
+		method: "PUT",
+		headers: { origin, cookie, "content-type": "text/plain" },
+		body: JSON.stringify({ anchor, body: "a" }),
+	});
+	expect(expectError(plain, "invalid_request")).toBe(400);
+	expect(JSON.parse((await session.call(drafts)).text)).toHaveLength(1);
 	expect((await session.call(drafts, "PUT", { anchor, body: "" })).status).toBe(204);
 	expect((await session.call(drafts)).text).toBe("[]");
 });
@@ -781,6 +795,43 @@ test(
 		);
 		expect(output).not.toMatch(/Analysis|not reached|launch/);
 		expect(readdirSync(data)).toEqual([]);
+	},
+);
+
+test(
+	"C13: an error nobody expected is told in the terminal, and not to the page",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { checkout } = pushedBranch();
+		const command = start(checkout);
+		const session = await enter(await command.link());
+		const { manifest } = await reviewOf(session);
+		const drafts = `/api/local/reviews/${session.reviewId}/drafts`;
+		const file = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}`;
+		const anchor = JSON.parse((await session.call(`${file}/anchor?side=new&line=1`)).text);
+		expect((await session.call(drafts, "PUT", { anchor, body: "a" })).status).toBe(204);
+		const [log = ""] = globSync("*/log.sqlite", { cwd: data });
+		const other = new DatabaseSync(join(data, log));
+		other.exec("UPDATE drafts SET record = '{'");
+		other.close();
+
+		expect(expectError(await session.call(drafts), "internal_error")).toBe(500);
+		await command.printed(/The draft at .* in .*log\.sqlite/);
+	},
+);
+
+test(
+	"C19: the first page is of a file that has a patch, when there is one",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { checkout } = pushedBranch();
+		write(checkout.folder, "a.bin", Buffer.from([0, 1]));
+		commitAll(checkout);
+		const session = await enter(await start(checkout).link());
+		const { manifest } = await reviewOf(session);
+
+		expect(manifest.files.map(({ patch }) => patch)).toEqual(["binary", "complete"]);
+		expect(session.page).toContain(`?file=${manifest.files[1]?.fileId}`);
 	},
 );
 

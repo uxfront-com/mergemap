@@ -122,6 +122,16 @@ test("C12: an event counts as one unsent action, whether it wrote marks or not",
 	]);
 });
 
+test("C12: two events of one transaction follow each other", async () => {
+	const made = await store.reviews.transaction(reviewId, async (held) => [
+		await held.append(decide("op_1")),
+		await held.append(decide("op_2")),
+	]);
+
+	expect(made.map(({ sequence }) => sequence)).toEqual([1, 2]);
+	expect(await eventsOf()).toEqual(made);
+});
+
 test("C12: an acknowledged event is still found, and its operation makes no other one", async () => {
 	const event = await append(decide("op_1"));
 	await store.pending.acknowledge({ actorId, operationId: "op_1" });
@@ -182,7 +192,16 @@ test("C14: reports an event or a draft on disk that isn't valid, by its name", a
 	const { actions, unreadable } = await store.pending.list();
 	expect(actions).toEqual([]);
 	expect(unreadable).toMatchObject([{ message: expect.stringContaining("op_1") }]);
-	await expect(store.drafts.list(scope)).rejects.toMatchObject({ code: "invalid-record" });
+	const invalid = { code: "invalid-record" };
+	await expect(store.drafts.list(scope)).rejects.toMatchObject(invalid);
+	const again = new DatabaseSync(pathOf("log.sqlite"));
+	again.exec(`UPDATE drafts SET record = '{"anchor":{},"body":"a"}'`);
+	again.close();
+	await expect(store.drafts.list(scope)).rejects.toMatchObject(invalid);
+	const wrong = { ...wholeFile, blob: "none" };
+	await expect(store.drafts.keep(scope, { anchor: wrong, body: "a" })).rejects.toMatchObject(
+		invalid,
+	);
 });
 
 test("C14: a place has one draft, which a blank body removes", async () => {

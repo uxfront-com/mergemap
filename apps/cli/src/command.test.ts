@@ -8,12 +8,12 @@ import { expect, test, vi } from "vitest";
 
 import { contentReader } from "./analysis";
 import { policyFor, readAppFiles } from "./app-files";
-import { findOpener } from "./browser";
+import { findOpener, openBrowser } from "./browser";
 import { dataFolder } from "./data-folder";
 import { CommandError, messageOf } from "./error";
 import { isOwn, isPrefetch, isSecret, newSecret } from "./guard";
 import { readOptions } from "./options";
-import { printable } from "./terminal";
+import { complain, printable, say } from "./terminal";
 import { startTimes } from "./times";
 
 test("C1: reads the arguments, and says how to use the ones it takes", () => {
@@ -157,6 +157,26 @@ const fileOf = (blob: string, patch?: DraftFile["patch"]): DraftFile => ({
 	...(patch && { patch }),
 });
 
+test("C1: a browser that can't start doesn't end the command", async () => {
+	const absent = join(temporaryFolder(), "absent");
+	await openBrowser("http://127.0.0.1:1/", async () => absent);
+	await openBrowser("http://127.0.0.1:1/", async () => undefined);
+	// The error comes later, and Vitest fails on one that nothing takes.
+	await new Promise((resolve) => {
+		setTimeout(resolve, 50);
+	});
+});
+
+test("C18: nothing that is printed can control the terminal", () => {
+	const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+	const err = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+	say("a\u001B[2J");
+	complain(new GitError("failed", "b\u001B[2J"));
+	const printed = [out.mock.calls, err.mock.calls];
+	vi.restoreAllMocks();
+	expect(printed).toEqual([[["a�[2J\n"]], [["b�[2J\n"]]]);
+});
+
 test("C2: a file with no text answers why, and every text is read a batch at a time", async () => {
 	const files = [
 		fileOf("text", "binary"),
@@ -193,6 +213,9 @@ test("C2: a file with no text answers why, and every text is read a batch at a t
 		{ content: "inaccessible" },
 		{ content: "text", text: "the text 0" },
 	]);
+	await expect(contentReader({ texts: async () => {} }, files)({ blob: "logo" })).rejects.toThrow(
+		"in another order",
+	);
 	expect(contents.at(-1)).toEqual({ content: "text", text: "the text 499" });
 	expect(asked).toEqual([200, 200, 106]);
 });

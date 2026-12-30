@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs";
+import { realpathSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 
 import { beforeEach, expect, test, vi } from "vitest";
@@ -60,7 +60,9 @@ test("C1: finds a remote's default branch, and guesses only when one name is the
 });
 
 test("C14: gives a remote's address as the repository has it, whatever the user rewrites", async () => {
-	useHome('[url "ssh://git@mirror.test/"]\n\tinsteadOf = https://example.test/\n');
+	useHome(
+		'[url "ssh://git@mirror.test/"]\n\tinsteadOf = https://example.test/\n[remote "absent"]\n\turl = https://user.test/x\n',
+	);
 	const repository = source();
 	repository.git("remote", "add", "origin", "https://example.test/team/project.git");
 	repository.git("remote", "set-url", "--add", "origin", "https://example.test/second.git");
@@ -85,6 +87,9 @@ test("C14: gives one common folder for every worktree", async () => {
 	const folder = realpathSync(join(repository.folder, ".git"));
 	expect(await (await openRepository(repository.folder)).commonFolder()).toBe(folder);
 	expect(await (await openRepository(worktree)).commonFolder()).toBe(folder);
+	const link = join(temporaryFolder(), "link");
+	symlinkSync(repository.folder, link);
+	expect(await (await openRepository(link)).commonFolder()).toBe(folder);
 });
 
 test("C5: a commit is pushed once a remote-tracking branch contains it", async () => {

@@ -31,6 +31,7 @@ test("C14: only GitHub's paths lose their case, and another port or path is anot
 test("C14: a folder goes by its whole path, a relative one from the repository", () => {
 	expect(keyOf("/srv/project.git")).toBe("/srv/project");
 	expect(keyOf("file:///srv/project.git")).toBe("/srv/project");
+	expect(keyOf("file:///srv/a%20b.git")).toBe("/srv/a b");
 	expect(keyOf("../project/")).toBe("/work/project");
 	expect(keyOf("./a:b")).toBe("/work/checkout/a:b");
 });
