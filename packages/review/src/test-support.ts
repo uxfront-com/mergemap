@@ -1,6 +1,6 @@
-import type { Comparison, DependencyEdge, FileChange, ReviewMark } from "@mergemap/contracts";
+import type { Comparison, DependencyEdge, FileChange } from "@mergemap/contracts";
 
-import type { ChangedPath, ChangeProvider, MarkScope, MarkStore, SourceProvider } from "./ports";
+import type { ChangedPath, ChangeProvider, SourceProvider } from "./ports";
 
 /** A blob ID or a revision made of one hex digit, like the contract's examples. */
 export const objectId = (digit: string): string => digit.repeat(40);
@@ -84,37 +84,4 @@ export function changeProvider(
 /** A source provider over texts by blob ID. A blob it wasn't given has no text. */
 export function sourceProvider(texts: Record<string, string>): SourceProvider {
 	return { text: async (blob) => texts[blob] };
-}
-
-const scopeKey = ({ reviewId, reviewerId, comparisonId }: MarkScope): string =>
-	JSON.stringify([reviewId, reviewerId, comparisonId]);
-
-/**
- * A mark store in memory. Its transactions run one at a time, and one that throws writes nothing.
- */
-export function markStore(): MarkStore & { marks(scope: MarkScope): Array<ReviewMark> } {
-	const scopes = new Map<string, Map<string, ReviewMark>>();
-	let last: Promise<unknown> = Promise.resolve();
-	return {
-		marks: (scope) => [...(scopes.get(scopeKey(scope))?.values() ?? [])],
-		transaction(scope, work) {
-			const run = async () => {
-				const key = scopeKey(scope);
-				const draft = new Map(scopes.get(key));
-				const result = await work({
-					list: async () => [...draft.values()],
-					put: async (marks) => {
-						for (const mark of marks) {
-							draft.set(mark.fileId, mark);
-						}
-					},
-				});
-				scopes.set(key, draft);
-				return result;
-			};
-			const next = last.then(run, run);
-			last = next.catch(() => undefined);
-			return next;
-		},
-	};
 }
