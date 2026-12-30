@@ -1,0 +1,16 @@
+{
+	"name": "@mergemap/contracts",
+	"private": true,
+	"license": "Apache-2.0",
+	"type": "module",
+	"exports": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"devDependencies": {
+		"@uxfront/typescript-config": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
+	}
+}

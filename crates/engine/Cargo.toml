@@ -1,0 +1,6 @@
+[package]
+name = "mergemap-engine"
+version = "0.0.0"
+edition = "2024"
+license = "FSL-1.1-ALv2"
+publish = false
