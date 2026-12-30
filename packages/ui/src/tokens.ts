@@ -3,7 +3,7 @@
  * same values as custom properties. `pnpm run generate` writes that file from this one.
  *
  * The theme is dark. Every text color reaches 4.5:1 on the surfaces it's used on, and `focus.ring`
- * and `base.edge` reach 3:1, which `tests/tokens.test.ts` computes.
+ * and `base.edge` reach 3:1, which `tests/contrast.test.ts` computes.
  */
 export const tokens = {
 	/** What the controls sit on, and what they're drawn with. */

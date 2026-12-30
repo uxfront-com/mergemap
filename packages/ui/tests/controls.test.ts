@@ -6,6 +6,7 @@ import type { App, VNode } from "vue";
 
 import { UiButton, UiDialog, UiField, UiMenu } from "../src/index";
 import type { DialogCloseReason, FieldControl, MenuItem } from "../src/index";
+import { tokens } from "../src/tokens";
 
 import "../src/tokens.css";
 
@@ -318,6 +319,223 @@ test("dialog: it stays open until its caller closes it, and says why it asked", 
 	// Something else closes it, so its caller hears that it's gone.
 	byId<HTMLDialogElement>("decision").close();
 	await vi.waitFor(() => expect(reasons.slice(5)).toEqual(["escape", "closed"]));
+});
+
+const choice = (value: string): VNode =>
+	h("label", [h("input", { type: "radio", name: "choice", id: value, value }), value]);
+
+/** An open dialog with a choice between two radios, and a Save button while nothing is chosen. */
+function mountChoice(): void {
+	mount(() =>
+		h(
+			UiDialog,
+			{ id: "decision", title: "Save the decision", open: true },
+			{
+				default: () => [
+					h("fieldset", [h("legend", "Decision"), choice("approve"), choice("changes")]),
+				],
+				actions: () => [h(UiButton, { label: "Save", variant: "primary", disabled: true })],
+			},
+		),
+	);
+}
+
+test.each([undefined, "approve", "changes"])(
+	"focus: Tab stays inside a dialog that ends in a radio group with %s chosen",
+	async (chosen) => {
+		mountChoice();
+		await vi.waitFor(() => expect(isDialogOpen()).toBe(true));
+		if (chosen !== undefined) {
+			byId<HTMLInputElement>(chosen).checked = true;
+		}
+		const radios = [byId("approve"), byId("changes")];
+		for (const key of ["{Tab}", "{Shift>}{Tab}{/Shift}"]) {
+			byId(chosen ?? "approve").focus();
+			for (const stop of [[button("Close")], radios, [button("Close")], radios]) {
+				await userEvent.keyboard(key);
+				expect(stop).toContain(document.activeElement);
+			}
+		}
+	},
+);
+
+const radios = (group: string, name: string): Array<VNode> =>
+	[1, 2].map((id) => h("input", { type: "radio", name, id: `${group}-${id}` }));
+
+test.each([
+	{
+		groups: "with another name",
+		content: () => [h("form", [...radios("one", "first"), ...radios("two", "second")])],
+	},
+	{
+		groups: "in another form",
+		content: () => [h("form", radios("one", "choice")), h("form", radios("two", "choice"))],
+	},
+])("focus: Tab goes on to a radio group $groups", async ({ content }) => {
+	mountDialog(content);
+	await openDialog();
+	expect(document.activeElement).toBe(byId("one-1"));
+	await userEvent.keyboard("{Tab}");
+	expect(document.activeElement).toBe(byId("two-1"));
+});
+
+test("focus: Tab wraps past a hidden control, and stays where a control handles it", async () => {
+	const editor = ref(false);
+	mountDialog(() => [
+		h("textarea", {
+			id: "code",
+			onKeydown: (event: KeyboardEvent) => editor.value && event.preventDefault(),
+		}),
+		h("button", { style: "visibility: hidden" }, "Hidden"),
+	]);
+	await openDialog();
+	await userEvent.keyboard("{Tab}");
+	expect(document.activeElement).toBe(button("Close"));
+	byId("code").focus();
+	editor.value = true;
+	await userEvent.keyboard("{Tab}");
+	expect(document.activeElement).toBe(byId("code"));
+});
+
+test("focus: Tab moves on from editable text in a dialog", async () => {
+	mountDialog(() => [
+		h("input", { id: "before" }),
+		h("div", { id: "editor", contenteditable: "true" }),
+		h("input", { id: "after" }),
+	]);
+	await openDialog();
+	byId("editor").focus();
+	await userEvent.keyboard("{Tab}");
+	expect(document.activeElement).toBe(byId("after"));
+});
+
+test("keyboard: a dialog opens on the first control inside a fieldset", async () => {
+	mountChoice();
+	await vi.waitFor(() => expect(isDialogOpen()).toBe(true));
+	expect(document.activeElement).toBe(byId("approve"));
+});
+
+test("keyboard: a dialog opens past a hidden input", async () => {
+	mountDialog(() => [
+		h("form", [h("input", { type: "hidden", name: "id" }), h("input", { id: "first" })]),
+	]);
+	await openDialog();
+	expect(document.activeElement).toBe(byId("first"));
+});
+
+test("dialog: a form in a nested dialog answers that dialog alone", async () => {
+	const inner = ref(false);
+	const asked: Array<string> = [];
+	mount(() =>
+		h(
+			UiDialog,
+			{ id: "outer", title: "Outer", open: true, onClose: () => asked.push("outer") },
+			() => [
+				h("p", "Text"),
+				h(
+					UiDialog,
+					{ id: "decision", title: "Inner", open: inner.value, onClose: () => asked.push("inner") },
+					() => [h("form", { method: "dialog" }, [h(UiButton, { label: "OK", type: "submit" })])],
+				),
+			],
+		),
+	);
+	await vi.waitFor(() => expect(byId("outer").matches(":modal")).toBe(true));
+	inner.value = true;
+	await vi.waitFor(() => expect(isDialogOpen()).toBe(true));
+	button("OK").focus();
+	await userEvent.keyboard("{Enter}");
+	expect(asked).toEqual(["inner"]);
+});
+
+test("dialog: a form in a plain dialog inside doesn't ask to close", async () => {
+	const reasons = mountDialog(() => [
+		h("dialog", { id: "plain" }, [h("form", { method: "dialog" }, [h("button", "OK")])]),
+	]);
+	await openDialog();
+	byId<HTMLDialogElement>("plain").showModal();
+	await userEvent.keyboard("{Enter}");
+	expect(byId<HTMLDialogElement>("plain").open).toBe(false);
+	expect(reasons).toEqual([]);
+});
+
+test("dialog: a form its caller refuses doesn't ask to close", async () => {
+	const reasons = mountDialog(() => [
+		h("form", { method: "dialog", onSubmit: (event: Event) => event.preventDefault() }, [
+			h(UiButton, { label: "OK", type: "submit" }),
+		]),
+	]);
+	await openDialog();
+	button("OK").focus();
+	await userEvent.keyboard("{Enter}");
+	expect(reasons).toEqual([]);
+});
+
+test("dialog: a form is read by the method of the button that sends it", async () => {
+	const submit = vi.fn((event: Event) => event.preventDefault());
+	const reasons = mountDialog(() => [
+		h("form", { action: "about:blank" }, [
+			h(UiButton, { label: "OK", type: "submit", formmethod: "dialog" }),
+		]),
+	]);
+	await openDialog();
+	document.addEventListener("submit", submit, { once: true });
+	button("OK").focus();
+	await userEvent.keyboard("{Enter}");
+	expect(reasons).toEqual(["closed"]);
+});
+
+test("dialog: canceling a composition or a file picker inside doesn't ask to close", async () => {
+	const reasons = mountDialog();
+	await openDialog();
+	const escape = { key: "Escape", bubbles: true, cancelable: true, isComposing: true };
+	byId("note").dispatchEvent(new KeyboardEvent("keydown", escape));
+	byId("note").dispatchEvent(new Event("cancel", { bubbles: true }));
+	expect(reasons).toEqual([]);
+});
+
+test("keyboard: a textarea takes more than one line", async () => {
+	const note = ref("");
+	mount(() =>
+		h(UiField, {
+			id: "note",
+			label: "Note",
+			control: "textarea",
+			modelValue: note.value,
+			"onUpdate:modelValue": (value: string) => (note.value = value),
+		}),
+	);
+	await userEvent.keyboard("{Tab}One{Enter}Two");
+	expect(note.value).toBe("One\nTwo");
+});
+
+test("focus: Shift+Tab closes a menu and stops on its button", async () => {
+	mountMenu();
+	await openMenu();
+	await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+	expect(isMenuOpen()).toBe(false);
+	expect(document.activeElement).toBe(button("Sort"));
+});
+
+/** A color as the browser computes it, from any CSS color. */
+function computed(color: string): string {
+	const probe = document.createElement("i");
+	probe.style.color = color;
+	document.body.append(probe);
+	const value = getComputedStyle(probe).color;
+	probe.remove();
+	return value;
+}
+
+test("theme: the controls are drawn with the tokens", () => {
+	mount(() =>
+		h("div", [
+			h(UiButton, { label: "Save", variant: "primary" }),
+			h(UiField, { id: "note", label: "Note", error: "Write a note first." }),
+		]),
+	);
+	expect(getComputedStyle(button("Save")).backgroundColor).toBe(computed(tokens.base.action));
+	expect(getComputedStyle(byId("note-error")).color).toBe(computed(tokens.severity.error));
 });
 
 /** The rules axe-core finds broken, with where. */

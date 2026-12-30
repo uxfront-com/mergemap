@@ -3,7 +3,7 @@ import { onBeforeUnmount, useTemplateRef, watchPostEffect } from "vue";
 
 import { dialogEmits, dialogProps } from "../contracts";
 import type { DialogSlots } from "../contracts";
-import { keepTabInside } from "../keep-tab-inside";
+import { controlsIn, keepTabInside } from "../keep-tab-inside";
 import UiButton from "./UiButton.vue";
 
 const props = defineProps(dialogProps);
@@ -19,9 +19,9 @@ watchPostEffect(() => {
 	} else if (dialog.value?.open === false) {
 		dialog.value.showModal();
 		// The browser starts on the close button, which comes first.
-		content.value
-			?.querySelector<HTMLElement>(":is(a[href], :enabled):not([tabindex='-1'])")
-			?.focus();
+		if (content.value !== null) {
+			controlsIn(content.value)[0]?.focus();
+		}
 	}
 });
 
@@ -52,9 +52,15 @@ function onClose(): void {
 	}
 }
 
-/** A form with `method="dialog"` would close the dialog itself, so it asks instead. */
+/**
+ * A form with `method="dialog"` would close the dialog itself, so it asks instead. The button that
+ * sends a form can set the method too.
+ */
 function onSubmit(event: SubmitEvent): void {
-	if ((event.target as HTMLFormElement).method === "dialog") {
+	const form = event.target as HTMLFormElement;
+	const method = event.submitter?.getAttribute("formmethod") ?? form.getAttribute("method");
+	const isOurs = form.closest("dialog") === dialog.value;
+	if (method?.toLowerCase() === "dialog" && isOurs && !event.defaultPrevented) {
 		event.preventDefault();
 		emit("close", "closed");
 	}

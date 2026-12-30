@@ -44,8 +44,11 @@ function onKeydown(event: KeyboardEvent): void {
 		event.preventDefault();
 		menu.value?.hidePopover();
 	} else if (event.key === "Tab") {
-		// Focus is back on the button by the time the browser moves it on.
+		// This puts focus back on the button. Tab moves on from there, and Shift+Tab stops on it.
 		menu.value?.hidePopover();
+		if (event.shiftKey) {
+			event.preventDefault();
+		}
 	}
 }
 </script>

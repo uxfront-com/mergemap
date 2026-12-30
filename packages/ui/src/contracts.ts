@@ -46,7 +46,8 @@ export interface MenuItem {
  *
  * Keyboard: Enter or Space opens it on its first item. The arrows move between items and wrap around,
  * and Home and End go to the first and the last. Enter or Space chooses an item. Escape closes it.
- * Both return focus to the button. Tab closes it and moves on.
+ * Both return focus to the button. Tab closes it and moves on, and
+ * Shift+Tab closes it and stops on the button.
  */
 export const menuProps = {
 	/** The menu's `id`. The button's is `<id>-trigger`. */

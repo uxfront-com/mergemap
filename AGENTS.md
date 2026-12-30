@@ -4,23 +4,23 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 
 ## Layout
 
-| Path                      | What it is                                                                                                                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`)                                                                          |
-| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                                                                                          |
-| `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`                                                                           |
-| `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                                 |
-| `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                             |
-| `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                           |
-| `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                        |
-| `packages/ui`             | The reader's theme, as `tokens.css` and as plain data, and its button, menu, dialog and field: native Vue by default, and Inkline 5 when a build sets `MERGEMAP_UI=inkline`                               |
-| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                             |
-| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay and regression suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures |
-| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                    |
+| Path                      | What it is                                                                                                                                                                                                                                                                        |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`)                                                                                                                                                  |
+| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                                                                                                                                                                  |
+| `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`                                                                                                                                                   |
+| `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                                                                                                         |
+| `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                                                                                                     |
+| `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                                                                                                   |
+| `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                                                                                                |
+| `packages/ui`             | The reader's theme, as `tokens.css` and as plain data, and its button, menu, dialog and field: native Vue by default, and Inkline 5 when a build sets `MERGEMAP_UI=inkline`. A page that uses them imports `@mergemap/ui/tokens.css` and sets `data-theme="dark"` on its `<html>` |
+| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                                                                                                     |
+| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay and regression suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures                                                                         |
+| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                                                                                            |
 
 ## Commands
 
-The gate, everything CI runs on a pull request. CI reads this line from this file, so a check added to it reaches CI with no other edit:
+The gate, which CI runs on every pull request beside one more job, `Inkline`. CI reads this line from this file, so a check added to it reaches CI with no other edit:
 
 ```bash
 pnpm install --frozen-lockfile && pnpm --filter @mergemap/ui exec playwright install --only-shell chromium && pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && cargo test --locked --workspace  # the gate
@@ -33,7 +33,7 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 - **pnpm** is `packageManager` in the root `package.json`.
 - **Chromium** is the build Playwright pins. The gate line installs it, and the control suite of `packages/ui` runs in it.
 
-CI also runs a second job outside the gate, `Inkline`, which runs that suite on Inkline 5.
+CI's `Inkline` job runs that suite on Inkline 5, outside the gate.
 
 `pnpm run lint` runs oxlint and then `cargo clippy`, and `pnpm run format:check` runs oxfmt and then `cargo fmt`, so one script covers both languages. `pnpm run format` fixes what the format check reports.
 
@@ -68,7 +68,7 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 - **A schema in `packages/contracts/schemas`:** its example in `examples/`, the tests that name its fields, and both generated files and the fixtures, which `pnpm run generate` rewrites. A new record also gets its line in `src/schemas.ts`, in `src/test-support.ts` and in `crates/contracts/tests/contract.rs`. A new required field, a removed field, a new enum value and a field that newly takes `null` each raise the major version in `schemas/version.json`. An optional field doesn't. An integer carries `minimum`, `maximum` and `format: uint32`, so TypeScript and Rust take the same range.
 - **A fixture:** its description in `tests/fixtures/`, or its text under `source/`, then `pnpm run generate`. Never edit a `.json` file under `fixtures/`, or the text of `scale/patterns`, by hand. A new fixture also gets its module in `packages/replay/src/recorded/`, and its name in `packages/replay/src/index.ts`.
 - **A control in `packages/ui`:** its contract in `src/contracts.ts`, then `src/native/` and `src/inkline/`, which both take their props and events from it. A test goes in `tests/controls.test.ts` and names neither implementation, since it runs on both.
-- **A token:** `packages/ui/src/tokens.ts`, then `pnpm run generate`. A color that text or an edge uses also gets its pair in `tests/tokens.test.ts`, and one Inkline should follow gets its line in `src/inkline/theme.css`.
+- **A token:** `packages/ui/src/tokens.ts`, then `pnpm run generate`. A color that text or an edge uses also gets its pair in `packages/ui/tests/contrast.test.ts`, and one Inkline should follow gets its line in `src/inkline/theme.css`.
 - **The Inkline version:** the commit in `packages/ui/scripts/inkline.ts`, then the `inkline` script and both `:inkline` checks.
 - **The wording of the version diagnostic:** `packages/contracts/examples/incompatible-version.json`, then `src/validate.ts` and `crates/contracts/src/lib.rs`, which both have to give its messages.
 - **A package that builds:** a `build` script, and its output folder under `outputs` of the `build` task in `turbo.json`, so a cached build still restores the source maps the boundary test reads.

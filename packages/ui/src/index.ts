@@ -1,3 +1,5 @@
+// A page that uses these imports `@mergemap/ui/tokens.css`, and sets `data-theme="dark"` on its
+// `<html>`, or one of the two implementations ignores the theme.
 export { UiButton, UiDialog, UiField, UiMenu } from "#controls";
 export type {
 	ButtonProps,

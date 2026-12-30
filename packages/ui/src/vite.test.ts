@@ -12,13 +12,17 @@ afterEach(() => {
 	vi.mocked(existsSync).mockReset();
 });
 
-/** The conditions a build resolves imports under, with `MERGEMAP_UI` set to this value. */
-async function conditions(implementation: string, installed = true): Promise<Array<string>> {
+/** How a build resolves imports, with `MERGEMAP_UI` set to this value. */
+async function resolution(implementation: string, installed = true) {
 	vi.stubEnv("MERGEMAP_UI", implementation);
 	vi.mocked(existsSync).mockReturnValue(installed);
 	const config = await resolveConfig({ configFile: false, plugins: [mergemapUi()] }, "build");
-	return config.resolve.conditions;
+	return config.resolve;
 }
+
+/** The conditions a build resolves imports under. */
+const conditions = async (implementation: string, installed?: boolean): Promise<Array<string>> =>
+	(await resolution(implementation, installed)).conditions;
 
 test("vite: a build is native unless it asks for Inkline", async () => {
 	expect(await conditions("")).not.toContain("inkline");
@@ -34,4 +38,9 @@ test("vite: a build that asks for Inkline before it's installed names the comman
 
 test("vite: any other value stops the build and names the two it can take", async () => {
 	await expect(conditions("Inkline")).rejects.toThrow('Set it to "native" or "inkline"');
+});
+
+// Two copies of Vue would leave a control outside the app's reactivity.
+test.each(["native", "inkline"])("vite: a build on %s holds one Vue", async (implementation) => {
+	expect((await resolution(implementation)).dedupe).toContain("vue");
 });
