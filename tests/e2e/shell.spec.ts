@@ -384,8 +384,9 @@ for (const { name, message, answer } of [
 		expect(changed).toBeGreaterThan(0);
 		expect(loads).toBe(1);
 
-		// Trying again opens the review once its data can be read.
-		await page.unrouteAll();
+		// Trying again opens the review once its data can be read. The browser may still be loading
+		// other chunks, whose requests have to be answered first.
+		await page.unrouteAll({ behavior: "wait" });
 		await page.getByRole("link", { name: "Try again" }).click();
 		await expect(currentTab(page)).toHaveText(/Review changes/);
 	});
