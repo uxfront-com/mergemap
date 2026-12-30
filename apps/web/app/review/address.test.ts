@@ -49,6 +49,47 @@ test("an address reads as the place it was written for", () => {
 	expect(readAddress("review", "review-changes", query)).toEqual({ address: place, problems: [] });
 });
 
+test("a line is written beside its file, and reads back on its side", () => {
+	for (const [name, line] of [
+		["new-89", { side: "new", number: 89 }],
+		["old-12", { side: "old", number: 12 }],
+	] as const) {
+		expect(written({ fileId: "file_a", line })).toEqual({ file: "file_a", line: name });
+		expect(selectionOf("review-changes", { file: "file_a", line: name }).line).toEqual(line);
+	}
+});
+
+test.each([
+	"89",
+	"new",
+	"new-",
+	"new-0",
+	"new-089",
+	"new--1",
+	"new-1.5",
+	"new-1e3",
+	"New-1",
+	"both-1",
+	"new-1 ",
+	"new-1\n",
+	`new-${"9".repeat(20)}`,
+])("a line that can't be read is a problem: %j", (name) => {
+	const { address, problems } = readAddress("review", "overview", { file: "file_a", line: name });
+	expect(address.selection).toMatchObject({ fileId: "file_a", line: undefined });
+	expect(problems).toEqual([{ part: "line", message: `This review has no line “${name}”.` }]);
+});
+
+test("an address with a line and an anchor keeps the anchor, and says so", () => {
+	const { address, problems } = readAddress("review", "overview", {
+		line: "new-1",
+		anchor: "ev_a",
+	});
+	expect(address.selection).toMatchObject({ line: undefined, anchorId: "ev_a" });
+	expect(problems).toEqual([
+		{ part: "line", message: "This address gives both the line “new-1” and the anchor “ev_a”." },
+	]);
+});
+
 test("a review's ID is one segment of the path, whatever it holds", () => {
 	const { path } = writeAddress({ reviewId: "a/../b?c#d", selection: everything });
 	expect(path).toBe("/reviews/a%2F..%2Fb%3Fc%23d/overview");

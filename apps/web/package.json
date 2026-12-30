@@ -13,6 +13,7 @@
 		"@lucide/vue": "^1.96.0",
 		"@mergemap/contracts": "workspace:*",
 		"@mergemap/replay": "workspace:*",
+		"@mergemap/review": "workspace:*",
 		"nuxt": "^4.7.1",
 		"pinia": "^4.1.1",
 		"vue": "^3.5.48",
