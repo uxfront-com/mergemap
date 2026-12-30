@@ -120,3 +120,24 @@ jobs:
         run: |
           pnpm run build
           pnpm exec playwright test --config playwright.browsers.config.ts
+
+  # Times the reader's map and three heavy cases against tests/benchmark/budgets.ts. It has a runner
+  # of its own, since a timing needs a machine that runs nothing else.
+  benchmark:
+    name: Benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the workspace and a browser
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @mergemap/ui exec playwright install --only-shell chromium
+
+      - name: Build the app and run the benchmark
+        run: pnpm run benchmark --project=ci
