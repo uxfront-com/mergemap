@@ -18,6 +18,7 @@ import ReviewTabs from "../../../components/ReviewTabs.vue";
 import { tabDisplay } from "../../../components/tabs";
 import type { FindingFilter } from "../../../components/tabs";
 import { writeAddress } from "../../../review/address";
+import { guessedOwners } from "../../../review/coverage";
 import { noFilter } from "../../../review/navigator";
 import { decisionWords, shortRevision } from "../../../review/words";
 import { useFindingsStore } from "../../../stores/findings";
@@ -72,6 +73,9 @@ const overviewView = computed({
 const findingFilter = ref<FindingFilter>({ kind: "", status: "" });
 
 const isDeciding = ref(false);
+/** Whether the open dialog's last try to save failed. */
+const isUndecided = ref(false);
+watch(isDeciding, () => (isUndecided.value = false));
 const decided = computed(() => {
 	const { decision } = work.notes;
 	return decision && `${decisionWords[decision.kind]} at ${shortRevision(decision.head)}`;
@@ -80,8 +84,12 @@ const unreviewed = computed(
 	() => review.value?.manifest.files.filter(({ fileId }) => !work.marked.has(fileId)).length ?? 0,
 );
 async function decide(kind: Decision["kind"], body: string): Promise<void> {
-	await work.decide(kind, body);
-	isDeciding.value = false;
+	isUndecided.value = false;
+	if (await work.decide(kind, body)) {
+		isDeciding.value = false;
+	} else {
+		isUndecided.value = true;
+	}
 }
 
 const header = useTemplateRef("header");
@@ -119,6 +127,17 @@ const isReady = computed(
 		findings.isRead &&
 		ambiguous.value === undefined,
 );
+/** Where the owners come from, on the two tabs that show them. */
+const ownersNote = computed(() =>
+	review.value !== undefined && (tab.value === "overview" || tab.value === "review-changes")
+		? guessedOwners(review.value.manifest)
+		: undefined,
+);
+const alerts = computed(() => [
+	...(work.problem === undefined ? [] : [work.problem]),
+	...work.notices,
+	...selection.problems.map(({ message }) => message),
+]);
 const main = useTemplateRef("main");
 /** The tab and the comparison that show, once they do. */
 const shown = computed(() => (isReady.value ? `${tab.value} ${comparisonKey.value}` : undefined));
@@ -171,7 +190,7 @@ watch(
 			<header class="top">
 				<RouterLink class="home" to="/" @focus="onHomeFocus">Mergemap</RouterLink>
 				<div ref="title" class="top-title">
-					<h1>{{ selection.address.reviewId }}</h1>
+					<h1>{{ review?.title ?? selection.address.reviewId }}</h1>
 					<span ref="opener">
 						<UiButton
 							v-if="isFolded"
@@ -205,13 +224,9 @@ watch(
 		<template v-else-if="review && selection.selected && isReady">
 			<CommitStrip v-if="review.manifest !== review.full" :review="review" />
 			<main ref="main" tabindex="-1" :class="isReading ? 'reading' : 'page'">
-				<div v-if="!work.saving || selection.problems.length > 0" class="alerts">
-					<p v-if="!work.saving" role="alert">
-						This browser can't save your work. It's kept until you close this page.
-					</p>
-					<p v-for="problem in selection.problems" :key="problem.message" role="alert">
-						{{ problem.message }}
-					</p>
+				<div v-if="alerts.length > 0 || ownersNote" class="alerts">
+					<p v-for="message in alerts" :key="message" role="alert">{{ message }}</p>
+					<p v-if="ownersNote">{{ ownersNote }}</p>
 				</div>
 				<template v-if="tab">
 					<!-- The reader needs the room, Overview starts with a title, and their tabs name them. -->
@@ -254,6 +269,8 @@ watch(
 				:findings="findings.open"
 				:unreviewed="unreviewed"
 				:is-saved="work.saving"
+				:saved-where="work.savedWhere"
+				:problem="isUndecided ? work.problem : undefined"
 				@close="isDeciding = false"
 				@save="decide"
 			/>

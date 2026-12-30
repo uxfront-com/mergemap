@@ -2,13 +2,18 @@
 import { UiButton, UiField } from "@mergemap/ui";
 import { onMounted, ref, useId, useTemplateRef } from "vue";
 
-const { where, draft } = defineProps<{
+import type { ReviewProvider } from "../review/provider";
+
+const { where, draft, saved } = defineProps<{
 	/** What the comment is on, like `line 89`. */
 	where: string;
 	/** What was typed here before. */
 	draft: string;
-	/** Whether this browser saves what's typed. */
+	/** What's saved of it, which is behind what's typed until each save is done. */
+	saved: string;
+	/** Whether work is being saved at all. */
 	isSaved: boolean;
+	savedWhere: ReviewProvider["savedWhere"];
 }>();
 const emit = defineEmits<{ input: [body: string]; add: [body: string]; close: [] }>();
 
@@ -65,7 +70,7 @@ function closeOnEscape(event: KeyboardEvent): void {
 			@update:model-value="type"
 		/>
 		<div class="comment-actions">
-			<small v-if="isSaved && body !== ''">Saved in this browser</small>
+			<small v-if="isSaved && body !== '' && body === saved">Saved {{ savedWhere }}</small>
 			<UiButton label="Close" variant="quiet" @click="emit('close')" />
 			<UiButton label="Add comment" type="submit" />
 		</div>

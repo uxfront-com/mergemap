@@ -4,6 +4,7 @@ import { computed, useId, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
 import type { Selection } from "../review/address";
+import { dependenciesNote, unanalyzed } from "../review/coverage";
 import { filesIn, findingsOn, impactOf, sharedFiles } from "../review/impact";
 import type { Place } from "../review/impact";
 import type { Review } from "../review/provider";
@@ -32,6 +33,16 @@ const heading = useTemplateRef<HTMLElement>("heading");
 defineExpose({ focus: () => heading.value?.focus() });
 
 const impact = computed(() => place && impactOf(review, place));
+
+const dependencies = computed(() => {
+	if (place === undefined || impact.value === undefined) {
+		return undefined;
+	}
+	const { dependencies: listed, internal, unresolved } = impact.value;
+	const shown = listed.length + internal + unresolved;
+	return dependenciesNote(review.manifest, filesIn(review, place), shown);
+});
+const unanalyzedReason = computed(() => unanalyzed(review.manifest).get(file?.fileId ?? ""));
 
 /** One system, subsystem or file to go to. */
 interface Row {
@@ -131,6 +142,7 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 				<h4 ref="heading" tabindex="-1" class="impact-place">{{ place.name }}</h4>
 				<p class="impact-kind">{{ kindText }}</p>
 				<p v-if="file" class="impact-kind impact-path">{{ file.path }}</p>
+				<p v-if="unanalyzedReason" class="impact-kind">Not analyzed. {{ unanalyzedReason }}</p>
 				<RouterLink
 					v-if="file"
 					class="line-link"
@@ -223,12 +235,7 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 					{{ counted(impact.unresolved, "connection") }}
 					{{ impact.unresolved === 1 ? "leads" : "lead" }} to something that wasn't found.
 				</p>
-				<p
-					v-if="impact.dependencies.length + impact.internal + impact.unresolved === 0"
-					class="impact-none"
-				>
-					No dependencies
-				</p>
+				<p v-if="dependencies" class="impact-none">{{ dependencies }}</p>
 			</div>
 			<div v-if="place?.kind !== 'file'" class="impact-section">
 				<h5 class="impact-heading">Changed files</h5>

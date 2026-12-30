@@ -79,6 +79,8 @@ const emit = defineEmits<{
 	select: [point: TerrainPoint];
 	/** The map can't be drawn, and the reviewer asks for Tree instead. */
 	tree: [];
+	/** The map is on the page for the first time. */
+	drawn: [];
 }>();
 /** Where the camera is. Unset, it shows the whole map. */
 const view = defineModel<View>("view");
@@ -261,6 +263,7 @@ const labelStyles = computed(() => {
 	);
 });
 
+let isDrawn = false;
 // One draw for each change, after the page has it. Nothing runs between changes.
 watch(
 	[shown, edges, () => selectedFileId, () => selectedAreaId],
@@ -282,6 +285,10 @@ watch(
 			...(selectedFileId !== undefined && { selectedFileId }),
 			...(selectedAreaId !== undefined && { selectedAreaId }),
 		});
+		if (!isDrawn) {
+			isDrawn = true;
+			emit("drawn");
+		}
 	},
 	{ flush: "post" },
 );
@@ -434,6 +441,7 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 			<UndrawnConnections
 				v-if="!failed"
 				:class="{ 'is-waiting': undrawn === undefined }"
+				:manifest="manifest"
 				:groups="undrawn ?? []"
 			/>
 			<!-- The status stays in the page while it is empty, or a screen reader would miss its text. -->

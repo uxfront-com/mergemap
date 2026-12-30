@@ -13,7 +13,6 @@ import {
 	locate,
 	resolveAnchor,
 	splitLines,
-	unmarkFile,
 } from "../packages/review/src/index";
 
 // The review app's provider over the recorded reviews. It is here, and not beside its code, since
@@ -39,37 +38,26 @@ test("the scope is the recorded mark's reviewer and review, or this browser's ow
 test("the mark made by hand in scale/patterns counts, and stays off once it's taken off", async () => {
 	const storage = memoryStorage();
 	const provider = providerOn(storage);
-	const { scope } = await provider.open("scale/patterns");
+	const review = await provider.open("scale/patterns");
 	const active = async (from: typeof provider) =>
-		(await from.marks.transaction(scope, (marks) => marks.list()))
-			.filter(isActive)
-			.map(({ fileId }) => fileId);
+		(await from.work.read(review)).marks.filter(isActive).map(({ fileId }) => fileId);
 	expect(await active(provider)).toEqual(["file_output_042"]);
 
-	await unmarkFile(
-		{
-			...scope,
-			fileId: "file_output_042",
-			actorId: "user_1",
-			operationId: "op_off",
-			at: "2026-01-05T11:00:00Z",
-		},
-		provider.marks,
-	);
+	await provider.work.unmark(review, "file_output_042");
 
 	const later = providerOn(storage);
 	await later.open("scale/patterns");
 	expect(await active(later)).toEqual([]);
 	const other = await provider.open("pr-482");
-	expect(await provider.marks.transaction(other.scope, (marks) => marks.list())).toEqual([]);
+	expect((await provider.work.read(other)).marks).toEqual([]);
 });
 
 test("a recorded mark counts only for its own review, reviewer and comparison", async () => {
 	const provider = providerOn();
-	const { scope } = await provider.open("scale/patterns");
+	const review = await provider.open("scale/patterns");
 	for (const field of ["reviewId", "reviewerId", "comparisonId"] as const) {
-		const other = { ...scope, [field]: "other" };
-		expect(await provider.marks.transaction(other, (marks) => marks.list()), field).toEqual([]);
+		const other = { ...review, scope: { ...review.scope, [field]: "other" } };
+		expect((await provider.work.read(other)).marks, field).toEqual([]);
 	}
 });
 

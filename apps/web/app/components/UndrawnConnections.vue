@@ -1,25 +1,31 @@
 <script setup lang="ts">
+import type { SnapshotManifest } from "@mergemap/contracts";
 import { computed } from "vue";
 
+import { undrawnNote } from "../review/coverage";
 import type { UndrawnGroup } from "../review/map-text";
 
-const { groups } = defineProps<{ groups: Array<UndrawnGroup> }>();
+const { manifest, groups } = defineProps<{
+	manifest: SnapshotManifest;
+	groups: Array<UndrawnGroup>;
+}>();
 
 const count = computed(() =>
 	groups.reduce((total, { connections }) => total + connections.length, 0),
 );
+const note = computed(() => undrawnNote(manifest, count.value));
 </script>
 
 <template>
 	<details class="undrawn">
 		<summary>Connections not drawn: {{ count }}</summary>
-		<p v-if="count === 0">Every connection is on the map.</p>
 		<template v-for="{ reason, connections } in groups" :key="reason">
 			<h4>{{ reason }}</h4>
 			<ul>
 				<li v-for="{ id, sentence } in connections" :key="id">{{ sentence }}</li>
 			</ul>
 		</template>
+		<p v-if="note">{{ note }}</p>
 	</details>
 </template>
 

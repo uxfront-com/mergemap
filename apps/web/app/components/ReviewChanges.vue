@@ -156,7 +156,9 @@ async function markAndGoOn(): Promise<void> {
 		return;
 	}
 	const following = next(work.marked);
-	await work.mark(marked);
+	if (!(await work.mark(marked))) {
+		return;
+	}
 	const name = names.get(marked) ?? marked;
 	if (following === undefined) {
 		message.value = `${name} is reviewed. No unreviewed file is left.`;
@@ -241,6 +243,7 @@ const isDone = computed(() => reviewed.value === files.length);
 			:selected-file-id="fileId"
 			:scope="selected.scope"
 			@select="openPoint"
+			@drawn="provider.reached('map')"
 			@tree="openTree"
 		/>
 		<div ref="columns" class="review-columns">
@@ -289,14 +292,17 @@ const isDone = computed(() => reviewed.value === files.length);
 						:names="names"
 						:comments="work.notes.comments"
 						:drafts="work.notes.drafts"
+						:unsaved="work.unsaved"
 						:is-marked="work.marked.has(file.fileId)"
 						:is-saved="work.saving"
+						:saved-where="work.savedWhere"
 						:anchor-of="anchorOf"
+						:keep-draft="work.keepDraft"
+						:add-comment="work.addComment"
 						@retry="loadPatch"
 						@toggle="work.toggleMark(file.fileId)"
 						@follow="follow"
-						@draft="work.keepDraft"
-						@add="work.addComment"
+						@shown="provider.reached('patch')"
 						@remove="work.removeComment($event.id)"
 						@restore="work.restoreComment"
 					/>

@@ -1,14 +1,35 @@
 import { defineNuxtPlugin } from "nuxt/app";
 
-import { browserLock } from "../review/browser-store";
-import { fixtureReviews } from "../review/fixture-provider";
+import type { ReviewProvider } from "../review/provider";
 import { reviewProviderKey } from "../stores/review";
 
-/** The one place that says where this app's reviews come from. */
-export default defineNuxtPlugin(({ vueApp }) => {
-	vueApp.provide(
-		reviewProviderKey,
+/** Each place the reviews can come from, loaded only when it's the one. */
+const providers = {
+	async recorded() {
+		const [{ fixtureReviews }, { browserLock }] = await Promise.all([
+			import("../review/fixture-provider"),
+			import("../review/browser-store"),
+		]);
 		// A browser that blocks storage throws as soon as the page names it.
-		fixtureReviews(() => localStorage, browserLock(navigator.locks)),
-	);
+		return fixtureReviews(() => localStorage, browserLock(navigator.locks));
+	},
+	async local() {
+		const { liveReviews } = await import("../review/live-provider");
+		return liveReviews((url, init) => fetch(url, init));
+	},
+} satisfies Record<string, () => Promise<ReviewProvider>>;
+
+const isProvider = (name: string): name is keyof typeof providers => Object.hasOwn(providers, name);
+
+/**
+ * The one place that says where this app's reviews come from. The page's `mergemap-provider` tag
+ * names it, so whoever serves the built app chooses, and the app is built once.
+ */
+export default defineNuxtPlugin(async ({ vueApp }) => {
+	const tag = document.querySelector<HTMLMetaElement>('meta[name="mergemap-provider"]');
+	const name = tag?.content ?? "";
+	if (!isProvider(name)) {
+		throw new Error(`The page names no provider of reviews this app has: “${name}”.`);
+	}
+	vueApp.provide(reviewProviderKey, await providers[name]());
 });

@@ -110,6 +110,16 @@ function lineOf(name: string): FileLine | undefined {
 export const missing = (kind: string, value: string): string =>
 	`This review has no ${kind} “${value}”.`;
 
+/** What to say about a part of a file that the review doesn't have. */
+export function missingAt(part: "file" | "side" | "line", fileId: string, line?: FileLine): string {
+	if (part === "side") {
+		return `The file “${fileId}” has no text on that side.`;
+	}
+	return line !== undefined && part === "line"
+		? missing("line", lineName(line))
+		: missing("file", fileId);
+}
+
 /**
  * Reads an address, with every part that can't be read as a problem. It knows the names an address
  * may use, and not whether an ID is in the review.
