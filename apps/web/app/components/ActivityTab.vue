@@ -24,9 +24,10 @@ const comparisonIds = [
 	...(review.commits ?? []).map(({ comparisonId }) => comparisonId),
 ];
 onMounted(async () => {
-	notes.value = await Promise.all(
-		comparisonIds.map((comparisonId) => provider.notes.read({ ...review.scope, comparisonId })),
+	const work = await Promise.all(
+		comparisonIds.map((comparisonId) => provider.work.read(review, comparisonId)),
 	);
+	notes.value = work.map((saved) => saved.notes);
 });
 
 const entries = computed(() => notes.value && activityOf(notes.value, review.checks));

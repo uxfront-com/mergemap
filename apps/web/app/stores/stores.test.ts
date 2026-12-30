@@ -252,7 +252,7 @@ test("C11: a finding has one status at every commit, and after a reload", async 
 
 test("a review's slow notes never replace those of the review opened after it", async () => {
 	const provider = inMemory([madeUpReview("slow"), madeUpReview("later")]);
-	const { notes } = provider;
+	const { work } = provider;
 	const { promise: held, resolve: release } = Promise.withResolvers<void>();
 	/** Holds what the first review asks for until it's released. */
 	const slowly = async (reviewId: string): Promise<void> => {
@@ -262,14 +262,15 @@ test("a review's slow notes never replace those of the review opened after it", 
 	};
 	const { reviews, findings } = await storesAt("/reviews/slow", {
 		...provider,
-		notes: {
-			read: async (scope) => {
-				await slowly(scope.reviewId);
-				return notes.read(scope);
+		work: {
+			...work,
+			read: async (review, comparisonId) => {
+				await slowly(review.id);
+				return work.read(review, comparisonId);
 			},
-			update: async (scope, change) => {
-				await slowly(scope.reviewId);
-				return notes.update(scope, change);
+			setResolved: async (review, evidenceId, isResolved) => {
+				await slowly(review.id);
+				return work.setResolved(review, evidenceId, isResolved);
 			},
 		},
 	});

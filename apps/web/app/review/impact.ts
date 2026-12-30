@@ -3,6 +3,7 @@ import { aggregateEdges } from "@mergemap/graph";
 import type { Endpoint, FileOwnership } from "@mergemap/graph";
 
 import type { BehaviorDocument } from "./behavior";
+import { unanalyzed } from "./coverage";
 import { connectionText, reviewNames } from "./map-text";
 import { ownershipOf } from "./navigator";
 import type { Review } from "./provider";
@@ -151,6 +152,7 @@ export function impactOf(review: Review, place: Place): Impact {
 /** The counts Overview starts with. */
 export function countsOf({ manifest, evidence }: Pick<Review, "manifest" | "evidence">) {
 	const { systems, subsystems, files } = manifest;
+	const missing = unanalyzed(manifest);
 	const touched = new Set(files.flatMap(({ ownerIds }) => ownerIds));
 	return {
 		systems: systems.length,
@@ -158,6 +160,8 @@ export function countsOf({ manifest, evidence }: Pick<Review, "manifest" | "evid
 		touched: subsystems.filter(({ id }) => touched.has(id)).length,
 		files: files.length,
 		findings: evidence.length,
-		unresolved: files.filter(({ coverage }) => coverage === "partial").length,
+		unresolved: files.filter(
+			({ coverage, fileId }) => coverage === "partial" || missing.has(fileId),
+		).length,
 	};
 }

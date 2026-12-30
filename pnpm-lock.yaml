@@ -258,6 +258,9 @@ importers:
       '@lucide/vue':
         specifier: ^1.96.0
         version: 1.96.0(vue@3.5.48(@typescript/typescript6@6.0.2))
+      '@mergemap/api':
+        specifier: workspace:*
+        version: link:../../packages/api
       '@mergemap/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts

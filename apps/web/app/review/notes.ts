@@ -1,0 +1,32 @@
+import type { Anchor } from "@mergemap/contracts";
+
+import type { Notes } from "./provider";
+
+/** Whether two anchors are the same place to write at: one side's line, or the whole file. */
+export function isSamePlace(a: Anchor, b: Anchor): boolean {
+	if (a.fileId !== b.fileId || a.target.kind === "file" || b.target.kind === "file") {
+		return a.fileId === b.fileId && a.target.kind === b.target.kind;
+	}
+	return a.target.side === b.target.side && a.target.startLine === b.target.startLine;
+}
+
+/** The notes with another draft at a place, or with none there when its text is empty. */
+export const withDraft = (notes: Notes, anchor: Anchor, body: string): Notes => ({
+	...notes,
+	drafts: [
+		...notes.drafts.filter((draft) => !isSamePlace(draft.anchor, anchor)),
+		...(body.trim() === "" ? [] : [{ anchor, body }]),
+	],
+});
+
+/** The notes with one more comment, which takes the place of its draft. */
+export const withComment = (notes: Notes, comment: Notes["comments"][number]): Notes => ({
+	...withDraft(notes, comment.anchor, ""),
+	comments: [...notes.comments, comment],
+});
+
+/** The notes without a comment. */
+export const withoutComment = (notes: Notes, id: string): Notes => ({
+	...notes,
+	comments: notes.comments.filter((comment) => comment.id !== id),
+});

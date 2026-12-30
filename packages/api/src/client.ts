@@ -56,6 +56,22 @@ async function errorOf(response: Response): Promise<ReviewApiError> {
 }
 
 /**
+ * Sends requests to paths under one address, each part of a path encoded. A server that answers
+ * errors in the contract's words can use it for routes of its own.
+ *
+ * @throws ReviewApiError for any answer that isn't a success.
+ */
+export const requestsTo =
+	(fetch: Fetch, base: string) =>
+	async (path: Array<string>, query = "", init?: RequestInit): Promise<Response> => {
+		const response = await fetch(`${base}/${path.map(encodeURIComponent).join("/")}${query}`, init);
+		if (!response.ok) {
+			throw await errorOf(response);
+		}
+		return response;
+	};
+
+/**
  * Calls the review API.
  *
  * @param base Where its routes are mounted.
@@ -63,14 +79,9 @@ async function errorOf(response: Response): Promise<ReviewApiError> {
  * const { manifest } = await reviewClient((url, init) => fetch(url, init)).review("rev_1");
  */
 export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
-	async function call<T>(path: Array<string>, query = "", init?: RequestInit): Promise<T> {
-		const url = `${base}/${path.map(encodeURIComponent).join("/")}${query}`;
-		const response = await fetch(url, init);
-		if (!response.ok) {
-			throw await errorOf(response);
-		}
-		return response.json();
-	}
+	const request = requestsTo(fetch, base);
+	const call = async <T>(...asked: Parameters<typeof request>): Promise<T> =>
+		(await request(...asked)).json();
 	return {
 		review: (reviewId) => call(["reviews", reviewId]),
 		patch: (snapshotId, fileId) => call(["snapshots", snapshotId, "files", fileId, "patch"]),

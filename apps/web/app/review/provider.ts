@@ -7,10 +7,11 @@ import type {
 	FilePatch,
 	Pattern,
 	PullRequest,
+	ReviewMark,
 	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import type { MarkScope, MarkStore } from "@mergemap/review";
+import type { BatchResult, MarkScope } from "@mergemap/review";
 import type { Ref } from "vue";
 
 import type { FileLine } from "./address";
@@ -22,6 +23,8 @@ import type { FileLine } from "./address";
  */
 export interface Review {
 	id: string;
+	/** What the review goes by, when that isn't its ID. */
+	title?: string;
 	/** Whose saved work this is: the marks and notes of one reviewer, on this comparison. */
 	scope: MarkScope;
 	manifest: SnapshotManifest;
@@ -53,12 +56,57 @@ export interface Notes {
 	resolvedFindings?: Array<{ evidenceId: string; at: string }>;
 }
 
-/** Where a reviewer's notes are kept. */
-export interface NoteStore {
-	read(scope: MarkScope): Promise<Notes>;
-	/** Changes the notes as they are now, and returns them. No other change runs in between. */
-	update(scope: MarkScope, change: (notes: Notes) => Notes): Promise<Notes>;
+/** What a reviewer did on one comparison. */
+export interface SavedWork {
+	/** Every mark, active or not. */
+	marks: Array<ReviewMark>;
+	notes: Notes;
 }
+
+/**
+ * Saves what a reviewer does, one action at a time, on the comparison a review is open at. Each
+ * action gives the marks or the notes as they are once it's saved.
+ *
+ * @throws NotSavedError from an action that wasn't saved. `problem` of the provider then says why.
+ */
+export interface ReviewWork {
+	/** The work on the open comparison, or on another one of the same review. */
+	read(review: Review, comparisonId?: string): Promise<SavedWork>;
+	/** Marks a file as reviewed, by hand. The digest is of the behavior the reviewer saw with it. */
+	mark(review: Review, fileId: string, contextDigest: string): Promise<Array<ReviewMark>>;
+	/** Takes a file's mark off, whoever or whatever made it. */
+	unmark(review: Review, fileId: string): Promise<Array<ReviewMark>>;
+	/** Marks the files of a group, if the group is still the one the reviewer was shown. */
+	markGroup(
+		review: Review,
+		shown: Pattern,
+	): Promise<{ result: BatchResult; marks: Array<ReviewMark> }>;
+	/** Takes off the marks one batch made, and gives how many. */
+	undoGroup(
+		review: Review,
+		batchId: string,
+	): Promise<{ removed: number; marks: Array<ReviewMark> }>;
+	/** Keeps an unsent comment of its place. An empty one is no draft. */
+	keepDraft(review: Review, anchor: Place, body: string): Promise<Notes>;
+	/** Adds a comment, which takes the place of its draft. */
+	addComment(review: Review, anchor: Place, body: string): Promise<Notes>;
+	removeComment(review: Review, id: string): Promise<Notes>;
+	/** Puts back a comment that was removed. */
+	restoreComment(review: Review, comment: Notes["comments"][number]): Promise<Notes>;
+	decide(
+		review: Review,
+		kind: NonNullable<Notes["decision"]>["kind"],
+		body: string,
+	): Promise<Notes>;
+	/** Resolves a finding, or opens it again. Gives the notes of the whole pull request. */
+	setResolved(review: Review, evidenceId: string, isResolved: boolean): Promise<Notes>;
+}
+
+/** An anchor to write at. One still being asked for is a part of the action that needs it. */
+export type Place = Anchor | Promise<Anchor>;
+
+/** What a run of the `mergemap` command times: the map is drawn, or the open file's diff shows. */
+export type Milestone = "map" | "patch";
 
 /** Where the app reads its reviews from, and keeps the reviewer's work. */
 export interface ReviewProvider {
@@ -81,10 +129,22 @@ export interface ReviewProvider {
 	 * @throws NotFoundError for a file the review doesn't have, or a line its text doesn't have.
 	 */
 	anchor(review: Review, fileId: string, line?: FileLine): Promise<Anchor>;
-	readonly marks: MarkStore;
-	readonly notes: NoteStore;
-	/** False once this browser refused to read or write saved work. */
-	readonly saving: Readonly<Ref<boolean>>;
+	readonly work: ReviewWork;
+	/** Where work is saved, as the end of a sentence. */
+	readonly savedWhere: "in this browser" | "on this machine";
+	/** Why work isn't being saved, in a sentence or more. Nothing while it is. */
+	readonly problem: Readonly<Ref<string | undefined>>;
+	/** What the reviewer has to know about this run, each a sentence. */
+	readonly notices: Readonly<Ref<Array<string>>>;
+	/** The review to start with, and what to call it. */
+	readonly start: Readonly<Ref<{ reviewId: string; label: string } | undefined>>;
+	/** Takes what the page has just shown for the first time, or again. */
+	reached(milestone: Milestone): void;
+}
+
+/** An action that wasn't saved. Its message is what the page says about it. */
+export class NotSavedError extends Error {
+	override readonly name = "NotSavedError";
 }
 
 /** A review or a part of one that the provider doesn't have. */

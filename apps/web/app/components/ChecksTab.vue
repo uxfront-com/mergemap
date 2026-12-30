@@ -35,7 +35,10 @@ const findingsOf = (evidenceIds: Array<string>) =>
 </script>
 
 <template>
-	<p v-if="checks.length === 0">No check has run on this review.</p>
+	<p v-if="checks.length === 0 && review.pullRequest === undefined">
+		This comparison has no pull request here, so Mergemap doesn't know its checks.
+	</p>
+	<p v-else-if="checks.length === 0">No check has run on this review.</p>
 	<template v-else>
 		<p class="list-summary">{{ summary }}</p>
 		<ul class="rows" aria-label="Checks">

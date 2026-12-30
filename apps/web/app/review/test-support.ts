@@ -1,7 +1,9 @@
 import type { Anchor, SnapshotManifest } from "@mergemap/contracts";
 import { filePatch } from "@mergemap/review";
+import { ref } from "vue";
 
 import { browserLock, browserStore } from "./browser-store";
+import { browserWork } from "./browser-work";
 import { NotFoundError } from "./provider";
 import type { Review, ReviewProvider } from "./provider";
 
@@ -147,9 +149,14 @@ export const inMemory = (reviews: Array<Review>, storage = memoryStorage()): Rev
 		return filePatch(file, review.manifest.comparison.id, { text: async () => undefined });
 	},
 	anchor: async (_, fileId, line) => anchorAt(fileId, line?.number),
-	...browserStore(
-		() => storage,
-		browserLock(undefined),
-		() => [],
+	...browserWork(
+		browserStore(
+			() => storage,
+			browserLock(undefined),
+			() => [],
+		),
 	),
+	notices: ref([]),
+	start: ref(),
+	reached: () => {},
 });

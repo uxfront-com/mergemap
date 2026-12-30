@@ -1,0 +1,106 @@
+import type { Coverage, SnapshotManifest } from "@mergemap/contracts";
+import { expect, test } from "vitest";
+
+import { dependenciesNote, guessedOwners, unanalyzed, undrawnNote } from "./coverage";
+import { countsOf } from "./impact";
+import { madeUpReview } from "./test-support";
+
+const made = madeUpReview();
+const { files, unchangedFiles } = made.manifest;
+const changedIds = files.map(({ fileId }) => fileId);
+const everyId = [...changedIds, ...unchangedFiles.map(({ fileId }) => fileId)];
+
+const available = { status: "available" } as const;
+const coverageOf = (
+	scope: Coverage["scope"],
+	semantics: Coverage["capabilities"]["semantics"],
+): Coverage => ({
+	scope,
+	capabilities: {
+		repository: available,
+		syntax: available,
+		semantics,
+		framework: available,
+		verification: available,
+	},
+});
+const reason = "No adapter covers this file.";
+
+/** The made-up review's manifest, with these files not analyzed and every other one analyzed. */
+const without = (
+	missing: Array<string>,
+	status: "unavailable" | "partial" = "unavailable",
+): SnapshotManifest => ({
+	...made.manifest,
+	coverage: everyId.map((fileId) =>
+		coverageOf({ kind: "file", fileId }, missing.includes(fileId) ? { status, reason } : available),
+	),
+});
+const countIn = (manifest: SnapshotManifest) => countsOf({ ...made, manifest }).unresolved;
+
+test("C3: with no file analyzed, every changed file is unresolved and no list is called complete", () => {
+	const manifest = without(everyId);
+	expect([...unanalyzed(manifest)]).toEqual(everyId.map((fileId) => [fileId, reason]));
+	expect(countIn(manifest)).toBe(files.length);
+	expect(dependenciesNote(manifest, new Set(["file_a"]), 0)).toBe("Dependencies weren't analyzed.");
+	expect(undrawnNote(manifest, 0)).toBe(
+		"Dependencies weren't analyzed, so there may be connections the map doesn't show.",
+	);
+	// A subsystem that none of the review's files is in has no file to answer for it.
+	expect(dependenciesNote(manifest, new Set(), 0)).toBe("Dependencies weren't analyzed.");
+});
+
+test("C3: with some files analyzed, only a place with one that wasn't says so", () => {
+	const manifest = without(["file_a", "file_same"], "partial");
+	// The unchanged file is no changed file to count.
+	expect(countIn(manifest)).toBe(1);
+	expect(dependenciesNote(manifest, new Set(["file_a", "file_free"]), 2)).toBe(
+		"Some files weren't analyzed, so there may be more dependencies.",
+	);
+	expect(dependenciesNote(manifest, new Set(["file_free"]), 0)).toBe("No dependencies");
+	expect(dependenciesNote(manifest, new Set(["file_free"]), 1)).toBeUndefined();
+	expect(undrawnNote(manifest, 3)).toBe(
+		"Some files weren't analyzed, so there may be more connections.",
+	);
+});
+
+test.each([
+	["every file", without([])],
+	["only a project root", made.manifest],
+	[
+		"only a project root, in part",
+		{
+			...made.manifest,
+			coverage: [coverageOf({ kind: "root", path: "." }, { status: "partial", reason })],
+		},
+	],
+])("C3: with %s covered, the sentences and the count stay as they were", (_, manifest) => {
+	expect(unanalyzed(manifest).size).toBe(0);
+	expect(countIn(manifest)).toBe(0);
+	expect(dependenciesNote(manifest, new Set(["file_a"]), 0)).toBe("No dependencies");
+	expect(dependenciesNote(manifest, new Set(), 0)).toBe("No dependencies");
+	expect(undrawnNote(manifest, 0)).toBe("Every connection is on the map.");
+	expect(undrawnNote(manifest, 1)).toBeUndefined();
+});
+
+test("C3: a file whose text isn't all here is still unresolved, and counts once", () => {
+	const manifest = without(["file_a"]);
+	const partial = manifest.files.map((file) =>
+		file.fileId === "file_shared" ? file : { ...file, coverage: "partial" as const },
+	);
+	expect(countIn({ ...manifest, files: partial })).toBe(2);
+});
+
+test("C3: owners read from the folders are called a guess, with the problem when there is one", () => {
+	const guess =
+		"The systems and subsystems are a guess from the folders, since this revision has no usable codespace.json.";
+	const codespace = { source: "codespace" } as const;
+	const directories = { source: "directories" } as const;
+	const problem = "It gives two systems the ID a.";
+	expect(guessedOwners({ ownership: { base: codespace, head: directories } })).toBe(guess);
+	expect(guessedOwners({ ownership: { base: codespace, head: { ...directories, problem } } })).toBe(
+		`${guess} ${problem}`,
+	);
+	expect(guessedOwners({ ownership: { base: directories, head: codespace } })).toBeUndefined();
+	expect(guessedOwners({})).toBeUndefined();
+});

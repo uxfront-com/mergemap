@@ -3,8 +3,24 @@ import type { Anchor, ReviewMark } from "@mergemap/contracts";
 import { checkAnchor } from "@mergemap/review";
 import type { MarkScope, MarkStore } from "@mergemap/review";
 import { ref } from "vue";
+import type { Ref } from "vue";
 
-import type { Notes, NoteStore, ReviewProvider } from "./provider";
+import type { Notes } from "./provider";
+
+/** Where a reviewer's notes are kept. */
+export interface NoteStore {
+	read(scope: MarkScope): Promise<Notes>;
+	/** Changes the notes as they are now, and returns them. No other change runs in between. */
+	update(scope: MarkScope, change: (notes: Notes) => Notes): Promise<Notes>;
+}
+
+/** The marks and the notes this browser keeps. */
+export interface BrowserStore {
+	readonly marks: MarkStore;
+	readonly notes: NoteStore;
+	/** False once this browser refused to read or write saved work. */
+	readonly saving: Readonly<Ref<boolean>>;
+}
 
 /** Runs work while nothing else holds the same name. */
 export type Lock = <T>(name: string, work: () => Promise<T>) => Promise<T>;
@@ -136,7 +152,7 @@ export function browserStore(
 	storage: () => Pick<Storage, "getItem" | "setItem">,
 	lock: Lock,
 	recorded: (scope: MarkScope) => Array<ReviewMark>,
-): Pick<ReviewProvider, "marks" | "notes" | "saving"> {
+): BrowserStore {
 	const saving = ref(true);
 	/** The text of each key this browser refused. From then on the storage isn't asked for it. */
 	const refused = new Map<string, string>();

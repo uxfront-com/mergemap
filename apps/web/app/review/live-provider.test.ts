@@ -1,0 +1,357 @@
+import type { Fetch } from "@mergemap/api/client";
+import { files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
+import type { Anchor, ReviewEventRequest } from "@mergemap/contracts";
+import { isActive } from "@mergemap/review";
+import { createPinia } from "pinia";
+import { expect, test, vi } from "vitest";
+import { createApp } from "vue";
+
+import { reviewProviderKey, useReviewStore } from "../stores/review";
+import { useWorkStore } from "../stores/work";
+import { liveReviews } from "./live-provider";
+import { madeUpCommand } from "./live-support";
+import { NotFoundError, NotSavedError } from "./provider";
+import type { ReviewProvider } from "./provider";
+
+const stopped = "Mergemap has stopped, so this wasn't saved. Run mergemap again.";
+const movedText =
+	"This review has moved on since this page opened, so this wasn't saved. Open it from the latest mergemap run.";
+const noSession = "This page has no session. Run mergemap again and open its link.";
+const digest = `sha256:${"5".repeat(64)}`;
+const line = { side: "new", number: 2 } as const;
+
+type Command = Awaited<ReturnType<typeof madeUpCommand>>;
+
+/** A page on the command, whose requests a test can stop. */
+async function pageOn(command: Command) {
+	const forward = command.fetchAs("user_1");
+	/** `down` never reaches the command, and `lost` does, with an answer that never comes back. */
+	let network: "up" | "down" | "lost" = "up";
+	const fetch: Fetch = async (url, init) => {
+		if (network !== "down") {
+			const answer = await forward(url, init);
+			if (network === "up") {
+				return answer;
+			}
+		}
+		throw new TypeError("Failed to fetch");
+	};
+	const provider = liveReviews(fetch);
+	const review = await provider.open("rev_1");
+	return {
+		provider,
+		review,
+		work: provider.work,
+		set: (state: typeof network) => (network = state),
+	};
+}
+const eventsOf = ({ received }: Command) =>
+	received
+		.filter(({ method, path }) => method === "POST" && path.endsWith("/events"))
+		.map(({ body }) => body as ReviewEventRequest);
+const saved = async (command: Command) =>
+	(await command.host.review({ id: "user_1" }, "rev_1"))?.events ?? [];
+
+test("C14: marks, comments, drafts and the decision are there for the next page", async () => {
+	const command = await madeUpCommand();
+	const { provider, review, work } = await pageOn(command);
+	const onLine = await provider.anchor(review, files.changed, line);
+	const onFile = await provider.anchor(review, files.binary);
+
+	await work.mark(review, files.changed, digest);
+	await work.mark(review, files.binary, digest);
+	await work.unmark(review, files.binary);
+	await work.keepDraft(review, onLine, "Why 3?");
+	await work.addComment(review, onLine, "Why 3?");
+	await work.addComment(review, onFile, "Gone.");
+	const [kept, gone] = (await work.read(review)).notes.comments;
+	await work.removeComment(review, gone?.id ?? "");
+	await work.removeComment(review, kept?.id ?? "");
+	if (kept !== undefined) {
+		await work.restoreComment(review, kept);
+	}
+	await work.keepDraft(review, onFile, "Half a th");
+	await work.keepDraft(review, onFile, "Half a thought");
+	await work.decide(review, "comment", "Later.");
+	await work.decide(review, "approve", "");
+
+	const before = await work.read(review);
+	expect(before.marks.filter(isActive).map(({ fileId }) => fileId)).toEqual([files.changed]);
+	expect(before.notes).toMatchObject({
+		comments: [{ id: kept?.id, anchor: onLine, body: "Why 3?" }],
+		drafts: [{ anchor: onFile, body: "Half a thought" }],
+		decision: {
+			kind: "approve",
+			body: "",
+			comparisonId: "cmp_1",
+			head: review.manifest.comparison.head,
+		},
+	});
+	const next = await pageOn(command);
+	expect(await next.work.read(next.review)).toEqual(before);
+	expect(new Set(eventsOf(command).map(({ operationId }) => operationId)).size).toBe(10);
+});
+
+test("C14: a draft typed quickly ends as its last text, and one emptied is gone", async () => {
+	const command = await madeUpCommand();
+	const forward = command.fetchAs("user_1");
+	let puts = 0;
+	// Each draft takes less time than the one before, so without a turn the first would land last.
+	const provider = liveReviews(async (url, init) => {
+		if (init?.method === "PUT") {
+			puts += 1;
+			const wait = Math.max(0, 15 - puts * 5);
+			await new Promise((resolve) => {
+				setTimeout(resolve, wait);
+			});
+		}
+		return forward(url, init);
+	});
+	const review = await provider.open("rev_1");
+	const place = provider.anchor(review, files.changed, line);
+	await Promise.all(["a", "ab", "abc"].map((body) => provider.work.keepDraft(review, place, body)));
+	expect(command.drafts().map(({ body }) => body)).toEqual(["abc"]);
+	await provider.work.keepDraft(review, place, "  ");
+	expect(command.drafts()).toEqual([]);
+	expect((await provider.work.read(review)).notes.drafts).toEqual([]);
+});
+
+test("C14: another reviewer's comments and decision are never shown as one's own", async () => {
+	const command = await madeUpCommand();
+	const other = liveReviews(command.fetchAs("user_2"));
+	const theirs = await other.open("rev_1");
+	await other.work.addComment(theirs, other.anchor(theirs, files.changed), "Theirs.");
+	await other.work.decide(theirs, "approve", "");
+	const { review, work } = await pageOn(command);
+	expect(review.scope.reviewerId).toBe("user_1");
+	expect(await work.read(review)).toEqual({ marks: [], notes: { comments: [], drafts: [] } });
+});
+
+test("C7: the review has its title, the run's notices and each file's patch", async () => {
+	const made = await madeUpReview();
+	const { provider, review } = await pageOn(await madeUpCommand());
+	expect(review).toMatchObject({ id: "rev_1", title: "limit-retries", commits: null, checks: [] });
+	expect(review.full).toBe(review.manifest);
+	await vi.waitFor(() => expect(provider.notices.value).toHaveLength(1));
+	expect(provider.start.value?.reviewId).toBe("rev_1");
+	expect(await provider.patch(review, files.changed)).toEqual(made.patches[0]);
+	expect((await provider.patch(review, files.binary)).content).toEqual({
+		kind: "unavailable",
+		reason: "binary",
+	});
+});
+
+test("C7: what the review doesn't have is not found, in the words of a recorded one", async () => {
+	const { provider, review } = await pageOn(await madeUpCommand());
+	for (const [asked, message] of [
+		[provider.open("rev_2"), "There is no review “rev_2”."],
+		[provider.open("rev_1", "cmp_9"), "This review has no comparison “cmp_9”."],
+		[provider.patch(review, "file_x"), "This review has no changed file “file_x”."],
+		[provider.anchor(review, "file_x"), "This review has no file “file_x”."],
+		[
+			provider.anchor(review, files.changed, { side: "new", number: 99 }),
+			"This review has no line “new-99”.",
+		],
+	] as const) {
+		await expect(asked).rejects.toBeInstanceOf(NotFoundError);
+		await expect(asked).rejects.toThrow(message);
+	}
+	await expect(provider.patch(review, files.lost)).rejects.toThrow("no longer here");
+	expect(provider.problem.value).toBeUndefined();
+});
+
+test("C17: the page reports each milestone once, however often it shows", async () => {
+	const command = await madeUpCommand();
+	const { provider } = await pageOn(command);
+	for (const milestone of ["map", "patch", "map", "patch"] as const) {
+		provider.reached(milestone);
+	}
+	await vi.waitFor(() =>
+		expect(
+			command.received
+				.filter(({ path }) => path === "/api/local/milestones")
+				.map(({ method, body }) => [method, body]),
+		).toEqual([
+			["POST", { name: "map" }],
+			["POST", { name: "patch" }],
+		]),
+	);
+});
+
+const refusedActions: Array<
+	[string, (page: Awaited<ReturnType<typeof pageOn>>, place: Anchor) => Promise<object>]
+> = [
+	["a mark", ({ work, review }) => work.mark(review, files.changed, digest)],
+	["a comment", ({ work, review }, place) => work.addComment(review, place, "Why?")],
+	["a decision", ({ work, review }) => work.decide(review, "approve", "")],
+];
+
+test.each(refusedActions)(
+	"C14: %s that can't reach the server isn't shown as saved, and says so until one is",
+	async (_, act) => {
+		const command = await madeUpCommand();
+		const page = await pageOn(command);
+		const { provider, review, work, set } = page;
+		const place = await provider.anchor(review, files.changed, line);
+		const before = await work.read(review);
+		set("down");
+		await expect(act(page, place)).rejects.toThrow(new NotSavedError(stopped));
+		expect(provider.problem.value).toBe(stopped);
+		expect(await work.read(review)).toEqual(before);
+		set("up");
+		await act(page, place);
+		expect(provider.problem.value).toBeUndefined();
+		expect(await work.read(review)).not.toEqual(before);
+		expect(await saved(command)).toHaveLength(1);
+	},
+);
+
+test.each(refusedActions)(
+	"C14: %s whose answer was lost is sent again as the same request, and counts once",
+	async (_, act) => {
+		const command = await madeUpCommand();
+		const page = await pageOn(command);
+		const place = await page.provider.anchor(page.review, files.changed, line);
+		page.set("lost");
+		await expect(act(page, place)).rejects.toBeInstanceOf(NotSavedError);
+		page.set("up");
+		await act(page, place);
+		const [first, again] = eventsOf(command);
+		expect(again).toEqual(first);
+		expect(await saved(command)).toHaveLength(1);
+		const next = await pageOn(command);
+		expect(await next.work.read(next.review)).toEqual(await page.work.read(page.review));
+
+		// It's done, so doing it again is something new.
+		await act(page, place);
+		expect(eventsOf(command)[2]?.operationId).not.toBe(first?.operationId);
+	},
+);
+
+test("C14: a lost action that another one replaced is never sent again", async () => {
+	const command = await madeUpCommand();
+	const { review, work, set } = await pageOn(command);
+	set("lost");
+	await expect(work.decide(review, "approve", "")).rejects.toBeInstanceOf(NotSavedError);
+	set("up");
+	await work.decide(review, "comment", "Wait.");
+	await work.decide(review, "approve", "");
+	const next = await pageOn(command);
+	expect((await next.work.read(next.review)).notes.decision?.kind).toBe("approve");
+});
+
+test("C14: a comment whose draft couldn't be taken off is added once, by the retry", async () => {
+	const command = await madeUpCommand();
+	const forward = command.fetchAs("user_1");
+	let isRefusing = false;
+	const provider = liveReviews((url, init) => {
+		if (isRefusing && init?.method === "PUT") {
+			throw new TypeError("Failed to fetch");
+		}
+		return forward(url, init);
+	});
+	const review = await provider.open("rev_1");
+	const place = await provider.anchor(review, files.changed, line);
+	await provider.work.keepDraft(review, place, "Why?");
+	isRefusing = true;
+	const adding = provider.work.addComment(review, place, "Why?");
+	await expect(adding).rejects.toThrow(stopped);
+	isRefusing = false;
+	const { comments, drafts } = await provider.work.addComment(review, place, "Why?");
+	expect([comments.length, drafts.length, command.drafts().length]).toEqual([1, 0, 0]);
+	expect(await saved(command)).toHaveLength(1);
+});
+
+test("C7: once the review has moved on, nothing more is saved from this page", async () => {
+	const made = await madeUpReview();
+	const command = await madeUpCommand(made);
+	const { provider, review, work } = await pageOn(command);
+	command.host.move("rev_1", movedOn(made));
+	await expect(work.mark(review, files.changed, digest)).rejects.toThrow(movedText);
+	expect(provider.problem.value).toBe(movedText);
+	expect((await work.read(review)).marks).toEqual([]);
+	// What was open can still be read.
+	expect(await provider.patch(review, files.changed)).toEqual(made.patches[0]);
+});
+
+test("C14: any other refusal says what the server said", async () => {
+	const { provider, review, work } = await pageOn(await madeUpCommand());
+	const body = "a".repeat(300 * 1024);
+	const adding = work.addComment(review, provider.anchor(review, files.changed), body);
+	await expect(adding).rejects.toThrow("This wasn't saved. The request is too large.");
+	// The place itself may be what's missing.
+	const nowhere = provider.anchor(review, files.changed, { side: "new", number: 99 });
+	await expect(work.keepDraft(review, nowhere, "x")).rejects.toThrow(
+		"This wasn't saved. This review has no line “new-99”.",
+	);
+});
+
+test("C14: with no session, every call says to run mergemap again", async () => {
+	const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+	const command = await madeUpCommand();
+	const forward = command.fetchAs("user_1");
+	let fetch: Fetch = command.fetchAs(undefined);
+	const provider = liveReviews((url, init) => fetch(url, init));
+	await expect(provider.open("rev_1")).rejects.toThrow(noSession);
+
+	fetch = forward;
+	const review = await provider.open("rev_1");
+	const place = await provider.anchor(review, files.changed);
+	await provider.work.keepDraft(review, place, "Saved.");
+	expect(provider.problem.value).toBeUndefined();
+
+	fetch = command.fetchAs(undefined);
+	for (const ask of [
+		() => provider.patch(review, files.changed),
+		() => provider.anchor(review, files.changed),
+		() => provider.work.mark(review, files.changed, digest),
+		() => provider.work.keepDraft(review, place, "Not saved."),
+	]) {
+		await expect(ask()).rejects.toThrow(noSession);
+		expect(provider.problem.value).toBe(noSession);
+	}
+	provider.reached("map");
+	await vi.waitFor(() => expect(logged).toHaveBeenCalledTimes(2));
+	vi.restoreAllMocks();
+});
+
+test("C14: a server that stopped before the page opened says so", async () => {
+	vi.spyOn(console, "error").mockImplementation(() => {});
+	const provider = liveReviews(() => Promise.reject(new TypeError("Failed to fetch")));
+	await expect(provider.open("rev_1")).rejects.toThrow("Mergemap has stopped. Run mergemap again.");
+	vi.restoreAllMocks();
+});
+
+test("a local review takes no group and no finding", async () => {
+	const { review, work } = await pageOn(await madeUpCommand());
+	await expect(work.undoGroup(review, "batch")).rejects.toThrow("no pattern");
+	await expect(work.setResolved(review, "ev", true)).rejects.toThrow("no finding");
+	await expect(work.read(review, "cmp_2")).rejects.toBeInstanceOf(NotFoundError);
+});
+
+async function storesOn(provider: ReviewProvider) {
+	const pinia = createPinia();
+	createApp({ render: () => null })
+		.use(pinia)
+		.provide(reviewProviderKey, provider);
+	const [reviews, work] = [useReviewStore(pinia), useWorkStore(pinia)];
+	await reviews.open("rev_1");
+	await vi.waitFor(() => expect(work.isRead).toBe(true));
+	return work;
+}
+
+test("C14: the store says whether each action was saved, and shows only what was", async () => {
+	const { provider, set } = await pageOn(await madeUpCommand());
+	const work = await storesOn(provider);
+	set("down");
+	expect(await work.toggleMark(files.changed)).toBe(false);
+	expect(await work.decide("approve", "")).toBe(false);
+	expect(work).toMatchObject({ saving: false, problem: stopped, notes: { comments: [] } });
+	expect([...work.marked]).toEqual([]);
+	set("up");
+	expect(await work.toggleMark(files.changed)).toBe(true);
+	expect(work).toMatchObject({ saving: true, problem: undefined });
+	expect([...work.marked]).toEqual([files.changed]);
+	expect(await work.toggleMark(files.changed)).toBe(true);
+	expect([...work.marked]).toEqual([]);
+});

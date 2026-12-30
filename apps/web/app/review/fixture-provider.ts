@@ -1,32 +1,27 @@
 import { fixtureNames, openFixture } from "@mergemap/replay";
 import type { FixtureName, FixtureProvider } from "@mergemap/replay";
 import { anchorAt, filePatch } from "@mergemap/review";
-import type { FileLine, MarkScope } from "@mergemap/review";
+import type { MarkScope } from "@mergemap/review";
+import { ref } from "vue";
 
-import { lineName, missing } from "./address";
+import { missing, missingAt } from "./address";
 import { browserStore } from "./browser-store";
 import type { Lock } from "./browser-store";
+import { browserWork } from "./browser-work";
 import { NotFoundError } from "./provider";
 import type { ReviewProvider } from "./provider";
 
 /** Who reviews a fixture that records no mark. */
 const localReviewer = "local";
 
+/** The recorded review the home page starts with. */
+const sample: FixtureName = "pr-482";
+
 /** Whose work a fixture's is: the reviewer its recorded mark names, or this browser's. */
 function scopeOf(name: FixtureName, { review }: FixtureProvider): MarkScope {
 	const comparisonId = review.manifest.comparison.id;
 	const { reviewId = name, reviewerId = localReviewer } = review.marks[0] ?? {};
 	return { reviewId, reviewerId, comparisonId };
-}
-
-/** What to say about a part of a file that the review doesn't have. */
-function missingAt(part: "file" | "side" | "line", fileId: string, line?: FileLine): string {
-	if (part === "side") {
-		return `The file “${fileId}” has no text on that side.`;
-	}
-	return line !== undefined && part === "line"
-		? missing("line", lineName(line))
-		: missing("file", fileId);
 }
 
 /**
@@ -49,6 +44,17 @@ export function fixtureReviews(
 		opened.set(name, fixture);
 		return [name, fixture];
 	}
+
+	const store = browserStore(storage, lock, (scope) =>
+		[...opened.values()]
+			.flatMap(({ review }) => review.marks)
+			.filter(
+				(mark) =>
+					mark.reviewId === scope.reviewId &&
+					mark.reviewerId === scope.reviewerId &&
+					mark.comparisonId === scope.comparisonId,
+			),
+	);
 
 	return {
 		async open(reviewId, comparisonId) {
@@ -93,15 +99,10 @@ export function fixtureReviews(
 			}
 			return result.anchor;
 		},
-		...browserStore(storage, lock, (scope) =>
-			[...opened.values()]
-				.flatMap(({ review }) => review.marks)
-				.filter(
-					(mark) =>
-						mark.reviewId === scope.reviewId &&
-						mark.reviewerId === scope.reviewerId &&
-						mark.comparisonId === scope.comparisonId,
-				),
-		),
+		...browserWork(store),
+		notices: ref([]),
+		start: ref({ reviewId: sample, label: "the sample review" }),
+		// Nothing times a recorded review.
+		reached: () => {},
 	};
 }
