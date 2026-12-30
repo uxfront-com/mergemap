@@ -67,6 +67,8 @@ async function choose(anchorId: string): Promise<void> {
 	const [above, below] = [list.value, heading.value].map((part) => part?.getBoundingClientRect());
 	if (above && below && below.top >= above.bottom) {
 		heading.value?.focus();
+		// Firefox leaves a heading where it is when only the page's header covers it.
+		heading.value?.scrollIntoView({ block: "nearest", behavior: "instant" });
 	}
 }
 </script>
