@@ -1,0 +1,19 @@
+{
+	"name": "@mergemap/replay",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"exports": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit"
+	},
+	"dependencies": {
+		"@mergemap/contracts": "workspace:*",
+		"@mergemap/review": "workspace:*"
+	},
+	"devDependencies": {
+		"@uxfront/typescript-config": "catalog:",
+		"typescript": "catalog:",
+		"vite": "^8.4.6"
+	}
+}

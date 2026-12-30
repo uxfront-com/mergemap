@@ -19,29 +19,43 @@ fixtures/
     expected.json
     <record>/<name>.json
     source/head/<path>
+    source/base/<path>
 ```
 
 - **A document is a `.json` file.** Its record is its folder's name, like `evidence` or `pattern`, or its own name when it sits beside the manifest. The file's name is the record's `id`, a pattern's `ruleId` or a review mark's `fileId`.
 - **`expected.json` is the one file that isn't a contract record.** `tests/fixtures/project.ts` has its shape, `Expected`, and derives it from the fixture's documents.
-- **`source/head/<path>` is the text of a file at the head revision,** for each file an anchor points into. The manifest's blob for that file is the text's Git blob ID, and each anchor's context digest is computed from the text.
+- **`source/head/<path>` is the text of a file at the head revision,** for each file an anchor points into and each candidate of a pattern. The manifest's blob for that file is the text's Git blob ID, and each anchor's context digest is computed from the text.
+- **`source/base/<path>` is the text of a changed file at the base revision,** by its old path, for each candidate of a pattern. Its Git blob ID is the manifest's `oldBlob`.
+- **A fixture's text is all written by hand or all generated.** `scale/patterns` has the generated kind: `tests/fixtures/patterns.ts` gives the text of its 166 candidates on both sides. The other two are written by hand.
 - **Nothing else belongs here.** `tests/fixtures.ts` lists every file the rule has no place for.
 
 ## What stands for nothing
 
-A fixture holds no patch text and no base revision, so some values are the hash of a label, and nothing can be computed from them:
+A fixture holds no patch text and no repository, so some values are the hash of a label, and nothing can be computed from them:
 
 - The three revisions of each comparison: `targetTip`, `base` and `head`.
-- The blob of a file with no text under `source/head/`, and every `oldBlob`.
+- The `newBlob` of a file with no text under `source/head/`, and the `oldBlob` of one with none under `source/base/`.
 - Every `patchDigest`, and a review mark's `contextDigest`.
 
 An anchor's blob and context digest, a pattern's `id` and its `manifestDigest` are real. `packages/review/src/digest.ts` computes the two digests, and `tests/fixtures/digest.ts` the rest.
 
+## Reading a fixture
+
+`openFixture` in `packages/replay` serves a fixture to a client, in a browser build or in Vitest. It gives everything here but `expected.json`, which only the tests read:
+
+```ts
+const fixture = await openFixture("pr-482");
+const inventory = await compareRevisions(fixture.review.manifest.comparison, fixture);
+```
+
+`tests/replay.test.ts` runs the review logic over each fixture, and compares what it computes with `expected.json`.
+
 ## Changing a fixture
 
-Never edit a `.json` file here. Change the fixture's description in `tests/fixtures/`, or the text under its `source/head/`, then run:
+Never edit a `.json` file here, or the text of `scale/patterns`. Change the fixture's description in `tests/fixtures/`, or the hand-written text under its `source/head/`, then run:
 
 ```bash
 pnpm run generate
 ```
 
-The gate fails when a document isn't what the generator writes, and when `tests/fixtures.ts` finds a problem: a document its schema refuses, an ID that leads nowhere, an anchor whose digest isn't its blob's, or an `expected.json` the documents don't give.
+The gate fails when a generated file isn't what the generator writes, and when `tests/fixtures.ts` finds a problem: a document its schema refuses, an ID that leads nowhere, an anchor whose digest isn't its blob's, or an `expected.json` the documents don't give.
