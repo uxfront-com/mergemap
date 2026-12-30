@@ -518,25 +518,25 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 		],
 	},
 	{
-		name: "import: a private package in a component of the Nuxt app",
+		name: "import: a private package in a Nuxt page",
 		changes: {
-			[`${web}/app/components/Planted.vue`]:
+			[`${web}/app/pages/planted.vue`]:
 				'<script setup lang="ts">\nimport x from "@planted/x";\n</script>\n',
 		},
 		expected: [
 			imported(
-				`${web}/app/components/Planted.vue`,
+				`${web}/app/pages/planted.vue`,
 				`@planted/x isn't a dependency in ${web}/package.json`,
 			),
 		],
 	},
 	{
-		name: "import: a file the Nuxt app generates isn't source",
+		name: "import: a file Nuxt generates isn't source",
 		changes: { [`${web}/.nuxt/planted.mjs`]: 'import "@planted/x";\n' },
 		expected: [],
 	},
 	{
-		name: "source map: a source outside the repository in the Nuxt app's build",
+		name: "source map: an outside source in Nuxt's build",
 		changes: {
 			[`${web}/dist/public/_nuxt/x.js.map`]: map({ sources: [`../../../${outside}/x.ts`] }),
 		},
