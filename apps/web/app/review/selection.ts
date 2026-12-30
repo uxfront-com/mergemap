@@ -111,9 +111,7 @@ export function resolveSelection(
 		const at = record.anchors.find(
 			(candidate) => fileId === undefined || candidate.fileId === fileId,
 		);
-		// With an unknown file in the address, the record's own file would be a different one.
-		const anchored =
-			fileId === undefined && at !== undefined ? findFile(manifest, at.fileId) : file;
+		const anchored = at === undefined ? undefined : findFile(manifest, at.fileId);
 		if (at !== undefined && anchored !== undefined) {
 			file = anchored;
 			anchor = { id: anchorId, about: record.about, target: at.target };
