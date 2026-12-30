@@ -4,19 +4,19 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 
 ## Layout
 
-| Path                      | What it is                                                                                                              |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `typecheck` and `test` scripts (`turbo.json`) |
-| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                        |
-| `tests/`                  | Checks on the repository itself, like the licence test                                                                  |
-| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                  |
+| Path                      | What it is                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`) |
+| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                 |
+| `tests/`                  | Checks on the repository itself: the licence test and the boundary test                                                          |
+| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                           |
 
 ## Commands
 
 The gate, everything CI runs on a pull request. CI reads this line from this file, so a check added to it reaches CI with no other edit:
 
 ```bash
-pnpm install --frozen-lockfile && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && cargo test --locked --workspace  # the gate
+pnpm install --frozen-lockfile && pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && cargo test --locked --workspace  # the gate
 ```
 
 The first run downloads Node and the Rust toolchain, at the versions the repository pins:
@@ -32,10 +32,24 @@ The narrower loops:
 - **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`.
 - **One crate:** `cargo test --locked -p mergemap-engine`.
 - **The licence test:** `pnpm exec vitest run tests/licences.test.ts`.
+- **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
+
+## The boundary
+
+This repository is public, so the boundary test fails whatever it can't show to be public. `tests/boundary.ts` holds its four rules, and each violation names its file:
+
+- **Imports:** a source file under `apps/`, `packages/` or `crates/` imports only a path inside the repository, a Node built-in, its own package, a `#` import with an entry in its `package.json`, or a dependency that `pnpm-lock.yaml` resolves to a public place. A crate's dependencies come from crates.io or a path inside the repository.
+- **Lockfiles and settings:** every entry in `pnpm-lock.yaml` and `Cargo.lock` resolves from a public registry, and no committed `.npmrc`, `pnpm-workspace.yaml` or `.cargo/config.toml` sets a registry or a credential.
+- **Source maps:** every `*.map` file the build wrote names only sources inside the repository. The gate builds before it tests, so the test reads the build's output.
+- **Workflows:** no file in `.github/workflows/` holds a credential or refers to a stored secret, except `secrets.GITHUB_TOKEN`.
+
+The test reads the files in your checkout and never your own npm settings. CI checks those on its runner, in the step before the gate.
 
 ## Things that change together
 
 - **A new package or crate:** its manifest's `license` field and a `LICENSE` copy of that licence's text from `LICENSES/`. A path with a licence other than the default also gets a row in `LICENSE.md`. The licence test fails without them.
+- **A package that builds:** a `build` script, and its output folder under `outputs` of the `build` task in `turbo.json`, so a cached build still restores the source maps the boundary test reads.
+- **A new import alias, public host or stored secret a workflow needs:** its list in `tests/boundary.ts`. An alias is one a bundler resolves with no `imports` entry in `package.json`.
 - **A new check:** the gate line above. `.github/workflows/ci.yml` changes only when a check needs something the gate line can't give it.
 - **A version shared by several packages:** the `catalog` in `pnpm-workspace.yaml`, then `pnpm-lock.yaml`.
 - **The Node or Rust version:** its pin, and nothing else. No workflow names a version.
