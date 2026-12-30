@@ -139,7 +139,72 @@ export const pr482: Case = {
 			line: 2,
 		},
 	],
-	behaviorChanges: [],
+	// Queries has a changed file and no change here, so one area shows with no description change.
+	behaviorChanges: [
+		{
+			id: "bc_core_failure",
+			entity: { kind: "system", id: "sys_core" },
+			sectionId: "failure",
+			baseText: "A step that fails ends its workflow.",
+			proposedText: "A step that fails runs again, until it ends well or has failed 4 times.",
+			evidenceIds: [],
+			verification: "unverified",
+		},
+		{
+			id: "bc_execution_recovery",
+			entity: { kind: "subsystem", id: "sub_execution" },
+			sectionId: "recovery",
+			baseText: "A step runs once.",
+			proposedText:
+				"A step that fails waits, then runs again. Each wait is about twice the one before, up to 30 seconds.",
+			evidenceIds: [],
+			verification: "unverified",
+			at: { fileId: "file_executor", line: 82 },
+		},
+		{
+			id: "bc_storage_booking",
+			entity: { kind: "subsystem", id: "sub_storage" },
+			sectionId: "booking",
+			baseText: "A booked run has its job and the time it is due.",
+			proposedText:
+				"A booked run has its job, the time it is due, how often the job failed and the process that reserved it.",
+			evidenceIds: ["ev_race"],
+			verification: "unverified",
+			at: { fileId: "file_database", line: 40 },
+		},
+		{
+			id: "bc_executor_failure",
+			entity: { kind: "file", id: "file_executor" },
+			sectionId: "failure",
+			baseText: "A step that throws has failed, and its cause is returned.",
+			proposedText:
+				"A step that throws waits and books its next run, unless the retry policy gives up on it. A step cancelled while it waits isn't booked.",
+			evidenceIds: ["ev_cancel_check"],
+			verification: "failed",
+			at: { fileId: "file_executor", line: 78 },
+		},
+		{
+			id: "bc_scheduler_start",
+			entity: { kind: "file", id: "file_scheduler" },
+			sectionId: "start",
+			baseText: "Looks for due runs once a second, and starts each one.",
+			proposedText:
+				"Looks for due runs 4 times a second, and starts each one that no other process reserved first.",
+			evidenceIds: ["ev_race"],
+			verification: "unverified",
+			at: { fileId: "file_scheduler", line: 14 },
+		},
+		{
+			id: "bc_retry_policy_limit",
+			entity: { kind: "file", id: "file_retry_policy" },
+			sectionId: "limit",
+			baseText: null,
+			proposedText: "Lets a step run 4 times at most, and never again after a permanent error.",
+			evidenceIds: [],
+			verification: "unverified",
+			at: { fileId: "file_retry_policy", line: 11 },
+		},
+	],
 	patterns: [],
 	reviewPaths: [
 		{

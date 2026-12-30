@@ -1,8 +1,11 @@
-import type { FileChange } from "@mergemap/contracts";
+import type { BehaviorChange, FileChange } from "@mergemap/contracts";
 
 import { byCodePoint } from "./order";
 
-/** How many lines above and below a range its context digest covers. Git's default context. */
+/**
+ * How many unchanged lines go with the ones around them, above and below: in a context digest and
+ * in a patch's hunk. Git's default context.
+ */
 export const CONTEXT_LINES = 3;
 
 /**
@@ -82,4 +85,19 @@ export function patchDigest(
 ): Promise<string> {
 	const { oldPath, newPath, oldMode, newMode, oldBlob, newBlob } = change;
 	return sha256(JSON.stringify([oldPath, newPath, oldMode, newMode, oldBlob, newBlob]));
+}
+
+/**
+ * The digest of the behavior a reviewer saw: each change's entity, section and both texts. It is
+ * the `contextDigest` of a mark made by hand, so the mark tells when a text has changed since.
+ *
+ * @param changes The changes of the file and of its owners, in any order. None has a digest too.
+ */
+export function behaviorDigest(changes: Array<BehaviorChange>): Promise<string> {
+	const seen = changes
+		.map(({ entity, sectionId, baseText, proposedText }) =>
+			JSON.stringify([entity.kind, entity.id, sectionId, baseText, proposedText]),
+		)
+		.sort(byCodePoint);
+	return sha256(JSON.stringify(seen));
 }

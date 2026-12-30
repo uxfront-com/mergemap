@@ -1,0 +1,28 @@
+{
+	"comparisonId": "cmp_482",
+	"fileId": "file_scheduler",
+	"patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+	"content": {
+		"kind": "hunks",
+		"hunks": [
+			{
+				"oldStart": 26,
+				"newStart": 26,
+				"lines": [
+					{
+						"kind": "context",
+						"text": "/** Books the next run. */\n"
+					},
+					{
+						"kind": "removed",
+						"text": "export const book = (id: string) => runStore.book(id);\r\n"
+					},
+					{
+						"kind": "added",
+						"text": "export const book = (id: string, failures: number) => runStore.book(id, failures);"
+					}
+				]
+			}
+		]
+	}
+}

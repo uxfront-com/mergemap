@@ -37,7 +37,8 @@ export const useSelectionStore = defineStore("selection", () => {
 
 	/**
 	 * Selects something else, as a new entry in the browser's history. Another file drops the
-	 * selected anchor, which is a place in the file before it.
+	 * selected line and anchor, which are places in the file before it. A line drops the anchor, and
+	 * an anchor the line.
 	 */
 	async function select(change: Partial<Selection>): Promise<void> {
 		const { selection } = address.value;
@@ -45,7 +46,12 @@ export const useSelectionStore = defineStore("selection", () => {
 		await router.push(
 			writeAddress({
 				...address.value,
-				selection: { ...selection, ...(moved && { anchorId: undefined }), ...change },
+				selection: {
+					...selection,
+					...((moved || change.line !== undefined) && { anchorId: undefined }),
+					...((moved || change.anchorId !== undefined) && { line: undefined }),
+					...change,
+				},
 			}),
 		);
 	}

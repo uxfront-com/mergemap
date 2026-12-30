@@ -2,8 +2,8 @@
 
 use mergemap_contracts::{
     AnalyzerMessage, Anchor, AnchorState, AnchorTarget, ApiError, BehaviorChange, Comparison,
-    ContractError, Coverage, FileChange, Pattern, ReviewMark, ReviewPath, SCHEMA_VERSION, Side,
-    SnapshotManifest, read_snapshot_manifest,
+    ContractError, Coverage, FileChange, FilePatch, Pattern, ReviewMark, ReviewPath,
+    SCHEMA_VERSION, Side, SnapshotManifest, read_snapshot_manifest,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +43,8 @@ example_deserializes! {
     comparison_example_deserializes: Comparison = "comparison";
     coverage_example_deserializes: Coverage = "coverage";
     file_change_example_deserializes: FileChange = "file-change";
+    file_patch_example_deserializes: FilePatch = "file-patch";
+    file_patch_unavailable_example_deserializes: FilePatch = "file-patch-unavailable";
     pattern_example_deserializes: Pattern = "pattern";
     review_mark_example_deserializes: ReviewMark = "review-mark";
     review_path_example_deserializes: ReviewPath = "review-path";
