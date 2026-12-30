@@ -1,0 +1,49 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "review-event.schema.json",
+	"title": "ReviewEvent",
+	"description": "One action on a review, with what the server set: its sequence, its actor, its review and comparison, and its time.",
+	"type": "object",
+	"required": [
+		"sequence",
+		"operationId",
+		"snapshotId",
+		"action",
+		"actorId",
+		"reviewId",
+		"comparisonId",
+		"at"
+	],
+	"properties": {
+		"sequence": {
+			"description": "The event's place in its review, which only goes up. It's the cursor to read on from.",
+			"type": "integer",
+			"minimum": 1,
+			"maximum": 4294967295,
+			"format": "uint32"
+		},
+		"operationId": {
+			"description": "One ID for each thing a reviewer does. A retry repeats it.",
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"snapshotId": {
+			"description": "The snapshot the reviewer had open.",
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"action": {
+			"$ref": "common.schema.json#/$defs/ReviewAction"
+		},
+		"actorId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"reviewId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"comparisonId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"at": {
+			"$ref": "common.schema.json#/$defs/Timestamp"
+		}
+	}
+}

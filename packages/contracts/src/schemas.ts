@@ -12,6 +12,8 @@ import fileChange from "../schemas/file-change.schema.json" with { type: "json" 
 import filePatch from "../schemas/file-patch.schema.json" with { type: "json" };
 import pattern from "../schemas/pattern.schema.json" with { type: "json" };
 import pullRequest from "../schemas/pull-request.schema.json" with { type: "json" };
+import reviewEventRequest from "../schemas/review-event-request.schema.json" with { type: "json" };
+import reviewEvent from "../schemas/review-event.schema.json" with { type: "json" };
 import reviewMark from "../schemas/review-mark.schema.json" with { type: "json" };
 import reviewPath from "../schemas/review-path.schema.json" with { type: "json" };
 import snapshotManifest from "../schemas/snapshot-manifest.schema.json" with { type: "json" };
@@ -32,6 +34,8 @@ export const schemas = [
 	filePatch,
 	pattern,
 	pullRequest,
+	reviewEvent,
+	reviewEventRequest,
 	reviewMark,
 	reviewPath,
 	snapshotManifest,
@@ -53,6 +57,8 @@ export const references = {
 	"file-patch": "file-patch.schema.json",
 	pattern: "pattern.schema.json",
 	"pull-request": "pull-request.schema.json",
+	"review-event": "review-event.schema.json",
+	"review-event-request": "review-event-request.schema.json",
 	"review-mark": "review-mark.schema.json",
 	"review-path": "review-path.schema.json",
 	"snapshot-manifest": "snapshot-manifest.schema.json",
