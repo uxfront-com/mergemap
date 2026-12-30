@@ -24,12 +24,12 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `packages/analyzer`       | The Node bridge to the engine: builds `mergemap-engine` into `dist/<Rust target>/`, sends it a comparison's files and gives back a complete answer or one error. It reads no Git and saves nothing                                                                                                       |
 | `apps/web`                | The review app: a Nuxt app with no server rendering, built to static files in `dist/public`. Its address holds what's selected, and the browser's `localStorage` the reviewer's marks and notes. Only `app/plugins/`, `app/pages/` and `app/app.vue` import `nuxt/app`, so the rest runs in plain Vitest |
 | `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                                                                                                                            |
-| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay, regression and terrain suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures                                                                                       |
+| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay, regression and terrain suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures, and `tests/benchmark/` times the reader                                              |
 | `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                                                                                                                   |
 
 ## Commands
 
-The gate, which CI runs on every pull request beside one more job, `Inkline`. CI reads this line from this file, so a check added to it reaches CI with no other edit:
+The gate, which CI runs on every pull request beside two more jobs, `Inkline` and `Benchmark`. CI reads this line from this file, so a check added to it reaches CI with no other edit:
 
 ```bash
 pnpm install --frozen-lockfile && pnpm --filter @mergemap/ui exec playwright install --only-shell chromium && pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && cargo test --locked --workspace  # the gate
@@ -68,6 +68,7 @@ The narrower loops:
 - **The terrain suite:** `pnpm exec vitest run tests/terrain.test.ts`, which lays out and draws the fixtures. The tests on made-up reviews are in the package.
 - **The review app:** `pnpm --filter @mergemap/web run dev` serves it, and `run test` runs its stores and its address on a made-up review. A test that needs a fixture goes in `tests/`, since Turborepo would miss a changed one.
 - **The browser tests:** `pnpm run build && pnpm exec playwright test`. They open the built app and the development server, and never build it themselves. Add `--project=built` or `-g` for fewer.
+- **The benchmark:** `pnpm run benchmark`, which builds the app, plays one recorded route over the impact map and times three heavy cases, each beside its budget. Add `--project=desktop` for the route in your installed Chrome, `--project=constrained` for the same with the processor slowed 4 times, or `--project=ci` for what CI's `Benchmark` job runs, in Playwright's Chromium. Run it with nothing else going. `MERGEMAP_BENCHMARK_DELAY=<ms>` holds up each drawing of the map, to show that a slower map fails.
 - **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
 
 ## The boundary
@@ -101,6 +102,7 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 - **A package that builds:** a `build` script, and its output folder under `outputs` of the `build` task in `turbo.json`, so a cached build still restores the source maps the boundary test reads.
 - **A new import alias, public host or stored secret a workflow needs:** its list in `tests/boundary.ts`. An alias is one a bundler resolves with no `imports` entry in `package.json`. One that starts with `#`, like Nuxt's `#imports`, needs that entry instead, so import Nuxt's own functions from `nuxt/app`.
 - **A new check:** the gate line above. `.github/workflows/ci.yml` changes only when a check needs something the gate line can't give it.
+- **A budget of the benchmark:** `tests/benchmark/budgets.ts`, the one place that holds them. One of CI's comes from ten runs in a row on its runner, with `--repeat-each=10` in a temporary commit: twice the highest time, 1.5 times the highest memory, each rounded up to two digits, and the highest count of stalls plus 3. Find out why a result went over before you raise its budget.
 - **A version shared by several packages:** the `catalog` in `pnpm-workspace.yaml`, then `pnpm-lock.yaml`. A package with Vue files takes TypeScript from the `ts6` catalog, since `vue-tsc` crashes on TypeScript 7.
 - **A tab, a parameter or an old name in the review app's address:** `apps/web/app/review/address.ts`, the one place that reads and writes an address. What `area`, `file` and `anchor` open is in `selection.ts` beside it, and a tab's link drops what its comparison can't show.
 - **The impact map in the review app:** `apps/web/app/components/ImpactMap.vue`, which every screen with a map uses. The screen keeps the camera's `View`, and gives the selected file or area and each point's marker. In Review changes, `apps/web/app/review/map-selection.ts` says what a chosen point opens. On Overview, a point selects its system, subsystem or file, and `apps/web/app/review/impact.ts` says what Impact details lists for it. The layout stays out of every store, in `map-layout.ts` beside it.
