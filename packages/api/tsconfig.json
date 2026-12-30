@@ -1,0 +1,4 @@
+{
+	"extends": "@uxfront/typescript-config/tsconfig.json",
+	"include": ["src"]
+}

@@ -1,0 +1,89 @@
+import type { ReviewEventRequest } from "@mergemap/contracts";
+import { Hono } from "hono";
+import { expect, test } from "vitest";
+
+import { ReviewApiError, reviewClient } from "./client";
+import type { Fetch } from "./client";
+import { files, madeUpReview } from "./made-up-review";
+import { headersOf, memoryHost } from "./memory-host";
+import { reviewRoutes } from "./routes";
+
+/** A client on the routes of the made-up host, as its first user. */
+async function clientOn(reviewId = "rev_1") {
+	const review = await madeUpReview(reviewId);
+	const app = new Hono().route("/api/v1", reviewRoutes(memoryHost([review])));
+	const fetch: Fetch = (url, init) =>
+		app.request(url, { ...init, headers: { ...init?.headers, ...headersOf("user_1") } });
+	return { client: reviewClient(fetch), review };
+}
+
+const mark: ReviewEventRequest = {
+	operationId: "op_1",
+	snapshotId: "snap_1",
+	action: {
+		kind: "mark-file",
+		fileId: files.changed,
+		contextDigest: `sha256:${"5".repeat(64)}`,
+	},
+};
+
+/** What a call throws, which has to be an error. */
+async function errorOf(call: Promise<object>): Promise<Error> {
+	try {
+		await call;
+	} catch (error) {
+		if (error instanceof Error) {
+			return error;
+		}
+	}
+	throw new Error("The call threw no error.");
+}
+
+test("C11: the client has a function for each route", async () => {
+	const { client, review } = await clientOn();
+
+	expect((await client.review("rev_1")).manifest).toEqual(review.manifest);
+	expect(await client.patch("snap_1", files.changed)).toEqual(review.patches[0]);
+	expect((await client.anchor("snap_1", files.changed)).target).toEqual({ kind: "file" });
+	const line = { side: "old", number: 2 } as const;
+	expect((await client.anchor("snap_1", files.changed, line)).target).toMatchObject({
+		side: "old",
+		startLine: 2,
+	});
+	const { event } = await client.send("rev_1", mark);
+	expect((await client.send("rev_1", mark)).event).toEqual(event);
+	expect(await client.events("rev_1", 0)).toEqual({ events: [event], cursor: 1 });
+});
+
+test("C11: an ID with a slash, a space or a question mark reaches its review", async () => {
+	const { client } = await clientOn("team/rev 1?x=1#2");
+	expect((await client.review("team/rev 1?x=1#2")).id).toBe("team/rev 1?x=1#2");
+});
+
+test("C13: an error of the API is thrown with the contract's code", async () => {
+	const { client } = await clientOn();
+
+	const lost = await errorOf(client.patch("snap_1", files.lost));
+	expect(lost).toBeInstanceOf(ReviewApiError);
+	expect(lost).toMatchObject({ status: 404, code: "unavailable", error: { reason: "missing" } });
+	const stale = { ...mark, snapshotId: "snap_0" };
+	expect(await errorOf(client.send("rev_1", stale))).toMatchObject({ code: "conflict" });
+	expect(await errorOf(client.events("rev_1", 9))).toMatchObject({ code: "cursor_expired" });
+});
+
+test("C13: a failure in anyone else's words is an unexpected one, and shows none of them", async () => {
+	for (const body of ["<h1>Bad gateway at /srv/app</h1>", "", `{"code":"teapot","message":"x"}`]) {
+		const client = reviewClient(() => new Response(body, { status: 502 }));
+		expect(await errorOf(client.review("rev_1"))).toMatchObject({
+			status: 502,
+			code: "internal_error",
+			message: "The server gave an answer Mergemap can't read.",
+		});
+	}
+});
+
+test("C13: an error of fetch itself passes through", async () => {
+	const gone = new TypeError("fetch failed");
+	const client = reviewClient(() => Promise.reject(gone));
+	expect(await errorOf(client.review("rev_1"))).toBe(gone);
+});
