@@ -16,7 +16,7 @@ import { readOptions } from "./options";
 import { printable } from "./terminal";
 import { startTimes } from "./times";
 
-test("reads the arguments, and says how to use the ones it takes", () => {
+test("C1: reads the arguments, and says how to use the ones it takes", () => {
 	const none = { target: undefined, head: "HEAD", base: undefined, open: true, clearCache: false };
 	expect(readOptions([])).toEqual(none);
 	const given = ["--target", "main", "--head=topic", "--base", "abc", "--no-open", "--clear-cache"];
@@ -36,7 +36,7 @@ test("reads the arguments, and says how to use the ones it takes", () => {
 const folderFor = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
 	dataFolder(env, platform, "/home/me");
 
-test("keeps its data in the system's own place, unless MERGEMAP_HOME names one", () => {
+test("C14: keeps its data in the system's own place, unless MERGEMAP_HOME names one", () => {
 	expect(folderFor({}, "darwin")).toBe("/home/me/Library/Application Support/Mergemap");
 	expect(folderFor({ XDG_DATA_HOME: "/data" }, "darwin")).toContain("Library");
 	expect(folderFor({}, "linux")).toBe("/home/me/.local/share/mergemap");

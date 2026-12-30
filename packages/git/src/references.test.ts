@@ -59,7 +59,7 @@ test("C1: finds a remote's default branch, and guesses only when one name is the
 	expect(await defaultBranch("absent")).toBeUndefined();
 });
 
-test("gives a remote's address as the repository has it, whatever the user rewrites", async () => {
+test("C14: gives a remote's address as the repository has it, whatever the user rewrites", async () => {
 	useHome('[url "ssh://git@mirror.test/"]\n\tinsteadOf = https://example.test/\n');
 	const repository = source();
 	repository.git("remote", "add", "origin", "https://example.test/team/project.git");
@@ -77,7 +77,7 @@ test("gives a remote's address as the repository has it, whatever the user rewri
 	expect(await remoteAddress("absent")).toBeUndefined();
 });
 
-test("gives one common folder for every worktree", async () => {
+test("C14: gives one common folder for every worktree", async () => {
 	const repository = source();
 	const worktree = join(temporaryFolder(), "worktree");
 	repository.git("worktree", "add", "--quiet", "--detach", worktree);

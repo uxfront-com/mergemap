@@ -155,7 +155,7 @@ test("C12: nothing of a transaction that throws stays, its marks and its event i
 	expect(await store.pending.list()).toEqual({ actions: [], unreadable: [] });
 });
 
-test("refuses an event that isn't one or is another review's, and a transaction that ended", async () => {
+test("C12: refuses an event that isn't one or is another review's, and a transaction that ended", async () => {
 	const invalid = { code: "invalid-record" };
 	await expect(append({ ...decide("op_1"), at: "today" })).rejects.toMatchObject(invalid);
 	const elsewhere = store.reviews.transaction("rev_2", (held) => held.append(decide("op_1")));
@@ -168,7 +168,7 @@ test("refuses an event that isn't one or is another review's, and a transaction 
 	expect(await eventsOf()).toEqual([]);
 });
 
-test("reports an event or a draft on disk that isn't valid, by its name", async () => {
+test("C14: reports an event or a draft on disk that isn't valid, by its name", async () => {
 	await append(decide("op_1"));
 	await store.drafts.keep(scope, { anchor: wholeFile, body: "Why?" });
 	const other = new DatabaseSync(pathOf("log.sqlite"));
@@ -204,7 +204,7 @@ test("C14: a place has one draft, which a blank body removes", async () => {
 	expect(await store.pending.list()).toEqual({ actions: [], unreadable: [] });
 });
 
-test("clearing the snapshots leaves the reviews, and erase removes them and their text", async () => {
+test("C14: clearing the snapshots leaves the reviews, and erase removes them and their text", async () => {
 	await store.snapshots.save(manifestOf("snap_1"), []);
 	await store.reviews.setSnapshotId(reviewId, "snap_1");
 	const event = await append(decide("op_1", SECRET));
