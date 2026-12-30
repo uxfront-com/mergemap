@@ -33,6 +33,28 @@ jobs:
           pnpm exec node -v
           rustc -V
 
+      # The gate reads the checkout and can't see a runner's own settings, so this
+      # step does, before the gate installs and builds. It fails when pnpm would
+      # install from a registry other than its defaults, or when the job holds a
+      # credential for npm or Cargo. The defaults are npm, JSR and GitHub Packages,
+      # and the last serves nothing to a job with no token. The boundary test keeps
+      # every workflow from passing a stored one in.
+      - name: Prove no private registry or credential is in reach
+        run: |
+          defaults='["https://registry.npmjs.org/", "https://npm.jsr.io/", "https://npm.pkg.github.com/"]'
+          config="$(pnpm config list --json)"
+          echo "The default registry: $(jq -r '.registry' <<<"$config")"
+          echo "Every registry pnpm can install from:"
+          jq -r '.registries | keys[]' <<<"$config"
+          others="$(jq -r --argjson defaults "$defaults" '([.registry] - $defaults[:1]) + ((.registries | keys) - $defaults) | unique[]' <<<"$config")"
+          credentials="$({ jq -r 'keys[]' <<<"$config"; env | cut -d= -f1; } | grep -E '_auth|_password|^(NPM|NODE_AUTH)_TOKEN$|^CARGO_REGISTR(Y|IES)_' || true)"
+          found="$(printf '%s\n' "$others" "$credentials" | xargs)"
+          if [ -n "$found" ]; then
+            echo "::error::A registry or a credential is in reach that the public build may not use: $found"
+            exit 1
+          fi
+          echo "No other registry, and no npm or Cargo credential."
+
       # The `test -n` fails the step when AGENTS.md has no gate line, since an
       # empty command would pass.
       - name: Gate
