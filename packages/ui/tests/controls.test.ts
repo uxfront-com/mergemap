@@ -38,8 +38,8 @@ function button(name: string): HTMLElement {
 	return found;
 }
 
-function byId(id: string): HTMLElement {
-	const found = document.getElementById(id);
+function byId<Found extends HTMLElement>(id: string): Found {
+	const found = document.querySelector<Found>(`#${id}`);
 	if (found === null) {
 		throw new Error(`Nothing has the id ${id}.`);
 	}
@@ -74,7 +74,7 @@ async function openMenu(): Promise<void> {
 	await expect.poll(() => button("Sort").getAttribute("aria-expanded")).toBe("true");
 }
 
-/** A dialog with a menu, a field and two actions, and the button that opens it. */
+/** A dialog and the button that opens it, with a field, a menu and two actions or your content. */
 function mountDialog(content?: () => Array<VNode>): Array<DialogCloseReason> {
 	const open = ref(false);
 	const reasons: Array<DialogCloseReason> = [];
@@ -100,10 +100,12 @@ function mountDialog(content?: () => Array<VNode>): Array<DialogCloseReason> {
 							h(UiField, { id: "note", label: "Note" }),
 							h(UiMenu, { id: "sort", label: "Sort", items }),
 						]),
-					actions: () => [
-						h(UiButton, { label: "Cancel", onClick: () => (open.value = false) }),
-						h(UiButton, { label: "Save", variant: "primary" }),
-					],
+					actions: content
+						? undefined
+						: () => [
+								h(UiButton, { label: "Cancel", onClick: () => (open.value = false) }),
+								h(UiButton, { label: "Save", variant: "primary" }),
+							],
 				},
 			),
 		]),
@@ -297,12 +299,25 @@ test("dialog: it stays open until its caller closes it, and says why it asked", 
 	await userEvent.keyboard("{Escape}");
 	await userEvent.click(button("Close"));
 	await userEvent.click(button("OK"));
-	const { left, top } = byId("decision").getBoundingClientRect();
+	const dialog = byId("decision");
+	const { left, top } = dialog.getBoundingClientRect();
 	const outside = { bubbles: true, clientX: left - 1, clientY: top - 1 };
-	byId("decision").dispatchEvent(new MouseEvent("mousedown", outside));
-	byId("decision").dispatchEvent(new MouseEvent("click", outside));
+	dialog.dispatchEvent(new MouseEvent("mousedown", outside));
+	dialog.dispatchEvent(new MouseEvent("click", outside));
 	expect(reasons).toEqual(["escape", "escape", "close-button", "closed", "backdrop"]);
+	// Selecting text and letting go outside also clicks the dialog, and isn't a press on its backdrop.
+	button("OK").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+	dialog.dispatchEvent(new MouseEvent("click", outside));
+	expect(reasons).toHaveLength(5);
+	// What the back gesture on Android sends.
+	const cancel = new Event("cancel", { cancelable: true });
+	dialog.dispatchEvent(cancel);
+	expect(cancel.defaultPrevented).toBe(true);
+	expect(reasons.at(-1)).toBe("escape");
 	expect(isDialogOpen()).toBe(true);
+	// Something else closes it, so its caller hears that it's gone.
+	byId<HTMLDialogElement>("decision").close();
+	await vi.waitFor(() => expect(reasons.slice(5)).toEqual(["escape", "closed"]));
 });
 
 /** The rules axe-core finds broken, with where. */

@@ -7,7 +7,7 @@ import { mergemapUi } from "./src/vite.ts";
 export default defineConfig({
 	test: {
 		projects: [
-			{ test: { name: "unit", include: ["src/**/*.test.ts", "tests/tokens.test.ts"] } },
+			{ test: { name: "unit", include: ["src/**/*.test.ts", "tests/{tokens,contrast}.test.ts"] } },
 			{
 				plugins: [vue(), mergemapUi()],
 				// Found up front, so Vite doesn't reload the page in the middle of a test.
