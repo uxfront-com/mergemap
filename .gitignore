@@ -2,3 +2,6 @@ node_modules/
 .turbo/
 target/
 dist/
+.nuxt/
+test-results/
+playwright-report/

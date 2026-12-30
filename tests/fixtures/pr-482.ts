@@ -141,5 +141,13 @@ export const pr482: Case = {
 	],
 	behaviorChanges: [],
 	patterns: [],
+	reviewPaths: [
+		{
+			id: "path_retry",
+			question: "What runs when a workflow step is retried?",
+			entryPointIds: ["file_workflows"],
+			testFileIds: ["file_executor_test"],
+		},
+	],
 	marks: [],
 };
