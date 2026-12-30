@@ -1,10 +1,10 @@
 import { InvalidDocumentError, validate } from "@mergemap/contracts";
-import type { Anchor } from "@mergemap/contracts";
+import type { Anchor, SnapshotManifest } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { checkAnchor, resolveAnchor } from "./anchors";
+import { anchorAt, checkAnchor, resolveAnchor } from "./anchors";
 import { contextDigest, splitLines } from "./digest";
-import { digestOf, objectId } from "./test-support";
+import { comparison, digestOf, fileChange, objectId, sourceProvider } from "./test-support";
 
 const oldBlob = objectId("1");
 const newBlob = objectId("2");
@@ -190,4 +190,74 @@ test("resolveAnchor throws for an anchor whose endLine is before its startLine",
 	await expect(resolveAnchor(backwards, { id: oldBlob, lines: before })).rejects.toThrow(
 		InvalidDocumentError,
 	);
+});
+
+const manifest: SnapshotManifest = {
+	schemaVersion: "4.0.0",
+	snapshotId: "snap_1",
+	comparison,
+	analyzers: [],
+	systems: [],
+	subsystems: [],
+	files: [
+		fileChange("a"),
+		fileChange("gone", { newPath: null, newBlob: null, newMode: null, status: "removed" }),
+	],
+	unchangedFiles: [{ fileId: "file_same", path: "same.ts", blob: objectId("7"), ownerIds: [] }],
+	edges: [],
+	coverage: [],
+	evidenceIds: [],
+};
+const sources = sourceProvider({
+	[oldBlob]: numbered(5),
+	[newBlob]: numbered(12),
+	[objectId("7")]: numbered(2),
+});
+
+test("C11: anchorAt gives a line's anchor on its side's blob, and it stands on that blob", async () => {
+	for (const [side, blob, count] of [
+		["old", oldBlob, 5],
+		["new", newBlob, 12],
+	] as const) {
+		const result = await anchorAt(manifest, sources, "file_a", { side, number: count });
+		const lines = splitLines(numbered(count));
+		const anchor = await anchorOn(lines, count, count);
+		expect(result).toEqual({
+			ok: true,
+			anchor: { ...anchor, blob, target: { ...anchor.target, side } },
+		});
+	}
+});
+
+test("C11: anchorAt gives a whole file's anchor with no text, on the base's blob once it's removed", async () => {
+	const none = sourceProvider({});
+	for (const [fileId, blob] of [
+		["file_a", newBlob],
+		["file_gone", oldBlob],
+		["file_same", objectId("7")],
+	] as const) {
+		expect(await anchorAt(manifest, none, fileId)).toEqual({
+			ok: true,
+			anchor: {
+				comparisonId: "cmp_1",
+				fileId,
+				blob,
+				state: "current",
+				target: { kind: "file" },
+			},
+		});
+	}
+});
+
+test("C11: anchorAt says which part is missing: the file, the side or the line", async () => {
+	const at = (fileId: string, side: "old" | "new", number: number, from = sources) =>
+		anchorAt(manifest, from, fileId, { side, number });
+
+	expect(await anchorAt(manifest, sources, "file_x")).toEqual({ ok: false, missing: "file" });
+	expect(await at("file_gone", "new", 1)).toEqual({ ok: false, missing: "side" });
+	for (const number of [0, -1, 1.5, 13, Number.NaN]) {
+		expect(await at("file_a", "new", number)).toEqual({ ok: false, missing: "line" });
+	}
+	// A binary blob has no text, so it has no line either.
+	expect(await at("file_a", "new", 1, sourceProvider({}))).toEqual({ ok: false, missing: "line" });
 });

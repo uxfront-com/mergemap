@@ -125,8 +125,25 @@ const evidence = {
 	anchors: [examples.anchor],
 };
 
+const addComment = ["action.kind", "action.commentId", "action.anchor", "action.body"];
+/** The actions no example holds. */
+const otherActions = [
+	{
+		action: { kind: "unmark-file", fileId: "file_scheduler" },
+		paths: ["action.kind", "action.fileId"],
+	},
+	...["remove-comment", "restore-comment"].map((kind) => ({
+		action: { kind, commentId: "comment_1" },
+		paths: ["action.kind", "action.commentId"],
+	})),
+	{
+		action: { kind: "decide", decision: "approve", body: "" },
+		paths: ["action.kind", "action.decision", "action.body"],
+	},
+];
+
 // What every other shape requires: the fields the 7 records need beyond the contract table, and
-// the 9 records and shared shapes the table has no row for.
+// the 11 records and shared shapes the table has no row for.
 const otherCases: Array<{
 	record: RecordName;
 	of: string;
@@ -202,6 +219,36 @@ const otherCases: Array<{
 		document: examples["review-mark"],
 		paths: ["history.0.kind", "history.0.operationId", "history.0.actorId", "history.0.at"],
 	},
+	{
+		record: "review-event-request",
+		of: "review-event-request",
+		document: examples["review-event-request"],
+		paths: ["operationId", "snapshotId", "action", ...addComment],
+	},
+	{
+		record: "review-event",
+		of: "review-event",
+		document: examples["review-event"],
+		paths: [
+			"sequence",
+			"operationId",
+			"snapshotId",
+			"action",
+			"actorId",
+			"reviewId",
+			"comparisonId",
+			"at",
+			"action.kind",
+			"action.fileId",
+			"action.contextDigest",
+		],
+	},
+	...otherActions.map(({ action, paths }) => ({
+		record: "review-event" as const,
+		of: `${action.kind} event`,
+		document: { ...examples["review-event"], action },
+		paths,
+	})),
 	{
 		record: "codespace",
 		of: "codespace",

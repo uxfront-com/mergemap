@@ -1,7 +1,74 @@
 import { InvalidDocumentError, validate } from "@mergemap/contracts";
-import type { Anchor, Validation } from "@mergemap/contracts";
+import type { Anchor, LinesTarget, SnapshotManifest, Validation } from "@mergemap/contracts";
 
-import { contextDigest, isRange } from "./digest";
+import { contextDigest, isRange, splitLines } from "./digest";
+import type { SourceProvider } from "./ports";
+
+/** One line of a file, on one side of its change. */
+export interface FileLine {
+	side: LinesTarget["side"];
+	/** The line's number in that side's text, from 1. */
+	number: number;
+}
+
+/** An anchor, or what the review lacks for it: the file, any text on that side, or the line. */
+export type AnchorResult =
+	| { ok: true; anchor: Anchor }
+	| { ok: false; missing: "file" | "side" | "line" };
+
+/**
+ * A file's blob on each side, or nothing for a file the manifest doesn't have. A file the review
+ * leaves as it is has the same one on both.
+ */
+export function blobsOf(
+	{ files, unchangedFiles }: Pick<SnapshotManifest, "files" | "unchangedFiles">,
+	fileId: string,
+): { old: string | null; new: string | null } | undefined {
+	const changed = files.find((file) => file.fileId === fileId);
+	if (changed !== undefined) {
+		return { old: changed.oldBlob, new: changed.newBlob };
+	}
+	const blob = unchangedFiles.find((file) => file.fileId === fileId)?.blob;
+	return blob === undefined ? undefined : { old: blob, new: blob };
+}
+
+/**
+ * The anchor of a line, with the digest of the text around it, or of the whole file with no line.
+ * A whole file's needs no text, and is on the head's blob unless the file is removed.
+ */
+export async function anchorAt(
+	manifest: SnapshotManifest,
+	sources: SourceProvider,
+	fileId: string,
+	line?: FileLine,
+): Promise<AnchorResult> {
+	const blobs = blobsOf(manifest, fileId);
+	if (blobs === undefined) {
+		return { ok: false, missing: "file" };
+	}
+	const blob = line === undefined ? (blobs.new ?? blobs.old) : blobs[line.side];
+	if (blob === null) {
+		return { ok: false, missing: "side" };
+	}
+	const on = { comparisonId: manifest.comparison.id, fileId, blob, state: "current" } as const;
+	if (line === undefined) {
+		return { ok: true, anchor: { ...on, target: { kind: "file" } } };
+	}
+	const { side, number } = line;
+	const lines = splitLines((await sources.text(blob)) ?? "");
+	if (!isRange(lines.length, number, number)) {
+		return { ok: false, missing: "line" };
+	}
+	const digest = await contextDigest(lines, number, number);
+	const target = {
+		kind: "lines",
+		side,
+		startLine: number,
+		endLine: number,
+		contextDigest: digest,
+	} as const;
+	return { ok: true, anchor: { ...on, target } };
+}
 
 /**
  * Checks a document as an anchor: the contract's schema, and the one rule no schema can say,

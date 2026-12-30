@@ -1,0 +1,717 @@
+import { IncompatibleSchemaVersionError, SCHEMA_VERSION, validate } from "@mergemap/contracts";
+import type {
+	Anchor,
+	ApiError,
+	ReviewAction,
+	ReviewEventRequest,
+	SnapshotManifest,
+} from "@mergemap/contracts";
+import { checkAnchor } from "@mergemap/review";
+import { Hono } from "hono";
+import { expect, test } from "vitest";
+
+import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
+import type { ReviewHost } from "./host";
+import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
+import type { MadeUpReview } from "./made-up-review";
+import { reviewRoutes } from "./routes";
+
+/** Someone who calls the host: the ID it knows them by, and the headers of their requests. */
+export interface HostCaller {
+	id: string;
+	headers: Record<string, string>;
+}
+
+/** A host that holds one made-up review, with nothing done on it yet. */
+export interface HostSetup<V extends { id: string }> {
+	host: ReviewHost<V>;
+	/** Someone who may see the review. */
+	reviewer: HostCaller;
+	/** Makes another snapshot the review's current one. */
+	move(manifest: SnapshotManifest): Promise<void>;
+}
+
+/** The same, on a host that more than one person calls. */
+export interface SharedHostSetup<V extends { id: string }> extends HostSetup<V> {
+	other: HostCaller;
+}
+
+const digest = `sha256:${"5".repeat(64)}`;
+const anchor: Anchor = {
+	comparisonId: "cmp_1",
+	fileId: files.changed,
+	blob: blobs.changedNew,
+	state: "current",
+	target: { kind: "file" },
+};
+const markChanged: ReviewAction = {
+	kind: "mark-file",
+	fileId: files.changed,
+	contextDigest: digest,
+};
+const comment = (commentId: string, on = anchor, body = "Why three?"): ReviewAction => ({
+	kind: "add-comment",
+	commentId,
+	anchor: on,
+	body,
+});
+const requestOf = (
+	operationId: string,
+	action: ReviewAction,
+	snapshotId = "snap_1",
+): ReviewEventRequest => ({ operationId, snapshotId, action });
+
+const decide = (body: string): string =>
+	JSON.stringify(requestOf("op_1", { kind: "decide", decision: "comment", body }));
+
+/** Calls a host's routes as one person. */
+function callerOf<V extends { id: string }>(host: ReviewHost<V>, { headers }: HostCaller) {
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const get = async (path: string) => app.request(`/api/v1${path}`, { headers });
+	const post = async (body: string, init: Record<string, string> = {}, reviewId = "rev_1") =>
+		app.request(`/api/v1/reviews/${reviewId}/events`, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers, ...init },
+			body,
+		});
+	const send = (request: ReviewEventRequest) => post(JSON.stringify(request));
+	const read = async <T>(path: string): Promise<T> => {
+		const response = await get(path);
+		expect(response.status, path).toBe(200);
+		return response.json();
+	};
+	return {
+		get,
+		post,
+		send,
+		/** Sends a request that has to be applied, and gives its answer. */
+		apply: async (request: ReviewEventRequest): Promise<EventAnswer> => {
+			const response = await send(request);
+			expect(response.status, JSON.stringify(request)).toBe(201);
+			return response.json();
+		},
+		review: () => read<ReviewAnswer>("/reviews/rev_1"),
+		events: (after = 0) => read<EventsAnswer>(`/reviews/rev_1/events?after=${after}`),
+	};
+}
+
+/** Checks an error's status and code, and that its body is the contract's and gives nothing away. */
+async function expectError(
+	response: Response,
+	status: number,
+	code: ApiError["code"],
+): Promise<string> {
+	const text = await response.text();
+	expect([response.status, JSON.parse(text).code], text).toEqual([status, code]);
+	expect(validate("api-error", JSON.parse(text)).ok).toBe(true);
+	expect(text).not.toMatch(/\/Users|\/home|\/private|\bat \w|\.ts\b/);
+	return text;
+}
+
+/** What a failing disk says, with a path and a stack no caller may see. */
+const failure = new Error("EACCES: permission denied, open '/Users/someone/project/log.sqlite'");
+
+/** The host with some of its calls replaced. */
+const withCalls = <V extends { id: string }>(
+	host: ReviewHost<V>,
+	calls: Partial<ReviewHost<V>>,
+): ReviewHost<V> => ({
+	viewer: (context) => host.viewer(context),
+	review: (viewer, reviewId) => host.review(viewer, reviewId),
+	snapshot: (viewer, snapshotId) => host.snapshot(viewer, snapshotId),
+	transaction: (viewer, reviewId, work) => host.transaction(viewer, reviewId, work),
+	report: () => {},
+	...calls,
+});
+
+/** A host whose every read and write throws. */
+function throwing<V extends { id: string }>(host: ReviewHost<V>, error: unknown) {
+	const reported: Array<unknown> = [];
+	const fail = async () => {
+		throw error;
+	};
+	const failing = withCalls(host, {
+		review: fail,
+		snapshot: fail,
+		transaction: fail,
+		report: (given) => void reported.push(given),
+	});
+	return { failing, reported };
+}
+
+/** Each route once, on the made-up review. */
+const everyRoute = <V extends { id: string }>(host: ReviewHost<V>, caller: HostCaller) => {
+	const { get, send } = callerOf(host, caller);
+	return Promise.all([
+		get("/reviews/rev_1"),
+		get("/reviews/rev_1/events?after=0"),
+		get(`/snapshots/snap_1/files/${files.changed}/patch`),
+		get(`/snapshots/snap_1/files/${files.changed}/anchor`),
+		send(requestOf("op_every", markChanged)),
+	]);
+};
+
+/**
+ * Registers the cases every host has to pass, for one person who calls it: what each route
+ * answers, repeats, conflicts and errors.
+ *
+ * @param open Gives a host that holds this review, once for each case.
+ */
+export function hostCases<V extends { id: string }>(
+	open: (review: MadeUpReview) => Promise<HostSetup<V>>,
+): void {
+	const opened = async () => {
+		const review = await madeUpReview();
+		const setup = await open(review);
+		return { ...setup, content: review, caller: callerOf(setup.host, setup.reviewer) };
+	};
+
+	test("C11: a review answers its manifest, and nothing done on it yet", async () => {
+		const { caller, content, reviewer } = await opened();
+
+		const { manifest, title } = content;
+		expect(await caller.review()).toEqual({
+			id: "rev_1",
+			viewerId: reviewer.id,
+			manifest,
+			title,
+			checks: [],
+			commits: null,
+			evidence: [],
+			behaviorChanges: [],
+			patterns: [],
+			paths: [],
+			marks: [],
+			comments: [],
+			cursor: 0,
+		});
+	});
+
+	test("C11: a review answers the marks, comments and decision its events made", async () => {
+		const { caller, reviewer } = await opened();
+
+		const marked = await caller.apply(requestOf("op_1", markChanged));
+		const added = await caller.apply(requestOf("op_2", comment("comment_1")));
+		const decided = await caller.apply(
+			requestOf("op_3", { kind: "decide", decision: "approve", body: "" }),
+		);
+
+		expect(marked.marks).toEqual([
+			expect.objectContaining({ fileId: files.changed, reviewerId: reviewer.id }),
+		]);
+		expect(added.marks).toEqual([]);
+		expect(await caller.review()).toMatchObject({
+			marks: marked.marks,
+			comments: [
+				{
+					id: "comment_1",
+					actorId: reviewer.id,
+					anchor,
+					body: "Why three?",
+					at: added.event.at,
+				},
+			],
+			decision: { kind: "approve", body: "", at: decided.event.at },
+			cursor: decided.event.sequence,
+		});
+		for (const { event } of [marked, added, decided]) {
+			expect(validate("review-event", event)).toEqual({ ok: true, value: event });
+		}
+	});
+
+	test("C11: taking a mark off answers the mark with both of its events", async () => {
+		const { caller } = await opened();
+		await caller.apply(requestOf("op_1", markChanged));
+
+		const { marks } = await caller.apply(
+			requestOf("op_2", { kind: "unmark-file", fileId: files.changed }),
+		);
+
+		expect(marks.map(({ history }) => history.map(({ kind }) => kind))).toEqual([
+			["marked", "unmarked"],
+		]);
+		expect((await caller.review()).marks).toEqual(marks);
+		// There is nothing left to take off, so the next one writes no mark.
+		const again = requestOf("op_3", { kind: "unmark-file", fileId: files.changed });
+		expect((await caller.apply(again)).marks).toEqual([]);
+	});
+
+	test("C11: a removed comment is gone, and a restored one keeps its first time", async () => {
+		const { caller } = await opened();
+		const { event } = await caller.apply(requestOf("op_1", comment("comment_1")));
+
+		await caller.apply(requestOf("op_2", { kind: "remove-comment", commentId: "comment_1" }));
+		expect((await caller.review()).comments).toEqual([]);
+
+		await caller.apply(requestOf("op_3", { kind: "restore-comment", commentId: "comment_1" }));
+		expect((await caller.review()).comments).toEqual([
+			expect.objectContaining({ id: "comment_1", at: event.at }),
+		]);
+	});
+
+	test("C11: a patch is its record, and a file with none says why", async () => {
+		const { caller, content } = await opened();
+		const at = (fileId: string) => caller.get(`/snapshots/snap_1/files/${fileId}/patch`);
+
+		const complete = await at(files.changed);
+		expect(complete.status).toBe(200);
+		expect(await complete.json()).toEqual(content.patches[0]);
+
+		const binary = await at(files.binary);
+		expect(binary.status).toBe(200);
+		const record = await binary.json();
+		expect(validate("file-patch", record).ok).toBe(true);
+		expect(record.content).toEqual({ kind: "unavailable", reason: "binary" });
+	});
+
+	test("C11: an anchor is on a line, or on the whole file", async () => {
+		const { caller } = await opened();
+		const at = async (fileId: string, query = "") => {
+			const response = await caller.get(`/snapshots/snap_1/files/${fileId}/anchor${query}`);
+			expect(response.status).toBe(200);
+			return response.json();
+		};
+
+		const line = await at(files.changed, "?side=old&line=3");
+		expect(checkAnchor(line).ok).toBe(true);
+		expect(line).toMatchObject({
+			blob: blobs.changedOld,
+			target: { kind: "lines", side: "old", startLine: 3, endLine: 3 },
+		});
+		expect(await at(files.changed)).toEqual(anchor);
+		expect(await at(files.binary)).toMatchObject({ blob: blobs.binaryNew });
+		expect(await at(files.unchanged, "?side=new&line=1")).toMatchObject({ blob: blobs.unchanged });
+		// The line's anchor is one a comment can be on.
+		await caller.apply(requestOf("op_1", comment("comment_1", line)));
+	});
+
+	test("C11: the events after a cursor come in order, with the cursor to go on from", async () => {
+		const { caller } = await opened();
+		expect(await caller.events()).toEqual({ events: [], cursor: 0 });
+		const sent = [];
+		for (const commentId of ["comment_1", "comment_2", "comment_3"]) {
+			sent.push((await caller.apply(requestOf(`op_${commentId}`, comment(commentId)))).event);
+		}
+
+		const all = await caller.events();
+		expect(all).toEqual({ events: sent, cursor: sent.at(-1)?.sequence });
+		expect((await caller.events(sent[0]?.sequence)).events).toEqual(sent.slice(1));
+		expect(await caller.events(all.cursor)).toEqual({ events: [], cursor: all.cursor });
+	});
+
+	test("C10: whatever the review doesn't have gets the bytes an unknown ID gets", async () => {
+		const { caller } = await opened();
+		const body = await expectError(await caller.get("/reviews/rev_x"), 404, "not_found");
+		const request = JSON.stringify(requestOf("op_1", markChanged));
+
+		for (const response of [
+			await caller.get("/reviews/rev_x/events?after=0"),
+			await caller.post(request, {}, "rev_x"),
+			await caller.get(`/reviews/${encodeURIComponent("../../etc/passwd")}`),
+			await caller.get(`/snapshots/snap_x/files/${files.changed}/patch`),
+			await caller.get(`/snapshots/snap_x/files/${files.changed}/anchor`),
+			await caller.get(
+				`/snapshots/${encodeURIComponent("../snap_1")}/files/${files.changed}/patch`,
+			),
+			...(await Promise.all(
+				[
+					"file_x",
+					files.unchanged,
+					blobs.changedNew,
+					"src%2Fchanged.ts",
+					encodeURIComponent("../src/changed.ts"),
+					"%252e%252e%252fsrc",
+					"%00",
+					"%E0%A4%A",
+				].map((fileId) => caller.get(`/snapshots/snap_1/files/${fileId}/patch`)),
+			)),
+			await caller.get("/snapshots/snap_1/files/file_x/anchor"),
+			await caller.get(`/snapshots/snap_1/files/${blobs.changedNew}/anchor?side=new&line=1`),
+			await caller.get(`/snapshots/snap_1/files/${files.changed}/anchor?side=new&line=99`),
+		]) {
+			expect(await expectError(response, 404, "not_found")).toBe(body);
+		}
+	});
+
+	test("C12: a repeat is applied once, and gets the first event back", async () => {
+		const { caller } = await opened();
+		const request = requestOf("op_1", markChanged);
+		const first = await caller.apply(request);
+
+		const repeat = await caller.send(request);
+
+		expect(repeat.status).toBe(200);
+		expect(await repeat.json()).toEqual(first);
+		expect((await caller.events()).events).toEqual([first.event]);
+		expect((await caller.review()).marks).toEqual(first.marks);
+	});
+
+	test("C12: two repeats at once are applied once", async () => {
+		const { caller } = await opened();
+		const request = requestOf("op_1", comment("comment_1"));
+
+		const responses = await Promise.all([caller.send(request), caller.send(request)]);
+
+		expect(responses.map(({ status }) => status).sort()).toEqual([200, 201]);
+		const [a, b] = await Promise.all(responses.map((response) => response.json()));
+		expect(a).toEqual(b);
+		expect((await caller.events()).events).toHaveLength(1);
+	});
+
+	test("C12: a repeat after the snapshot moved still gets the first event", async () => {
+		const { caller, content, move } = await opened();
+		const request = requestOf("op_1", markChanged);
+		const first = await caller.apply(request);
+
+		await move(movedOn(content));
+		const repeat = await caller.send(request);
+
+		expect(repeat.status).toBe(200);
+		expect(await repeat.json()).toEqual(first);
+		expect((await caller.events()).events).toHaveLength(1);
+	});
+
+	test("C12: an operation ID used for something else is a conflict, and writes nothing", async () => {
+		const { caller } = await opened();
+		const { event } = await caller.apply(requestOf("op_1", comment("comment_1")));
+
+		for (const request of [
+			requestOf("op_1", markChanged),
+			requestOf("op_1", comment("comment_1", anchor, "Why four?")),
+			requestOf("op_1", comment("comment_1"), "snap_2"),
+		]) {
+			await expectError(await caller.send(request), 409, "conflict");
+		}
+		expect((await caller.events()).events).toEqual([event]);
+		expect((await caller.review()).marks).toEqual([]);
+	});
+
+	test("C12: an event on an obsolete snapshot is a conflict, and writes nothing", async () => {
+		const { caller, content, move } = await opened();
+		await move(movedOn(content));
+
+		await expectError(await caller.send(requestOf("op_1", markChanged)), 409, "conflict");
+
+		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
+		// The refusal used nothing up, so the same operation works on the current snapshot.
+		await caller.apply(requestOf("op_1", markChanged, "snap_2"));
+	});
+
+	test("C12: a review that moved on shows only what is on its new comparison", async () => {
+		const { caller, content, move } = await opened();
+		await caller.apply(requestOf("op_1", markChanged));
+		await caller.apply(requestOf("op_2", comment("comment_1")));
+		const { cursor } = await caller.events();
+		await move(movedOn(content));
+
+		expect(await caller.review()).toMatchObject({ marks: [], comments: [], cursor });
+		const remove = { kind: "remove-comment", commentId: "comment_1" } as const;
+		await expectError(
+			await caller.send(requestOf("op_3", remove, "snap_2")),
+			400,
+			"invalid_request",
+		);
+	});
+
+	test("C12: the actor and the time come from the server, whatever the body says", async () => {
+		const { caller, reviewer } = await opened();
+		const forged = { actorId: "someone", at: "2001-01-01T00:00:00Z", sequence: 99 };
+
+		const response = await caller.post(
+			JSON.stringify({
+				operationId: "op_1",
+				snapshotId: "snap_1",
+				action: { ...markChanged, ...forged, reviewerId: "someone" },
+				...forged,
+				reviewId: "rev_x",
+				comparisonId: "cmp_x",
+			}),
+		);
+
+		expect(response.status).toBe(201);
+		const { event, marks }: EventAnswer = await response.json();
+		expect(event).toMatchObject({
+			sequence: 1,
+			actorId: reviewer.id,
+			reviewId: "rev_1",
+			comparisonId: "cmp_1",
+			action: markChanged,
+		});
+		expect(event.at > "2026").toBe(true);
+		expect(JSON.stringify([event, marks])).not.toMatch(/someone|2001|_x/);
+	});
+
+	test("C12: no action is saved with a field the contract doesn't name, wherever it is", async () => {
+		const { caller } = await opened();
+		const forged = { forged: "a value nobody checked" };
+		const target = {
+			kind: "lines",
+			side: "new",
+			startLine: 2,
+			endLine: 3,
+			contextDigest: digest,
+		} as const;
+		const onLines = comment("comment_1", { ...anchor, target });
+		const cases: Array<{ sent: object; saved: ReviewAction }> = [
+			{ sent: { ...markChanged, ...forged }, saved: markChanged },
+			{
+				sent: {
+					...onLines,
+					...forged,
+					anchor: { ...anchor, ...forged, target: { ...target, ...forged } },
+				},
+				saved: onLines,
+			},
+			{
+				sent: {
+					...comment("comment_2"),
+					anchor: { ...anchor, target: { kind: "file", ...forged } },
+				},
+				saved: comment("comment_2"),
+			},
+			...(
+				[
+					{ kind: "unmark-file", fileId: files.changed },
+					{ kind: "remove-comment", commentId: "comment_1" },
+					{ kind: "restore-comment", commentId: "comment_1" },
+					{ kind: "decide", decision: "approve", body: "" },
+				] satisfies Array<ReviewAction>
+			).map((action) => ({ sent: { ...action, ...forged }, saved: action })),
+		];
+
+		for (const [index, { sent, saved }] of cases.entries()) {
+			const body = { operationId: `op_${index}`, snapshotId: "snap_1", action: sent };
+			const response = await caller.post(JSON.stringify(body));
+			expect(response.status, saved.kind).toBe(201);
+			const { event }: EventAnswer = await response.json();
+			expect(event.action).toEqual(saved);
+		}
+
+		const { events } = await caller.events();
+		expect(events.map(({ action }) => action)).toEqual(cases.map(({ saved }) => saved));
+		expect((await caller.review()).comments.map((shown) => shown.anchor)).toEqual([
+			{ ...anchor, target },
+			anchor,
+		]);
+	});
+
+	test("C12: an action that isn't on the snapshot is refused, and writes nothing", async () => {
+		const { caller } = await opened();
+		const lines = (startLine: number, endLine: number, side: "old" | "new" = "new"): Anchor => ({
+			...anchor,
+			target: { kind: "lines", side, startLine, endLine, contextDigest: digest },
+		});
+		const refused: Array<ReviewAction> = [
+			{ kind: "mark-file", fileId: "file_x", contextDigest: digest },
+			{ kind: "mark-file", fileId: files.unchanged, contextDigest: digest },
+			{ kind: "unmark-file", fileId: "file_x" },
+			comment("comment_1", { ...anchor, fileId: "file_x" }),
+			comment("comment_1", { ...anchor, comparisonId: "cmp_2" }),
+			comment("comment_1", { ...anchor, blob: blobs.unchanged }),
+			comment("comment_1", lines(3, 2)),
+			// The new side's blob, on the old side.
+			comment("comment_1", lines(1, 1, "old")),
+			{ kind: "remove-comment", commentId: "comment_1" },
+			{ kind: "restore-comment", commentId: "comment_1" },
+		];
+		for (const [index, action] of refused.entries()) {
+			const response = await caller.send(requestOf(`op_${index}`, action));
+			await expectError(response, 400, "invalid_request");
+		}
+		expect(await caller.review()).toMatchObject({ marks: [], comments: [], cursor: 0 });
+
+		await caller.apply(requestOf("op_a", comment("comment_1")));
+		const twice = await caller.send(requestOf("op_b", comment("comment_1")));
+		await expectError(twice, 400, "invalid_request");
+	});
+
+	test("C12: an event that can't be saved leaves no mark behind", async () => {
+		const { caller, host, reviewer } = await opened();
+		const failing = withCalls(host, {
+			transaction: (viewer, reviewId, work) =>
+				host.transaction(viewer, reviewId, (held) =>
+					work({
+						...held,
+						append: async () => {
+							throw failure;
+						},
+					}),
+				),
+		});
+		const request = requestOf("op_1", markChanged);
+
+		const response = await callerOf(failing, reviewer).send(request);
+
+		await expectError(response, 500, "internal_error");
+		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
+		await caller.apply(request);
+	});
+
+	test("C13: a body that isn't an event request is refused", async () => {
+		const { caller } = await opened();
+		const valid = JSON.stringify(requestOf("op_1", markChanged));
+		for (const body of [
+			"",
+			"{",
+			"null",
+			"[]",
+			"[".repeat(100_000),
+			"{}",
+			JSON.stringify({ ...requestOf("op_1", markChanged), operationId: "" }),
+			JSON.stringify({ ...requestOf("op_1", markChanged), action: { kind: "mark-group" } }),
+		]) {
+			await expectError(await caller.post(body), 400, "invalid_request");
+		}
+		for (const type of ["text/plain", "application/x-www-form-urlencoded", "application/jsonp"]) {
+			const response = await caller.post(valid, { "content-type": type });
+			await expectError(response, 400, "invalid_request");
+		}
+		expect((await caller.events()).cursor).toBe(0);
+		const charset = { "content-type": "Application/JSON; charset=utf-8" };
+		expect((await caller.post(valid, charset)).status).toBe(201);
+	});
+
+	test("C13: a body over 256 KiB is refused, and one of exactly that is read", async () => {
+		const { caller } = await opened();
+		const limit = 256 * 1024;
+		const room = limit - decide("").length;
+
+		await expectError(await caller.post(decide("x".repeat(room + 1))), 413, "invalid_request");
+		expect((await caller.post(decide("x".repeat(room)))).status).toBe(201);
+	});
+
+	test("C13: a cursor or a line that isn't one is refused", async () => {
+		const { caller } = await opened();
+		for (const query of ["", "?after=", "?after=-1", "?after=1.5", "?after=1e3", "?after=x"]) {
+			const response = await caller.get(`/reviews/rev_1/events${query}`);
+			await expectError(response, 400, "invalid_request");
+		}
+		for (const query of ["?side=new", "?line=1", "?side=both&line=1", "?side=new&line=0"]) {
+			const response = await caller.get(`/snapshots/snap_1/files/${files.changed}/anchor${query}`);
+			await expectError(response, 400, "invalid_request");
+		}
+	});
+
+	test("C13: a cursor after the last event has expired", async () => {
+		const { caller } = await opened();
+		for (const after of ["1", "9".repeat(400)]) {
+			const response = await caller.get(`/reviews/rev_1/events?after=${after}`);
+			await expectError(response, 410, "cursor_expired");
+		}
+	});
+
+	test("C13: a complete patch the host lost is unavailable, and says it's missing", async () => {
+		const { caller } = await opened();
+		const response = await caller.get(`/snapshots/snap_1/files/${files.lost}/patch`);
+		expect(JSON.parse(await expectError(response, 404, "unavailable")).reason).toBe("missing");
+	});
+
+	test("C13: with no viewer, every route is unauthenticated", async () => {
+		const { host, reviewer } = await opened();
+		const nobody = withCalls(host, { viewer: async () => undefined });
+		for (const response of await everyRoute(nobody, reviewer)) {
+			await expectError(response, 401, "unauthenticated");
+		}
+	});
+
+	test("C13: a snapshot of another major version names both versions on every route", async () => {
+		const { host, reviewer } = await opened();
+		const { failing, reported } = throwing(host, new IncompatibleSchemaVersionError("99.0.0"));
+		for (const response of await everyRoute(failing, reviewer)) {
+			const text = await expectError(response, 409, "incompatible_schema_version");
+			expect(JSON.parse(text)).toMatchObject({ found: "99.0.0", supported: SCHEMA_VERSION });
+		}
+		expect(reported).toEqual([]);
+	});
+
+	test("C13: any other failure gets one same body on every route, and is reported", async () => {
+		const { host, reviewer } = await opened();
+		const { failing, reported } = throwing(host, failure);
+		const bodies = new Set<string>();
+		for (const response of await everyRoute(failing, reviewer)) {
+			bodies.add(await expectError(response, 500, "internal_error"));
+		}
+		expect(bodies.size).toBe(1);
+		expect(reported).toEqual(Array.from({ length: 5 }, () => failure));
+	});
+}
+
+/**
+ * Registers the cases for a host that more than one person calls.
+ *
+ * @param open Gives a host that holds this review, once for each case. The other person may see it
+ * only when it's `shared`.
+ */
+export function sharedHostCases<V extends { id: string }>(
+	open: (review: MadeUpReview, options: { shared: boolean }) => Promise<SharedHostSetup<V>>,
+): void {
+	const opened = async (shared: boolean) => {
+		const setup = await open(await madeUpReview(), { shared });
+		return {
+			...setup,
+			mine: callerOf(setup.host, setup.reviewer),
+			theirs: callerOf(setup.host, setup.other),
+		};
+	};
+
+	test("C10: a review someone may not see gets the bytes an unknown one gets", async () => {
+		const { host, other, mine, theirs } = await opened(false);
+		const body = await expectError(await theirs.get("/reviews/rev_x"), 404, "not_found");
+
+		for (const response of await everyRoute(host, other)) {
+			expect(await expectError(response, 404, "not_found")).toBe(body);
+		}
+		expect((await mine.review()).cursor).toBe(0);
+	});
+
+	test("C11: comments are everyone's, and marks and the decision each reviewer's own", async () => {
+		const { mine, theirs, reviewer, other } = await opened(true);
+		await mine.apply(requestOf("op_1", markChanged));
+		await mine.apply(requestOf("op_2", { kind: "decide", decision: "approve", body: "" }));
+		await theirs.apply(requestOf("op_3", comment("comment_1")));
+
+		expect(await mine.review()).toMatchObject({
+			viewerId: reviewer.id,
+			marks: [{ reviewerId: reviewer.id }],
+			comments: [{ actorId: other.id }],
+			decision: { actorId: reviewer.id },
+			cursor: 3,
+		});
+		const seen = await theirs.review();
+		expect(seen).toMatchObject({
+			viewerId: other.id,
+			marks: [],
+			comments: [{ actorId: other.id }],
+		});
+		expect(seen).not.toHaveProperty("decision");
+	});
+
+	test("C12: an operation ID is its actor's own, so two people may use the same one", async () => {
+		const { mine, theirs, reviewer, other } = await opened(true);
+		const request = requestOf("op_1", markChanged);
+
+		await mine.apply(request);
+		await theirs.apply(request);
+
+		const { events } = await mine.events();
+		expect(events.map(({ sequence, actorId }) => [sequence, actorId])).toEqual([
+			[1, reviewer.id],
+			[2, other.id],
+		]);
+	});
+
+	test("C12: nobody removes or restores someone else's comment, or takes its ID", async () => {
+		const { mine, theirs } = await opened(true);
+		await mine.apply(requestOf("op_1", comment("comment_1")));
+
+		for (const action of [
+			{ kind: "remove-comment", commentId: "comment_1" },
+			{ kind: "restore-comment", commentId: "comment_1" },
+			comment("comment_1"),
+		] satisfies Array<ReviewAction>) {
+			const response = await theirs.send(requestOf("op_2", action));
+			await expectError(response, 400, "invalid_request");
+		}
+		expect((await theirs.review()).comments).toHaveLength(1);
+	});
+}

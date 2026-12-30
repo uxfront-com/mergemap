@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "3.3.0";
+pub const SCHEMA_VERSION: &str = "4.0.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -369,7 +369,7 @@ pub enum AnchorTarget {
         start_line: ::std::num::NonZeroU32,
     },
 }
-///The body of every API error. An unknown and a forbidden resource both get not_found.
+///The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, and internal_error for an unexpected failure.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -2353,6 +2353,10 @@ pub enum PlainApiErrorCode {
     Conflict,
     #[serde(rename = "cursor_expired")]
     CursorExpired,
+    #[serde(rename = "refused")]
+    Refused,
+    #[serde(rename = "internal_error")]
+    InternalError,
 }
 impl ::std::convert::TryFrom<&str> for PlainApiErrorCode {
     type Error = self::error::ConversionError;
@@ -2378,6 +2382,8 @@ impl ::std::fmt::Display for PlainApiErrorCode {
             Self::NotFound => f.write_str("not_found"),
             Self::Conflict => f.write_str("conflict"),
             Self::CursorExpired => f.write_str("cursor_expired"),
+            Self::Refused => f.write_str("refused"),
+            Self::InternalError => f.write_str("internal_error"),
         }
     }
 }
@@ -2392,6 +2398,8 @@ impl ::std::str::FromStr for PlainApiErrorCode {
             "not_found" => Ok(Self::NotFound),
             "conflict" => Ok(Self::Conflict),
             "cursor_expired" => Ok(Self::CursorExpired),
+            "refused" => Ok(Self::Refused),
+            "internal_error" => Ok(Self::InternalError),
             _ => Err("invalid value".into()),
         }
     }
@@ -2575,6 +2583,162 @@ impl ::std::str::FromStr for ReferenceKind {
             _ => Err("invalid value".into()),
         }
     }
+}
+///One thing a reviewer did. It never holds the mark or the state that results.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "kind")]
+pub enum ReviewAction {
+    ///MarkFileAction
+    #[serde(rename = "mark-file")]
+    MarkFile {
+        ///What the reviewer saw of the file, as a review mark's `contextDigest` says it.
+        #[serde(rename = "contextDigest")]
+        context_digest: Digest,
+        #[serde(rename = "fileId")]
+        file_id: Id,
+    },
+    ///UnmarkFileAction
+    #[serde(rename = "unmark-file")]
+    UnmarkFile { #[serde(rename = "fileId")] file_id: Id },
+    ///AddCommentAction
+    #[serde(rename = "add-comment")]
+    AddComment {
+        anchor: Anchor,
+        body: Text,
+        #[serde(rename = "commentId")]
+        comment_id: Id,
+    },
+    ///RemoveCommentAction
+    #[serde(rename = "remove-comment")]
+    RemoveComment { #[serde(rename = "commentId")] comment_id: Id },
+    /**RestoreCommentAction
+
+Puts back a comment that was removed.*/
+    #[serde(rename = "restore-comment")]
+    RestoreComment { #[serde(rename = "commentId")] comment_id: Id },
+    ///DecideAction
+    #[serde(rename = "decide")]
+    Decide { body: ::std::string::String, decision: ReviewActionDecision },
+}
+///`ReviewActionDecision`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum ReviewActionDecision {
+    #[serde(rename = "approve")]
+    Approve,
+    #[serde(rename = "comment")]
+    Comment,
+    #[serde(rename = "request-changes")]
+    RequestChanges,
+}
+impl ::std::convert::TryFrom<&str> for ReviewActionDecision {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewActionDecision {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ReviewActionDecision {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Approve => f.write_str("approve"),
+            Self::Comment => f.write_str("comment"),
+            Self::RequestChanges => f.write_str("request-changes"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewActionDecision {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "approve" => Ok(Self::Approve),
+            "comment" => Ok(Self::Comment),
+            "request-changes" => Ok(Self::RequestChanges),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///One action on a review, with what the server set: its sequence, its actor, its review and comparison, and its time.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ReviewEvent {
+    pub action: ReviewAction,
+    #[serde(rename = "actorId")]
+    pub actor_id: Id,
+    pub at: Timestamp,
+    #[serde(rename = "comparisonId")]
+    pub comparison_id: Id,
+    ///One ID for each thing a reviewer does. A retry repeats it.
+    #[serde(rename = "operationId")]
+    pub operation_id: Id,
+    #[serde(rename = "reviewId")]
+    pub review_id: Id,
+    ///The event's place in its review, which only goes up. It's the cursor to read on from.
+    pub sequence: ::std::num::NonZeroU32,
+    ///The snapshot the reviewer had open.
+    #[serde(rename = "snapshotId")]
+    pub snapshot_id: Id,
+}
+///What a reviewer asks to add to a review. The server sets who asked and when.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ReviewEventRequest {
+    pub action: ReviewAction,
+    ///One ID for each thing a reviewer does. A retry repeats it.
+    #[serde(rename = "operationId")]
+    pub operation_id: Id,
+    ///The snapshot the reviewer had open.
+    #[serde(rename = "snapshotId")]
+    pub snapshot_id: Id,
 }
 ///`ReviewMark`
 #[derive(

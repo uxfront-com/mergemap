@@ -40,7 +40,7 @@ const changed = (
 /** A small made-up review, with a file for each kind of ownership. */
 export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 	const manifest: SnapshotManifest = {
-		schemaVersion: "3.0.0",
+		schemaVersion: "4.0.0",
 		snapshotId: "snap_1",
 		comparison: {
 			id: comparisonId,
@@ -52,7 +52,7 @@ export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 			permissions: { base: "full", head: "full" },
 			engineVersion: "1",
 			configurationVersion: "1",
-			schemaVersion: "3.0.0",
+			schemaVersion: "4.0.0",
 		},
 		analyzers: [],
 		systems: [

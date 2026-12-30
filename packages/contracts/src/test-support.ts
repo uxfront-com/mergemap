@@ -13,11 +13,13 @@ import filePatchUnavailable from "../examples/file-patch-unavailable.json" with 
 import filePatch from "../examples/file-patch.json" with { type: "json" };
 import pattern from "../examples/pattern.json" with { type: "json" };
 import pullRequest from "../examples/pull-request.json" with { type: "json" };
+import reviewEventRequest from "../examples/review-event-request.json" with { type: "json" };
+import reviewEvent from "../examples/review-event.json" with { type: "json" };
 import reviewMark from "../examples/review-mark.json" with { type: "json" };
 import reviewPath from "../examples/review-path.json" with { type: "json" };
 import snapshotManifest from "../examples/snapshot-manifest.json" with { type: "json" };
 
-/** The example document of each of the contract's 16 records. */
+/** The example document of each of the contract's 18 records. */
 export const examples = {
 	"analyzer-message": analyzerMessage,
 	anchor,
@@ -32,6 +34,8 @@ export const examples = {
 	"file-patch": filePatch,
 	pattern,
 	"pull-request": pullRequest,
+	"review-event": reviewEvent,
+	"review-event-request": reviewEventRequest,
 	"review-mark": reviewMark,
 	"review-path": reviewPath,
 	"snapshot-manifest": snapshotManifest,
