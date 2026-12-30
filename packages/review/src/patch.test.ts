@@ -145,15 +145,17 @@ test("past the edit limit the whole file is one removed and one added block", as
 	expect(hunksOf(within)[0]?.lines).toHaveLength(5003);
 	expect(changedLinesOf(within)).toEqual({ added: 2500, removed: 2500 });
 
-	const past = await patchOf(edited(9000, {}), rewrite(2501));
+	// One more added line is one edit over the limit.
+	const longer = `${rewrite(2500)}one more\n`;
+	const past = await patchOf(edited(9000, {}), longer);
 	const [hunk, ...others] = hunksOf(past);
 	expect(others).toEqual([]);
 	expect(hunk).toMatchObject({ oldStart: 1, newStart: 1 });
 	expect(hunk?.lines.map(({ kind }) => kind)).toEqual([
 		...Array.from({ length: 9000 }, () => "removed"),
-		...Array.from({ length: 9000 }, () => "added"),
+		...Array.from({ length: 9001 }, () => "added"),
 	]);
-	expect(hunk?.lines.map((line) => line.text).join("")).toBe(edited(9000, {}) + rewrite(2501));
+	expect(hunk?.lines.map((line) => line.text).join("")).toBe(edited(9000, {}) + longer);
 });
 
 test.each(["truncated", "binary", "inaccessible"] as const)(

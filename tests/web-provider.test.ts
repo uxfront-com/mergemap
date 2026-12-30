@@ -62,6 +62,15 @@ test("the mark made by hand in scale/patterns counts, and stays off once it's ta
 	expect(await provider.marks.transaction(other.scope, (marks) => marks.list())).toEqual([]);
 });
 
+test("a recorded mark counts only for its own review, reviewer and comparison", async () => {
+	const provider = providerOn();
+	const { scope } = await provider.open("scale/patterns");
+	for (const field of ["reviewId", "reviewerId", "comparisonId"] as const) {
+		const other = { ...scope, [field]: "other" };
+		expect(await provider.marks.transaction(other, (marks) => marks.list()), field).toEqual([]);
+	}
+});
+
 test.each(fixtureNames)("every changed file of %s gives its patch", async (name) => {
 	const provider = providerOn();
 	const review = await provider.open(name);
