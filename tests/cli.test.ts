@@ -429,7 +429,7 @@ test.each([
 
 		const earlier = `This is the earlier review, from ${base.slice(0, 7)} to ${head.slice(0, 7)}.`;
 		expect(command.output()).toMatch(reason);
-		expect(command.output()).toMatch(/The analysis failed after \d+\.\d s\./);
+		expect(command.output()).toMatch(/The analysis failed after (less than )?\d+\.\d s\./);
 		expect(command.output()).toContain(earlier);
 		const notices = await noticesOf(later);
 		expect(notices).toEqual([expect.stringMatching(reason), earlier]);
@@ -448,7 +448,9 @@ test(
 		const { code, output } = await run(checkout, [], { folder: withEngine("exit 3").folder });
 
 		expect(code).toBe(1);
-		expect(output).toMatch(/The engine ended with exit code 3\.\nThe analysis failed after \d/);
+		expect(output).toMatch(
+			/The engine ended with exit code 3\.\nThe analysis failed after (less than )?\d/,
+		);
 		expect(output).not.toContain("/launch/");
 		expect(leftovers()).toEqual([]);
 	},
@@ -760,7 +762,7 @@ test(
 		await command.link();
 		const { output } = await command.ended("SIGINT");
 
-		expect(output).toMatch(/Analysis: \d+\.\d s\nOpen the review: /);
+		expect(output).toMatch(/Analysis: (less than )?\d+\.\d s\nOpen the review: /);
 		expect(output).toMatch(/\nUsable map: not reached\.\nFirst patch: not reached\.\n$/);
 	},
 );

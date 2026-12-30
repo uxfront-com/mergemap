@@ -347,8 +347,9 @@ test("C15: the six tabs break no rule of the policy, which runs no script but th
 	expect(problems.filter((text) => /content security policy/i.test(text))).toHaveLength(2);
 });
 
+/** The most a printed time can stand for, in seconds. A short one prints as "less than 0.1 s". */
 const seconds = (output: string, name: string): number =>
-	Number(new RegExp(`^${name}: (\\d+\\.\\d) s$`, "m").exec(output)?.[1]);
+	Number(new RegExp(`^${name}: (?:less than )?(\\d+\\.\\d) s$`, "m").exec(output)?.[1]);
 
 for (const { name, files } of [
 	{ name: "a changed text", files: { "a.txt": "b\n" } },
@@ -363,8 +364,8 @@ for (const { name, files } of [
 		await page.waitForTimeout(WAIT_MS);
 		const before = performance.now();
 		await open(page, link);
-		await command.printed(/^Usable map: \d/m);
-		await command.printed(/^First patch: \d/m);
+		await command.printed(/^Usable map: .*\d s$/m);
+		await command.printed(/^First patch: .*\d s$/m);
 		const opening = (performance.now() - before) / 1000;
 		const { output } = await command.ended("SIGINT");
 

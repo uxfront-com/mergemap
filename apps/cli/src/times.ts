@@ -4,7 +4,10 @@ export type Milestone = "map" | "patch";
 const names: Record<Milestone, string> = { map: "Usable map", patch: "First patch" };
 
 const MS_PER_SECOND = 1000;
-const inSeconds = (ms: number): string => `${(ms / MS_PER_SECOND).toFixed(1)} s`;
+/** The shortest time that is told exactly, since a tenth is all that shows. */
+const SHORTEST_MS = 100;
+const inSeconds = (ms: number): string =>
+	ms < SHORTEST_MS ? "less than 0.1 s" : `${(ms / MS_PER_SECOND).toFixed(1)} s`;
 
 /**
  * Times one run, from the moment it's called. What the page reports leaves out the wait between

@@ -133,6 +133,21 @@ test("C17: each time prints once, without the wait for the link", () => {
 	expect(lines).toEqual(["Usable map: 2.5 s", "First patch: not reached."]);
 });
 
+test("C17: a time too short for a tenth of a second says so, and is never 0", () => {
+	let clock = 1000;
+	const times = startTimes(
+		() => {},
+		() => clock,
+	);
+	expect(times.elapsed()).toBe("less than 0.1 s");
+	clock += 40;
+	expect(times.elapsed()).toBe("less than 0.1 s");
+	clock += 59;
+	expect(times.elapsed()).toBe("less than 0.1 s");
+	clock += 1;
+	expect(times.elapsed()).toBe("0.1 s");
+});
+
 const fileOf = (blob: string, patch?: DraftFile["patch"]): DraftFile => ({
 	fileId: `file_${blob}`,
 	side: "new",

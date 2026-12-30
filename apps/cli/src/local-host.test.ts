@@ -111,3 +111,31 @@ test("C10: the host has only the snapshot and the blobs of the review it opened"
 	expect(await held?.text("e".repeat(40))).toBeUndefined();
 	expect(await held?.patch(files.lost)).toBeUndefined();
 });
+
+test("C13: a saved patch that the contract refuses is answered like one that was lost", async () => {
+	const review = await madeUpReview();
+	const { host, store } = await setup(review);
+	const later = movedOn(review);
+	await store.snapshots.save(later, [{ fileId: files.changed, text: '{"rows":"/home/me"}' }]);
+	const { reviewId, title } = review;
+	const reports: Array<unknown> = [];
+	const opened = localHost(
+		store,
+		{ text: async () => undefined },
+		{ reviewId, title, manifest: later },
+		(error) => reports.push(error),
+	);
+	// The control: a good patch of the same file is given.
+	const viewer = { id: LOCAL } as const;
+	expect(await (await host.snapshot(viewer, "snap_1"))?.patch(files.changed)).toBeDefined();
+	expect(
+		await (await opened.snapshot(viewer, later.snapshotId))?.patch(files.changed),
+	).toBeUndefined();
+	const app = new Hono().route("/api/v1", reviewRoutes(opened));
+	const answer = await app.request(
+		`/api/v1/snapshots/${later.snapshotId}/files/${files.changed}/patch`,
+	);
+	expect(await answer.text()).not.toContain("/home/me");
+	expect(answer.status).toBeGreaterThanOrEqual(400);
+	expect(reports).toEqual([]);
+});
