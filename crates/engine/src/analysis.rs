@@ -132,7 +132,7 @@ impl<'r> Analysis<'r> {
         }
         let engine = Producer {
             id: Id::try_from(ENGINE_ID).expect("the engine's ID isn't empty"),
-            version: text(env!("CARGO_PKG_VERSION").to_owned()),
+            version: text(env!("ENGINE_VERSION").to_owned()),
         };
         let adapters = self.registry.adapters().iter();
         messages.push(AnalyzerMessage::Complete {
