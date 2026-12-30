@@ -104,10 +104,14 @@ export async function countDraws(page: Page, delay: number): Promise<void> {
 export const play = (page: Page): Promise<Array<Frame>> =>
 	page.locator(".impact-map-stage").evaluate(async (stage, steps) => {
 		// Chrome alone has it, and no type library does.
-		const { memory } = performance as Performance & { memory?: { usedJSHeapSize: number } };
-		if (memory === undefined) {
-			throw new Error("The browser doesn't report its memory.");
-		}
+		const chrome = performance as Performance & { memory?: { usedJSHeapSize: number } };
+		// `memory` is a new object at each read, and one that's kept never changes.
+		const usedMemory = (): number => {
+			if (chrome.memory === undefined) {
+				throw new Error("The browser doesn't report its memory.");
+			}
+			return chrome.memory.usedJSHeapSize;
+		};
 		const box = stage.getBoundingClientRect();
 		const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 		const send = (step: Step): void => {
@@ -136,7 +140,7 @@ export const play = (page: Page): Promise<Array<Frame>> =>
 			});
 			frames.push({
 				time: performance.now() - start,
-				memory: memory.usedJSHeapSize,
+				memory: usedMemory(),
 				points: stage.querySelectorAll(".impact-map-point").length,
 				labels: stage.querySelectorAll(".impact-map-label.is-placed").length,
 				edges: window.mapDraws.edges - before,

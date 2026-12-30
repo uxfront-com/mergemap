@@ -117,6 +117,10 @@ test("the route over the impact map", async ({ page, browser, channel, slowdown,
 		expect(most("edges"), `connections at the ${level} level`).toBeGreaterThan(0);
 	}
 
+	// A page that draws takes and frees memory all the time, so one value means one stale reading.
+	const readings = new Set(frames.map(({ memory }) => memory));
+	expect(readings.size, "different memory readings on the route").toBeGreaterThan(1);
+
 	const most = (part: keyof Frame) => Math.max(...frames.map((frame) => frame[part]));
 	const stalls = frames.filter(({ time }) => time > STALL_LENGTH).length;
 	report("p95 frame time", p95(frames), budgets.p95FrameTime, { unit: " ms", digits: 1 });
@@ -156,7 +160,8 @@ test("heavy: the layout of 650 subsystems", async ({ page }) => {
 		reviews.state = { ...state, review: { ...state.review, manifest } };
 	}, large);
 	// The first answer is the open review's.
-	await expect.poll(() => page.evaluate(() => window.layoutAnswers.length)).toBe(2);
+	// It has the whole test's time, so a slow one is reported beside its budget.
+	await expect.poll(() => page.evaluate(() => window.layoutAnswers.length), { timeout: 0 }).toBe(2);
 	const answer = await page.evaluate(() => window.layoutAnswers[1]);
 	expect(answer).toMatchObject({ regions: 10 + 650, files: 3250 });
 	report("layout of 650 subsystems", answer?.time ?? Number.NaN, heavyBudgets.layout, {

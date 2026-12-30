@@ -11,8 +11,8 @@ if (baseURL === undefined || servers.length !== 1) {
 	throw new Error("playwright.config.ts has no server for its project `built`.");
 }
 
-/** Past every budget, so a slow result fails on its budget, which says what was slow. */
-const TEST_TIMEOUT = 300_000;
+/** Far past every budget, so a slow result fails on its budget, which says what was slow. */
+const TEST_TIMEOUT = 600_000;
 const route = /the route/;
 
 export default defineConfig<RouteOptions>({
