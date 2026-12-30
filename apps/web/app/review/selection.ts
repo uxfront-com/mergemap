@@ -1,7 +1,7 @@
 import type { Anchor, Pattern, ReviewPath, SnapshotManifest } from "@mergemap/contracts";
 
-import { missing } from "./address";
-import type { Address, Problem, Scope, View } from "./address";
+import { lineName, missing } from "./address";
+import type { Address, FileLine, Problem, Scope, View } from "./address";
 import type { Review } from "./provider";
 
 /** A file of the review, changed or not, under the path it's listed by. */
@@ -14,6 +14,7 @@ export interface SelectedFile {
 /** What an address selects, as the review's own records. */
 export interface Selected {
 	file?: SelectedFile;
+	line?: FileLine;
 	scope: Scope;
 	/** What the scope names for the file: its path, or its owners. Empty for a file with no owner. */
 	scopeNames: Array<string>;
@@ -38,6 +39,21 @@ function findFile(manifest: SnapshotManifest, fileId: string): SelectedFile | un
 		return { fileId, path, ownerIds: changed.ownerIds };
 	}
 	return manifest.unchangedFiles.find((file) => file.fileId === fileId);
+}
+
+/** Why a file has no such line, for a line that needs a side the change doesn't have. */
+function lineProblem(
+	manifest: SnapshotManifest,
+	fileId: string | undefined,
+	line: FileLine,
+): string | undefined {
+	if (fileId === undefined) {
+		return `The line “${lineName(line)}” needs a file.`;
+	}
+	const changed = manifest.files.find((file) => file.fileId === fileId);
+	return changed?.[`${line.side}Path`] === null
+		? `The file “${fileId}” has no ${line.side} side, so it has no line “${lineName(line)}”.`
+		: undefined;
 }
 
 /** The names of a file at a scope. An owner the manifest doesn't define goes by its ID. */
@@ -124,9 +140,20 @@ export function resolveSelection(
 		}
 	}
 
+	let line = file === undefined ? undefined : selection.line;
+	// An unknown file is a problem already, and says enough about its line.
+	if (selection.line !== undefined && (file !== undefined || fileId === undefined)) {
+		const message = lineProblem(manifest, file?.fileId, selection.line);
+		if (message !== undefined) {
+			problems.push({ part: "line", message });
+			line = undefined;
+		}
+	}
+
 	return {
 		selected: {
 			file,
+			line,
 			scope: selection.scope,
 			scopeNames: file === undefined ? [] : namesAt(manifest, file, selection.scope),
 			view: selection.view,
@@ -140,6 +167,7 @@ export function resolveSelection(
 			selection: {
 				comparisonId: manifest.comparison.id,
 				fileId: file?.fileId,
+				line,
 				scope: selection.scope,
 				view: selection.view,
 				pathId: path?.id,

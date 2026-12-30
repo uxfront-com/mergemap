@@ -1,10 +1,12 @@
 export { checkAnchor, resolveAnchor } from "./anchors";
 export { compareRevisions, ReviewInputError } from "./comparison";
 export type { Inventory } from "./comparison";
-export { contextDigest, patchDigest, splitLines } from "./digest";
-export { applyBatch, isActive, markFile, undoBatch } from "./marks";
+export { behaviorDigest, contextDigest, patchDigest, splitLines } from "./digest";
+export { applyBatch, isActive, markFile, undoBatch, unmarkFile } from "./marks";
 export type { BatchRequest, BatchResult, MarkRequest } from "./marks";
 export { memoryMarkStore } from "./memory";
+export { changedLinesOf, filePatch, locate } from "./patch";
+export type { Location } from "./patch";
 export { exceptionReasons, matchPatterns } from "./patterns";
 export type { PatternRule, RuleEdit } from "./patterns";
 export type {

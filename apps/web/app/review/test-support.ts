@@ -1,5 +1,7 @@
 import type { Anchor, SnapshotManifest } from "@mergemap/contracts";
+import { filePatch } from "@mergemap/review";
 
+import { browserLock, browserStore } from "./browser-store";
 import { NotFoundError } from "./provider";
 import type { Review, ReviewProvider } from "./provider";
 
@@ -39,6 +41,7 @@ const changed = (
 export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 	return {
 		id,
+		scope: { reviewId: id, reviewerId: "user_1", comparisonId },
 		manifest: {
 			schemaVersion: "3.0.0",
 			snapshotId: "snap_1",
@@ -110,8 +113,18 @@ export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 	};
 }
 
-/** A provider with nothing behind it but the reviews it's given. */
-export const inMemory = (reviews: Array<Review>): ReviewProvider => ({
+/** A browser's storage in memory, and the texts it holds. */
+export function memoryStorage() {
+	const texts = new Map<string, string>();
+	return {
+		texts,
+		getItem: (key: string) => texts.get(key) ?? null,
+		setItem: (key: string, text: string) => void texts.set(key, text),
+	};
+}
+
+/** A provider with nothing behind it but the reviews it's given, and no text of their files. */
+export const inMemory = (reviews: Array<Review>, storage = memoryStorage()): ReviewProvider => ({
 	open: async (reviewId, comparisonId) => {
 		const review = reviews.find(
 			({ id, manifest }) =>
@@ -122,4 +135,17 @@ export const inMemory = (reviews: Array<Review>): ReviewProvider => ({
 		}
 		return review;
 	},
+	patch: async (review, fileId) => {
+		const file = review.manifest.files.find((changed) => changed.fileId === fileId);
+		if (file === undefined) {
+			throw new NotFoundError(`No change to ${fileId}.`);
+		}
+		return filePatch(file, review.manifest.comparison.id, { text: async () => undefined });
+	},
+	anchor: async (_, fileId, line) => anchorAt(fileId, line?.number),
+	...browserStore(
+		() => storage,
+		browserLock(undefined),
+		() => [],
+	),
 });

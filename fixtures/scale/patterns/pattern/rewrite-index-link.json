@@ -3,7 +3,7 @@
 	"ruleId": "rewrite-index-link",
 	"ruleVersion": "1",
 	"comparisonId": "cmp_patterns",
-	"manifestDigest": "sha256:2bb10fdc2322fad9eac8fb3616156a88fb9d865f5a4feb03b14a42fae236a69a",
+	"manifestDigest": "sha256:76358b69a0c25776f35d8b017d6b5320fb74c6d550bf160b44046d39e1f620fb",
 	"candidates": [
 		"file_page_001",
 		"file_page_002",

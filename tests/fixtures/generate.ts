@@ -14,14 +14,22 @@ import type {
 	Evidence,
 	FileChange,
 	Pattern,
+	ReviewMark,
 	UnchangedFile,
 } from "../../packages/contracts/src/index";
-import { contextDigest, manifestDigest, splitLines } from "../../packages/review/src/digest";
+import {
+	behaviorDigest,
+	contextDigest,
+	manifestDigest,
+	patchDigest,
+	splitLines,
+} from "../../packages/review/src/digest";
 import { byCodePoint } from "../../packages/review/src/order";
+import { changedLinesOf, filePatch } from "../../packages/review/src/patch";
 import { traceOrder } from "../../packages/review/src/trace";
 import { anchors } from "./anchors";
 import type { Case, CaseChange, CaseLine } from "./case";
-import { gitBlobId, patternId, standInDigest, standInObjectId } from "./digest";
+import { gitBlobId, patternId, standInObjectId } from "./digest";
 import { patterns } from "./patterns";
 import { pr482 } from "./pr-482";
 import { project } from "./project";
@@ -59,29 +67,30 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 
 	const texts = new Map(fixture.files.map((file) => [file.fileId, textOf(file)]));
 
-	/** A file's head text, for a file whose text the fixture holds. */
-	function sourceOf(fileId: string): Buffer | undefined {
+	/** A file's text on one side, for a file whose text the fixture holds. */
+	function sourceOf(fileId: string, side: "base" | "head"): Buffer | undefined {
 		const text = texts.get(fileId);
 		if (text !== undefined) {
-			return Buffer.from(text.head);
+			return Buffer.from(text[side]);
 		}
-		const path = join(root, "fixtures", fixture.folder, "source/head", paths.get(fileId) ?? "");
+		const path = join(root, "fixtures", fixture.folder, "source", side, paths.get(fileId) ?? "");
 		return paths.has(fileId) && existsSync(path) ? readFileSync(path) : undefined;
 	}
 
-	const baseBlob = (fileId: string): string => {
-		const text = texts.get(fileId);
-		return text === undefined
-			? standInObjectId(label(fileId, "old"))
-			: gitBlobId(Buffer.from(text.base));
-	};
-	const headBlob = (fileId: string): string => {
-		const source = sourceOf(fileId);
-		return source === undefined ? standInObjectId(label(fileId, "new")) : gitBlobId(source);
-	};
+	/** The text of each blob the fixture holds one for. */
+	const textOfBlob = new Map<string, string>();
+	function blobOf(fileId: string, side: "base" | "head"): string {
+		const source = sourceOf(fileId, side);
+		if (source === undefined) {
+			return standInObjectId(label(fileId, side === "base" ? "old" : "new"));
+		}
+		const blob = gitBlobId(source);
+		textOfBlob.set(blob, source.toString("utf8"));
+		return blob;
+	}
 
 	async function anchorAt({ fileId, line }: CaseLine): Promise<Anchor> {
-		const source = sourceOf(fileId);
+		const source = sourceOf(fileId, "head");
 		const path = `fixtures/${fixture.folder}/source/head/${paths.get(fileId)}`;
 		if (source === undefined) {
 			throw new Error(`An anchor at line ${line} needs the file's text, and ${path} isn't there.`);
@@ -117,25 +126,38 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 		configurationVersion,
 		schemaVersion: version.version,
 	};
-	const files: Array<FileChange> = fixture.files.map(({ fileId, path, ownerId, status }) => {
+	async function changeOf({ fileId, path, ownerId, status }: CaseChange): Promise<FileChange> {
 		const added = status === "added";
-		return {
-			fileId,
+		const sides = {
 			oldPath: added ? null : path,
 			newPath: path,
-			oldBlob: added ? null : baseBlob(fileId),
-			newBlob: headBlob(fileId),
+			oldBlob: added ? null : blobOf(fileId, "base"),
+			newBlob: blobOf(fileId, "head"),
 			oldMode: added ? null : fileMode,
 			newMode: fileMode,
+		};
+		const file: FileChange = {
+			fileId,
+			...sides,
 			status,
 			patch: "complete",
-			patchDigest: standInDigest(label(fileId, "patch")),
+			patchDigest: await patchDigest(sides),
 			ownerIds: [ownerId],
 			coverage: "complete",
 		};
-	});
+		const changedLines = changedLinesOf(
+			await filePatch(file, fixture.comparisonId, { text: async (blob) => textOfBlob.get(blob) }),
+		);
+		return changedLines === undefined ? file : { ...file, changedLines };
+	}
+	const files = await Promise.all(fixture.files.map(changeOf));
 	const unchangedFiles: Array<UnchangedFile> = fixture.unchangedFiles.map(
-		({ fileId, path, ownerId }) => ({ fileId, path, blob: headBlob(fileId), ownerIds: [ownerId] }),
+		({ fileId, path, ownerId }) => ({
+			fileId,
+			path,
+			blob: blobOf(fileId, "head"),
+			ownerIds: [ownerId],
+		}),
 	);
 	const patchDigests = new Map(files.map(({ fileId, patchDigest }) => [fileId, patchDigest]));
 	const patchDigestOf = (fileId: string): string => {
@@ -170,8 +192,8 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 			anchors: [await anchorAt(at)],
 		}),
 	);
-	const behaviorChanges = fixture.behaviorChanges.map(
-		async ({ line, ...change }): Promise<BehaviorChange> => ({
+	const behaviorChanges = await Promise.all(
+		fixture.behaviorChanges.map(async ({ at, ...change }): Promise<BehaviorChange> => ({
 			id: change.id,
 			entity: change.entity,
 			sectionId: change.sectionId,
@@ -180,9 +202,18 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 			origin: "authored",
 			evidenceIds: change.evidenceIds,
 			verification: change.verification,
-			anchors: line === undefined ? [] : [await anchorAt({ fileId: change.entity.id, line })],
-		}),
+			anchors: at === undefined ? [] : [await anchorAt(at)],
+		})),
 	);
+	/** The behavior changes a reviewer sees with a file: its own and its owners'. */
+	const behaviorOf = (fileId: string): Array<BehaviorChange> => {
+		const ownerIds = files.find((file) => file.fileId === fileId)?.ownerIds ?? [];
+		const systemIds = fixture.subsystems
+			.filter(({ id }) => ownerIds.includes(id))
+			.map(({ systemId }) => systemId);
+		const seen = new Set([fileId, ...ownerIds, ...systemIds]);
+		return behaviorChanges.filter(({ entity }) => seen.has(entity.id));
+	};
 	const patternDocuments = fixture.patterns.map(
 		async ({ ruleId, ruleVersion, matches, exceptions }): Promise<Pattern> => {
 			const { comparisonId } = fixture;
@@ -220,7 +251,7 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 			evidenceIds: fixture.evidence.map(({ id }) => id),
 		},
 		evidence: await Promise.all(evidence),
-		behaviorChanges: await Promise.all(behaviorChanges),
+		behaviorChanges,
 		patterns: await Promise.all(patternDocuments),
 		paths: fixture.reviewPaths.map(
 			({ id, question, entryPointIds, testFileIds }) =>
@@ -229,16 +260,20 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 					{ id, question },
 				).path,
 		),
-		marks: fixture.marks.map(({ fileId, reviewerId, reviewId, operationId }) => ({
-			reviewerId,
-			reviewId,
-			comparisonId: fixture.comparisonId,
-			fileId,
-			patchDigest: patchDigestOf(fileId),
-			contextDigest: standInDigest(label(fileId, "mark")),
-			operationId,
-			history: [{ kind: "marked", operationId, actorId: reviewerId, at: recordedAt }],
-		})),
+		marks: await Promise.all(
+			fixture.marks.map(
+				async ({ fileId, reviewerId, reviewId, operationId }): Promise<ReviewMark> => ({
+					reviewerId,
+					reviewId,
+					comparisonId: fixture.comparisonId,
+					fileId,
+					patchDigest: patchDigestOf(fileId),
+					contextDigest: await behaviorDigest(behaviorOf(fileId)),
+					operationId,
+					history: [{ kind: "marked", operationId, actorId: reviewerId, at: recordedAt }],
+				}),
+			),
+		),
 	};
 }
 
@@ -273,7 +308,7 @@ function filesOf(documents: Documents): Array<[path: string, document: object]> 
 /**
  * Every generated file under `fixtures/`, by its path from `root`: each case's documents, its
  * `expected.json`, and the text its description gives. It reads only the hand-written text under
- * each case's `source/head/`.
+ * each case's `source/`.
  */
 export async function generateFixtures(root: string): Promise<Map<string, string>> {
 	const files = new Map<string, string>();

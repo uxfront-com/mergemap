@@ -1,0 +1,28 @@
+{
+	"id": "bc_execution_recovery",
+	"entity": {
+		"kind": "subsystem",
+		"id": "sub_execution"
+	},
+	"sectionId": "recovery",
+	"baseText": "A step runs once.",
+	"proposedText": "A step that fails waits, then runs again. Each wait is about twice the one before, up to 30 seconds.",
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_executor",
+			"blob": "82a08f1a229e55ce6880daa86081e6a968dc5522",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 82,
+				"endLine": 82,
+				"contextDigest": "sha256:77289a6aefd21c30fc57d13b5e88ceccddcc4a2c0551a440eba3c538e23c4937"
+			}
+		}
+	]
+}

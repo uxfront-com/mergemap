@@ -56,6 +56,38 @@ test("another file drops the anchor, unless the change gives one", async () => {
 	expect(selection.problems).toEqual([]);
 });
 
+test("a line drops the anchor, an anchor drops the line, and another file drops both", async () => {
+	const { router, reviews, selection } = await storesAt(
+		"/reviews/review?anchor=ev_two",
+		inMemory([madeUpReview()]),
+	);
+	await reviews.open("review");
+	const query = () => router.currentRoute.value.query;
+
+	await selection.select({ line: { side: "new", number: 7 } });
+	expect(selection.selected).toMatchObject({ file: { fileId: "file_a" }, line: { number: 7 } });
+	expect(query()).toEqual({ comparison: "cmp_1", file: "file_a", line: "new-7" });
+
+	await selection.select({ scope: "system" });
+	expect(query()).toMatchObject({ line: "new-7" });
+
+	await selection.select({ anchorId: "ev_two" });
+	expect(selection.selected?.line).toBeUndefined();
+	expect(query()).toEqual({
+		comparison: "cmp_1",
+		file: "file_a",
+		scope: "system",
+		anchor: "ev_two",
+	});
+
+	await selection.select({ line: { side: "new", number: 7 } });
+	await selection.select({ fileId: "file_shared" });
+	expect(query()).toEqual({ comparison: "cmp_1", file: "file_shared", scope: "system" });
+	await selection.select({ fileId: "file_a", line: { side: "new", number: 2 } });
+	expect(query()).toMatchObject({ file: "file_a", line: "new-2" });
+	expect(selection.problems).toEqual([]);
+});
+
 test("a review that isn't the address's selects nothing", async () => {
 	const { router, reviews, selection } = await storesAt(
 		"/reviews/review?file=file_a",
@@ -73,6 +105,7 @@ test("a review that isn't the address's selects nothing", async () => {
 function answering() {
 	const calls: Array<{ answer(review: Review): void; fail(error: unknown): void }> = [];
 	const provider: ReviewProvider = {
+		...inMemory([]),
 		open: () =>
 			new Promise((resolve, reject) => {
 				calls.push({ answer: resolve, fail: reject });

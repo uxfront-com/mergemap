@@ -6,12 +6,14 @@ import behaviorChange from "../examples/behavior-change.json" with { type: "json
 import comparison from "../examples/comparison.json" with { type: "json" };
 import coverage from "../examples/coverage.json" with { type: "json" };
 import fileChange from "../examples/file-change.json" with { type: "json" };
+import filePatchUnavailable from "../examples/file-patch-unavailable.json" with { type: "json" };
+import filePatch from "../examples/file-patch.json" with { type: "json" };
 import pattern from "../examples/pattern.json" with { type: "json" };
 import reviewMark from "../examples/review-mark.json" with { type: "json" };
 import reviewPath from "../examples/review-path.json" with { type: "json" };
 import snapshotManifest from "../examples/snapshot-manifest.json" with { type: "json" };
 
-/** The example document of each of the contract's 11 records. */
+/** The example document of each of the contract's 12 records. */
 export const examples = {
 	"analyzer-message": analyzerMessage,
 	anchor,
@@ -20,6 +22,7 @@ export const examples = {
 	comparison,
 	coverage,
 	"file-change": fileChange,
+	"file-patch": filePatch,
 	pattern,
 	"review-mark": reviewMark,
 	"review-path": reviewPath,
@@ -28,6 +31,9 @@ export const examples = {
 
 /** A second behavior change: one whose section the head removes. */
 export const removedSection = behaviorChangeRemoved;
+
+/** A second file patch: one whose text isn't there. */
+export const unavailablePatch = filePatchUnavailable;
 
 /** Any JSON value. */
 export type Json = null | boolean | number | string | Array<Json> | { [key: string]: Json };

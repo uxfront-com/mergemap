@@ -3,7 +3,7 @@
 	"ruleId": "add-guide-link",
 	"ruleVersion": "1",
 	"comparisonId": "cmp_patterns",
-	"manifestDigest": "sha256:a78f5d65f7ad0b4e95641d30fd68035cf174ec47c05de17876cc75045e9d3d20",
+	"manifestDigest": "sha256:fce831e49c719a1fc336098e8542e2d1235839855104331bfbad41c38cdbeab2",
 	"candidates": [
 		"file_output_001",
 		"file_output_002",

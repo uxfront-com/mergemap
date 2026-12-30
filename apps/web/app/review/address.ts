@@ -1,3 +1,5 @@
+import type { LinesTarget } from "@mergemap/contracts";
+
 /** The six tabs, by their names in an address, in the order they show. */
 export const tabs = [
 	"overview",
@@ -17,10 +19,19 @@ export type Scope = (typeof scopes)[number];
 const views = ["plan", "patterns", "tree"] as const;
 export type View = (typeof views)[number];
 
+/** One line of a file, on one side of its change. */
+export interface FileLine {
+	side: LinesTarget["side"];
+	/** The line's number in that side's text, from 1. */
+	number: number;
+}
+
 /** What an address selects in a review. Each ID is the contract's. */
 export interface Selection {
 	comparisonId?: string;
 	fileId?: string;
+	/** A line of the file. An address selects a line or an anchor, and never both. */
+	line?: FileLine;
 	scope: Scope;
 	view: View;
 	pathId?: string;
@@ -37,7 +48,16 @@ export interface Address {
 }
 
 /** The parameters an address may have, in the order they're written. */
-const parameters = ["comparison", "file", "scope", "view", "path", "pattern", "anchor"] as const;
+const parameters = [
+	"comparison",
+	"file",
+	"line",
+	"scope",
+	"view",
+	"path",
+	"pattern",
+	"anchor",
+] as const;
 export type Parameter = (typeof parameters)[number];
 
 /** A part of an address that leads nowhere, and the message that names it. */
@@ -75,6 +95,18 @@ const defaultView = (patternId: string | undefined): View =>
 
 const oneOf = <T extends string>(names: ReadonlyArray<T>, value: string): T | undefined =>
 	names.find((name) => name === value);
+
+/** A line as an address writes it, like `new-89`. */
+export const lineName = ({ side, number }: FileLine): string => `${side}-${number}`;
+
+/** The line a name like `new-89` means, or nothing when it means none. */
+function lineOf(name: string): FileLine | undefined {
+	const [, side, digits] = /^(old|new)-([1-9]\d*)$/.exec(name) ?? [];
+	const number = Number(digits);
+	return (side === "old" || side === "new") && Number.isSafeInteger(number)
+		? { side, number }
+		: undefined;
+}
 
 /** The message for a value that names nothing in the review. */
 export const missing = (kind: string, value: string): string =>
@@ -115,6 +147,17 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 		return name;
 	};
 
+	let line = values.line === undefined ? undefined : lineOf(values.line);
+	if (values.line !== undefined && line === undefined) {
+		problems.push({ part: "line", message: missing("line", values.line) });
+	} else if (line !== undefined && values.anchor !== undefined) {
+		problems.push({
+			part: "line",
+			message: `This address gives both the line “${values.line}” and the anchor “${values.anchor}”.`,
+		});
+		line = undefined;
+	}
+
 	const old = oldTabs.get(segment);
 	const tab = old?.tab ?? named("tab", tabs, segment === "" ? "overview" : segment);
 	const scope = named("scope", scopes, values.scope) ?? defaultScope;
@@ -126,6 +169,7 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 			selection: {
 				comparisonId: values.comparison,
 				fileId: values.file,
+				line,
 				scope,
 				view: old?.view ?? view,
 				pathId: values.path,
@@ -138,13 +182,14 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 }
 
 /**
- * Writes the one address of a place. It holds IDs and view names only, and leaves out a scope or a
+ * Writes the one address of a place. It holds IDs, view names and a line's number only, and leaves out a scope or a
  * view that is the default.
  */
 export function writeAddress({ reviewId, tab, selection }: Address): WrittenAddress {
 	const values: Record<Parameter, string | undefined> = {
 		comparison: selection.comparisonId,
 		file: selection.fileId,
+		line: selection.line && lineName(selection.line),
 		scope: selection.scope === defaultScope ? undefined : selection.scope,
 		view: selection.view === defaultView(selection.patternId) ? undefined : selection.view,
 		path: selection.pathId,

@@ -223,6 +223,46 @@
 	},
 	"anchors": [
 		{
+			"record": "behavior-change",
+			"id": "bc_execution_recovery",
+			"fileId": "file_executor",
+			"side": "new",
+			"startLine": 82,
+			"endLine": 82
+		},
+		{
+			"record": "behavior-change",
+			"id": "bc_executor_failure",
+			"fileId": "file_executor",
+			"side": "new",
+			"startLine": 78,
+			"endLine": 78
+		},
+		{
+			"record": "behavior-change",
+			"id": "bc_retry_policy_limit",
+			"fileId": "file_retry_policy",
+			"side": "new",
+			"startLine": 11,
+			"endLine": 11
+		},
+		{
+			"record": "behavior-change",
+			"id": "bc_scheduler_start",
+			"fileId": "file_scheduler",
+			"side": "new",
+			"startLine": 14,
+			"endLine": 14
+		},
+		{
+			"record": "behavior-change",
+			"id": "bc_storage_booking",
+			"fileId": "file_database",
+			"side": "new",
+			"startLine": 40,
+			"endLine": 40
+		},
+		{
 			"record": "edge",
 			"id": "edge_scheduler_database",
 			"fileId": "file_scheduler",

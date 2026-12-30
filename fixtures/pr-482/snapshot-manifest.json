@@ -1,5 +1,5 @@
 {
-	"schemaVersion": "3.0.0",
+	"schemaVersion": "3.1.0",
 	"snapshotId": "snap_482",
 	"comparison": {
 		"id": "cmp_482",
@@ -14,7 +14,7 @@
 		},
 		"engineVersion": "0.1.0",
 		"configurationVersion": "1",
-		"schemaVersion": "3.0.0"
+		"schemaVersion": "3.1.0"
 	},
 	"analyzers": [
 		{
@@ -160,253 +160,325 @@
 			"fileId": "file_executor",
 			"oldPath": "src/execution/executor.ts",
 			"newPath": "src/execution/executor.ts",
-			"oldBlob": "0f2d4b210dba63a6536e94d911d1bb77dd82b79c",
+			"oldBlob": "24c8fb2f6a421b83a9974e4e3175d7bc63f42329",
 			"newBlob": "82a08f1a229e55ce6880daa86081e6a968dc5522",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:d8fa96e4c704fbac39af5f9a8cb5c516369d64d3e480c9990b25d73792092ca1",
+			"patchDigest": "sha256:b242f1504612b5acb539d93efd354a3f18a3aad3338d05ce4005851071b5ea95",
 			"ownerIds": ["sub_execution"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 30,
+				"removed": 2
+			}
 		},
 		{
 			"fileId": "file_scheduler",
 			"oldPath": "src/execution/scheduler.ts",
 			"newPath": "src/execution/scheduler.ts",
-			"oldBlob": "a138062ebab1dbcbb010f9f1557e905704e89243",
+			"oldBlob": "6d5f3863be7f6412f26552e50198d5a635255749",
 			"newBlob": "736975b27503ed2f0c7cf526f297168d491facff",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:facece832272fa0eadcbb0105ce26bdd3cac743c7d875d4e047f2f79845394e7",
+			"patchDigest": "sha256:9fa3bb52da1e46ec02b9b7267559d9fd3fa1ec78ce4a0c34462d41f858498de8",
 			"ownerIds": ["sub_execution"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 12,
+				"removed": 4
+			}
 		},
 		{
 			"fileId": "file_retry_policy",
 			"oldPath": null,
 			"newPath": "src/execution/retryPolicy.ts",
 			"oldBlob": null,
-			"newBlob": "85d704c68258324cbb1c2f2608cd6c2e4ba1b961",
+			"newBlob": "3c068a2eeeea52d94b420f66a3dd126413258620",
 			"oldMode": null,
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:d0ff21c007d534dd3600a86872a65dc9a866d9027d2eabe324cd0645439d7731",
+			"patchDigest": "sha256:2b08edcab64b23a01e54cb8a123a8338480e5940eef0815bbc74229f6fb2b5bb",
 			"ownerIds": ["sub_execution"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 12,
+				"removed": 0
+			}
 		},
 		{
 			"fileId": "file_backoff",
 			"oldPath": null,
 			"newPath": "src/execution/backoff.ts",
 			"oldBlob": null,
-			"newBlob": "d6e54878b6519b0826df67bb049ad0d6cff93ba9",
+			"newBlob": "a10f153e663175fe01d9c308e99a35e2da5dc79d",
 			"oldMode": null,
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:b6cdc3467020a6026872a8fa34e19e4e350226b11bfe95e08b61e6df9fd6441c",
+			"patchDigest": "sha256:13ae21c3ce917bed7f391cf4b2a13040051e0f5b2bfa175df6225898368f1bcf",
 			"ownerIds": ["sub_execution"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 14,
+				"removed": 0
+			}
 		},
 		{
 			"fileId": "file_job",
 			"oldPath": "src/execution/job.ts",
 			"newPath": "src/execution/job.ts",
-			"oldBlob": "da6cce44c9cb40b182638ca1d8732eb0fd2aa0a9",
-			"newBlob": "800a5c92698697b7e7e0725792141894d7cd584a",
+			"oldBlob": "9ce6a7b227e03ef3a068109e12fc84b3760de345",
+			"newBlob": "292c6d25f0bbc77f4b1c4aee14e5cf9196939db2",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:31533335e1d0e61fae1c3ea3585fe5e7d588f1acc67c3106580e45227cd2d1bd",
+			"patchDigest": "sha256:95c2fd994655280662b77063facf7cd53ced07f01e1889f8fe9cdbacf2ad862d",
 			"ownerIds": ["sub_execution"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 17,
+				"removed": 1
+			}
 		},
 		{
 			"fileId": "file_executor_test",
 			"oldPath": "src/execution/executor.test.ts",
 			"newPath": "src/execution/executor.test.ts",
-			"oldBlob": "86db10d912bf81c3ad5d72f7aa42ec1d0df969ce",
-			"newBlob": "83ec65b1ef3a0a6dc99f972249e79ab0d55ebb7e",
+			"oldBlob": "eeb7208184a3c10483e5a91d582daf9d7e246065",
+			"newBlob": "b34fe460789ae030b3704f7676f39c7b3485cd37",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:0b874bf1d70194348f983f35dd3d758f27489e785081fff811e6ec3200cdce3e",
+			"patchDigest": "sha256:dfd498631bbc790e2dd9f06fed7e4496dd362958b740a3f1fa2a8cf49b380ee8",
 			"ownerIds": ["sub_execution"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 30,
+				"removed": 6
+			}
 		},
 		{
 			"fileId": "file_database",
 			"oldPath": "src/storage/database.ts",
 			"newPath": "src/storage/database.ts",
-			"oldBlob": "63e7f9996fd9616affce11e694bda57e8db32162",
+			"oldBlob": "1a792134c063c81553d42e2fed9761406bcae9fc",
 			"newBlob": "aef391e1a941350450b5b99931d203fc703a19e0",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:63fccbe77f8b3e4533e2ac0736b15fec312510ee976ec899ad6e9a1a9e815c07",
+			"patchDigest": "sha256:fa8be8048ed699f12e5994971fdb698da8f65c0eabfa180458a80bf6e7874068",
 			"ownerIds": ["sub_storage"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 37,
+				"removed": 5
+			}
 		},
 		{
 			"fileId": "file_migration",
 			"oldPath": null,
 			"newPath": "src/storage/migration.sql",
 			"oldBlob": null,
-			"newBlob": "43dc6e017badd41ef3843ffbc9315b5cf4495a71",
+			"newBlob": "ad0dc9df41c02566bd315f9b6095739303235160",
 			"oldMode": null,
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:e9b2e840c67c3e72a9ba7c1e944709edf051293427d2d08d7ad7a1553dd8c39a",
+			"patchDigest": "sha256:819d7c94c7cfd15dccb3507fb3ba54c0c1503db407c6696fedb65c9f85648ad4",
 			"ownerIds": ["sub_storage"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 5,
+				"removed": 0
+			}
 		},
 		{
 			"fileId": "file_pending",
 			"oldPath": "src/queries/pending.ts",
 			"newPath": "src/queries/pending.ts",
-			"oldBlob": "d016bf2156dcd646c8acef7c490f91c27a736895",
-			"newBlob": "e4c791452ee254db4175d750f3475d7b148d0d07",
+			"oldBlob": "6c7d4b6319b88899f302ca6ba1e2f02386142c00",
+			"newBlob": "9b1502fac64d93d745c379f191b5437583adb6e2",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:605ba3e2ec95b9b29a943483a720c4385860325fe029ebaf330aa577ae4d3368",
+			"patchDigest": "sha256:6af62f04e0a33e6fca4f89e2c14609e26bc3114a194c1317ad031615219158bd",
 			"ownerIds": ["sub_queries"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 8,
+				"removed": 5
+			}
 		},
 		{
 			"fileId": "file_workflows",
 			"oldPath": "src/api/workflows.ts",
 			"newPath": "src/api/workflows.ts",
-			"oldBlob": "f6ea343879c1740a134352ae5f60292e8e7a80fb",
-			"newBlob": "71b83e80d56258a46d3b6d330f8878941226cf45",
+			"oldBlob": "418e786f0b6278f8fc14095067324356923eed9c",
+			"newBlob": "6e58a3af343395d3ce4d9de15f2d8264df4c7fa5",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:8386823b9d69f4ae6815408f4195a11a3e41ec867560adecf4b94a2f6fbefb14",
+			"patchDigest": "sha256:3af9e4811336835aebe47d9d19fb725f3e50ad439cdf3f897c46be8b6b7a3201",
 			"ownerIds": ["sub_routing"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 14,
+				"removed": 5
+			}
 		},
 		{
 			"fileId": "file_schema",
 			"oldPath": "src/api/schema.ts",
 			"newPath": "src/api/schema.ts",
-			"oldBlob": "42e8ef4080d29cd09d1715bac503c02676d1f1e0",
-			"newBlob": "02528a71388a00a34f5c45f68a990929726cb761",
+			"oldBlob": "3f526cc0caa8f64614c0178595fd6a70835291b0",
+			"newBlob": "4c8910ecbb9741ca4e4a76bec90b90627cd652e3",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:7b694646b45d6ad5cfe61514f2d5320c363e8d0796bc07e1a0d1d0a3226c9b04",
+			"patchDigest": "sha256:2173ca9d711606c30dbe88e395d05e50d739f7c44232cc18bcfe70a3cc967772",
 			"ownerIds": ["sub_routing"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 7,
+				"removed": 1
+			}
 		},
 		{
 			"fileId": "file_response",
 			"oldPath": "src/api/response.ts",
 			"newPath": "src/api/response.ts",
-			"oldBlob": "2968a2632d21afc81954a74dc49b55aa46bbf14a",
-			"newBlob": "e806257e1c9266402bef92e7a1d95a0a57fdb287",
+			"oldBlob": "2cf82f9b091caebdc1f0682da4032b7a607ec194",
+			"newBlob": "c93eb8d625fed5c1f4b453c9194fb831d99e6ef8",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:ffcc81075a640538df22245c838d7883443cd349bbc67f0ac1b97c9b8d180397",
+			"patchDigest": "sha256:647e99ab2f721e19f6041dc830c5759bf0730746b67e3635030f2cafdec9f2c6",
 			"ownerIds": ["sub_routing"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 6,
+				"removed": 0
+			}
 		},
 		{
 			"fileId": "file_retry_settings",
 			"oldPath": "ui/editor/RetrySettings.vue",
 			"newPath": "ui/editor/RetrySettings.vue",
-			"oldBlob": "c9e11f5ecee0718f3af29c3fc289997cb829e55d",
+			"oldBlob": "a4d076b284c533b7f3656b7ba35b203117e90108",
 			"newBlob": "60a8cdfcc2db7be392dfb2445bf6ca22e9a5e942",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:ad59b0f08db538393d0f41c1f749d17d354c6cc7b26361d42b7073bafbba304e",
+			"patchDigest": "sha256:b281c6bec936470db5549aa0493e02fea7911844fab9a031fd736e65cce95677",
 			"ownerIds": ["sub_editor"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 13,
+				"removed": 5
+			}
 		},
 		{
 			"fileId": "file_attempt_badge",
 			"oldPath": null,
 			"newPath": "ui/editor/AttemptBadge.vue",
 			"oldBlob": null,
-			"newBlob": "5413af469b08a5071a24acd58366e11ab3ed482e",
+			"newBlob": "b44c4256b421a586f3a23e3f97c37a69a21f61b6",
 			"oldMode": null,
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:d6a4bc7eaa33ed7a4cbda0896d10725b01911bb904bce46b022af261ba1d24ab",
+			"patchDigest": "sha256:fa09debda8e9f6b41717782f22d67b33445ec043cfc3b6a2d6141deab6654c0d",
 			"ownerIds": ["sub_editor"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 20,
+				"removed": 0
+			}
 		},
 		{
 			"fileId": "file_history",
 			"oldPath": "ui/workspace/history.ts",
 			"newPath": "ui/workspace/history.ts",
-			"oldBlob": "fc4977c05fbb768894ebaedc55463798b7f6e4b8",
-			"newBlob": "809c68cef9f01ca5fa2c458df8f5b27b441749da",
+			"oldBlob": "97ac5c442ab337e8f11c9f1d5281ae8a00ca9c7b",
+			"newBlob": "6f13670db114eac0f13ab3bb995560106160df1e",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:ed54310a9949d942cfe8267b705740380462c18b295cbc21a38ae6c0dcdf7b86",
+			"patchDigest": "sha256:6bc9665e127b4f77b80d5f9e2f48614f1dad701e58b1b6da52ab7d59383a5143",
 			"ownerIds": ["sub_workspace"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 12,
+				"removed": 2
+			}
 		},
 		{
 			"fileId": "file_metrics",
 			"oldPath": "src/observability/metrics.ts",
 			"newPath": "src/observability/metrics.ts",
-			"oldBlob": "fb749d556415bbc3fb4268aa0e031186619866f4",
-			"newBlob": "d078e5b1ec55832f623c34ed6113432091ce0d1f",
+			"oldBlob": "762e062f5a6736b9cc7a5d32feaf9eb78a6c9f16",
+			"newBlob": "b28d0b192b42d3eac08c3b19993e64076d85744d",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:0cf0ade1c63a382f45a707a8d04d0aa4cdfe4528293ee9a12ccc15f057fa53fe",
+			"patchDigest": "sha256:7f8dfea458e52822a5fb196ddb7383c8979ce22d4f3e00f3b6fc73965d5057dc",
 			"ownerIds": ["sub_observability"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 10,
+				"removed": 3
+			}
 		},
 		{
 			"fileId": "file_tracing",
 			"oldPath": "src/observability/tracing.ts",
 			"newPath": "src/observability/tracing.ts",
-			"oldBlob": "d1ada9c4f9fb34436c3b2c2c13d5b34f849c2807",
-			"newBlob": "36fb432ae40fd4bcdd38845f7b8f34672e483a4a",
+			"oldBlob": "f2ee14d8f26e4ded0c847a29ec3b557fe1bdc4d4",
+			"newBlob": "ba664a4259bc9af442923bd38743963fe5d8b086",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:b8235dd41371108ca95d36b2accf9aa3a60dd59c1a0b5ad6bc588236d765abd4",
+			"patchDigest": "sha256:a5eee5070989de5886e331cff66fc6bd9f5524e41216eb1c6a185bf89587a5ad",
 			"ownerIds": ["sub_observability"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 12,
+				"removed": 3
+			}
 		},
 		{
 			"fileId": "file_notify",
 			"oldPath": "src/webhooks/notify.ts",
 			"newPath": "src/webhooks/notify.ts",
-			"oldBlob": "233d28e54a3af2fe1aeea4086debd410f685e6f9",
-			"newBlob": "719b511ca620bbec640c952e17b0cda9725d625e",
+			"oldBlob": "8f62c6ca5b9d333e3d1fc490cdd69f3d815b7978",
+			"newBlob": "55a595ea2856dd904c6ac405bcf7faaea4eb7094",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:22c0a5d3944bd93fb12bc24ad2f447bedd3c1fa6d765471a43e7bf889074768b",
+			"patchDigest": "sha256:1e5ba9be451b8382dfc15170b6fe1430de51455b1095d8de86ca80ab49b3342d",
 			"ownerIds": ["sub_webhooks"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 4,
+				"removed": 1
+			}
 		}
 	],
 	"unchangedFiles": [],

@@ -1,6 +1,7 @@
+import type { BehaviorChange } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { contextDigest, manifestDigest, patchDigest, splitLines } from "./digest";
+import { behaviorDigest, contextDigest, manifestDigest, patchDigest, splitLines } from "./digest";
 import { byCodePoint } from "./order";
 import { digestOf, objectId } from "./test-support";
 
@@ -130,4 +131,49 @@ test("patchDigest changes with each side's path, mode and blob, and with a side 
 	];
 
 	expect(new Set(await Promise.all(changes.map(patchDigest))).size).toBe(changes.length);
+});
+
+const behavior = (id: string, fields: Partial<BehaviorChange> = {}): BehaviorChange => ({
+	id,
+	entity: { kind: "file", id: "file_a" },
+	sectionId: id,
+	baseText: "Before.",
+	proposedText: "After.",
+	origin: "authored",
+	evidenceIds: [],
+	verification: "unverified",
+	anchors: [],
+	...fields,
+});
+
+test("behaviorDigest is the same in any order, and there is one for no change", async () => {
+	const changes = [behavior("b"), behavior("a"), behavior("\u{1F600}")];
+	const digest = await behaviorDigest(changes);
+
+	expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+	expect(await behaviorDigest([...changes].reverse())).toBe(digest);
+	expect(changes.map(({ id }) => id)).toEqual(["b", "a", "\u{1F600}"]);
+	expect(await behaviorDigest([])).toMatch(/^sha256:[0-9a-f]{64}$/);
+	expect(await behaviorDigest([])).not.toBe(digest);
+});
+
+test.each<[string, Partial<BehaviorChange>]>([
+	["entity", { entity: { kind: "file", id: "file_b" } }],
+	["kind of entity", { entity: { kind: "subsystem", id: "file_a" } }],
+	["section", { sectionId: "b" }],
+	["base text", { baseText: "Before" }],
+	["missing base text", { baseText: null }],
+	["proposed text", { proposedText: "" }],
+	["removed section", { proposedText: null }],
+])("behaviorDigest changes with the %s", async (_, fields) => {
+	expect(await behaviorDigest([behavior("a", fields)])).not.toBe(
+		await behaviorDigest([behavior("a")]),
+	);
+});
+
+test("behaviorDigest stays the same when only the record around the texts changes", async () => {
+	const again = behavior("a", { evidenceIds: ["ev_1"], verification: "failed" });
+	expect(await behaviorDigest([{ ...again, id: "bc_9" }])).toBe(
+		await behaviorDigest([behavior("a")]),
+	);
 });

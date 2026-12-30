@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { examples, without } from "./test-support";
+import { examples, unavailablePatch, withValue, without } from "./test-support";
 import { validate } from "./validate";
 import type { RecordName } from "./validate";
 
@@ -126,7 +126,7 @@ const evidence = {
 };
 
 // What every other shape requires: the fields the 7 records need beyond the contract table, and
-// the 4 records and shared shapes the table has no row for.
+// the 5 records and shared shapes the table has no row for.
 const otherCases: Array<{
 	record: RecordName;
 	of: string;
@@ -139,7 +139,36 @@ const otherCases: Array<{
 		document: examples.comparison,
 		paths: ["id", "permissions.base", "permissions.head"],
 	},
-	{ record: "file-change", of: "file-change", document: examples["file-change"], paths: ["patch"] },
+	{
+		record: "file-change",
+		of: "file-change",
+		document: examples["file-change"],
+		paths: ["patch", "changedLines.added", "changedLines.removed"],
+	},
+	{
+		record: "file-patch",
+		of: "file-patch",
+		document: examples["file-patch"],
+		paths: [
+			"comparisonId",
+			"fileId",
+			"patchDigest",
+			"content",
+			"content.kind",
+			"content.hunks",
+			"content.hunks.0.oldStart",
+			"content.hunks.0.newStart",
+			"content.hunks.0.lines",
+			"content.hunks.0.lines.0.kind",
+			"content.hunks.0.lines.0.text",
+		],
+	},
+	{
+		record: "file-patch",
+		of: "unavailable file-patch",
+		document: unavailablePatch,
+		paths: ["content.kind", "content.reason"],
+	},
 	{
 		record: "behavior-change",
 		of: "behavior-change",
@@ -367,6 +396,22 @@ test.each(otherCases.flatMap(({ paths, ...rest }) => paths.map((path) => ({ ...r
 		expectRequired(record, document, path);
 	},
 );
+
+test("a changed file needs no line totals, since its text may not be there", () => {
+	expect(validate("file-change", without(examples["file-change"], "changedLines")).ok).toBe(true);
+});
+
+test("a file-patch takes no hunks, and every reason a file change has for missing text", () => {
+	const patch = examples["file-patch"];
+	expect(validate("file-patch", withValue(patch, "content.hunks", [])).ok).toBe(true);
+	for (const reason of ["truncated", "binary", "inaccessible"]) {
+		const missing = withValue(unavailablePatch, "content.reason", reason);
+		expect(validate("file-patch", missing).ok).toBe(true);
+		expect(validate("file-change", { ...examples["file-change"], patch: reason }).ok).toBe(true);
+	}
+	const complete = withValue(unavailablePatch, "content.reason", "complete");
+	expect(validate("file-patch", complete).ok).toBe(false);
+});
 
 test("a review mark and its events take a batch ID, and need none", () => {
 	const mark = examples["review-mark"];
