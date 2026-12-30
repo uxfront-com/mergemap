@@ -192,6 +192,14 @@ test("Back and Forward restore the tab and the selection after a tab change", as
 	await expect(currentTab(page)).toHaveText(/Findings/);
 });
 
+test("leaving a review whose address the app rewrote", async ({ page }) => {
+	await page.goto("/");
+	await page.goto("/reviews/pr-482/files-changed");
+	expect(await parameters(page)).toEqual({ comparison: "cmp_482", view: "tree" });
+	await page.goBack();
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText("Mergemap");
+});
+
 test("Back and Forward restore the selection after a file change", async ({ page }) => {
 	await page.goto(`${changes}?anchor=ev_cancel_check`);
 	const before = await selected(page);
@@ -329,6 +337,21 @@ for (const { part, address, message, opens = true } of [
 		}
 	});
 }
+
+test("an address with two comparisons shows neither", async ({ page }) => {
+	await page.goto(`${changes}?comparison=cmp_482&comparison=cmp_9`);
+	await expect(page.getByRole("alert")).toHaveText(
+		"This address gives more than one comparison: “cmp_482” and “cmp_9”.",
+	);
+	await expect(tabList(page)).toHaveCount(0);
+	await expect(page.locator("header")).not.toContainText("From");
+});
+
+test("an older link with an unknown file still shows its tab", async ({ page }) => {
+	await page.goto("/reviews/pr-482/files-changed?file=file_x");
+	await expect(page.getByRole("alert")).toHaveText("This review has no file “file_x”.");
+	await expect(currentTab(page)).toHaveText(/Review changes/);
+});
 
 for (const { name, message, answer } of [
 	{

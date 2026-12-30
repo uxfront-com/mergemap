@@ -26,16 +26,12 @@ const revisions = computed(() => {
 });
 const tab = computed(() => selection.address.tab);
 
-/** An address with two comparisons doesn't say which revisions to open, so the app opens neither. */
+/** An address with two comparisons doesn't say which revisions to show, so the page shows neither. */
 const ambiguous = computed(() => selection.problems.find(({ part }) => part === "comparison"));
 
 watch(
 	() => [selection.address.reviewId, route.query.comparison] as const,
-	([reviewId]) => {
-		if (ambiguous.value === undefined) {
-			void reviews.open(reviewId, selection.address.selection.comparisonId);
-		}
-	},
+	([reviewId]) => void reviews.open(reviewId, selection.address.selection.comparisonId),
 	{ immediate: true },
 );
 
