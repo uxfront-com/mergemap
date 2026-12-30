@@ -11,6 +11,11 @@ import { splitLines } from "@mergemap/review";
 // Only paths of the same kind pair, and an empty file never does. Everything else stays a removal
 // and an addition, so an uncertain rename shows both paths.
 
+/** The mode of a symbolic link, whose text is the path it leads to. */
+export const LINK_MODE = "120000";
+/** The mode of a submodule, whose ID is a commit of another repository. */
+export const SUBMODULE_MODE = "160000";
+
 /** One side of a changed path: what a revision has there. */
 export interface TreeFile {
 	path: string;

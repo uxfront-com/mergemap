@@ -83,15 +83,22 @@ export function decodeText(content: Buffer): string | undefined {
 	return content.includes(0) ? undefined : decodeUtf8(content);
 }
 
-/** The text of one blob, or nothing when it's binary, missing, too large or not a blob. */
-export async function readText(git: Git, id: string): Promise<string | undefined> {
-	const size = (await blobSizes(git, [id])).get(id);
-	if (size === undefined || size > BLOB_SIZE_LIMIT) {
-		return undefined;
+/**
+ * Hands over the text of each blob, once for each ID, as it arrives. It is nothing when the blob
+ * is binary, missing, too large or not a blob.
+ */
+export async function readTexts(
+	git: Git,
+	ids: Array<string>,
+	receive: (id: string, text: string | undefined) => void,
+): Promise<void> {
+	const wanted = [...new Set(ids)];
+	const sizes = await blobSizes(git, wanted);
+	const isReadable = (id: string): boolean => (sizes.get(id) ?? Infinity) <= BLOB_SIZE_LIMIT;
+	await readBlobs(git, wanted.filter(isReadable), (id, content) =>
+		receive(id, decodeText(content)),
+	);
+	for (const id of wanted.filter((it) => !isReadable(it))) {
+		receive(id, undefined);
 	}
-	let text: string | undefined;
-	await readBlobs(git, [id], (_, content) => {
-		text = decodeText(content);
-	});
-	return text;
 }

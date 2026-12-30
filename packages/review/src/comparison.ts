@@ -93,7 +93,7 @@ const count = <K extends string>(keys: Array<K>, values: Array<K>): Record<K, nu
  * path on one side, or when two share a file ID.
  */
 export async function compareRevisions(
-	comparison: Comparison,
+	comparison: Pick<Comparison, "base" | "head">,
 	provider: ChangeProvider,
 ): Promise<Inventory> {
 	const entries = await provider.changes(comparison);
