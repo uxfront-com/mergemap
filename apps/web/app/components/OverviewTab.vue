@@ -1,0 +1,252 @@
+<script setup lang="ts">
+import type { TerrainPoint, View as MapView } from "@mergemap/terrain";
+import { UiButton } from "@mergemap/ui";
+import { computed, nextTick, ref, useTemplateRef } from "vue";
+import { RouterLink } from "vue-router";
+
+import type { Selection } from "../review/address";
+import { countsOf, filesIn, findingsOn } from "../review/impact";
+import type { Place } from "../review/impact";
+import { reviewNames } from "../review/map-text";
+import { contextOf, nextUnreviewed, orderOf } from "../review/navigator";
+import type { Review } from "../review/provider";
+import type { Selected } from "../review/selection";
+import { counted, dateText, findingsText } from "../review/words";
+import { useFindingsStore } from "../stores/findings";
+import { useSelectionStore } from "../stores/selection";
+import { useWorkStore } from "../stores/work";
+import ImpactDetails from "./ImpactDetails.vue";
+import ImpactMap from "./ImpactMap.vue";
+
+const { review, selected } = defineProps<{
+	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
+	review: Review;
+	selected: Selected;
+	/** The saved decision in words, with its revision. */
+	decided?: string;
+}>();
+const emit = defineEmits<{ finish: [] }>();
+const mapView = defineModel<MapView>("mapView");
+
+const selection = useSelectionStore();
+const work = useWorkStore();
+const findings = useFindingsStore();
+
+const { files } = review.manifest;
+const names = reviewNames(review);
+const isWhole = review.manifest === review.full;
+const changedLines = Object.fromEntries(
+	files.flatMap(({ fileId, changedLines: lines }) =>
+		lines === undefined ? [] : [[fileId, lines.added + lines.removed]],
+	),
+);
+
+const counts = countsOf(review);
+const countTexts = [
+	counted(counts.systems, "system"),
+	`${counts.touched} of ${counted(counts.subsystems, "subsystem")} touched`,
+	counted(counts.files, "file"),
+	counted(counts.findings, "finding"),
+	`${counted(counts.unresolved, "file")} with unresolved coverage`,
+];
+const opened = computed(() => {
+	const { pullRequest } = review;
+	return (
+		pullRequest &&
+		`#${pullRequest.number} by ${pullRequest.author}, opened ${dateText(pullRequest.openedAt)}`
+	);
+});
+
+/** The area comes first. The file stays the one that Review changes has open. */
+const file = computed(() => (selected.area === undefined ? selected.file : undefined));
+const place = computed<Place | undefined>(
+	() =>
+		selected.area ??
+		(file.value && {
+			kind: "file",
+			id: file.value.fileId,
+			name: names.get(file.value.fileId) ?? file.value.path,
+		}),
+);
+
+const details = useTemplateRef("details");
+/** What a point chosen on the map opened, since the focus stays on the map. */
+const announced = ref("");
+/** Opens a place from the details, whose list then gives way to it, and takes the focus along. */
+async function open(change: Partial<Selection>): Promise<void> {
+	announced.value = "";
+	await selection.select(change);
+	await nextTick();
+	details.value?.focus();
+}
+async function openPoint({ kind, id }: TerrainPoint): Promise<void> {
+	// A group is the part of a subsystem's files that has one point.
+	await selection.select(kind === "file" ? { fileId: id } : { areaId: id });
+	announced.value = `Impact details shows ${place.value?.name}.`;
+}
+
+const markerOf = computed(() => {
+	const { resolved } = findings;
+	return ({ kind, id, fileIds }: TerrainPoint): string | undefined => {
+		const held = kind === "group" ? new Set(fileIds) : filesIn(review, { kind, id });
+		const on = findingsOn(review, held);
+		const done = on.filter((finding) => resolved.has(finding.id)).length;
+		return findingsText(on.length - done, done);
+	};
+});
+
+const reviewed = computed(() => files.filter(({ fileId }) => work.marked.has(fileId)).length);
+const nextFile = computed(() => {
+	const { view } = selected;
+	const fileId = nextUnreviewed(orderOf(view, review), work.marked, undefined);
+	return (
+		fileId &&
+		selection.linkTo("review-changes", {
+			fileId,
+			anchorId: undefined,
+			line: undefined,
+			...contextOf(view, review, fileId, {}),
+		})
+	);
+});
+</script>
+
+<template>
+	<div class="overview">
+		<header class="overview-head">
+			<div v-if="review.pullRequest" class="overview-intent">
+				<h3>{{ review.pullRequest.title }}</h3>
+				<p class="overview-opened">{{ opened }}</p>
+				<p v-if="review.pullRequest.intent" class="overview-text">
+					{{ review.pullRequest.intent }}
+				</p>
+				<p v-else class="overview-opened">The author gave no description.</p>
+			</div>
+			<div class="overview-next">
+				<p class="review-progress">
+					<progress :value="reviewed" :max="files.length" aria-label="Reviewed files" />
+					<span>{{ reviewed }} of {{ counted(files.length, "file") }} reviewed</span>
+				</p>
+				<p v-if="decided" class="overview-opened">{{ decided }}</p>
+				<RouterLink v-if="nextFile" class="action-link" :to="nextFile">Review next file</RouterLink>
+				<UiButton
+					v-else-if="isWhole"
+					:label="decided ? 'Update decision' : 'Finish review'"
+					variant="primary"
+					@click="emit('finish')"
+				/>
+			</div>
+		</header>
+		<ul class="overview-counts">
+			<li v-for="text in countTexts" :key="text">{{ text }}</li>
+		</ul>
+		<div class="overview-columns">
+			<ImpactMap
+				v-model:view="mapView"
+				:manifest="review.manifest"
+				:changed-lines="changedLines"
+				:selected-file-id="file?.fileId"
+				:selected-area-id="selected.area?.id"
+				:marker-of="markerOf"
+				@select="openPoint"
+			>
+				<template #fallback>Impact details lists everything on it.</template>
+			</ImpactMap>
+			<ImpactDetails
+				ref="details"
+				:review="review"
+				:place="place"
+				:file="file"
+				:names="names"
+				@open="open"
+			/>
+		</div>
+		<p class="visually-hidden" role="status">{{ announced }}</p>
+	</div>
+</template>
+
+<style>
+.overview {
+	/* What's hidden inside stays inside, or it would make the page scroll. */
+	position: relative;
+	display: grid;
+	gap: var(--ui--spacing--lg);
+	min-inline-size: 0;
+}
+
+.overview-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: start;
+	justify-content: space-between;
+	gap: var(--ui--spacing--lg) var(--ui--spacing--xl);
+}
+
+.overview-intent {
+	display: grid;
+	flex: 1 1 24rem;
+	gap: var(--ui--spacing--sm);
+	min-inline-size: 0;
+}
+
+.overview-intent > h3 {
+	font-size: 1.375rem;
+}
+
+.overview-opened {
+	color: var(--ui--base--muted);
+}
+
+.overview-text {
+	max-inline-size: 70ch;
+	white-space: pre-line;
+}
+
+.overview-next {
+	display: grid;
+	justify-items: start;
+	gap: var(--ui--spacing--sm);
+}
+
+.overview-counts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--ui--spacing--xs) var(--ui--spacing--xl);
+	margin: 0;
+	padding: var(--ui--spacing--md) 0;
+	border-block: 1px solid var(--ui--base--line);
+	list-style: none;
+}
+
+.overview-columns {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+	align-items: start;
+	gap: var(--ui--spacing--xl);
+}
+
+.overview .impact-map-stage {
+	block-size: clamp(18rem, 58vh, 44rem);
+}
+
+/* The map stays in sight beside a long list. */
+.overview-columns > .impact-map {
+	position: sticky;
+	inset-block-start: var(--ui--spacing--md);
+}
+
+@media (max-width: 56rem) {
+	.overview-columns {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.overview-columns > .impact-map {
+		position: static;
+	}
+
+	/* Low enough that a finger always finds some page beside it to scroll by. */
+	.overview .impact-map-stage {
+		block-size: clamp(15rem, 48vh, 24rem);
+	}
+}
+</style>

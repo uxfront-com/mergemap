@@ -6,6 +6,7 @@ import {
 	MessagesSquare,
 	TriangleAlert,
 } from "@lucide/vue";
+import type { Evidence } from "@mergemap/contracts";
 import type { Component } from "vue";
 
 import type { Tab } from "../review/address";
@@ -19,3 +20,9 @@ export const tabDisplay: Record<Tab, { label: string; icon: Component }> = {
 	commits: { label: "Commits", icon: GitCommitHorizontal },
 	activity: { label: "Activity", icon: MessagesSquare },
 };
+
+/** What narrows the list of Findings. An empty part takes them all. */
+export interface FindingFilter {
+	kind: "" | Evidence["kind"];
+	status: "" | "open" | "resolved";
+}

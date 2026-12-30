@@ -9,6 +9,7 @@ const { open, decision } = defineProps<{
 	open: boolean;
 	/** The decision saved before, which this one replaces. */
 	decision?: Decision;
+	/** The findings the reviewer hasn't resolved. */
 	findings: Array<Evidence>;
 	/** How many changed files have no mark. */
 	unreviewed: number;

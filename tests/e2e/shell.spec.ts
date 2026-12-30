@@ -212,7 +212,7 @@ test("Back and Forward restore the tab and the selection after a tab change", as
 	await expect(currentTab(page)).toHaveText(/Findings/);
 });
 
-// No fixture has two comparisons, so the one the address changes to is unknown.
+// An unknown comparison, since a known one opens. `tabs.spec.ts` follows those.
 for (const { part, unknown, message } of [
 	{
 		part: "comparison",
@@ -347,6 +347,11 @@ for (const { part, address, message, opens = true } of [
 		message: "This review has no file “file_x”.",
 	},
 	{
+		part: "area",
+		address: `${changes}?area=sub_x`,
+		message: "This review has no area “sub_x”.",
+	},
+	{
 		part: "scope",
 		address: `${changes}?scope=team`,
 		message: "This review has no scope “team”.",
@@ -440,16 +445,6 @@ for (const { name, message, answer } of [
 		await page.unrouteAll({ behavior: "wait" });
 		await page.getByRole("link", { name: "Try again" }).click();
 		await expect(currentTab(page)).toHaveText(/Review changes/);
-	});
-}
-
-for (const { name, label } of tabs.filter((tab) => tab.name !== "review-changes")) {
-	test(`${label} says it has no content yet`, async ({ page }) => {
-		await page.goto(`/reviews/pr-482/${name}`);
-		const main = page.locator("main");
-		await expect(main.getByRole("heading", { level: 2 })).toHaveText(label);
-		await expect(main.locator("p")).toHaveText(["This tab has no content yet."]);
-		await expect(main.locator("dl")).toHaveCount(0);
 	});
 }
 
