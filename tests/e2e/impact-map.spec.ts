@@ -263,9 +263,28 @@ test("a drag turns the map, and chooses nothing where it ends", async ({ page })
 		),
 	).toBeGreaterThan(5);
 	expect(page.url()).toBe(address);
-	// The next press is a click again, by keyboard and by pointer.
+	// Chrome gives a drag's click to the map. Another browser may give it to the point below.
+	await integrations.dispatchEvent("click", { detail: 1 });
+	// The next press is a click again, and the only entry the drag and it left in the history.
 	await core.click();
-	await expect.poll(() => scopeParameter(page)).toBe("system");
+	await expect(core).toHaveAttribute("aria-current", "true");
+	await page.goBack();
+	await expect(core).not.toHaveAttribute("aria-current");
+	expect(page.url()).toBe(address);
+});
+
+test("a drag goes on past the edge of the map", async ({ page }) => {
+	await open(page, changes);
+	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+	const { x, y } = await emptyPlace(page);
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	await page.mouse.move(x + 20, y + 60, { steps: 4 });
+	const outside = await centerOf(core);
+	await page.mouse.move(x + 120, y + 60, { steps: 4 });
+	await page.mouse.up();
+	const further = await centerOf(core);
+	expect(Math.hypot(further.x - outside.x, further.y - outside.y)).toBeGreaterThan(5);
 });
 
 test("Shift and a drag slide the map with the pointer, and so does each arrow key", async ({
@@ -305,13 +324,22 @@ test("a wheel and a trackpad's pinch zoom around the pointer, and never scroll t
 	};
 	const at = await centerOf(core);
 	const start = await apart();
+	const scrolls = await page.evaluateHandle(() => {
+		const left: Array<number> = [];
+		window.addEventListener("wheel", (event) => {
+			if (!event.defaultPrevented) {
+				left.push(event.deltaY);
+			}
+		});
+		return left;
+	});
 	await page.mouse.move(at.x, at.y);
 	await page.mouse.wheel(0, -200);
 	await expect.poll(apart).toBeGreaterThan(start * 1.2);
 	expectNear(await centerOf(core), at, 12);
 	await page.mouse.wheel(0, 200);
 	await expect.poll(async () => Math.abs((await apart()) - start)).toBeLessThan(1);
-	expect(await page.evaluate(() => window.scrollY)).toBe(0);
+	expect(await scrolls.jsonValue()).toEqual([]);
 
 	// Safari alone sends these, so the test sends them itself.
 	for (const [type, scale] of [
