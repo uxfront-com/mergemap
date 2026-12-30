@@ -196,18 +196,23 @@ test("C4: Mark & next says it too", async ({ page }) => {
 	await expect(elsewhere(page)).toBeInViewport();
 });
 
-for (const [name, viewport] of [
-	["390", phone],
-	["1280", { width: 1280, height: 900 }],
+/** Verdana, or what Linux has in its place, is about as wide as a text font gets. */
+const wideFont = 'body, button, input { font-family: Verdana, "DejaVu Sans" !important }';
+for (const [name, viewport, font] of [
+	["390", phone, ""],
+	["390", phone, wideFont],
+	["1280", { width: 1280, height: 900 }, ""],
+	["1280", { width: 1280, height: 900 }, wideFont],
 ] as const) {
-	test(`C5: text at 200% fits a page ${name} pixels wide, and leaves room to read`, async ({
+	const inFont = font && " in a wide font";
+	test(`C5: text at 200%${inFont} fits a page ${name} pixels wide, and leaves room to read`, async ({
 		page,
 	}) => {
 		await page.setViewportSize(viewport);
 		const views = [...tabs, at("review-changes"), at("review-changes", "view=tree")];
 		for (const address of [...views, patterns]) {
 			await open(page, address);
-			await page.addStyleTag({ content: "html { font-size: 200% }" });
+			await page.addStyleTag({ content: `html { font-size: 200% } ${font}` });
 			await settle(page);
 			await scroll(page, 1200);
 			const { past, cut, room } = await page.evaluate(() => {
@@ -305,6 +310,20 @@ test.describe("C7: the focus after something closes", () => {
 			await expect(button(page, /^Undo \d+ marks$/)).toBeFocused();
 			await page.keyboard.press("Enter");
 			await expect(review).toBeFocused();
+		});
+		test(`goes to the filter that takes a marked group away, on a ${size}`, async ({ page }) => {
+			await page.setViewportSize(viewport);
+			await open(page, patterns);
+			const filter = button(navigator(page), "Unreviewed");
+			await press(page, filter);
+			const groups = navigator(page).locator("[data-pattern]");
+			const count = await groups.count();
+			await press(page, groups.locator("h3 button").first());
+			await press(page, button(page, /^Review as a group/));
+			await press(page, button(page.getByRole("dialog"), /^Mark/));
+			await expect(groups).toHaveCount(count - 1);
+			await expect(filter).toBeFocused();
+			await expect(filter).toBeInViewport();
 		});
 		test(`goes back from a comment to its line's button, on a ${size}`, async ({ page }) => {
 			await page.setViewportSize(viewport);
@@ -429,6 +448,8 @@ for (const [size, viewport] of sizes) {
 			for (const key of [tabKey(page), `Shift+${tabKey(page)}`]) {
 				for (let presses = 0; presses < count; presses += 1) {
 					await page.keyboard.press(key);
+					// Safari scrolls to what Tab reaches as it draws the next frame, after the focus event.
+					await settle(page);
 					const name = await covered(page);
 					if (name !== undefined) {
 						hidden.push(`${key} ${name}`);
@@ -578,4 +599,36 @@ test("C16: a focused text area shows one ring", async ({ page }) => {
 		return found;
 	});
 	expect(rings).toHaveLength(1);
+});
+test("in a window that gets too low, the header and the diff's own let go", async ({ page }) => {
+	await page.setViewportSize({ width: 640, height: 700 });
+	await open(page, reader);
+	await fold(page);
+	await page.setViewportSize({ width: 640, height: 360 });
+	await expect(opener(page)).toHaveCount(0);
+	const cover = await page
+		.locator(".app")
+		.evaluate((app) => getComputedStyle(app).getPropertyValue("--header-cover"));
+	expect(cover).toBe("0px");
+	const lines = page.locator(".code-comment");
+	await lines.last().scrollIntoViewIfNeeded();
+	await settle(page);
+	await expect(lines.last()).toBeInViewport();
+	await expect(page.locator(".diff-head").last()).not.toBeInViewport();
+});
+test("on a phone, a finding chosen from further down starts under the header", async ({ page }) => {
+	await page.setViewportSize(phone);
+	await open(page, at("findings", "anchor=ev_cancel_check"));
+	// A long finding, so the page goes on past its heading.
+	await page.addStyleTag({ content: ".finding-detail { min-block-size: 100rem }" });
+	const heading = page.locator(".finding-detail > h3");
+	await page.locator(".finding-row:not([aria-current])").last().focus();
+	// The row keeps the focus while the page is read on, until the heading is behind the header.
+	await scroll(page, await heading.evaluate((title) => title.getBoundingClientRect().top));
+	await page.keyboard.press("Enter");
+	await expect(heading).toBeFocused();
+	await settle(page);
+	const top = await heading.evaluate((title) => title.getBoundingClientRect().top);
+	expect(top).toBeGreaterThanOrEqual((await edges(page)).header);
+	await expect(heading).toBeInViewport();
 });

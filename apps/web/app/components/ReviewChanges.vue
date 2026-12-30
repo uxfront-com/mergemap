@@ -196,8 +196,14 @@ function refresh(): void {
 		show(pattern);
 	}
 }
-const groupPart = (pattern: string, part: string) =>
-	navigator.value?.querySelector<HTMLElement>(`[data-pattern="${CSS.escape(pattern)}"] ${part}`);
+/** Goes to a part of a group or, when the group is gone, to the filter that took it away. */
+function focusGroup(pattern: string, part: string): void {
+	const group = `[data-pattern="${CSS.escape(pattern)}"] ${part}`;
+	const place =
+		navigator.value?.querySelector<HTMLElement>(group) ??
+		navigator.value?.querySelector<HTMLElement>(".nav-unreviewed");
+	place?.focus();
+}
 async function confirmGroup(): Promise<void> {
 	if (preview.value === undefined) {
 		return;
@@ -209,7 +215,7 @@ async function confirmGroup(): Promise<void> {
 		message.value = `${filesText(result.inserted.length)} marked as reviewed.`;
 		// The button that opened the group is gone, and the one that takes it back is in its place.
 		await nextTick();
-		groupPart(id, `[data-batch="${result.inserted[0]?.batchId}"]`)?.focus();
+		focusGroup(id, `[data-batch="${result.inserted[0]?.batchId}"]`);
 	} else {
 		isStale.value = true;
 	}
@@ -218,7 +224,7 @@ async function undo(batchId: string, pattern: string): Promise<void> {
 	const count = await work.undoGroup(batchId);
 	message.value = `The marks of ${filesText(count)} were removed.`;
 	await nextTick();
-	groupPart(pattern, ".nav-group-review")?.focus();
+	focusGroup(pattern, ".nav-group-review");
 }
 const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
 

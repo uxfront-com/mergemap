@@ -182,6 +182,7 @@ async function clearFilter(): Promise<void> {
 			/>
 			<div class="navigator-filters" role="group" aria-label="Filters">
 				<UiButton
+					class="nav-unreviewed"
 					label="Unreviewed"
 					:pressed="filter.unreviewed"
 					@click="change({ unreviewed: !filter.unreviewed })"
