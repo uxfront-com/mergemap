@@ -370,9 +370,10 @@ test.describe("C7: the focus after something closes", () => {
 		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);
 	});
 	test("goes on to the next file, which starts under the header", async ({ page }) => {
-		// Low enough that the behavior alone fills it, so the page is long before the diff is here.
-		await page.setViewportSize({ width: 390, height: 500 });
-		await open(page, `${reader}&scope=system&view=tree`);
+		await page.setViewportSize(phone);
+		await open(page, reader);
+		// No fixture has a behavior this long, and a short page is at its start by itself.
+		await page.addStyleTag({ content: ".behavior { min-block-size: 1500px }" });
 		await scroll(page, 1500);
 		await press(page, button(page, "Mark & next"));
 		await expect(page.locator(".reader")).toBeFocused();
