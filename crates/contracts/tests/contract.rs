@@ -1,9 +1,10 @@
 //! The contract's example documents and its version check, read through the generated types.
 
 use mergemap_contracts::{
-    AnalyzerMessage, Anchor, AnchorState, AnchorTarget, ApiError, BehaviorChange, Codespace,
-    Comparison, ContractError, Coverage, FileChange, FilePatch, Pattern, ReviewMark, ReviewPath,
-    SCHEMA_VERSION, Side, SnapshotManifest, read_snapshot_manifest,
+    AnalyzerMessage, Anchor, AnchorState, AnchorTarget, ApiError, BehaviorChange, CheckRun,
+    Codespace, Commit, Comparison, ContractError, Coverage, FileChange, FilePatch, Pattern,
+    PullRequest, ReviewMark, ReviewPath, SCHEMA_VERSION, Side, SnapshotManifest,
+    read_snapshot_manifest,
 };
 use serde_json::{Value, json};
 
@@ -40,13 +41,16 @@ example_deserializes! {
     api_error_example_deserializes: ApiError = "api-error";
     behavior_change_example_deserializes: BehaviorChange = "behavior-change";
     behavior_change_removed_example_deserializes: BehaviorChange = "behavior-change-removed";
+    check_run_example_deserializes: CheckRun = "check-run";
     codespace_example_deserializes: Codespace = "codespace";
+    commit_example_deserializes: Commit = "commit";
     comparison_example_deserializes: Comparison = "comparison";
     coverage_example_deserializes: Coverage = "coverage";
     file_change_example_deserializes: FileChange = "file-change";
     file_patch_example_deserializes: FilePatch = "file-patch";
     file_patch_unavailable_example_deserializes: FilePatch = "file-patch-unavailable";
     pattern_example_deserializes: Pattern = "pattern";
+    pull_request_example_deserializes: PullRequest = "pull-request";
     review_mark_example_deserializes: ReviewMark = "review-mark";
     review_path_example_deserializes: ReviewPath = "review-path";
     snapshot_manifest_example_deserializes: SnapshotManifest = "snapshot-manifest";

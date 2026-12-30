@@ -38,11 +38,12 @@ function changeTo(
 	isFirst: boolean,
 	files: Array<FileChange>,
 ): Partial<Selection> {
-	const { fileId, target } = anchor;
+	const { comparisonId, fileId, target } = anchor;
 	if (isFirst) {
-		return { fileId, anchorId: id };
+		return { comparisonId, fileId, anchorId: id };
 	}
 	return {
+		comparisonId,
 		fileId,
 		anchorId: undefined,
 		line:
@@ -53,11 +54,11 @@ function changeTo(
 }
 
 /**
- * The places a record cites. Each names its file, since a selection with no file keeps the open
- * one, and a citation may be in another.
+ * The places a record cites. Each names its file and its comparison, since a selection keeps the
+ * open ones, and a citation may be in others.
  *
  * @param names What each file goes by.
- * @param files The changed files, which say what revision a line is on.
+ * @param files The changed files of the record's comparison, which say what revision a line is on.
  */
 export function citedPlaces(
 	{ id, anchors }: { id: string; anchors: Array<Anchor> },

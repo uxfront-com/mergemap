@@ -373,6 +373,9 @@ const flowkitManifest = `${flowkit}/snapshot-manifest.json`;
 const flowkitExpected = `${flowkit}/expected.json`;
 const retryPath = `${flowkit}/review-path/path_retry.json`;
 const executor = `${flowkit}/source/head/src/execution/executor.ts`;
+const commitExecutor = `${flowkit}/source/commit/cmp_482_3/src/execution/executor.ts`;
+const thirdCommit = `${flowkit}/snapshot-manifest/cmp_482_3.json`;
+const cancelCheck = `${flowkit}/check-run/check_cancellation.json`;
 const capacity = `${anchorsCase}/behavior-change/bc_capacity.json`;
 const estimate = `${anchorsCase}/evidence/ev_stale_estimate.json`;
 const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
@@ -599,6 +602,10 @@ const plantedProblems: Array<{
 		changes: { [executor]: (text) => `${text}\n` },
 		expected: [
 			[executor, "isn't its file's blob"],
+			[
+				`${flowkit}/snapshot-manifest/cmp_482_6.json`,
+				"gives file_executor line totals that aren't",
+			],
 			[flowkitManifest, "gives file_executor line totals that aren't"],
 			...[
 				"evidence/ev_cancel_check",
@@ -808,6 +815,51 @@ const plantedProblems: Array<{
 		name: "a review path that follows an unknown edge",
 		changes: { [retryPath]: withFields({ edgeIds: ["edge_x"] }) },
 		expected: [[retryPath, "follows edge_x, which is no edge of the manifest"]],
+	},
+	{
+		name: "a commit's text that isn't what the commit leaves",
+		changes: { [commitExecutor]: (text) => `${text}\n` },
+		expected: [
+			[commitExecutor, "isn't the text cmp_482_3 leaves src/execution/executor.ts at"],
+			[thirdCommit, "gives file_executor line totals that aren't"],
+			[`${flowkit}/snapshot-manifest/cmp_482_6.json`, "gives file_executor line totals"],
+		],
+	},
+	{
+		name: "a commit that no manifest gives, and one that starts nowhere",
+		changes: { [`${flowkit}/snapshot-manifest/cmp_482_1.json`]: null },
+		expected: [
+			[`${flowkit}/commit/cmp_482_1.json`, "is on comparison cmp_482_1, and no manifest gives it"],
+			[flowkitManifest, "cmp_482_2 starts at"],
+			[flowkitManifest, "cmp_482_3 uses file_database at another blob"],
+			[flowkitManifest, "cmp_482_5 uses file_database at another blob"],
+			[flowkitManifest, "the commits leave file_database at another blob"],
+			[flowkitManifest, "the commits leave file_migration at another blob"],
+		],
+	},
+	{
+		name: "a manifest of no commit",
+		changes: { [`${flowkit}/commit/cmp_482_7.json`]: null },
+		expected: [
+			[`${flowkit}/snapshot-manifest/cmp_482_7.json`, "is the manifest of no commit"],
+			[flowkitManifest, "the last commit ends at"],
+			[flowkitManifest, "the commits leave file_notify at another blob"],
+		],
+	},
+	{
+		name: "a check of another revision that supports evidence no document gives",
+		changes: { [cancelCheck]: withFields({ revision: otherBlob, evidenceIds: ["ev_nowhere"] }) },
+		expected: [
+			[cancelCheck, `tested ${otherBlob}, which is no revision of the review`],
+			[cancelCheck, "supports the evidence ev_nowhere, and no document gives it"],
+		],
+	},
+	{
+		name: "a pull request on a host that isn't example.com",
+		changes: {
+			[`${flowkit}/pull-request.json`]: withFields({ url: "https://example.com.invalid/pull/1" }),
+		},
+		expected: [[`${flowkit}/pull-request.json`, "names https://example.com.invalid/pull/1"]],
 	},
 	{
 		name: "a credential",

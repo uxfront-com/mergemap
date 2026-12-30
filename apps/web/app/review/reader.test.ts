@@ -135,10 +135,15 @@ test("a cited place names its file, its side and its lines, and a second one goe
 		"file_b, line 9",
 	]);
 	expect(places.map(({ change }) => change)).toEqual([
-		{ fileId: "file_a", anchorId: "ev" },
-		{ fileId: "file_a", anchorId: undefined, line: { side: "old", number: 2 } },
+		{ comparisonId: "cmp_1", fileId: "file_a", anchorId: "ev" },
+		{
+			comparisonId: "cmp_1",
+			fileId: "file_a",
+			anchorId: undefined,
+			line: { side: "old", number: 2 },
+		},
 		// Its number means another line here, so it leads to the file.
-		{ fileId: "file_a", anchorId: undefined, line: undefined },
-		{ fileId: "file_b", anchorId: "ev" },
+		{ comparisonId: "cmp_1", fileId: "file_a", anchorId: undefined, line: undefined },
+		{ comparisonId: "cmp_1", fileId: "file_b", anchorId: "ev" },
 	]);
 });

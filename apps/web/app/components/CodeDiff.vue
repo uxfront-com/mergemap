@@ -66,7 +66,7 @@ const whereOf = (anchor: Anchor): string => lineText(anchor) ?? "this file";
 
 const evidenceNotes = computed(() =>
 	review.evidence.flatMap((evidence) => {
-		const places = citedPlaces(evidence, names, review.manifest.files);
+		const places = citedPlaces(evidence, names, review.full.files);
 		return places
 			.filter(({ anchor }) => onFile(anchor))
 			.map(({ anchor }, index) => ({
@@ -242,7 +242,9 @@ async function reveal(): Promise<void> {
 		section.value?.querySelector<HTMLElement>("tr[data-cited]") ??
 		section.value?.querySelector<HTMLElement>(".evidence-note[aria-current], .cited-message");
 	target?.scrollIntoView({ block: "center" });
-	if (takesFocus && target) {
+	// The page puts the focus on `main` when a link from another tab led here.
+	const isArriving = document.activeElement === section.value?.closest("main");
+	if ((takesFocus || isArriving) && target) {
 		takesFocus = false;
 		target.focus({ preventScroll: true });
 	}

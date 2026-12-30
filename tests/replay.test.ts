@@ -33,6 +33,15 @@ const expectedOf = (name: FixtureName): Expected =>
 function documentsOf({ review }: FixtureProvider): Array<[RecordName, object]> {
 	return [
 		["snapshot-manifest", review.manifest],
+		...review.commitManifests.map((document): [RecordName, object] => [
+			"snapshot-manifest",
+			document,
+		]),
+		...(review.pullRequest
+			? [["pull-request", review.pullRequest] satisfies [RecordName, object]]
+			: []),
+		...(review.commits ?? []).map((document): [RecordName, object] => ["commit", document]),
+		...review.checks.map((document): [RecordName, object] => ["check-run", document]),
 		...review.evidence.map((document): [RecordName, object] => ["evidence", document]),
 		...review.behaviorChanges.map((document): [RecordName, object] => [
 			"behavior-change",
@@ -67,7 +76,8 @@ test.each(fixtureNames)("%s reaches a client with every file but expected.json",
 	expect(Object.keys(bundled[name]).sort()).toEqual(paths.map((path) => `./${path}`).sort());
 
 	const provider = await openFixture(name);
-	const { files, unchangedFiles } = provider.review.manifest;
+	const { commitManifests, manifest } = provider.review;
+	const { files, unchangedFiles } = manifest;
 	const served = new Map<string, unknown>();
 	for (const { oldPath, oldBlob, newPath, newBlob } of files) {
 		served.set(`source/base/${oldPath}`, await provider.text(oldBlob ?? ""));
@@ -75,6 +85,13 @@ test.each(fixtureNames)("%s reaches a client with every file but expected.json",
 	}
 	for (const { path, blob } of unchangedFiles) {
 		served.set(`source/head/${path}`, await provider.text(blob));
+	}
+	const blobs = new Set(files.map(({ newBlob }) => newBlob));
+	for (const { comparison, files: changed } of commitManifests) {
+		// A text the whole pull request ends with isn't recorded again.
+		for (const { newBlob, newPath } of changed.filter((file) => !blobs.has(file.newBlob))) {
+			served.set(`source/commit/${comparison.id}/${newPath}`, await provider.text(newBlob ?? ""));
+		}
 	}
 	const texts = [...served].filter(([, text]) => text !== undefined);
 

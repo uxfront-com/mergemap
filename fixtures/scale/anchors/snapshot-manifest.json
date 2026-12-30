@@ -1,5 +1,5 @@
 {
-	"schemaVersion": "3.2.0",
+	"schemaVersion": "3.3.0",
 	"snapshotId": "snap_anchors",
 	"comparison": {
 		"id": "cmp_anchors",
@@ -14,7 +14,7 @@
 		},
 		"engineVersion": "0.1.0",
 		"configurationVersion": "1",
-		"schemaVersion": "3.2.0"
+		"schemaVersion": "3.3.0"
 	},
 	"analyzers": [
 		{

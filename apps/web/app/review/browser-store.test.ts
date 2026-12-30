@@ -46,6 +46,7 @@ const everyNote: Notes = {
 		head: "3".repeat(40),
 		at: "2026-01-05T11:00:00Z",
 	},
+	resolvedFindings: [{ evidenceId: "ev_two", at: "2026-01-05T12:00:00Z" }],
 };
 const draft = (body: string) => (notes: Notes) => ({
 	...notes,
@@ -279,6 +280,8 @@ test.each<[string, unknown]>([
 	["a draft that is text", { comments: [], drafts: ["text"] }],
 	["an unknown decision", { ...everyNote, decision: { ...everyNote.decision, kind: "maybe" } }],
 	["a decision on no revision", { ...everyNote, decision: { kind: "approve", body: "" } }],
+	["resolved findings that aren't a list", { ...everyNote, resolvedFindings: {} }],
+	["a resolved finding with no time", { ...everyNote, resolvedFindings: [{ evidenceId: "ev" }] }],
 	["a decision that is null", { ...everyNote, decision: null }],
 ])("notes it can't read are never overwritten: %s", async (_, document) => {
 	const text = JSON.stringify(document);

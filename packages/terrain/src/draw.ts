@@ -4,7 +4,7 @@ import { projectionOf } from "./camera";
 import type { Projection, ScreenPoint, View, Viewport } from "./camera";
 import type { ContourRing } from "./field";
 import type { TerrainLayout } from "./layout";
-import { pointsAt } from "./scene";
+import { filesInArea, pointsAt } from "./scene";
 import type { TerrainEdges, TerrainPoint } from "./scene";
 
 /** What the drawing calls on a Canvas 2D context, on a page or off it. */
@@ -36,13 +36,13 @@ export interface TerrainPalette {
 	contour: string;
 	contourMajor: string;
 	border: string;
-	/** The regions of the selected file. */
+	/** The regions of the selected file, or the selected area. */
 	borderActive: string;
 	point: string;
-	/** The selected file, or what it's part of at the level drawn. */
+	/** The selected file or area, or what the file is part of at the level drawn. */
 	pointActive: string;
 	edge: string;
-	/** The edges of the selected file. */
+	/** The edges of the selected file, or of any file in the selected area. */
 	edgeActive: string;
 }
 
@@ -56,6 +56,8 @@ export interface Scene {
 	edges: TerrainEdges;
 	palette: TerrainPalette;
 	selectedFileId?: string;
+	/** A system or a subsystem, which is then drawn selected in place of the file. */
+	selectedAreaId?: string;
 }
 
 /** Line widths and radii, in CSS pixels. */
@@ -145,17 +147,17 @@ function drawContours(
 
 function drawEdges(
 	context: DrawContext,
-	{ edges, palette, selectedFileId }: Scene,
+	{ edges, palette }: Scene,
 	projection: Projection,
+	selected: ReadonlySet<string>,
 ): void {
 	const drawn = edges.edges.map((edge) => ({
 		curve: edge.curve,
 		active: edge.pairs.some(
-			({ sourceFileId, targetFileId }) =>
-				sourceFileId === selectedFileId || targetFileId === selectedFileId,
+			({ sourceFileId, targetFileId }) => selected.has(sourceFileId) || selected.has(targetFileId),
 		),
 	}));
-	// The selected file's edges come last, over the others.
+	// The selection's edges come last, over the others.
 	for (const active of [false, true]) {
 		context.beginPath();
 		for (const { curve } of drawn.filter((edge) => edge.active === active)) {
@@ -173,6 +175,9 @@ function drawEdges(
 		context.stroke();
 	}
 }
+
+/** Whether a point is a system or a subsystem. A group has its subsystem's ID, and is only a part of it. */
+const isArea = ({ kind }: TerrainPoint): boolean => kind === "system" || kind === "subsystem";
 
 function drawPoint(
 	context: DrawContext,
@@ -195,18 +200,29 @@ function drawPoint(
  * @param context The context of a canvas that the caller sized to the viewport times its ratio.
  */
 export function draw(context: DrawContext, scene: Scene): void {
-	const { layout, view, viewport, level, palette, selectedFileId } = scene;
+	const { layout, view, viewport, level, palette, selectedFileId, selectedAreaId } = scene;
 	const { width, height, pixelRatio } = viewport;
 	if (!(width > 0 && height > 0)) {
 		return;
 	}
 	const projection = projectionOf(layout, view, viewport);
-	const selected = layout.files.find(({ fileId }) => fileId === selectedFileId);
-	const parents = new Set([...(selected?.systemIds ?? []), ...(selected?.subsystemIds ?? [])]);
+	const file =
+		selectedAreaId === undefined
+			? layout.files.find(({ fileId }) => fileId === selectedFileId)
+			: undefined;
+	const activeAreas = new Set(
+		selectedAreaId === undefined
+			? [...(file?.systemIds ?? []), ...(file?.subsystemIds ?? [])]
+			: [selectedAreaId],
+	);
+	const selected =
+		selectedAreaId === undefined
+			? new Set(selectedFileId === undefined ? [] : [selectedFileId])
+			: filesInArea(layout, selectedAreaId);
 	const regions = layout.regions.map((region) => ({
 		region,
 		outline: projection.border(region),
-		active: parents.has(region.id),
+		active: activeAreas.has(region.id),
 	}));
 
 	context.save();
@@ -228,9 +244,12 @@ export function draw(context: DrawContext, scene: Scene): void {
 		context.strokeStyle = active ? palette.borderActive : palette.border;
 		context.stroke();
 	}
-	drawEdges(context, scene, projection);
+	drawEdges(context, scene, projection, selected);
 	for (const point of pointsAt(layout, level, selectedFileId)) {
-		const isSelected = selected !== undefined && point.fileIds.includes(selected.fileId);
+		const isSelected =
+			file === undefined
+				? isArea(point) && point.id === selectedAreaId
+				: point.fileIds.includes(file.fileId);
 		drawPoint(context, point, projection, isSelected ? palette.pointActive : palette.point);
 	}
 	context.restore();

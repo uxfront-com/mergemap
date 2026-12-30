@@ -1,0 +1,9 @@
+{
+	"id": "pr_482",
+	"number": 482,
+	"title": "Retry failed workflow steps",
+	"intent": "A step that fails runs again, with a longer wait each time.",
+	"author": "mira",
+	"openedAt": "2026-01-02T09:00:00Z",
+	"commitsUrl": "https://example.com/flowkit/pull/482/commits"
+}

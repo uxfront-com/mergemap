@@ -1,34 +1,41 @@
 <script setup lang="ts">
 import type { View } from "@mergemap/terrain";
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
+import ActivityTab from "../../../components/ActivityTab.vue";
+import ChecksTab from "../../../components/ChecksTab.vue";
+import CommitsTab from "../../../components/CommitsTab.vue";
+import CommitStrip from "../../../components/CommitStrip.vue";
 import DecisionDialog from "../../../components/DecisionDialog.vue";
+import FindingsTab from "../../../components/FindingsTab.vue";
+import OverviewTab from "../../../components/OverviewTab.vue";
 import ReviewChanges from "../../../components/ReviewChanges.vue";
 import ReviewTabs from "../../../components/ReviewTabs.vue";
 import { tabDisplay } from "../../../components/tabs";
+import type { FindingFilter } from "../../../components/tabs";
 import { writeAddress } from "../../../review/address";
 import { noFilter } from "../../../review/navigator";
+import { decisionWords, shortRevision } from "../../../review/words";
+import { useFindingsStore } from "../../../stores/findings";
 import { useReviewStore } from "../../../stores/review";
 import { useSelectionStore } from "../../../stores/selection";
 import { useWorkStore } from "../../../stores/work";
 import type { Decision } from "../../../stores/work";
-
-/** How much of a revision's ID is enough to tell it by. */
-const shortRevision = 7;
 
 const route = useRoute();
 const router = useRouter();
 const reviews = useReviewStore();
 const selection = useSelectionStore();
 const work = useWorkStore();
+const findings = useFindingsStore();
 
 const review = computed(() =>
 	reviews.state.status === "ready" ? reviews.state.review : undefined,
 );
 const revisions = computed(() => {
 	const comparison = review.value?.manifest.comparison;
-	return comparison && [comparison.base, comparison.head].map((id) => id.slice(0, shortRevision));
+	return comparison && [comparison.base, comparison.head].map(shortRevision);
 });
 const tab = computed(() => selection.address.tab);
 
@@ -44,15 +51,27 @@ watch(
 	},
 );
 
+/** Where the camera of each Overview is, by its comparison. It's apart from the one above. */
+const overviewViews = shallowRef(new Map<string, View>());
+const comparisonKey = computed(() => `${review.value?.id} ${review.value?.manifest.comparison.id}`);
+const overviewView = computed({
+	get: () => overviewViews.value.get(comparisonKey.value),
+	set: (view) => {
+		const views = new Map(overviewViews.value);
+		if (view === undefined) {
+			views.delete(comparisonKey.value);
+		} else {
+			views.set(comparisonKey.value, view);
+		}
+		overviewViews.value = views;
+	},
+});
+const findingFilter = ref<FindingFilter>({ kind: "", status: "" });
+
 const isDeciding = ref(false);
-const verdicts: Record<Decision["kind"], string> = {
-	approve: "Approved",
-	comment: "Commented",
-	"request-changes": "Changes requested",
-};
 const decided = computed(() => {
 	const { decision } = work.notes;
-	return decision && `${verdicts[decision.kind]} at ${decision.head.slice(0, shortRevision)}`;
+	return decision && `${decisionWords[decision.kind]} at ${shortRevision(decision.head)}`;
 });
 const unreviewed = computed(
 	() => review.value?.manifest.files.filter(({ fileId }) => !work.marked.has(fileId)).length ?? 0,
@@ -65,6 +84,35 @@ async function decide(kind: Decision["kind"], body: string): Promise<void> {
 /** Whether the page is the reader, whose parts stay in place around what scrolls. */
 const isReading = computed(
 	() => tab.value === "review-changes" && !ambiguous.value && selection.selected !== undefined,
+);
+
+const isReady = computed(
+	() =>
+		review.value !== undefined &&
+		selection.selected !== undefined &&
+		work.isRead &&
+		findings.isRead &&
+		ambiguous.value === undefined,
+);
+const main = useTemplateRef("main");
+/** The tab and the comparison that show, once they do. */
+const shown = computed(() => (isReady.value ? `${tab.value} ${comparisonKey.value}` : undefined));
+let before: string | undefined;
+// A link inside a tab goes away with it. The focus then goes on from the start of what it opened.
+watch(
+	shown,
+	async (now) => {
+		if (now === undefined) {
+			return;
+		}
+		const isMove = before !== undefined;
+		before = now;
+		await nextTick();
+		if (isMove && document.activeElement === document.body) {
+			main.value?.focus({ preventScroll: true });
+		}
+	},
+	{ flush: "post" },
 );
 
 /** An address with two comparisons doesn't say which revisions to show, so the page shows neither. */
@@ -111,9 +159,10 @@ watch(
 			<!-- A plain link loads the page again, since a browser may keep a failed import. -->
 			<p><a :href="route.fullPath">Try again</a></p>
 		</main>
-		<template v-else-if="review && selection.selected && work.isRead">
-			<ReviewTabs :address="selection.address" :file-count="review.manifest.files.length" />
-			<main :class="isReading ? 'reading' : 'page'">
+		<template v-else-if="review && selection.selected && isReady">
+			<ReviewTabs :address="selection.address" :review="review" />
+			<CommitStrip v-if="review.manifest !== review.full" :review="review" />
+			<main ref="main" tabindex="-1" :class="isReading ? 'reading' : 'page'">
 				<div v-if="!work.saving || selection.problems.length > 0" class="alerts">
 					<p v-if="!work.saving" role="alert">
 						This browser can't save your work. It's kept until you close this page.
@@ -123,8 +172,10 @@ watch(
 					</p>
 				</div>
 				<template v-if="tab">
-					<!-- The reader needs the room, and its tab names it already. -->
-					<h2 :class="{ 'visually-hidden': isReading }">{{ tabDisplay[tab].label }}</h2>
+					<!-- The reader needs the room, Overview starts with a title, and their tabs name them. -->
+					<h2 :class="{ 'visually-hidden': isReading || tab === 'overview' }">
+						{{ tabDisplay[tab].label }}
+					</h2>
 					<ReviewChanges
 						v-if="tab === 'review-changes'"
 						:key="review.manifest.snapshotId"
@@ -135,13 +186,30 @@ watch(
 						:decided="decided"
 						@finish="isDeciding = true"
 					/>
-					<p v-else>This tab has no content yet.</p>
+					<OverviewTab
+						v-else-if="tab === 'overview'"
+						:key="review.manifest.snapshotId"
+						v-model:map-view="overviewView"
+						:review="review"
+						:selected="selection.selected"
+						:decided="decided"
+						@finish="isDeciding = true"
+					/>
+					<FindingsTab
+						v-else-if="tab === 'findings'"
+						v-model:filter="findingFilter"
+						:review="review"
+						:chosen-id="selection.selected.anchor?.id"
+					/>
+					<ChecksTab v-else-if="tab === 'checks'" :review="review" />
+					<CommitsTab v-else-if="tab === 'commits'" :review="review" />
+					<ActivityTab v-else :key="review.manifest.snapshotId" :review="review" />
 				</template>
 			</main>
 			<DecisionDialog
 				:open="isDeciding"
 				:decision="work.notes.decision"
-				:findings="review.evidence"
+				:findings="findings.open"
 				:unreviewed="unreviewed"
 				:is-saved="work.saving"
 				@close="isDeciding = false"

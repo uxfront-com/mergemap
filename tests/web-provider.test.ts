@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
 
+import type { Tab } from "../apps/web/app/review/address";
 import { browserLock } from "../apps/web/app/review/browser-store";
 import { fixtureReviews } from "../apps/web/app/review/fixture-provider";
 import { NotFoundError } from "../apps/web/app/review/provider";
+import { resolveSelection } from "../apps/web/app/review/selection";
 import { memoryStorage } from "../apps/web/app/review/test-support";
 import { fixtureNames, openFixture } from "../packages/replay/src/index";
 import {
@@ -153,4 +155,61 @@ test("a file, a line or a side the review doesn't have is not found", async () =
 		await expect(asked).rejects.toThrow(message);
 	}
 	expect((await at("file_executor", "new", 92)).target).toMatchObject({ startLine: 92 });
+});
+
+test("a commit opens with its own files and marks, and the whole review's findings", async () => {
+	const provider = providerOn();
+	const whole = await provider.open("pr-482");
+	const commits = whole.commits ?? [];
+	expect(commits.map(({ comparisonId }) => comparisonId)).toEqual(
+		[1, 2, 3, 4, 5, 6, 7].map((place) => `cmp_482_${place}`),
+	);
+	expect(whole.full).toBe(whole.manifest);
+	for (const { comparisonId, id } of commits) {
+		const review = await provider.open("pr-482", comparisonId);
+		expect(review.manifest.comparison).toMatchObject({ id: comparisonId, head: id });
+		expect(review.scope).toEqual({ ...whole.scope, comparisonId });
+		expect(review).toMatchObject({ patterns: [], paths: [] });
+		for (const part of ["full", "evidence", "checks", "commits", "behaviorChanges"] as const) {
+			expect(review[part], part).toEqual(whole[part]);
+		}
+		for (const file of review.manifest.files) {
+			const patch = await provider.patch(review, file.fileId);
+			expect(patch, file.fileId).toMatchObject({ comparisonId, content: { kind: "hunks" } });
+			expect(await provider.anchor(review, file.fileId)).toMatchObject({ comparisonId });
+		}
+	}
+	await expect(provider.open("pr-482", "cmp_482_8")).rejects.toThrow(
+		"This review has no comparison “cmp_482_8”.",
+	);
+});
+
+test("T16: evidence never opens at a commit, and is still named on the other tabs", async () => {
+	const provider = providerOn();
+	const review = await provider.open("pr-482", "cmp_482_6");
+	const at = (tab: Tab, anchorId: string) =>
+		resolveSelection(review, {
+			reviewId: "pr-482",
+			tab,
+			selection: { scope: "file", view: "tree", anchorId },
+		});
+	for (const { id } of review.evidence) {
+		const reader = at("review-changes", id);
+		expect(reader.selected).toMatchObject({ anchor: undefined, file: undefined });
+		expect(reader.problems).toEqual([
+			{
+				part: "anchor",
+				message: `The anchor “${id}” is on the whole pull request, and not on this commit.`,
+			},
+		]);
+		const findings = at("findings", id);
+		expect(findings.problems).toEqual([]);
+		expect(findings.selected.anchor).toMatchObject({ id });
+		expect(findings.selected.anchor?.target).toBeUndefined();
+		expect(findings.address.selection).toMatchObject({
+			comparisonId: "cmp_482_6",
+			anchorId: id,
+			fileId: undefined,
+		});
+	}
 });

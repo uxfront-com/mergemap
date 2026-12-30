@@ -29,6 +29,17 @@ export const anchors: Case = {
 	folder: "scale/anchors",
 	snapshotId: "snap_anchors",
 	comparisonId: "cmp_anchors",
+	pullRequest: {
+		id: "pr_anchors",
+		number: 46,
+		title: "Plan routes by arrival time",
+		intent:
+			"A route is planned by when each parcel has to arrive, and the status feed tells people when that changes.",
+		author: "tomas",
+		openedAt: "2026-01-04T08:30:00Z",
+	},
+	commits: null,
+	checks: [],
 	repositoryId: "repo_parcelway",
 	analyzer: { id: "typescript", version: "0.1.0" },
 	systems: [

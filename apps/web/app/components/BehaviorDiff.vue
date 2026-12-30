@@ -10,6 +10,7 @@ import type { CitedPlace } from "../review/places";
 import type { Review } from "../review/provider";
 import { entitiesAt } from "../review/selection";
 import type { SelectedFile } from "../review/selection";
+import BehaviorText from "./BehaviorText.vue";
 
 const { review, file, scope, names } = defineProps<{
 	review: Review;
@@ -39,10 +40,10 @@ const crumbs = computed(() =>
 /** The lines a statement is about, then the evidence it rests on. */
 function placesOf({ id, anchors, evidenceIds }: BehaviorChange) {
 	return [
-		...citedPlaces({ id, anchors }, names, review.manifest.files),
+		...citedPlaces({ id, anchors }, names, review.full.files),
 		...review.evidence
 			.filter((evidence) => evidenceIds.includes(evidence.id))
-			.flatMap((evidence) => citedPlaces(evidence, names, review.manifest.files))
+			.flatMap((evidence) => citedPlaces(evidence, names, review.full.files))
 			.map((place) => ({ ...place, label: `Evidence at ${place.label}` })),
 	];
 }
@@ -80,18 +81,7 @@ function placesOf({ id, anchors, evidenceIds }: BehaviorChange) {
 					class="behavior-section"
 					:data-behavior="section.id"
 				>
-					<p class="behavior-text is-removed">
-						<span aria-hidden="true">−</span>
-						<span class="visually-hidden">Before: </span>
-						<del v-if="section.baseText !== null">{{ section.baseText }}</del>
-						<em v-else>Undocumented</em>
-					</p>
-					<p class="behavior-text is-added">
-						<span aria-hidden="true">+</span>
-						<span class="visually-hidden">After: </span>
-						<ins v-if="section.proposedText !== null">{{ section.proposedText }}</ins>
-						<em v-else>No longer documented</em>
-					</p>
+					<BehaviorText :section="section" />
 					<ul v-if="placesOf(section).length > 0" class="place-links">
 						<li v-for="place in placesOf(section)" :key="place.label">
 							<button type="button" class="text-button" @click="emit('follow', place)">
@@ -167,29 +157,6 @@ function placesOf({ id, anchors, evidenceIds }: BehaviorChange) {
 
 .behavior-section + .behavior-section {
 	margin-block-start: var(--ui--spacing--md);
-}
-
-.behavior-text {
-	display: grid;
-	grid-template-columns: 1rem minmax(0, 1fr);
-	gap: var(--ui--spacing--sm);
-	padding: var(--ui--spacing--xs) var(--ui--spacing--md);
-}
-
-.behavior-text.is-removed {
-	background: var(--ui--removed--surface);
-	color: var(--ui--removed--text);
-}
-
-.behavior-text.is-added {
-	background: var(--ui--added--surface);
-	color: var(--ui--added--text);
-}
-
-/* The text shows as it was recorded, with its own line breaks and spaces. */
-.behavior-text > :is(del, ins) {
-	text-decoration: none;
-	white-space: pre-wrap;
 }
 
 @media (pointer: coarse) {

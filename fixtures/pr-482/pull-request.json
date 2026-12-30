@@ -1,0 +1,8 @@
+{
+	"id": "pr_482",
+	"number": 482,
+	"title": "Retry failed workflow steps with backoff",
+	"intent": "A step that fails for a moment shouldn't end its workflow. The engine now runs it again, up to 4 times, and waits longer before each run.",
+	"author": "mira",
+	"openedAt": "2026-01-02T09:00:00Z"
+}

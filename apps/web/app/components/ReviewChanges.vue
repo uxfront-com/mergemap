@@ -9,7 +9,7 @@ import type { FileLine, Selection } from "../review/address";
 import { previewGroup } from "../review/groups";
 import type { GroupPreview } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
-import { fileNames } from "../review/map-text";
+import { reviewNames } from "../review/map-text";
 import { contextOf, isFiltering, nextUnreviewed, orderOf } from "../review/navigator";
 import type { Filter } from "../review/navigator";
 import type { CitedPlace } from "../review/places";
@@ -42,7 +42,7 @@ const work = useWorkStore();
 const patches = usePatchStore();
 
 const { files } = review.manifest;
-const names = fileNames(review.manifest);
+const names = reviewNames(review);
 const changedLines = Object.fromEntries(
 	files.flatMap(({ fileId, changedLines: lines }) =>
 		lines === undefined ? [] : [[fileId, lines.added + lines.removed]],

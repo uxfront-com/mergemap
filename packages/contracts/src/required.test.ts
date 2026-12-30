@@ -126,7 +126,7 @@ const evidence = {
 };
 
 // What every other shape requires: the fields the 7 records need beyond the contract table, and
-// the 6 records and shared shapes the table has no row for.
+// the 9 records and shared shapes the table has no row for.
 const otherCases: Array<{
 	record: RecordName;
 	of: string;
@@ -176,6 +176,24 @@ const otherCases: Array<{
 		paths: ["id", "anchors", "entity.kind", "entity.id"],
 	},
 	{ record: "anchor", of: "anchor", document: examples.anchor, paths: ["state", "target.kind"] },
+	{
+		record: "pull-request",
+		of: "pull-request",
+		document: examples["pull-request"],
+		paths: ["id", "number", "title", "intent", "author", "openedAt"],
+	},
+	{
+		record: "commit",
+		of: "commit",
+		document: examples.commit,
+		paths: ["id", "comparisonId", "title", "author", "committedAt"],
+	},
+	{
+		record: "check-run",
+		of: "check-run",
+		document: examples["check-run"],
+		paths: ["id", "name", "result", "revision", "output", "completedAt", "evidenceIds"],
+	},
 	{ record: "review-path", of: "review-path", document: examples["review-path"], paths: ["id"] },
 	{ record: "pattern", of: "pattern", document: examples.pattern, paths: ["id"] },
 	{

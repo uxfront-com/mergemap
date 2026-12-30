@@ -1,0 +1,229 @@
+{
+	"schemaVersion": "3.3.0",
+	"snapshotId": "snap_482_7",
+	"comparison": {
+		"id": "cmp_482_7",
+		"repositoryId": "repo_flowkit",
+		"targetTip": "0e9a82aa9f8d0df096551d0c27c2fdf13f4a67b2",
+		"base": "0e9a82aa9f8d0df096551d0c27c2fdf13f4a67b2",
+		"head": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+		"method": "explicit",
+		"permissions": {
+			"base": "full",
+			"head": "full"
+		},
+		"engineVersion": "0.1.0",
+		"configurationVersion": "1",
+		"schemaVersion": "3.3.0"
+	},
+	"analyzers": [
+		{
+			"id": "typescript",
+			"version": "0.1.0"
+		}
+	],
+	"systems": [
+		{
+			"id": "sys_core",
+			"name": "Core Engine"
+		},
+		{
+			"id": "sys_data",
+			"name": "Data Layer"
+		},
+		{
+			"id": "sys_api",
+			"name": "API Gateway"
+		},
+		{
+			"id": "sys_frontend",
+			"name": "Frontend"
+		},
+		{
+			"id": "sys_infrastructure",
+			"name": "Infrastructure"
+		},
+		{
+			"id": "sys_integrations",
+			"name": "Integrations"
+		}
+	],
+	"subsystems": [
+		{
+			"id": "sub_execution",
+			"name": "Execution",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_expressions",
+			"name": "Expressions",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_triggers",
+			"name": "Triggers",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_validation",
+			"name": "Validation",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_storage",
+			"name": "Storage",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_queries",
+			"name": "Queries",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_cache",
+			"name": "Cache",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_routing",
+			"name": "Routing",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_auth",
+			"name": "Auth",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_rate_limits",
+			"name": "Rate limits",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_editor",
+			"name": "Editor",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_workspace",
+			"name": "Workspace",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_design_system",
+			"name": "Design system",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_onboarding",
+			"name": "Onboarding",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_observability",
+			"name": "Observability",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_deployments",
+			"name": "Deployments",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_secrets",
+			"name": "Secrets",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_queues",
+			"name": "Queues",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_webhooks",
+			"name": "Webhooks",
+			"systemId": "sys_integrations"
+		},
+		{
+			"id": "sub_connectors",
+			"name": "Connectors",
+			"systemId": "sys_integrations"
+		},
+		{
+			"id": "sub_oauth",
+			"name": "OAuth",
+			"systemId": "sys_integrations"
+		}
+	],
+	"files": [
+		{
+			"fileId": "file_notify",
+			"oldPath": "src/webhooks/notify.ts",
+			"newPath": "src/webhooks/notify.ts",
+			"oldBlob": "8f62c6ca5b9d333e3d1fc490cdd69f3d815b7978",
+			"newBlob": "55a595ea2856dd904c6ac405bcf7faaea4eb7094",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:1e5ba9be451b8382dfc15170b6fe1430de51455b1095d8de86ca80ab49b3342d",
+			"ownerIds": ["sub_webhooks"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 4,
+				"removed": 1
+			}
+		}
+	],
+	"unchangedFiles": [
+		{
+			"fileId": "file_executor",
+			"path": "src/execution/executor.ts",
+			"blob": "82a08f1a229e55ce6880daa86081e6a968dc5522",
+			"ownerIds": ["sub_execution"]
+		}
+	],
+	"edges": [
+		{
+			"id": "edge_notify_executor",
+			"kind": "imports",
+			"sourceFileId": "file_notify",
+			"target": {
+				"kind": "file",
+				"fileId": "file_executor"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		}
+	],
+	"coverage": [
+		{
+			"scope": {
+				"kind": "root",
+				"path": ""
+			},
+			"capabilities": {
+				"repository": {
+					"status": "available"
+				},
+				"syntax": {
+					"status": "available"
+				},
+				"semantics": {
+					"status": "available"
+				},
+				"framework": {
+					"status": "available"
+				},
+				"verification": {
+					"status": "available"
+				}
+			}
+		}
+	],
+	"evidenceIds": []
+}

@@ -1,13 +1,13 @@
 import { expect, test } from "vitest";
 
-import type { Selection } from "./address";
+import type { Selection, Tab } from "./address";
 import { entitiesAt, resolveSelection } from "./selection";
 import { madeUpReview } from "./test-support";
 
-const resolve = (selection: Partial<Selection>) =>
+const resolve = (selection: Partial<Selection>, tab: Tab = "review-changes") =>
 	resolveSelection(madeUpReview(), {
 		reviewId: "review",
-		tab: "review-changes",
+		tab,
 		selection: { scope: "file", view: "plan", ...selection },
 	});
 
@@ -111,4 +111,43 @@ test("a line needs a file, and a side that file has", () => {
 	const unknown = resolve({ fileId: "file_x", line: added });
 	expect(unknown.problems.map(({ part }) => part)).toEqual(["file"]);
 	expect(unknown.selected.line).toBeUndefined();
+});
+
+test("an area is a system or a subsystem, beside the file that's open", () => {
+	const { selected, address, problems } = resolve({ areaId: "sub_2", fileId: "file_a" });
+	expect(problems).toEqual([]);
+	expect(selected.area).toEqual({ kind: "subsystem", id: "sub_2", name: "Two" });
+	expect(selected.file?.fileId).toBe("file_a");
+	expect(address.selection).toMatchObject({ areaId: "sub_2", fileId: "file_a" });
+	expect(resolve({ areaId: "sys_b" }).selected.area).toEqual({
+		kind: "system",
+		id: "sys_b",
+		name: "System B",
+	});
+
+	const unknown = resolve({ areaId: "file_a" });
+	expect(unknown.problems).toEqual([
+		{ part: "area", message: "This review has no area “file_a”." },
+	]);
+	expect(unknown.address.selection.areaId).toBeUndefined();
+});
+
+test("off Review changes, an anchor names its record wherever it is", () => {
+	for (const [change, target] of [
+		[{ anchorId: "ev_two" }, { startLine: 4 }],
+		[{ fileId: "file_shared", anchorId: "ev_two" }, { startLine: 9 }],
+		[{ fileId: "file_free", anchorId: "ev_two" }, undefined],
+		[{ anchorId: "bc_removed" }, undefined],
+	] as const) {
+		const { selected, address, problems } = resolve(change, "findings");
+		expect(problems).toEqual([]);
+		expect(address.selection.anchorId).toBe(change.anchorId);
+		expect(selected.anchor?.id).toBe(change.anchorId);
+		if (target === undefined) {
+			expect(selected.anchor?.target).toBeUndefined();
+		} else {
+			expect(selected.anchor?.target).toMatchObject(target);
+		}
+	}
+	expect(resolve({ anchorId: "ev_x" }, "findings").problems).toHaveLength(1);
 });

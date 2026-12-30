@@ -77,6 +77,18 @@ export const patterns: Case = {
 	folder: "scale/patterns",
 	snapshotId: "snap_patterns",
 	comparisonId: "cmp_patterns",
+	// It has no intent, as a pull request with an empty description does.
+	pullRequest: {
+		id: "pr_patterns",
+		number: 415,
+		title: "Link each warning to its guide",
+		intent: "",
+		author: "noor",
+		openedAt: "2026-01-04T14:10:00Z",
+		commitsUrl: "https://example.com/lantern/pull/415/commits",
+	},
+	commits: null,
+	checks: [],
 	repositoryId: "repo_lantern",
 	analyzer: { id: "markdown", version: "0.1.0" },
 	systems: [

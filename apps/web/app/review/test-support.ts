@@ -39,44 +39,48 @@ const changed = (
 
 /** A small made-up review, with a file for each kind of ownership. */
 export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
+	const manifest: SnapshotManifest = {
+		schemaVersion: "3.0.0",
+		snapshotId: "snap_1",
+		comparison: {
+			id: comparisonId,
+			repositoryId: "repo_1",
+			targetTip: "1".repeat(40),
+			base: "2".repeat(40),
+			head: "3".repeat(40),
+			method: "merge-base",
+			permissions: { base: "full", head: "full" },
+			engineVersion: "1",
+			configurationVersion: "1",
+			schemaVersion: "3.0.0",
+		},
+		analyzers: [],
+		systems: [
+			{ id: "sys_a", name: "System A" },
+			{ id: "sys_b", name: "System B" },
+		],
+		subsystems: [
+			{ id: "sub_1", name: "One", systemId: "sys_a" },
+			{ id: "sub_2", name: "Two", systemId: "sys_a" },
+			{ id: "sub_3", name: "Three", systemId: "sys_b" },
+		],
+		files: [
+			changed("file_a", ["sub_1"], { oldPath: null, newPath: "a.ts" }),
+			changed("file_shared", ["sub_3", "sub_2", "sub_1"], { oldPath: null, newPath: "s.ts" }),
+			changed("file_free", [], { oldPath: "gone.ts", newPath: null }),
+		],
+		unchangedFiles: [{ fileId: "file_same", path: "same.ts", blob, ownerIds: ["sub_3"] }],
+		edges: [],
+		coverage: [],
+		evidenceIds: ["ev_two", "both"],
+	};
 	return {
 		id,
 		scope: { reviewId: id, reviewerId: "user_1", comparisonId },
-		manifest: {
-			schemaVersion: "3.0.0",
-			snapshotId: "snap_1",
-			comparison: {
-				id: comparisonId,
-				repositoryId: "repo_1",
-				targetTip: "1".repeat(40),
-				base: "2".repeat(40),
-				head: "3".repeat(40),
-				method: "merge-base",
-				permissions: { base: "full", head: "full" },
-				engineVersion: "1",
-				configurationVersion: "1",
-				schemaVersion: "3.0.0",
-			},
-			analyzers: [],
-			systems: [
-				{ id: "sys_a", name: "System A" },
-				{ id: "sys_b", name: "System B" },
-			],
-			subsystems: [
-				{ id: "sub_1", name: "One", systemId: "sys_a" },
-				{ id: "sub_2", name: "Two", systemId: "sys_a" },
-				{ id: "sub_3", name: "Three", systemId: "sys_b" },
-			],
-			files: [
-				changed("file_a", ["sub_1"], { oldPath: null, newPath: "a.ts" }),
-				changed("file_shared", ["sub_3", "sub_2", "sub_1"], { oldPath: null, newPath: "s.ts" }),
-				changed("file_free", [], { oldPath: "gone.ts", newPath: null }),
-			],
-			unchangedFiles: [{ fileId: "file_same", path: "same.ts", blob, ownerIds: ["sub_3"] }],
-			edges: [],
-			coverage: [],
-			evidenceIds: ["ev_two", "both"],
-		},
+		manifest,
+		full: manifest,
+		checks: [],
+		commits: null,
 		evidence: [
 			{
 				id: "ev_two",

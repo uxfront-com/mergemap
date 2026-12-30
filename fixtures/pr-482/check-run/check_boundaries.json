@@ -1,0 +1,9 @@
+{
+	"id": "check_boundaries",
+	"name": "Import boundaries",
+	"result": "warning",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"output": "RetrySettings.vue imports from src/storage, which the interface may not.",
+	"completedAt": "2026-01-05T09:22:00Z",
+	"evidenceIds": ["ev_boundary"]
+}

@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "3.2.0";
+pub const SCHEMA_VERSION: &str = "3.3.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -697,6 +697,106 @@ pub struct ChangedLines {
     pub added: u32,
     pub removed: u32,
 }
+///One check that ran on a revision, or still does.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct CheckRun {
+    ///Null until it finishes.
+    #[serde(
+        rename = "completedAt",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub completed_at: ::std::option::Option<Timestamp>,
+    ///The findings it supports.
+    #[serde(rename = "evidenceIds")]
+    pub evidence_ids: ::std::vec::Vec<Id>,
+    pub id: Id,
+    pub name: Text,
+    pub output: ::std::string::String,
+    pub result: CheckRunResult,
+    ///The revision it tested, which may not be the head.
+    pub revision: ObjectId,
+}
+///`CheckRunResult`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum CheckRunResult {
+    #[serde(rename = "pending")]
+    Pending,
+    #[serde(rename = "passed")]
+    Passed,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+    #[serde(rename = "skipped")]
+    Skipped,
+}
+impl ::std::convert::TryFrom<&str> for CheckRunResult {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CheckRunResult {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for CheckRunResult {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Pending => f.write_str("pending"),
+            Self::Passed => f.write_str("passed"),
+            Self::Failed => f.write_str("failed"),
+            Self::Warning => f.write_str("warning"),
+            Self::Cancelled => f.write_str("cancelled"),
+            Self::Skipped => f.write_str("skipped"),
+        }
+    }
+}
+impl ::std::str::FromStr for CheckRunResult {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "pending" => Ok(Self::Pending),
+            "passed" => Ok(Self::Passed),
+            "failed" => Ok(Self::Failed),
+            "warning" => Ok(Self::Warning),
+            "cancelled" => Ok(Self::Cancelled),
+            "skipped" => Ok(Self::Skipped),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 ///The `codespace.json` at the root of a repository: its systems, their subsystems and the paths each one owns.
 #[derive(
     ::serde::Deserialize,
@@ -810,6 +910,29 @@ pub struct CodespaceSystem {
     pub id: CodespaceId,
     pub name: Text,
     pub subsystems: ::std::vec::Vec<CodespaceSubsystem>,
+}
+///One commit of a pull request. Its files are the snapshot manifest of its own comparison.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Commit {
+    pub author: Text,
+    #[serde(rename = "committedAt")]
+    pub committed_at: Timestamp,
+    ///The comparison from the commit's parent to the commit.
+    #[serde(rename = "comparisonId")]
+    pub comparison_id: Id,
+    ///The commit's object ID.
+    pub id: ObjectId,
+    pub title: ::std::string::String,
 }
 ///The pinned pair of revisions a review reads.
 #[derive(
@@ -2288,6 +2411,98 @@ impl ::std::str::FromStr for PlainApiErrorCode {
 pub struct Producer {
     pub id: Id,
     pub version: Text,
+}
+///What the provider says of the pull request a review is on.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct PullRequest {
+    pub author: Text,
+    ///The provider's page of the commits. It becomes a link, so it is `https` only.
+    #[serde(
+        rename = "commitsUrl",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub commits_url: ::std::option::Option<PullRequestCommitsUrl>,
+    pub id: Id,
+    ///What the author says the change is for. Empty when they gave none.
+    pub intent: ::std::string::String,
+    pub number: ::std::num::NonZeroU32,
+    #[serde(rename = "openedAt")]
+    pub opened_at: Timestamp,
+    pub title: Text,
+}
+///The provider's page of the commits. It becomes a link, so it is `https` only.
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct PullRequestCommitsUrl(::std::string::String);
+impl ::std::ops::Deref for PullRequestCommitsUrl {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<PullRequestCommitsUrl> for ::std::string::String {
+    fn from(value: PullRequestCommitsUrl) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for PullRequestCommitsUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^https://", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^https://\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PullRequestCommitsUrl {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for PullRequestCommitsUrl {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for PullRequestCommitsUrl {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for PullRequestCommitsUrl {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 ///A name a file uses from elsewhere, as the file writes it.
 #[derive(

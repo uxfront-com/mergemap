@@ -1,0 +1,27 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "commit.schema.json",
+	"title": "Commit",
+	"description": "One commit of a pull request. Its files are the snapshot manifest of its own comparison.",
+	"type": "object",
+	"required": ["id", "comparisonId", "title", "author", "committedAt"],
+	"properties": {
+		"id": {
+			"description": "The commit's object ID.",
+			"$ref": "common.schema.json#/$defs/ObjectId"
+		},
+		"comparisonId": {
+			"description": "The comparison from the commit's parent to the commit.",
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"title": {
+			"type": "string"
+		},
+		"author": {
+			"$ref": "common.schema.json#/$defs/Text"
+		},
+		"committedAt": {
+			"$ref": "common.schema.json#/$defs/Timestamp"
+		}
+	}
+}

@@ -17,15 +17,24 @@ export interface SelectedFile {
 	ownerIds: Array<string>;
 }
 
+/** A system or a subsystem of the review. */
+export interface Area {
+	kind: "system" | "subsystem";
+	id: string;
+	name: string;
+}
+
 /** What an address selects, as the review's own records. */
 export interface Selected {
+	area?: Area;
 	file?: SelectedFile;
 	line?: FileLine;
 	scope: Scope;
 	view: View;
 	path?: ReviewPath;
 	pattern?: Pattern;
-	anchor?: { id: string; about: string; target: Anchor["target"] };
+	/** A record of the review. Only one with a place in the open file has a target. */
+	anchor?: { id: string; about: string; target?: Anchor["target"] };
 }
 
 /** An address resolved in its review. */
@@ -40,12 +49,20 @@ export interface Resolution {
 export const pathOf = ({ newPath, oldPath, fileId }: FileChange): string =>
 	newPath ?? oldPath ?? fileId;
 
-function findFile(manifest: SnapshotManifest, fileId: string): SelectedFile | undefined {
+/** A file of the snapshot by its ID, changed or not. */
+export function findFile(manifest: SnapshotManifest, fileId: string): SelectedFile | undefined {
 	const changed = manifest.files.find((file) => file.fileId === fileId);
 	if (changed !== undefined) {
 		return { fileId, path: pathOf(changed), ownerIds: changed.ownerIds };
 	}
 	return manifest.unchangedFiles.find((file) => file.fileId === fileId);
+}
+
+/** A system or a subsystem by its ID. An ID in both kinds means the system. */
+export function findArea({ systems, subsystems }: SnapshotManifest, id: string): Area | undefined {
+	const system = systems.find((candidate) => candidate.id === id);
+	const found = system ?? subsystems.find((candidate) => candidate.id === id);
+	return found && { kind: system ? "system" : "subsystem", id, name: found.name };
 }
 
 /** Why a file has no such line, for a line that needs a side the change doesn't have. */
@@ -113,6 +130,9 @@ function findRecord({ evidence, behaviorChanges }: Review, id: string) {
 /**
  * Finds what an address selects in the review it opened. An ID that leads nowhere is a problem and
  * selects nothing, and nothing else is selected in its place.
+ *
+ * Review changes opens a record at its line, so its anchor has to be on the open comparison. Every
+ * other tab only names the record, whatever comparison is open.
  */
 export function resolveSelection(
 	review: Review,
@@ -135,6 +155,8 @@ export function resolveSelection(
 	};
 
 	const { fileId, anchorId } = selection;
+	const comparisonId = manifest.comparison.id;
+	const area = found("area", selection.areaId, (id) => findArea(manifest, id));
 	let file = found("file", fileId, (id) => findFile(manifest, id));
 	const path = found("path", selection.pathId, (id) => review.paths.find((p) => p.id === id));
 	const pattern = found("pattern", selection.patternId, (id) =>
@@ -144,13 +166,19 @@ export function resolveSelection(
 
 	let anchor: Selected["anchor"];
 	if (anchorId !== undefined && record !== undefined) {
-		const at = record.anchors.find(
-			(candidate) => fileId === undefined || candidate.fileId === fileId,
-		);
+		const here = record.anchors.filter((candidate) => candidate.comparisonId === comparisonId);
+		const at = here.find((candidate) => fileId === undefined || candidate.fileId === fileId);
 		const anchored = at === undefined ? undefined : findFile(manifest, at.fileId);
 		if (at !== undefined && anchored !== undefined) {
 			file = anchored;
 			anchor = { id: anchorId, about: record.about, target: at.target };
+		} else if (tab !== "review-changes") {
+			anchor = { id: anchorId, about: record.about };
+		} else if (here.length === 0 && record.anchors.length > 0) {
+			problems.push({
+				part: "anchor",
+				message: `The anchor “${anchorId}” is on the whole pull request, and not on this commit.`,
+			});
 		} else if (fileId === undefined || file !== undefined) {
 			const place = file === undefined ? "this review" : `the file “${file.fileId}”`;
 			problems.push({
@@ -172,6 +200,7 @@ export function resolveSelection(
 
 	return {
 		selected: {
+			area,
 			file,
 			line,
 			scope: selection.scope,
@@ -184,7 +213,8 @@ export function resolveSelection(
 			reviewId,
 			tab,
 			selection: {
-				comparisonId: manifest.comparison.id,
+				comparisonId,
+				areaId: area?.id,
 				fileId: file?.fileId,
 				line,
 				scope: selection.scope,

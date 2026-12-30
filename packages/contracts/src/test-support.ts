@@ -3,29 +3,35 @@ import anchor from "../examples/anchor.json" with { type: "json" };
 import apiError from "../examples/api-error.json" with { type: "json" };
 import behaviorChangeRemoved from "../examples/behavior-change-removed.json" with { type: "json" };
 import behaviorChange from "../examples/behavior-change.json" with { type: "json" };
+import checkRun from "../examples/check-run.json" with { type: "json" };
 import codespace from "../examples/codespace.json" with { type: "json" };
+import commit from "../examples/commit.json" with { type: "json" };
 import comparison from "../examples/comparison.json" with { type: "json" };
 import coverage from "../examples/coverage.json" with { type: "json" };
 import fileChange from "../examples/file-change.json" with { type: "json" };
 import filePatchUnavailable from "../examples/file-patch-unavailable.json" with { type: "json" };
 import filePatch from "../examples/file-patch.json" with { type: "json" };
 import pattern from "../examples/pattern.json" with { type: "json" };
+import pullRequest from "../examples/pull-request.json" with { type: "json" };
 import reviewMark from "../examples/review-mark.json" with { type: "json" };
 import reviewPath from "../examples/review-path.json" with { type: "json" };
 import snapshotManifest from "../examples/snapshot-manifest.json" with { type: "json" };
 
-/** The example document of each of the contract's 13 records. */
+/** The example document of each of the contract's 16 records. */
 export const examples = {
 	"analyzer-message": analyzerMessage,
 	anchor,
 	"api-error": apiError,
 	"behavior-change": behaviorChange,
+	"check-run": checkRun,
 	codespace,
+	commit,
 	comparison,
 	coverage,
 	"file-change": fileChange,
 	"file-patch": filePatch,
 	pattern,
+	"pull-request": pullRequest,
 	"review-mark": reviewMark,
 	"review-path": reviewPath,
 	"snapshot-manifest": snapshotManifest,

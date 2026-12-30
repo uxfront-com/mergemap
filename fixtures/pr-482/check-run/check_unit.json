@@ -1,0 +1,9 @@
+{
+	"id": "check_unit",
+	"name": "Unit tests",
+	"result": "passed",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"output": "Ran 214 tests, and all of them passed.",
+	"completedAt": "2026-01-05T09:24:00Z",
+	"evidenceIds": []
+}

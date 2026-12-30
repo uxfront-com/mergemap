@@ -1,6 +1,6 @@
 import type { Pattern, ReviewPath, SnapshotManifest } from "@mergemap/contracts";
 import { InconsistentTopologyError, resolveOwnership } from "@mergemap/graph";
-import type { FileOwnership } from "@mergemap/graph";
+import type { FileOwnership, OwnedFile } from "@mergemap/graph";
 
 import type { View } from "./address";
 import { behaviorAround } from "./behavior";
@@ -18,7 +18,13 @@ export interface TreeGroup {
 }
 
 /** The owners as the graph resolves them. When they contradict each other, no file has one. */
-function ownershipOf({ systems, subsystems, files }: SnapshotManifest): Array<FileOwnership> {
+export function ownershipOf({
+	systems,
+	subsystems,
+	files,
+}: Pick<SnapshotManifest, "systems" | "subsystems"> & {
+	files: Array<OwnedFile>;
+}): Array<FileOwnership> {
 	try {
 		return resolveOwnership({ systems, subsystems, files }).files;
 	} catch (error) {
