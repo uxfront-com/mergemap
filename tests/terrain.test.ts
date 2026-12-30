@@ -7,13 +7,18 @@ import {
 	createLayoutWorker,
 	draw,
 	edgesAt,
+	filesInArea,
+	fitArea,
 	fitConnections,
 	frame,
+	frameArea,
 	initialView,
 	layoutTerrain,
 	levelAt,
 	MAX_PITCH,
+	MAX_ZOOM,
 	MIN_PITCH,
+	MIN_ZOOM,
 	orbit,
 	pan,
 	pointsAt,
@@ -62,11 +67,16 @@ function drawingOf(
 	level: Level,
 	view: View = initialView(layout),
 	selectedFileId?: string,
+	selectedAreaId?: string,
 ): Array<Call> {
 	const { context, calls } = recorder();
 	const edges = edgesAt(layout, input.edges, level, selectedFileId);
 	const scene = { layout, view, viewport: desktop, level, edges, palette };
-	draw(context, selectedFileId === undefined ? scene : { ...scene, selectedFileId });
+	draw(context, {
+		...scene,
+		...(selectedFileId !== undefined && { selectedFileId }),
+		...(selectedAreaId !== undefined && { selectedAreaId }),
+	});
 	return calls;
 }
 
@@ -293,6 +303,84 @@ test.each([
 	expect(edges.some((edge) => edge.source.id === target && edge.target.id === source)).toBe(false);
 });
 
+test("Scheduler to database: one connection holds the pair at every zoom, in and out", async () => {
+	const { input, layout } = await open("pr-482");
+	const steps = 60;
+	const inward = Array.from(
+		{ length: steps + 1 },
+		(_, step) => MIN_ZOOM * (MAX_ZOOM / MIN_ZOOM) ** (step / steps),
+	);
+	for (const size of [desktop, phone]) {
+		const seen = new Set<Level>();
+		let level: Level | undefined;
+		for (const zoom of [...inward, ...[...inward].reverse()]) {
+			level = levelAt(layout, { ...initialView(layout), zoom }, size, level);
+			seen.add(level);
+			const holding = edgesAt(layout, input.edges, level).edges.filter(({ pairs }) =>
+				pairs.some(({ edgeId }) => edgeId === "edge_scheduler_database"),
+			);
+			expect(holding, `zoom ${zoom}`).toHaveLength(1);
+			expect(holding[0]?.source).not.toEqual(holding[0]?.target);
+		}
+		expect([...seen].sort()).toEqual([...levels].sort());
+	}
+});
+
+test("C4: every area of pr-482 is centered at its level, and fits with its connections", async () => {
+	const { input, layout } = await open("pr-482");
+	const margin = 48;
+	const start = orbit(initialView(layout), { yaw: 0.7, pitch: 0.2 });
+	expect(layout.regions).toHaveLength(27);
+	let connected = 0;
+	for (const { id, kind, anchor, state } of layout.regions) {
+		for (const size of [desktop, phone]) {
+			const centered = frameArea(layout, start, size, id);
+			expect(centered, id).not.toEqual(start);
+			expect(centered).toMatchObject({ yaw: start.yaw, pitch: start.pitch });
+			expect(levelAt(layout, centered, size)).toBe(kind);
+			if (kind === "subsystem") {
+				expectAt(
+					projectionOf(layout, centered, size).point(anchor),
+					size.width / 2,
+					size.height / 2,
+				);
+			}
+
+			const fitted = fitArea(layout, start, size, input.edges, id, margin);
+			expect(fitted, id).not.toEqual(start);
+			const curves = edgesAt(layout, input.edges, kind)
+				.edges.filter(({ source, target }) => source.id === id || target.id === id)
+				.flatMap(({ curve }) => curve);
+			if (curves.length === 0) {
+				expect(fitted).toEqual(centered);
+				continue;
+			}
+			connected += 1;
+			expect(state).not.toBe("empty");
+			const { point } = projectionOf(layout, fitted, size);
+			for (const { x, y } of curves.map(point)) {
+				expect(x).toBeGreaterThan(margin - 0.5);
+				expect(x).toBeLessThan(size.width - margin + 0.5);
+				expect(y).toBeGreaterThan(margin - 0.5);
+				expect(y).toBeLessThan(size.height - margin + 0.5);
+			}
+		}
+	}
+	// All 6 systems and all 8 touched subsystems, at both sizes.
+	expect(connected).toBe(2 * (6 + 8));
+});
+
+test("an area the map doesn't have, or an empty viewport, leaves the view as it is", async () => {
+	const { input, layout } = await open("pr-482");
+	const view = initialView(layout);
+	const empty = { width: 0, height: 0, pixelRatio: 1 };
+	expect(frameArea(layout, view, desktop, "sub_x")).toBe(view);
+	expect(fitArea(layout, view, desktop, input.edges, "sub_x", 0)).toBe(view);
+	expect(frameArea(layout, view, empty, "sub_cache")).toBe(view);
+	expect(fitArea(layout, view, empty, input.edges, "sub_execution", 0)).toBe(view);
+	expect(filesInArea(layout, "sub_x")).toEqual(new Set());
+});
+
 test.each([
 	["pr-482", "file_scheduler"],
 	["scale/anchors", undefined],
@@ -466,6 +554,23 @@ test("the selected file's parents, edges and point are drawn active", async () =
 	// The executor imports the scheduler, which imports the database and the pending query.
 	expect(activeEdges).toHaveLength(1);
 	expect(activeEdges[0]).toHaveLength(3);
+});
+
+test.each([
+	// Execution uses Storage, Queries and Observability, and Routing and Webhooks use it.
+	["subsystem", "sub_execution", 5],
+	["system", "sub_execution", 4],
+	["system", "sys_core", 4],
+	["subsystem", "sub_cache", 0],
+] as const)("at %s level, %s is drawn active with %i connections", async (level, id, count) => {
+	const review = await open("pr-482");
+	// The area takes the place of the file, so nothing of the file is active.
+	const calls = drawingOf(review, level, undefined, "file_history", id);
+	const isShown = pointsAt(review.layout, level).some((point) => point.id === id);
+
+	expect(pathsIn(calls, palette.borderActive)).toHaveLength(1);
+	expect(calls.filter(({ color }) => color === palette.pointActive)).toHaveLength(isShown ? 1 : 0);
+	expect(pathsIn(calls, palette.edgeActive).flat()).toHaveLength(count);
 });
 
 test("contours are traced on the ground's plane, in canvas pixels", async () => {

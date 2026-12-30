@@ -4,7 +4,7 @@ import { OrthographicCamera, Vector3 } from "three";
 
 import { SUBSYSTEM_SIZE } from "./layout";
 import type { Region, TerrainLayout } from "./layout";
-import { edgesAt, targetOf } from "./scene";
+import { edgesAt, middleOf, regionOf, targetOf } from "./scene";
 import type { GroundPoint, WorldPoint } from "./types";
 
 /** A point on screen, in CSS pixels from the viewport's top left, or a distance in them. */
@@ -312,7 +312,33 @@ export function frame(
 	fileId: string,
 	level: Level,
 ): View {
-	const target = targetOf(layout, fileId, level);
+	return centerOn(layout, view, viewport, targetOf(layout, fileId, level), level);
+}
+
+/**
+ * Centers a system or a subsystem, at the angles the view has: the middle of its peaks, or its
+ * label's place when it has no changed file. The view then shows the level the area is at.
+ */
+export function frameArea(
+	layout: TerrainLayout,
+	view: View,
+	viewport: Viewport,
+	areaId: string,
+): View {
+	const region = regionOf(layout, areaId);
+	return region === undefined
+		? view
+		: centerOn(layout, view, viewport, middleOf(layout, region), region.kind);
+}
+
+/** Centers a point, at a zoom that shows a level. With no point the view stays as it is. */
+function centerOn(
+	layout: TerrainLayout,
+	view: View,
+	viewport: Viewport,
+	target: WorldPoint | undefined,
+	level: Level,
+): View {
 	if (isEmpty(viewport) || target === undefined) {
 		return view;
 	}
@@ -344,10 +370,57 @@ export function fitConnections(
 	const connected = edgesAt(layout, edges, "file", fileId).edges.filter(
 		({ source, target: end }) => source.id === fileId || end.id === fileId,
 	);
+	const points = [target, ...connected.flatMap(({ curve }) => curve)];
+	return fitPoints(layout, view, viewport, points, "file", margin);
+}
+
+/**
+ * Shows a system or a subsystem with everything it connects to directly, at the angles the view
+ * has. The connections may be far apart, so the view may then show whole systems. An area with no
+ * connection is centered.
+ *
+ * @param margin The CSS pixels to keep free on each side, for labels.
+ */
+export function fitArea(
+	layout: TerrainLayout,
+	view: View,
+	viewport: Viewport,
+	edges: Array<DependencyEdge>,
+	areaId: string,
+	margin: number,
+): View {
+	const region = regionOf(layout, areaId);
+	if (isEmpty(viewport) || region === undefined) {
+		return view;
+	}
+	const connected = edgesAt(layout, edges, region.kind).edges.filter(({ source, target }) =>
+		[source, target].some(({ kind, id }) => kind === region.kind && id === areaId),
+	);
+	return connected.length === 0
+		? frameArea(layout, view, viewport, areaId)
+		: fitPoints(
+				layout,
+				view,
+				viewport,
+				connected.flatMap(({ curve }) => curve),
+				region.kind,
+				margin,
+			);
+}
+
+/** Shows every one of some points. Close ones fill no more than `frame` shows at the level. */
+function fitPoints(
+	layout: TerrainLayout,
+	view: View,
+	viewport: Viewport,
+	points: Array<WorldPoint>,
+	level: Level,
+	margin: number,
+): View {
 	const camera = cameraOf(layout, view, viewport);
 	const { right, up } = camera;
 	const box = { left: Infinity, right: -Infinity, bottom: Infinity, top: -Infinity };
-	for (const { x, y, z } of [target, ...connected.flatMap(({ curve }) => curve)]) {
+	for (const { x, y, z } of points) {
 		const point = new Vector3(x, y, z);
 		box.left = Math.min(box.left, point.dot(right));
 		box.right = Math.max(box.right, point.dot(right));
@@ -361,8 +434,7 @@ export function fitConnections(
 	const zoom = Math.min(
 		(viewport.width - 2 * margin) / (base * (box.right - box.left)),
 		(viewport.height - 2 * margin) / (base * (box.top - box.bottom)),
-		// Close connections fill no more of the screen than a file on its own does.
-		subsystemZoom(layout, viewport) * FRAME_ZOOM.file,
+		subsystemZoom(layout, viewport) * FRAME_ZOOM[level],
 	);
 	return { ...view, ...groundBehind(camera, middle), zoom: clamp(zoom, MIN_ZOOM, MAX_ZOOM) };
 }

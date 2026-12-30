@@ -52,6 +52,22 @@ function ownerAt(file: FileOwnership, level: "system" | "subsystem"): string | u
 	return owners.length === 1 ? owners[0] : undefined;
 }
 
+/** The region of a system or a subsystem, or nothing for an ID the layout doesn't have. */
+export const regionOf = (layout: TerrainLayout, areaId: string): Region | undefined =>
+	layout.regions.find(({ id }) => id === areaId);
+
+/** Every file that a system or a subsystem alone owns, changed or not. */
+export function filesInArea(layout: TerrainLayout, areaId: string): Set<string> {
+	const region = regionOf(layout, areaId);
+	return new Set(
+		region === undefined
+			? []
+			: [...layout.files, ...layout.unchangedFiles].flatMap((file) =>
+					ownerAt(file, region.kind) === areaId ? [file.fileId] : [],
+				),
+	);
+}
+
 /** A file on its own, with the subsystem that alone owns it. */
 function pointOf(file: TerrainFile): TerrainPoint {
 	const { fileId: id, position } = file;
@@ -186,16 +202,24 @@ export function targetOf(
 	if (owner === undefined || level === "file") {
 		return changed?.position ?? placesIn(layout)({ kind: "file", id: fileId });
 	}
+	return middleOf(layout, { kind: level, id: owner });
+}
+
+/** The middle of an area's peaks, or its anchor when it has no changed file. */
+export function middleOf(
+	layout: TerrainLayout,
+	{ kind, id }: Pick<Region, "kind" | "id">,
+): WorldPoint | undefined {
 	const peaks = layout.regions
 		.filter(
 			(region) =>
 				region.kind === "subsystem" &&
 				region.state === "touched" &&
-				(level === "system" ? region.systemId : region.id) === owner,
+				(kind === "system" ? region.systemId : region.id) === id,
 		)
 		.map(({ anchor }) => anchor);
 	if (peaks.length === 0) {
-		return placesIn(layout)({ kind: level, id: owner });
+		return placesIn(layout)({ kind, id });
 	}
 	const middle = (axis: keyof WorldPoint): number =>
 		peaks.reduce((sum, peak) => sum + peak[axis], 0) / peaks.length;

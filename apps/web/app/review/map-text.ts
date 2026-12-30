@@ -1,6 +1,7 @@
 import type { DependencyEdge, SnapshotManifest } from "@mergemap/contracts";
 import type { TerrainEdges, TerrainPoint } from "@mergemap/terrain";
 
+import type { Review } from "./provider";
 import { pathOf } from "./selection";
 
 /** What each file goes by on the map, by its ID: its own name, or its path when two share one. */
@@ -19,6 +20,10 @@ export function fileNames(
 		files.map(({ fileId, path, name }) => [fileId, uses.get(name) === 1 ? name : path]),
 	);
 }
+
+/** What each file of a review goes by: its name in the whole pull request, where it's in it. */
+export const reviewNames = ({ manifest, full }: Pick<Review, "manifest" | "full">) =>
+	new Map([...fileNames(manifest), ...fileNames(full)]);
 
 /** What a point's label says. */
 export interface PointText {
@@ -55,6 +60,13 @@ const verbs: Record<DependencyEdge["kind"], string> = {
 	configures: "configures",
 };
 
+/** A connection between two files as a sentence, which says when it isn't confirmed. */
+export const connectionText = (
+	{ kind, status }: Pick<DependencyEdge, "kind" | "status">,
+	source: string,
+	target: string,
+): string => `${source} ${verbs[kind]} ${target}${status === "resolved" ? "" : " (not confirmed)"}`;
+
 /** Connections the map doesn't draw for one reason, each as a sentence. */
 export interface UndrawnGroup {
 	reason: string;
@@ -68,12 +80,10 @@ export function undrawnConnections(
 ): Array<UndrawnGroup> {
 	const nameOf = (fileId: string): string => names.get(fileId) ?? fileId;
 	const between = (edges: TerrainEdges["internal"]): UndrawnGroup["connections"] =>
-		edges.flatMap(({ kind, status, pairs }) =>
-			pairs.map(({ edgeId, sourceFileId, targetFileId }) => ({
+		edges.flatMap((edge) =>
+			edge.pairs.map(({ edgeId, sourceFileId, targetFileId }) => ({
 				id: edgeId,
-				sentence: `${nameOf(sourceFileId)} ${verbs[kind]} ${nameOf(targetFileId)}${
-					status === "resolved" ? "" : " (not confirmed)"
-				}`,
+				sentence: connectionText(edge, nameOf(sourceFileId), nameOf(targetFileId)),
 			})),
 		);
 	return [

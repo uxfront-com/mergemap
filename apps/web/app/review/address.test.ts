@@ -5,6 +5,7 @@ import type { Query, Selection } from "./address";
 
 const everything: Selection = {
 	comparisonId: "cmp_1",
+	areaId: "sub_a",
 	fileId: "file_a",
 	scope: "system",
 	view: "tree",
@@ -33,6 +34,7 @@ test("an address holds only IDs and view names", () => {
 		path: "/reviews/review/findings",
 		query: {
 			comparison: "cmp_1",
+			area: "sub_a",
 			file: "file_a",
 			scope: "system",
 			view: "tree",

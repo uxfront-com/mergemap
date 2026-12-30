@@ -1,6 +1,8 @@
 export {
+	fitArea,
 	fitConnections,
 	frame,
+	frameArea,
 	initialView,
 	levelAt,
 	MAX_PITCH,
@@ -21,7 +23,7 @@ export type { DrawContext, Scene, TerrainPalette } from "./draw";
 export type { Contour, ContourRing, HeightField } from "./field";
 export { layoutTerrain } from "./layout";
 export type { Region, TerrainFile, TerrainGroup, TerrainInput, TerrainLayout } from "./layout";
-export { edgesAt, pointsAt } from "./scene";
+export { edgesAt, filesInArea, pointsAt } from "./scene";
 export type { EdgeCurve, TerrainEdge, TerrainEdges, TerrainPoint } from "./scene";
 export type { GroundPoint, WorldPoint } from "./types";
 export type { Level } from "@mergemap/graph";

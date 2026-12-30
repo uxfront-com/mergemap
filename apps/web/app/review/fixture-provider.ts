@@ -70,12 +70,29 @@ export function fixtureReviews(
 	return {
 		async open(reviewId, comparisonId) {
 			const [name, fixture] = await fixtureOf(reviewId);
-			const { manifest, evidence, behaviorChanges, patterns, paths } = fixture.review;
-			if (comparisonId !== undefined && comparisonId !== manifest.comparison.id) {
-				throw new NotFoundError(missing("comparison", comparisonId));
+			const { review } = fixture;
+			const full = review.manifest;
+			const id = comparisonId ?? full.comparison.id;
+			const manifest = [full, ...review.commitManifests].find(
+				({ comparison }) => comparison.id === id,
+			);
+			if (manifest === undefined) {
+				throw new NotFoundError(missing("comparison", id));
 			}
-			const scope = scopeOf(name, fixture);
-			return { id: name, scope, manifest, evidence, behaviorChanges, patterns, paths };
+			return {
+				id: name,
+				scope: { ...scopeOf(name, fixture), comparisonId: id },
+				manifest,
+				full,
+				pullRequest: review.pullRequest,
+				checks: review.checks,
+				commits: review.commits,
+				evidence: review.evidence,
+				behaviorChanges: review.behaviorChanges,
+				patterns: review.patterns,
+				// A path names no comparison of its own, and its stops are on the whole pull request.
+				paths: manifest === full ? review.paths : [],
+			};
 		},
 		async patch(review, fileId) {
 			const [, fixture] = await fixtureOf(review.id);

@@ -29,6 +29,8 @@ export interface FileLine {
 /** What an address selects in a review. Each ID is the contract's. */
 export interface Selection {
 	comparisonId?: string;
+	/** A system or a subsystem. It may come with a file, which stays the one that's open. */
+	areaId?: string;
 	fileId?: string;
 	/** A line of the file. An address selects a line or an anchor, and never both. */
 	line?: FileLine;
@@ -50,6 +52,7 @@ export interface Address {
 /** The parameters an address may have, in the order they're written. */
 const parameters = [
 	"comparison",
+	"area",
 	"file",
 	"line",
 	"scope",
@@ -168,6 +171,7 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 			tab,
 			selection: {
 				comparisonId: values.comparison,
+				areaId: values.area,
 				fileId: values.file,
 				line,
 				scope,
@@ -188,6 +192,7 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 export function writeAddress({ reviewId, tab, selection }: Address): WrittenAddress {
 	const values: Record<Parameter, string | undefined> = {
 		comparison: selection.comparisonId,
+		area: selection.areaId,
 		file: selection.fileId,
 		line: selection.line && lineName(selection.line),
 		scope: selection.scope === defaultScope ? undefined : selection.scope,

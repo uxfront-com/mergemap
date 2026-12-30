@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { LocateFixed, RotateCcw, Waypoints, ZoomIn, ZoomOut } from "@lucide/vue";
+import { Flag, LocateFixed, RotateCcw, Waypoints, ZoomIn, ZoomOut } from "@lucide/vue";
 import type { SnapshotManifest } from "@mergemap/contracts";
 import {
 	draw,
 	edgesAt,
+	fitArea,
 	fitConnections,
 	frame,
+	frameArea,
 	initialView,
 	levelAt,
 	orbit,
@@ -34,6 +36,7 @@ import {
 	useTemplateRef,
 	watch,
 } from "vue";
+import type { VNode } from "vue";
 
 import type { Scope } from "../review/address";
 import { placeLabels } from "../review/map-labels";
@@ -52,13 +55,25 @@ const ZOOM_STEP = 1.5;
 /** The room that fitting the connections leaves for labels, in CSS pixels. */
 const FIT_MARGIN = 48;
 
-const { manifest, changedLines, selectedFileId, scope } = defineProps<{
+const { manifest, changedLines, selectedFileId, selectedAreaId, scope, markerOf } = defineProps<{
 	/** One snapshot for as long as the map is mounted, so a screen keys the map by its ID. */
 	manifest: SnapshotManifest;
 	/** How many lines changed in each file, by file ID. */
 	changedLines?: Record<string, number>;
 	selectedFileId?: string;
-	scope: Scope;
+	/** A system or a subsystem, which is then selected in place of the file. */
+	selectedAreaId?: string;
+	/**
+	 * The scope the open file is read at, which the camera follows. Without one, the map stays where
+	 * the reviewer put it, and a point with no changed file can be chosen too.
+	 */
+	scope?: Scope;
+	/** What a point's marker says, like `1 open finding`. */
+	markerOf?: (point: TerrainPoint) => string | undefined;
+}>();
+defineSlots<{
+	/** What to use when the map can't be drawn. */
+	fallback?: () => Array<VNode>;
 }>();
 const emit = defineEmits<{
 	select: [point: TerrainPoint];
@@ -131,9 +146,13 @@ const edges = computed(
 const names = computed(() => fileNames(manifest));
 const undrawn = computed(() => edges.value && undrawnConnections(edges.value, names.value));
 
+/** Whether a point is a system or a subsystem, and not a file or a group of them. */
+const isArea = ({ kind }: TerrainPoint): boolean => kind === "system" || kind === "subsystem";
+
 /** A point's label, and where the point is. */
 interface Place extends PointText {
 	key: string;
+	marker?: string;
 	point: TerrainPoint;
 	title: string;
 	isSelected: boolean;
@@ -147,12 +166,17 @@ const places = computed<Array<Place>>(() => {
 	return pointsAt(layout.value, level.value, selectedFileId).map((point) => {
 		const named = point.kind === "file" ? names.value : regionNames;
 		const text = pointText(point, named.get(point.id) ?? point.id);
+		const marker = markerOf?.(point);
 		return {
 			...text,
+			marker,
 			key: `${point.kind} ${point.id}`,
 			point,
-			title: [text.name, text.detail].filter(Boolean).join(", "),
-			isSelected: selectedFileId !== undefined && point.fileIds.includes(selectedFileId),
+			title: [text.name, text.detail, marker].filter(Boolean).join(", "),
+			isSelected:
+				selectedAreaId === undefined
+					? selectedFileId !== undefined && point.fileIds.includes(selectedFileId)
+					: isArea(point) && point.id === selectedAreaId,
 		};
 	});
 });
@@ -205,7 +229,10 @@ const rank = ({ key, isSelected, point }: Place): number => {
 	if (key === focused.value) {
 		return Number.MAX_VALUE;
 	}
-	return isSelected ? Number.MAX_SAFE_INTEGER : point.fileIds.length;
+	if (isSelected) {
+		return Number.MAX_SAFE_INTEGER;
+	}
+	return point.fileIds.length;
 };
 
 const labelStyles = computed(() => {
@@ -236,7 +263,7 @@ const labelStyles = computed(() => {
 
 // One draw for each change, after the page has it. Nothing runs between changes.
 watch(
-	[shown, edges, () => selectedFileId],
+	[shown, edges, () => selectedFileId, () => selectedAreaId],
 	() => {
 		if (context === null || shown.value === undefined || edges.value === undefined) {
 			return;
@@ -253,6 +280,7 @@ watch(
 			edges: edges.value,
 			palette: tokens.terrain,
 			...(selectedFileId !== undefined && { selectedFileId }),
+			...(selectedAreaId !== undefined && { selectedAreaId }),
 		});
 	},
 	{ flush: "post" },
@@ -281,14 +309,18 @@ const middle = (): ScreenPoint => ({
 	y: viewport.value.height / 2,
 });
 function center(): void {
-	const fileId = selectedFileId;
-	if (fileId !== undefined) {
-		look((now) => frame(now.layout, now.view, now.viewport, fileId, scope));
+	const [fileId, areaId] = [selectedFileId, selectedAreaId];
+	if (areaId !== undefined) {
+		look((now) => frameArea(now.layout, now.view, now.viewport, areaId));
+	} else if (fileId !== undefined) {
+		look((now) => frame(now.layout, now.view, now.viewport, fileId, scope ?? "file"));
 	}
 }
 function fit(): void {
-	const fileId = selectedFileId;
-	if (fileId !== undefined) {
+	const [fileId, areaId] = [selectedFileId, selectedAreaId];
+	if (areaId !== undefined) {
+		look((now) => fitArea(now.layout, now.view, now.viewport, manifest.edges, areaId, FIT_MARGIN));
+	} else if (fileId !== undefined) {
 		look((now) =>
 			fitConnections(now.layout, now.view, now.viewport, manifest.edges, fileId, FIT_MARGIN),
 		);
@@ -296,12 +328,12 @@ function fit(): void {
 }
 
 const tools = computed(() => {
-	const needsFile = selectedFileId === undefined;
+	const needsSelection = selectedFileId === undefined && selectedAreaId === undefined;
 	return [
 		{ label: "Zoom in", icon: ZoomIn, run: () => moves.zoom(ZOOM_STEP, middle()) },
 		{ label: "Zoom out", icon: ZoomOut, run: () => moves.zoom(1 / ZOOM_STEP, middle()) },
-		{ label: "Fit connections", icon: Waypoints, run: fit, disabled: needsFile },
-		{ label: "Center the open file", icon: LocateFixed, run: center, disabled: needsFile },
+		{ label: "Fit connections", icon: Waypoints, run: fit, disabled: needsSelection },
+		{ label: "Center selection", icon: LocateFixed, run: center, disabled: needsSelection },
 		{ label: "Reset the map", icon: RotateCcw, run: () => (view.value = undefined) },
 	];
 });
@@ -313,13 +345,14 @@ const isInView = ({ point, isSelected, isInside }: (typeof onScreen.value)[numbe
 // A selection made on the map is already in view, and the camera stays. Any other is brought in.
 watch([() => selectedFileId, () => scope], () => {
 	notice.value = "";
-	if (!onScreen.value.some(isInView)) {
+	if (scope !== undefined && !onScreen.value.some(isInView)) {
 		center();
 	}
 });
 
 function choose({ point, name }: Place): void {
-	notice.value = point.fileIds.length === 0 ? `${name} has no changed files to open.` : "";
+	const opensNothing = scope !== undefined && point.fileIds.length === 0;
+	notice.value = opensNothing ? `${name} has no changed files to open.` : "";
 	emit("select", point);
 }
 
@@ -385,8 +418,13 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 					:style="labelStyles.get(place.key)"
 				>
 					<span>
-						{{ place.name }}
+						<span>{{ place.name }}</span>
+						{{ " " }}
 						<small v-if="place.detail">{{ place.detail }}</small>
+						<span v-if="place.marker" class="impact-map-marker">
+							<Flag :size="12" />
+							{{ place.marker }}
+						</span>
 					</span>
 				</span>
 			</button>
@@ -408,9 +446,12 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 				</p>
 				<p role="status">
 					<template v-if="failed">
-						The map can't be drawn here. Use
-						<button type="button" class="impact-map-tree" @click="emit('tree')">Tree</button> to
-						reach every changed file.
+						The map can't be drawn here.
+						<slot name="fallback">
+							Use
+							<button type="button" class="impact-map-tree" @click="emit('tree')">Tree</button> to
+							reach every changed file.
+						</slot>
 					</template>
 					<template v-else>{{ status }}</template>
 				</p>
@@ -516,9 +557,19 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 	font-size: inherit;
 }
 
-/* A narrow map has room for its names alone. The button's own name still has the count. */
+.impact-map-marker {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+	color: var(--ui--severity--warning);
+}
+
+/*
+ * A narrow map has room for its names alone. The button's own name still has the count. A label
+ * with a marker is as wide without it, and reads as the button's name does.
+ */
 @container (max-inline-size: 30rem) {
-	.impact-map-label small {
+	.impact-map-label small:not(:has(+ .impact-map-marker)) {
 		display: none;
 	}
 }

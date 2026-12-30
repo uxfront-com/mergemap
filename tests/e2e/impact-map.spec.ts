@@ -144,7 +144,7 @@ test("C18: a system keeps the open file it holds, and otherwise opens its first"
 
 test("C18: a dense group opens its first file, which leaves the group", async ({ page }) => {
 	await open(page, `${patterns}?file=file_page_012`);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	await expect(mapOn(page).getByRole("button", { name: "page-012.md" })).toBeVisible();
 	const group = pointsOn(page).filter({ hasText: "130 more files" });
 	await group.focus();
@@ -163,7 +163,7 @@ test("C18: a dense group opens its first file, which leaves the group", async ({
 
 test("C18: a point with no changed file opens nothing, and says so", async ({ page }) => {
 	await open(page, `${changes}?file=file_scheduler&scope=subsystem`);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	const empty = mapOn(page).getByRole("button", { name: "Expressions, no changed files" });
 	await expect(empty).toBeAttached();
 	const before = page.url();
@@ -609,7 +609,7 @@ test("no two labels overlap, at any level and angle", async ({ page }) => {
 		});
 	for (const address of [`${changes}?file=file_scheduler`, `${patterns}?file=file_output_001`]) {
 		await open(page, address);
-		await tool(page, "Center the open file").click();
+		await tool(page, "Center selection").click();
 		for (let step = 0; step < 8; step += 1) {
 			const { count, over } = await overlaps();
 			expect(over).toEqual([]);
@@ -629,7 +629,7 @@ test("a crowded point shows its label under the pointer, with focus and while se
 }) => {
 	await page.setViewportSize({ width: 500, height: 900 });
 	await open(page, `${changes}?file=file_scheduler&scope=subsystem`);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	const hidden = mapOn(page).locator(".impact-map-point:not(.is-outside)", {
 		has: page.locator(".impact-map-label:not(.is-placed)"),
 		hasNotText: "no changed files",
@@ -656,7 +656,7 @@ test("a crowded point shows its label under the pointer, with focus and while se
 
 test("a label asked for shows even where every place covers another point", async ({ page }) => {
 	await open(page, `${patterns}?file=file_output_001`);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	for (let step = 0; step < 4; step += 1) {
 		await tool(page, "Zoom out").click();
 		const names = await mapOn(page)
@@ -672,7 +672,7 @@ test("a label asked for shows even where every place covers another point", asyn
 
 test("Tab reaches every point, and brings one past the edge into view", async ({ page }) => {
 	await open(page, `${changes}?file=file_scheduler`);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	const points = pointsOn(page);
 	await expect(points).toHaveCount(18);
 	await expect(mapOn(page).locator(".is-outside")).not.toHaveCount(0);
@@ -704,13 +704,13 @@ test("the buttons center the open file, fit its connections and reset the map", 
 	page,
 }) => {
 	await open(page, changes);
-	await expect(tool(page, "Center the open file")).toBeDisabled();
+	await expect(tool(page, "Center selection")).toBeDisabled();
 	await expect(tool(page, "Fit connections")).toBeDisabled();
 
 	await open(page, `${changes}?file=file_scheduler`);
 	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
 	const start = await centerOf(core);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	const scheduler = mapOn(page).getByRole("button", { name: "scheduler.ts" });
 	expectNear(await centerOf(scheduler), await middleOf(page));
 
@@ -832,7 +832,7 @@ for (const { name, spoil } of [
 
 test("the map has no axe violation, with a file open and its list open", async ({ page }) => {
 	await open(page, `${changes}?file=file_scheduler`);
-	await tool(page, "Center the open file").click();
+	await tool(page, "Center selection").click();
 	await tool(page, "Zoom out").click();
 	await mapOn(page).locator("summary").click();
 	const { violations } = await new AxeBuilder({ page }).analyze();

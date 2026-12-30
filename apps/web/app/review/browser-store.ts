@@ -105,13 +105,21 @@ function isDecision(document: Json): boolean {
 	);
 }
 
+const areResolved = (list: Json): boolean =>
+	Array.isArray(list) &&
+	list.every((item) => {
+		const value = fieldsOf<NonNullable<Notes["resolvedFindings"]>[number]>(item);
+		return value !== undefined && hasTexts(value, ["evidenceId", "at"]);
+	});
+
 function isNotes(document: Json): boolean {
 	const value = fieldsOf<Notes>(document);
 	return (
 		value !== undefined &&
 		areAnchored<Notes["comments"][number]>(value.comments, ["id", "body", "at"]) &&
 		areAnchored<Notes["drafts"][number]>(value.drafts, ["body"]) &&
-		(value.decision === undefined || isDecision(value.decision))
+		(value.decision === undefined || isDecision(value.decision)) &&
+		(value.resolvedFindings === undefined || areResolved(value.resolvedFindings))
 	);
 }
 

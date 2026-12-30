@@ -1,11 +1,12 @@
 import { createPinia } from "pinia";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createApp } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
 import { NotFoundError } from "../review/provider";
 import type { Review, ReviewProvider } from "../review/provider";
-import { inMemory, madeUpReview } from "../review/test-support";
+import { inMemory, madeUpReview, memoryStorage } from "../review/test-support";
+import { useFindingsStore } from "./findings";
 import { reviewProviderKey, useReviewStore } from "./review";
 import { useSelectionStore } from "./selection";
 
@@ -19,7 +20,12 @@ async function storesAt(address: string, provider: ReviewProvider) {
 	const pinia = createPinia();
 	createApp(component).use(router).use(pinia).provide(reviewProviderKey, provider);
 	await router.push(address);
-	return { router, reviews: useReviewStore(pinia), selection: useSelectionStore(pinia) };
+	return {
+		router,
+		reviews: useReviewStore(pinia),
+		selection: useSelectionStore(pinia),
+		findings: useFindingsStore(pinia),
+	};
 }
 
 test("the stores run on an in-memory provider", async () => {
@@ -161,4 +167,123 @@ test("an app with no provider says so", async () => {
 	const pinia = createPinia();
 	createApp({ render: () => null }).use(pinia);
 	expect(() => useReviewStore(pinia)).toThrow("The app has no review provider.");
+});
+
+/** The made-up review at one of its commits. */
+const atCommit = (): Review => ({
+	...madeUpReview("review", "cmp_commit"),
+	full: madeUpReview().full,
+});
+
+test("an area leaves the file as it is, and a file takes the place of the area", async () => {
+	const { router, reviews, selection } = await storesAt(
+		"/reviews/review?anchor=ev_two",
+		inMemory([madeUpReview()]),
+	);
+	await reviews.open("review");
+	const query = () => router.currentRoute.value.query;
+	await selection.select({ areaId: "sub_2" });
+	expect(query()).toEqual({
+		comparison: "cmp_1",
+		area: "sub_2",
+		file: "file_a",
+		anchor: "ev_two",
+	});
+	await selection.select({ fileId: "file_a" });
+	expect(query()).toEqual({ comparison: "cmp_1", file: "file_a", anchor: "ev_two" });
+	await selection.select({ areaId: "sys_a", fileId: undefined });
+	expect(query()).toMatchObject({ area: "sys_a" });
+});
+
+test("a link to another comparison drops what only this one has, and picks its view", async () => {
+	const { reviews, selection } = await storesAt(
+		"/reviews/review/commits?file=file_a&path=path_1&line=new-4",
+		inMemory([madeUpReview(), atCommit()]),
+	);
+	await reviews.open("review");
+	expect(selection.linkTo("review-changes", { comparisonId: "cmp_commit" })).toEqual({
+		path: "/reviews/review/review-changes",
+		query: { comparison: "cmp_commit", file: "file_a", view: "tree" },
+	});
+	expect(selection.linkTo("overview").query).toMatchObject({ path: "path_1", line: "new-4" });
+	const line = { side: "old", number: 2 } as const;
+	expect(selection.linkTo("review-changes", { comparisonId: "cmp_commit", line }).query).toEqual({
+		comparison: "cmp_commit",
+		file: "file_a",
+		line: "old-2",
+		view: "tree",
+	});
+
+	const commit = await storesAt(
+		"/reviews/review/findings?comparison=cmp_commit&view=tree",
+		inMemory([madeUpReview(), atCommit()]),
+	);
+	await commit.reviews.open("review", "cmp_commit");
+	expect(commit.selection.linkTo("review-changes", { comparisonId: "cmp_1" }).query).toEqual({
+		comparison: "cmp_1",
+	});
+});
+
+test("C11: a finding has one status at every commit, and after a reload", async () => {
+	const storage = memoryStorage();
+	const provider = () => inMemory([madeUpReview(), atCommit()], storage);
+	const { reviews, findings } = await storesAt("/reviews/review", provider());
+	await reviews.open("review", "cmp_commit");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	expect(findings.open.map(({ id }) => id)).toEqual(["ev_two", "both"]);
+
+	await findings.setResolved("ev_two", true);
+	await findings.setResolved("ev_two", true);
+	expect([...findings.resolved]).toEqual(["ev_two"]);
+	expect(findings.open.map(({ id }) => id)).toEqual(["both"]);
+	expect([...storage.texts.keys()]).toEqual(["mergemap:1:notes:review:user_1:cmp_1"]);
+
+	await reviews.open("review", "cmp_1");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	expect([...findings.resolved]).toEqual(["ev_two"]);
+
+	const later = await storesAt("/reviews/review", provider());
+	await later.reviews.open("review");
+	await vi.waitFor(() => expect([...later.findings.resolved]).toEqual(["ev_two"]));
+	await later.findings.setResolved("ev_two", false);
+	expect([...later.findings.resolved]).toEqual([]);
+	expect(later.findings.open).toHaveLength(2);
+});
+
+test("a review's slow notes never replace those of the review opened after it", async () => {
+	const provider = inMemory([madeUpReview("slow"), madeUpReview("later")]);
+	const { notes } = provider;
+	const { promise: held, resolve: release } = Promise.withResolvers<void>();
+	/** Holds what the first review asks for until it's released. */
+	const slowly = async (reviewId: string): Promise<void> => {
+		if (reviewId === "slow") {
+			await held;
+		}
+	};
+	const { reviews, findings } = await storesAt("/reviews/slow", {
+		...provider,
+		notes: {
+			read: async (scope) => {
+				await slowly(scope.reviewId);
+				return notes.read(scope);
+			},
+			update: async (scope, change) => {
+				await slowly(scope.reviewId);
+				return notes.update(scope, change);
+			},
+		},
+	});
+	await reviews.open("slow");
+	expect(findings.isRead).toBe(false);
+	const saving = findings.setResolved("both", true);
+	await reviews.open("later");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+
+	release();
+	await saving;
+	await new Promise((resolve) => {
+		setTimeout(resolve);
+	});
+	expect(findings.isRead).toBe(true);
+	expect([...findings.resolved]).toEqual([]);
 });
