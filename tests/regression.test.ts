@@ -188,9 +188,9 @@ test("T32: progress counts every file of an owner, and an undo takes it back", a
 		file.ownerIds.includes("sub_execution"),
 	);
 	expect(execution.map((file) => file.newPath)).toContain("src/execution/executor.test.ts");
-	const butTheTest = execution
-		.map((file) => file.fileId)
-		.filter((id) => id !== "file_executor_test");
+	const butTheTest = execution.flatMap(({ fileId }) =>
+		fileId === "file_executor_test" ? [] : [fileId],
+	);
 	expect((await progressOf(flowkit, butTheTest))("bySubsystem", "sub_execution")).toEqual([5, 6]);
 	expect((await progressOf(flowkit, butTheTest))("bySystem", "sys_core")).toEqual([5, 6]);
 
@@ -294,7 +294,7 @@ test("T36: three behavior changes of one file each have a section, a text and a 
 		expect(resolved, id).toMatchObject({ fileId: "file_route_planner", state: "current" });
 		lines.push(lineOf(resolved));
 	}
-	expect(lines.sort((a, b) => a - b)).toEqual([76, 82, 147]);
+	expect(new Set(lines)).toEqual(new Set([76, 82, 147]));
 });
 
 test("T42: the #415 equivalent keeps all 340 files, and a trace loses none", async () => {
