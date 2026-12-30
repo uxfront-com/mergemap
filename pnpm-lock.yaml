@@ -183,6 +183,9 @@ settings:
 
 catalogs:
   default:
+    '@types/node':
+      specifier: ^26.0.0
+      version: 26.6.12
     '@uxfront/typescript-config':
       specifier: ^0.2.2
       version: 0.2.2
@@ -211,7 +214,7 @@ importers:
         specifier: ^1.66.1
         version: 1.66.1
       '@types/node':
-        specifier: ^26.0.0
+        specifier: 'catalog:'
         version: 26.6.12
       '@uxfront/oxfmt-config':
         specifier: ^0.2.1
@@ -309,6 +312,28 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
 
+  packages/git:
+    dependencies:
+      '@mergemap/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@mergemap/review':
+        specifier: workspace:*
+        version: link:../review
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
+      '@uxfront/typescript-config':
+        specifier: 'catalog:'
+        version: 0.2.2
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
+
   packages/graph:
     dependencies:
       '@mergemap/contracts':
@@ -398,7 +423,7 @@ importers:
         version: 3.5.48(@typescript/typescript6@6.0.2)
     devDependencies:
       '@types/node':
-        specifier: ^26.0.0
+        specifier: 'catalog:'
         version: 26.6.12
       '@uxfront/typescript-config':
         specifier: 'catalog:'

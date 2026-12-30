@@ -1,3 +1,5 @@
+import type { FileChange } from "@mergemap/contracts";
+
 import { byCodePoint } from "./order";
 
 /** How many lines above and below a range its context digest covers. Git's default context. */
@@ -68,4 +70,16 @@ export function manifestDigest(
 		.map(({ fileId, patchDigest }) => [fileId, patchDigest] as const)
 		.sort(([a], [b]) => byCodePoint(a, b));
 	return sha256(JSON.stringify([ruleId, ruleVersion, comparisonId, pairs]));
+}
+
+/**
+ * The digest of one file's change: its paths, modes and blob IDs. The IDs fix the exact content,
+ * so no diff algorithm or Git setting plays a part, and a binary or a missing blob has one too.
+ * It says which change this is, and not whether its text can be read.
+ */
+export function patchDigest(
+	change: Pick<FileChange, "oldPath" | "newPath" | "oldMode" | "newMode" | "oldBlob" | "newBlob">,
+): Promise<string> {
+	const { oldPath, newPath, oldMode, newMode, oldBlob, newBlob } = change;
+	return sha256(JSON.stringify([oldPath, newPath, oldMode, newMode, oldBlob, newBlob]));
 }
