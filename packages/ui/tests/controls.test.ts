@@ -277,6 +277,30 @@ test("focus: the keyboard reaches a dialog's text when it scrolls", async () => 
 	expect(reached.some((element) => element?.contains(text) === true)).toBe(true);
 });
 
+test("dialog: opened again right after it closed, it stays open", async () => {
+	const shown = ref(true);
+	const reasons: Array<DialogCloseReason> = [];
+	mount(() =>
+		h(UiDialog, {
+			id: "decision",
+			title: "Save the decision",
+			open: shown.value,
+			onClose: (reason: DialogCloseReason) => reasons.push(reason),
+		}),
+	);
+	await vi.waitFor(() => expect(isDialogOpen()).toBe(true));
+	shown.value = false;
+	await nextTick();
+	shown.value = true;
+	await nextTick();
+	// The browser reports the first closing in a later task, and there's nothing to see once it has.
+	await new Promise((resolve) => {
+		setTimeout(resolve, 50);
+	});
+	expect(reasons).toEqual([]);
+	expect(isDialogOpen()).toBe(true);
+});
+
 test("dialog: it stays open until its caller closes it, and says why it asked", async () => {
 	const reasons: Array<DialogCloseReason> = [];
 	mount(() =>
