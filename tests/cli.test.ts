@@ -1,5 +1,7 @@
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { cpSync, existsSync, globSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -702,20 +704,29 @@ test.each(["SIGINT", "SIGTERM"] as const)(
 	async (signal) => {
 		const { checkout } = pushedBranch();
 		const command = start(checkout);
-		const { origin, call } = await enter(await command.link());
+		const { origin, cookie, call } = await enter(await command.link());
 		expect((await call("/api/local/launch")).status).toBe(200);
 		expect(leftovers()).not.toEqual([]);
-		// A request that never ends doesn't hold the command up.
-		const waiting = fetch(`${origin}/api/local/milestones`, {
+		// A request whose body never ends doesn't hold the command up.
+		const waiting = request(`${origin}/api/local/milestones`, {
 			method: "POST",
-			body: new ReadableStream({ pull: () => sleep(TIME_LIMIT) }),
-			duplex: "half",
-		} as RequestInit).catch(() => "cut off");
+			headers: {
+				cookie,
+				origin,
+				"content-type": "application/json",
+				"content-length": 100,
+				expect: "100-continue",
+			},
+		});
+		const cutOff = once(waiting, "error");
+		waiting.flushHeaders();
+		await once(waiting, "continue");
+		waiting.write("{");
 
 		const { code } = await command.ended(signal);
 
 		expect(code).toBe(130);
-		await waiting;
+		await cutOff;
 		await expect(ask(origin, "/")).rejects.toMatchObject({ code: "ECONNREFUSED" });
 		expect(leftovers()).toEqual([]);
 	},
