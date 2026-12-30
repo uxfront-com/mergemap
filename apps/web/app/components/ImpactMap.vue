@@ -428,6 +428,7 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 
 <style>
 .impact-map {
+	container-type: inline-size;
 	display: grid;
 	gap: var(--ui--spacing--sm);
 	min-inline-size: 0;
@@ -445,7 +446,6 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 }
 
 .impact-map-stage {
-	container-type: inline-size;
 	position: relative;
 	block-size: clamp(15rem, 42vh, 30rem);
 	/* The help below says how to move the map, so a finger on it never scrolls the page. */
@@ -546,6 +546,13 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 	gap: 0 var(--ui--spacing--xl);
 	color: var(--ui--base--muted);
 	font-size: var(--ui--typography--small);
+}
+
+/* Side by side, a short message would fit and a longer one would wrap and push the page down. */
+@container (max-inline-size: 48rem) {
+	.impact-map-foot {
+		display: block;
+	}
 }
 
 .impact-map-foot > .is-waiting {

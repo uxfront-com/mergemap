@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 
 import type { SnapshotManifest } from "../../packages/contracts/src/index";
 
@@ -398,18 +398,15 @@ test.describe("on a phone", () => {
 	});
 
 	test("nothing below the map moves as it loads", async ({ page }) => {
-		let load = (): void => undefined;
-		const loaded = new Promise<void>((resolve) => (load = resolve));
-		await page.route(/worker[^/]*\.js/, async (route) => {
-			await loaded;
-			await route.continue();
-		});
+		const held: Array<Route> = [];
+		await page.route(/worker[^/]*\.js/, (route) => void held.push(route));
 		await page.goto(changes);
 		await expect(mapOn(page).getByRole("status")).toHaveText("Drawing the map…");
 		await expect(mapOn(page).locator("summary")).toBeHidden();
 		const below = page.locator("dl.selected");
 		const before = await below.boundingBox();
-		load();
+		expect(held).toHaveLength(1);
+		await held[0]?.continue();
 		await expect(pointsOn(page).first()).toBeAttached();
 		await expect(mapOn(page).locator("summary")).toBeVisible();
 		expect(await below.boundingBox()).toEqual(before);
