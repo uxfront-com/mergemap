@@ -1,0 +1,379 @@
+import { execFileSync } from "node:child_process";
+import { cpSync, globSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+
+import type { SnapshotManifest } from "../../packages/contracts/src/index";
+import { repositoryIn, write, writeProgram } from "../../packages/git/src/made-repository";
+import type { TestRepository } from "../../packages/git/src/made-repository";
+import { commandFolder, startCommand } from "../command";
+import type { RunningCommand } from "../command";
+
+// The built `mergemap` command on real repositories, from its link to what the reader shows.
+
+const tabs = ["overview", "review-changes", "findings", "checks", "commits", "activity"];
+const notAnalyzed = "No adapter reads this file.";
+
+let folders: Array<string> = [];
+let started: Array<RunningCommand> = [];
+test.afterEach(() => {
+	for (const { child } of started) {
+		child.kill("SIGKILL");
+	}
+	for (const folder of folders) {
+		rmSync(folder, { recursive: true, force: true });
+	}
+	[folders, started] = [[], []];
+});
+
+function temporaryFolder(): string {
+	const folder = realpathSync(mkdtempSync(join(tmpdir(), "mergemap-command-")));
+	folders.push(folder);
+	return folder;
+}
+
+/** What a test runs the command on, with a Git configuration and a data folder of its own. */
+interface Checkout extends TestRepository {
+	env: NodeJS.ProcessEnv;
+	base: string;
+	head: string;
+}
+
+type Files = Record<string, string | Buffer>;
+/** Commits the working files, and gives the commit's ID. */
+function commit(repository: TestRepository, files: Files): string {
+	for (const [path, content] of Object.entries(files)) {
+		write(repository.folder, path, content);
+	}
+	repository.git("add", "--all");
+	repository.git("commit", "--quiet", "-m", "change");
+	return repository.git("rev-parse", "HEAD");
+}
+
+/** A checkout on the pushed branch `feature`, whose `change` came after `before` on `main`. */
+function checkout(before: Files, change: (repository: TestRepository) => Files): Checkout {
+	const home = temporaryFolder();
+	write(
+		home,
+		".gitconfig",
+		"[user]\n\tname = Test\n\temail = test@example.test\n[init]\n\tdefaultBranch = main\n",
+	);
+	const env = {
+		...process.env,
+		HOME: home,
+		XDG_CONFIG_HOME: join(home, ".config"),
+		GIT_CONFIG_NOSYSTEM: "1",
+		MERGEMAP_HOME: join(home, "data"),
+	};
+	const [remote, folder] = [join(home, "remote.git"), join(home, "checkout")];
+	mkdirSync(folder);
+	execFileSync("git", ["init", "--quiet", "--bare", remote], { env, stdio: "pipe" });
+	const repository = repositoryIn(folder, env);
+	repository.git("init", "--quiet");
+	const base = commit(repository, before);
+	repository.git("remote", "add", "origin", remote);
+	repository.git("push", "--quiet", "origin", "main");
+	repository.git("checkout", "--quiet", "-b", "feature");
+	const head = commit(repository, change(repository));
+	repository.git("push", "--quiet", "origin", "feature");
+	return { ...repository, env, base, head };
+}
+
+const oneChange = () =>
+	checkout({ "src/a.ts": "one\ntwo\nthree\n", "src/same.ts": "same\n" }, () => ({
+		"src/a.ts": "one\n2\nthree\n",
+	}));
+
+/** Starts the command with no browser, since the test opens the link itself. */
+function start({ folder: cwd, env }: Checkout, folder?: string): RunningCommand {
+	const command = startCommand({ cwd, env, folder, args: ["--no-open"] });
+	started.push(command);
+	return command;
+}
+
+/** Everything the page's console says of its policy, and each error no one caught. */
+function problemsOf(page: Page): Array<string> {
+	const problems: Array<string> = [];
+	page.on("pageerror", ({ message }) => problems.push(message));
+	page.on("console", (message) => {
+		if (message.type() === "error" || /content security policy/i.test(message.text())) {
+			problems.push(message.text());
+		}
+	});
+	return problems;
+}
+
+/** Opens a link, and gives the manifest the page was served. */
+async function open(page: Page, link: string): Promise<SnapshotManifest> {
+	const served = page.waitForResponse((response) =>
+		/\/api\/v1\/reviews\/[^/]+$/.test(response.url()),
+	);
+	await page.goto(link);
+	const { manifest }: { manifest: SnapshotManifest } = await (await served).json();
+	await expect(page.locator(".review-columns")).toBeVisible();
+	return manifest;
+}
+const addressOf = (page: Page, tab: string, query = "") =>
+	`${new URL(page.url()).pathname.split("/").slice(0, 3).join("/")}/${tab}${query}`;
+const at = (page: Page, tab: string, query?: string) =>
+	page.goto(new URL(addressOf(page, tab, query), page.url()).href);
+
+const code = (page: Page) => page.getByRole("region", { name: "Code diff" });
+const details = (page: Page) => page.getByRole("region", { name: "Impact details" });
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const line = (page: Page, text: string) => code(page).locator("tr[data-line]", { hasText: text });
+
+test("C1: C19: one command prints the comparison and opens it, down to a first patch", async ({
+	page,
+}) => {
+	const repository = oneChange();
+	const command = start(repository);
+	const link = await command.link();
+	const [base, head] = ["origin/main", "HEAD"].map((name) => repository.git("rev-parse", name));
+
+	expect(command.output()).toContain(`Target  ${base}  origin/main\n`);
+	expect(command.output()).toContain(`Base    ${base}  the merge base\n`);
+	expect(command.output()).toContain(`Head    ${head}  feature\n`);
+	const { comparison } = await open(page, link);
+	expect(comparison).toMatchObject({ base, head });
+	await expect(page).toHaveURL(/\/review-changes\?.*file=/);
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText("feature");
+	await expect(page.locator("header.top code")).toHaveText([
+		String(base).slice(0, 7),
+		String(head).slice(0, 7),
+	]);
+	await expect(line(page, "two")).toBeVisible();
+	await expect(code(page).locator('tr[data-line="new-2"]')).toContainText("2");
+});
+
+/** The comparison as Git's raw output has it: a letter and the paths of each file. */
+function rawDiff({ git, base, head }: Checkout): Array<string> {
+	const parts = git("diff", "--raw", "-z", "-M", "--no-abbrev", base, head).split("\0");
+	const files: Array<string> = [];
+	while (parts.length > 1) {
+		const letter = parts.shift()?.split(" ").at(-1)?.[0] ?? "";
+		files.push([letter, ...parts.splice(0, letter === "R" ? 2 : 1)].join(" "));
+	}
+	return files.sort();
+}
+
+test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) => {
+	const moved = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+	const owners = {
+		version: 1,
+		systems: [
+			{
+				id: "app",
+				name: "App",
+				subsystems: [
+					{ id: "one", name: "One", paths: ["src/", "shared.ts"] },
+					{ id: "two", name: "Two", paths: ["shared.ts", "assets/"] },
+				],
+			},
+		],
+	};
+	const repository = checkout(
+		{
+			"codespace.json": JSON.stringify(owners),
+			"src/removed.ts": "removed\n",
+			"src/old name.ts": moved,
+			"shared.ts": "shared\n",
+			"src/same.ts": "same\n",
+			"assets/logo.bin": Buffer.from([0, 1, 2]),
+		},
+		({ git }) => {
+			git("rm", "--quiet", "src/removed.ts");
+			git("mv", "src/old name.ts", "src/new näme.ts");
+			return {
+				"src/added.ts": "added\n",
+				"src/new näme.ts": `${moved}more\n`,
+				"shared.ts": "shared by two\n",
+				"assets/logo.bin": Buffer.from([0, 1, 3]),
+				"notes/plan.unknown": "no adapter\n",
+			};
+		},
+	);
+	const listed = rawDiff(repository);
+	expect(listed.map(([letter]) => letter).join("")).toBe("AAMMDR".split("").sort().join(""));
+
+	const { files } = await open(page, await start(repository).link());
+	await at(page, "review-changes", "?view=tree");
+	const rows = page.getByRole("tree", { name: "Changed files" }).locator("[data-file]");
+	await expect(rows.first()).toBeVisible();
+	const ids = await rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-file")));
+	// Each once, the file with two owners too.
+	expect(ids).toHaveLength(listed.length);
+	expect(files.find(({ newPath }) => newPath === "shared.ts")?.ownerIds).toHaveLength(2);
+	const letters = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+	const shown: Array<string> = [];
+	for (const id of new Set(ids)) {
+		await rows
+			.and(page.locator(`[data-file="${id}"]`))
+			.first()
+			.click();
+		const file = files.find(({ fileId }) => fileId === id);
+		const path = file?.newPath ?? file?.oldPath ?? "";
+		await expect(code(page).locator(".diff-path")).toHaveAttribute("title", path);
+		const reason = path === "assets/logo.bin" ? "This file is binary." : notAnalyzed;
+		await expect(code(page)).toContainText(`Not analyzed. ${reason}`);
+		const from = code(page).locator(".diff-moves dd");
+		const paths = file?.status === "renamed" ? [await from.innerText(), path] : [path];
+		shown.push([letters[file?.status as keyof typeof letters], ...paths].join(" "));
+	}
+	expect(shown.sort()).toEqual(listed);
+	await rows.and(page.getByRole("treeitem", { name: "logo.bin" })).click();
+	await expect(code(page)).toContainText("This is a binary file.");
+});
+
+test("C3: no tab says that dependencies are absent or complete, and the groups are a guess", async ({
+	page,
+}) => {
+	const { files, coverage } = await open(page, await start(oneChange()).link());
+	expect(files).toHaveLength(1);
+	expect(new Set(coverage.map(({ capabilities }) => capabilities.semantics.status))).toEqual(
+		new Set(["unavailable"]),
+	);
+	for (const tab of tabs) {
+		await at(page, tab);
+		await expect(page).toHaveURL(/[?&]comparison=/);
+		for (const list of await page.locator("main details:not([open]) > summary").all()) {
+			await list.click();
+		}
+		await expect(page.locator("main")).not.toContainText("No dependencies");
+		await expect(page.locator("main")).not.toContainText("Every connection is on the map.");
+	}
+	await at(page, "overview", `?file=${files[0]?.fileId}`);
+	await expect(page.getByText("1 file with unresolved coverage")).toBeVisible();
+	await expect(details(page)).toContainText(`Not analyzed. ${notAnalyzed}`);
+	await expect(details(page)).toContainText("Dependencies weren't analyzed.");
+	await expect(
+		page.getByText("The systems and subsystems are a guess from the folders"),
+	).toBeVisible();
+});
+
+test("C7: after a failed analysis the earlier review opens, and says why it's that one", async ({
+	page,
+}) => {
+	const repository = oneChange();
+	const first = start(repository);
+	await first.link();
+	await first.ended("SIGINT");
+	commit(repository, { "src/a.ts": "one\n2, later\nthree\n" });
+
+	const folder = join(temporaryFolder(), "dist");
+	cpSync(commandFolder, folder, { recursive: true });
+	const [engine = ""] = globSync("*/mergemap-engine", { cwd: folder });
+	writeProgram(folder, engine, "exit 3");
+	await open(page, await start(repository, folder).link());
+
+	const alert = (text: string) => page.getByRole("alert").filter({ hasText: text });
+	await expect(alert("The engine ended with exit code 3.")).toBeVisible();
+	const [base, head] = [repository.base, repository.head].map((id) => id.slice(0, 7));
+	await expect(alert(`This is the earlier review, from ${base} to ${head}.`)).toBeVisible();
+	await expect(line(page, "two")).toBeVisible();
+	await expect(code(page)).not.toContainText("later");
+});
+
+test("C14: a reviewer's work is there in the next run, on another port and in another browser", async ({
+	page,
+	browser,
+}) => {
+	const repository = oneChange();
+	const first = start(repository);
+	await open(page, await first.link());
+	await button(page, "Comment on line 2").click();
+	await page.getByRole("textbox", { name: "Comment on line 2" }).fill("Why 2?");
+	await button(page, "Add comment").click();
+	await expect(code(page).locator("[data-comment]")).toContainText("Why 2?");
+	await button(page, "Comment on line 3").click();
+	await page.getByRole("textbox", { name: "Comment on line 3" }).fill("Not done yet");
+	await expect(page.getByText("Saved on this machine", { exact: true })).toBeVisible();
+	await button(page, "Mark & next").click();
+	await expect(page.locator(".review-progress")).toContainText("1 of 1");
+	await button(page, "Finish review").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabel("Approve").check();
+	await dialog.getByRole("button", { name: "Save decision" }).click();
+	await expect(dialog).toBeHidden();
+	const { port } = new URL(page.url());
+	await first.ended("SIGINT");
+
+	const context = await browser.newContext();
+	const later = await context.newPage();
+	await open(later, await start(repository).link());
+	expect(new URL(later.url()).port).not.toBe(port);
+	await expect(code(later).locator("[data-comment]")).toContainText("Why 2?");
+	await expect(later.locator(".review-progress")).toContainText("1 of 1");
+	await expect(later.getByText(/^Approved at/)).toBeVisible();
+	await button(later, "Continue your draft on line 3").click();
+	await expect(later.getByRole("textbox", { name: "Comment on line 3" })).toHaveValue(
+		"Not done yet",
+	);
+	await context.close();
+});
+
+test("C15: the six tabs break no rule of the policy, which runs no script but the app's", async ({
+	page,
+}) => {
+	const problems = problemsOf(page);
+	await open(page, await start(oneChange()).link());
+	for (const tab of tabs) {
+		const response = await at(page, tab);
+		const policy = response?.headers()["content-security-policy"] ?? "";
+		expect(policy).toMatch(/^default-src 'none'; script-src 'self' /);
+		expect(policy).not.toMatch(/unsafe-|https?:|\*/);
+		await expect(page).toHaveURL(/[?&]comparison=/);
+		await page.waitForLoadState("networkidle");
+	}
+	expect(problems).toEqual([]);
+
+	const ran = await page.evaluate(async () => {
+		const script = document.createElement("script");
+		script.textContent = "window.wasRun = true";
+		document.body.append(script);
+		const other = document.createElement("script");
+		other.src = "http://127.0.0.1:9/other.js";
+		const refused = new Promise((resolve) => other.addEventListener("error", resolve));
+		document.body.append(other);
+		await refused;
+		return "wasRun" in window;
+	});
+	expect(ran).toBe(false);
+	expect(problems.filter((text) => /content security policy/i.test(text))).toHaveLength(2);
+});
+
+const seconds = (output: string, name: string): number =>
+	Number(new RegExp(`^${name}: (\\d+\\.\\d) s$`, "m").exec(output)?.[1]);
+
+for (const { name, files } of [
+	{ name: "a changed text", files: { "a.txt": "b\n" } },
+	{ name: "one binary file", files: { "a.txt": Buffer.from([0, 1]) } },
+]) {
+	test(`C17: the terminal has three times for ${name}, and a late click adds to none`, async ({
+		page,
+	}) => {
+		const command = start(checkout({ "a.txt": "a\n" }, () => files));
+		const link = await command.link();
+		const WAIT_MS = 3000;
+		await page.waitForTimeout(WAIT_MS);
+		const before = performance.now();
+		await open(page, link);
+		await command.printed(/^Usable map: \d/m);
+		await command.printed(/^First patch: \d/m);
+		const opening = (performance.now() - before) / 1000;
+		const { output } = await command.ended("SIGINT");
+
+		const analysis = seconds(output, "Analysis");
+		expect(analysis).toBeGreaterThan(0);
+		for (const milestone of ["Usable map", "First patch"]) {
+			const time = seconds(output, milestone);
+			expect(time).toBeGreaterThanOrEqual(analysis);
+			// Both are rounded to a tenth, so each may be half of one off.
+			expect(time).toBeLessThanOrEqual(analysis + opening + 0.1);
+		}
+		expect(output).not.toContain("not reached");
+	});
+}

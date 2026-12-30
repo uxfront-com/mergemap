@@ -5,8 +5,8 @@ import { basename, join } from "node:path";
 
 import { afterAll, beforeAll, expect, test } from "vitest";
 
-// Turborepo gives back a cached engine when its hash of the build is the same, so the hash has to
-// hold everything the engine is built from. The changes are made in a copy, never in the checkout.
+// Turborepo gives back a cached engine, or a cached command, when its hash of the build is the same,
+// so the hash has to hold everything each is built from. The changes are made in a copy, never in the checkout.
 
 const root = join(import.meta.dirname, "..");
 const copied = [
@@ -18,20 +18,21 @@ const copied = [
 	"Cargo.lock",
 	"rust-toolchain.toml",
 	"crates",
-	"packages/analyzer",
-	"packages/contracts",
+	"packages",
+	"apps",
+	"fixtures",
 ];
-const leftBehind = new Set(["node_modules", "dist", ".turbo"]);
+const leftBehind = new Set(["node_modules", "dist", ".turbo", ".nuxt", ".output", ".inkline"]);
 const TIME_LIMIT = 60_000;
 
 let copy: string;
 let unchanged: string;
 
-/** Turborepo's hash of the engine's build, with nothing built. */
-function hashWith(variables: Record<string, string> = {}): string {
+/** Turborepo's hash of a package's build, with nothing built. */
+function hashWith(variables: Record<string, string> = {}, name = "@mergemap/analyzer"): string {
 	const output = execFileSync(
 		join(root, "node_modules/.bin/turbo"),
-		["run", "build", "--filter=@mergemap/analyzer", "--dry=json"],
+		["run", "build", `--filter=${name}`, "--dry=json"],
 		{
 			cwd: copy,
 			encoding: "utf8",
@@ -45,9 +46,10 @@ function hashWith(variables: Record<string, string> = {}): string {
 			stdio: ["ignore", "pipe", "pipe"],
 		},
 	);
-	const { tasks } = JSON.parse(output);
-	expect(tasks).toMatchObject([{ taskId: "@mergemap/analyzer#build" }]);
-	return String(tasks[0].hash);
+	const { tasks }: { tasks: Array<{ taskId: string; hash: string }> } = JSON.parse(output);
+	const found = tasks.filter(({ taskId }) => taskId === `${name}#build`);
+	expect(found).toHaveLength(1);
+	return String(found[0]?.hash);
 }
 
 beforeAll(() => {
@@ -95,4 +97,22 @@ test("a change outside them keeps the engine", { timeout: TIME_LIMIT }, () => {
 		appendFileSync(join(copy, file), "// changed\n");
 	}
 	expect(hashWith()).toBe(unchanged);
+});
+
+test.each([
+	["the bridge", "packages/analyzer/src/analyze.ts"],
+	["a package it holds", "packages/git/src/process.ts"],
+	["the review app", "apps/web/app/app.vue"],
+	["its own code", "apps/cli/src/main.ts"],
+])("C19: a change to %s builds the command again", { timeout: TIME_LIMIT }, (_name, file) => {
+	const command = () => hashWith({}, "@mergemap/cli");
+	cpSync(join(root, file), join(copy, file));
+	const before = command();
+	appendFileSync(join(copy, file), "// changed\n");
+	try {
+		expect(command()).not.toBe(before);
+	} finally {
+		cpSync(join(root, file), join(copy, file));
+	}
+	expect(command()).toBe(before);
 });
