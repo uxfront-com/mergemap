@@ -2,3 +2,6 @@ node_modules/
 .turbo/
 target/
 dist/
+# Inkline's build, and the screenshots of a failed browser test, both in packages/ui.
+.inkline/
+.vitest/

@@ -1,0 +1,10 @@
+{
+	"extends": "@uxfront/typescript-config/tsconfig.json",
+	"compilerOptions": {
+		"types": ["node", "vite/client"],
+		// Vite asks for the extension in its config files.
+		"allowImportingTsExtensions": true
+	},
+	"include": ["src", "scripts", "tests", "*.config.ts"],
+	"exclude": ["src/inkline"]
+}

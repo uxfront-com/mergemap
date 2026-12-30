@@ -1,0 +1,58 @@
+/* Generated from src/tokens.ts by scripts/tokens.ts. Change a token there, then run `pnpm run generate`. */
+
+:root {
+	--ui--base--page: #0d1014;
+	--ui--base--panel: #111419;
+	--ui--base--raised: #1c2128;
+	--ui--base--line: #343b44;
+	--ui--base--edge: #6f7b89;
+	--ui--base--text: #f2f5f8;
+	--ui--base--muted: #a2abb9;
+	--ui--base--action: #0b7a68;
+	--ui--base--onAction: #ffffff;
+	--ui--base--radius: 0.5rem;
+	--ui--focus--ring: #69ebca;
+	--ui--focus--width: 2px;
+	--ui--focus--offset: 2px;
+	--ui--motion--fast: 120ms;
+	--ui--motion--slow: 200ms;
+	--ui--motion--easing: cubic-bezier(0.2, 0, 0, 1);
+	--ui--typography--family: "Inter Variable", system-ui, sans-serif;
+	--ui--typography--mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+	--ui--typography--small: 0.8125rem;
+	--ui--typography--body: 0.875rem;
+	--ui--typography--title: 1.0625rem;
+	--ui--spacing--xs: 0.25rem;
+	--ui--spacing--sm: 0.5rem;
+	--ui--spacing--md: 0.75rem;
+	--ui--spacing--lg: 1rem;
+	--ui--spacing--xl: 1.5rem;
+	--ui--added--text: #b1f5ce;
+	--ui--added--surface: #102e24;
+	--ui--removed--text: #ffbac1;
+	--ui--removed--surface: #351c26;
+	--ui--severity--error: #ff8187;
+	--ui--severity--warning: #ffc172;
+	--ui--severity--info: #8bbaff;
+	--ui--terrain--background: #061113;
+	--ui--terrain--fill: #07201f;
+	--ui--terrain--contour: #2a8080;
+	--ui--terrain--contourMajor: #69dfc8;
+	--ui--terrain--border: #73cdb5;
+	--ui--terrain--borderActive: #e2ffa6;
+	--ui--terrain--point: #beffea;
+	--ui--terrain--pointActive: #fffff1;
+	--ui--terrain--edge: #7fdbcc;
+	--ui--terrain--edgeActive: #adff86;
+}
+
+:root {
+	color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--ui--motion--fast: 0.01ms;
+		--ui--motion--slow: 0.01ms;
+	}
+}
