@@ -121,10 +121,11 @@ export function fixtureProvider(files: Record<string, string>): FixtureProvider 
 	const store = memoryMarkStore(review.marks);
 	return {
 		review,
-		changes: async (comparison) => {
-			if (comparison.id !== manifest.comparison.id) {
+		changes: async ({ base, head }) => {
+			const recorded = manifest.comparison;
+			if (base !== recorded.base || head !== recorded.head) {
 				throw new Error(
-					`This fixture records ${manifest.comparison.id}, and has no comparison ${comparison.id}.`,
+					`This fixture records ${recorded.id}, and has no comparison of ${base} and ${head}.`,
 				);
 			}
 			return manifest.files.map(({ fileId: _, ownerIds: __, ...change }) => change);

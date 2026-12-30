@@ -94,18 +94,19 @@ test.each([
 	expect(problemOf(document)).toBe(problem);
 });
 
+const documentOf = (...systems: Array<unknown>) => ({ version: 1, systems });
+
 test("codespace: an ID used twice is refused, in one system or in two", () => {
 	const system = { id: "core", name: "Core", subsystems: [{ id: "a", name: "A", paths: [] }] };
-	const document = (...systems: Array<unknown>) => ({ version: 1, systems });
 
-	expect(problemOf(document(system, { ...system, subsystems: [] }))).toBe(
+	expect(problemOf(documentOf(system, { ...system, subsystems: [] }))).toBe(
 		'gives two systems the ID "core"',
 	);
-	expect(problemOf(document(system, { ...system, id: "other" }))).toBe(
+	expect(problemOf(documentOf(system, { ...system, id: "other" }))).toBe(
 		'gives two subsystems the ID "a"',
 	);
 	// A system and a subsystem are never mistaken for each other.
-	expect(problemOf(document({ ...system, id: "a" }))).toBeUndefined();
+	expect(problemOf(documentOf({ ...system, id: "a" }))).toBeUndefined();
 });
 
 test.each(["/", "//", "/src", "src//a", "src//", ".", "./src", "src/.", "../src", "src/../a"])(

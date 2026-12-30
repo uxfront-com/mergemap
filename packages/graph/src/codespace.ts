@@ -121,6 +121,9 @@ export function codespaceTopology(codespace: Codespace): CodespaceTopology {
 	};
 }
 
+/** A folder by its path, with a name for the root, whose path is empty. */
+const nameOf = (folder: string): string => folder || "Repository root";
+
 /**
  * The owner a file gets with no codespace, from its folders: its top-level folder is the system,
  * and the folder below that one the subsystem. A written ID has no colon, so none is ever equal.
@@ -129,7 +132,6 @@ export function directoryOwner(path: string): Owner {
 	const folders = path.split("/").slice(0, -1);
 	const [top = ""] = folders;
 	const folder = folders.slice(0, 2).join("/");
-	const nameOf = (name: string): string => name || "Repository root";
 	const system = { id: `inferred-system:${top}`, name: nameOf(top) };
 	return {
 		system,

@@ -1,0 +1,597 @@
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+import { readSnapshotManifest } from "@mergemap/contracts";
+import type { AnalyzerMessage, DependencyEdge, SnapshotManifest } from "@mergemap/contracts";
+import { openRepository } from "@mergemap/git";
+import {
+	clone,
+	createRepository,
+	everyKindOfChange,
+	succeeds,
+	temporaryFolder,
+	useHome,
+	writeProgram,
+} from "@mergemap/git/test-support";
+import type { TestRepository } from "@mergemap/git/test-support";
+import { contextDigest, resolveAnchor, splitLines } from "@mergemap/review";
+import { beforeEach, expect, test } from "vitest";
+
+import { openDraft } from "./draft";
+import type { SnapshotDraft } from "./draft";
+import {
+	answerTo,
+	complete,
+	coverageOf,
+	draftOf,
+	failed,
+	fileAt,
+	finished,
+	imports,
+	temporaryStore,
+} from "./test-support";
+
+beforeEach(() => {
+	useHome();
+});
+
+/** What `git diff --raw` prints, as `[old mode, new mode, old ID, new ID, status, ...paths]`. */
+const rawDiff = (repository: TestRepository, base: string, head: string) =>
+	repository
+		.git("diff", "--raw", "--no-abbrev", "-M", "--ignore-submodules=none", base, head)
+		.split("\n")
+		.map((line) => {
+			const [header = "", ...paths] = line.slice(1).split("\t");
+			// A type change is a modified file, and a rename also has its similarity.
+			return [...header.replace(/T$/, "M").replace(/R\d+$/, "R").split(" "), ...paths];
+		})
+		.sort();
+
+const asRawDiff = ({ files }: SnapshotManifest) => {
+	const none = "0".repeat(40);
+	const letters = { added: "A", removed: "D", modified: "M", renamed: "R" };
+	return files
+		.map((file) => [
+			file.oldMode ?? "000000",
+			file.newMode ?? "000000",
+			file.oldBlob ?? none,
+			file.newBlob ?? none,
+			letters[file.status],
+			...new Set([file.oldPath, file.newPath].filter((path) => path !== null)),
+		])
+		.sort();
+};
+
+test("C1 the files equal Git's own comparison", async () => {
+	const { repository, base, head } = everyKindOfChange();
+	const manifest = await finished(await draftOf(repository, base, head));
+
+	expect(asRawDiff(manifest)).toEqual(rawDiff(repository, base, head));
+	expect(new Set(manifest.files.map(({ status }) => status))).toEqual(
+		new Set(["added", "removed", "modified", "renamed"]),
+	);
+	expect(manifest.files.some(({ patch }) => patch === "binary")).toBe(true);
+	expect(manifest.unchangedFiles).toEqual([]);
+});
+
+test("the draft has each file of both sides, changed ones first, and one ID for a rename", async () => {
+	const { repository, base, head } = everyKindOfChange();
+	const draft = await draftOf(repository, base, head);
+	const { files } = draft;
+	const pathsOn = (side: string) => files.filter((it) => it.side === side).map((it) => it.path);
+	const pathsAt = (commit: string) =>
+		repository.git("ls-tree", "-r", "--name-only", commit).split("\n");
+
+	expect(pathsOn("old").sort()).toEqual(pathsAt(base).sort());
+	expect(pathsOn("new").sort()).toEqual(pathsAt(head).sort());
+	expect(files.slice(-2)).toEqual([
+		expect.objectContaining({ path: "same.txt", side: "old", changed: false }),
+		expect.objectContaining({ path: "same.txt", side: "new", changed: false }),
+	]);
+	expect(files.slice(0, -2).every(({ changed }) => changed)).toBe(true);
+	expect(fileAt(draft, "old", "moved/from.txt").fileId).toBe(
+		fileAt(draft, "new", "moved/to.txt").fileId,
+	);
+	expect(fileAt(draft, "new", "same.txt").fileId).toMatch(/^file_[0-9a-f]{32}$/);
+});
+
+test("an unchanged submodule isn't a file to analyze", async () => {
+	const repository = createRepository();
+	const module = { mode: "160000", id: "1".repeat(40) };
+	const base = repository.commit({ module, "a.txt": "a\n" });
+	const head = repository.commit({ module, "a.txt": "b\n" }, base);
+
+	expect((await draftOf(repository, base, head)).files.map(({ path }) => path)).toEqual([
+		"a.txt",
+		"a.txt",
+	]);
+});
+
+test("C6 the same four inputs give one ID, and each one changed gives another", async () => {
+	const codespace = '{ "version": 1, "systems": [] }';
+	const source = createRepository();
+	const base = source.commit({ "a.txt": "a\n" });
+	const head = source.commit({ "a.txt": "b\n" }, base);
+	const configured = source.commit({ "a.txt": "b\n", "codespace.json": codespace }, base);
+	const tip = source.commit({ "a.txt": "a\n", "c.txt": "c\n" }, base);
+	source.git("update-ref", "refs/heads/main", configured);
+	source.git("update-ref", "refs/heads/head", head);
+	source.git("update-ref", "refs/heads/tip", tip);
+
+	const snapshot = async (
+		folder: string,
+		{ repositoryId = "repo_1", to = head, targetTip = base, engine = "0.0.0+1" } = {},
+	) => {
+		const draft = await openDraft(await openRepository(folder), {
+			repositoryId,
+			revisions: { targetTip, base, head: to, method: "merge-base" },
+		});
+		return finished(draft, [complete(engine)]);
+	};
+	const first = await snapshot(clone(source).folder);
+	const second = await snapshot(clone(source).folder);
+	expect(second).toEqual(first);
+
+	const others = [
+		await snapshot(source.folder, { repositoryId: "repo_2" }),
+		await snapshot(source.folder, { targetTip: tip }),
+		await snapshot(source.folder, { to: configured }),
+		await snapshot(source.folder, { engine: "0.0.0+2" }),
+	];
+	expect(new Set([first, ...others].map(({ snapshotId }) => snapshotId)).size).toBe(5);
+	// A reviewer's marks are kept by comparison, so a moved target or a new engine keeps them.
+	expect(others.map(({ comparison }) => comparison.id === first.comparison.id)).toEqual([
+		false,
+		true,
+		false,
+		true,
+	]);
+	expect(others[2]?.comparison.configurationVersion).not.toBe(
+		first.comparison.configurationVersion,
+	);
+});
+
+/** A repository with one changed file `a` and one unchanged file `b`. */
+async function oneChange(before = "use b\n", after = "use b\n\n") {
+	const repository = createRepository();
+	const base = repository.commit({ "a.toy": before, "b.toy": "b\n" });
+	const head = repository.commit({ "a.toy": after, "b.toy": "b\n" }, base);
+	const draft = await draftOf(repository, base, head);
+	return {
+		repository,
+		draft,
+		old: { a: fileAt(draft, "old", "a.toy"), b: fileAt(draft, "old", "b.toy") },
+		new: { a: fileAt(draft, "new", "a.toy"), b: fileAt(draft, "new", "b.toy") },
+	};
+}
+
+/** The end of an answer, with the version of each analyzer. */
+const completeBy = (engine: string, adapter: string): AnalyzerMessage => ({
+	type: "complete",
+	requestId: "req_1",
+	analyzers: [
+		{ id: "mergemap-engine", version: engine },
+		{ id: "toy", version: adapter },
+	],
+});
+
+test("C7 another version of any analyzer gives another snapshot ID", async () => {
+	const { draft } = await oneChange();
+	const manifests = [
+		await finished(draft, [completeBy("0.0.0+1", "1")]),
+		await finished(draft, [completeBy("0.0.0+2", "1")]),
+		await finished(draft, [completeBy("0.0.0+1", "2")]),
+	];
+
+	expect(new Set(manifests.map(({ snapshotId }) => snapshotId)).size).toBe(3);
+	expect(manifests.map(({ comparison }) => comparison.engineVersion)).toEqual([
+		"0.0.0+1",
+		"0.0.0+2",
+		"0.0.0+1",
+	]);
+});
+
+/** The line anchors of the only edge. */
+const linesIn = ({ edges }: SnapshotManifest) =>
+	edges.flatMap(({ anchors }) =>
+		anchors.flatMap(({ blob, target }) => (target.kind === "lines" ? [{ blob, ...target }] : [])),
+	);
+
+test.each([
+	["multi-byte text", "\uFEFFé one\n😀 two\nuse b\nthree\nfour\nfive\nsix\n"],
+	["Windows line endings", "é\r\ntwo\r\nuse b\r\nfour\r\n"],
+	["no newline at the end", "😀\n\nuse b"],
+])("C8 a span becomes the lines that hold it: %s", async (_, after) => {
+	const { repository, draft, new: files } = await oneChange("", after);
+	const start = Buffer.from(after).indexOf("use b");
+	const edge = imports(files.a, files.b, [[start, start + 5]]);
+	const manifest = await finished(draft, answerTo(draft, edge));
+	const lines = splitLines(after);
+
+	expect(linesIn(manifest)).toEqual([
+		{
+			kind: "lines",
+			blob: repository.blob(after),
+			side: "new",
+			startLine: 3,
+			endLine: 3,
+			contextDigest: await contextDigest(lines, 3, 3),
+		},
+	]);
+	for (const anchor of manifest.edges.flatMap(({ anchors }) => anchors)) {
+		expect(anchor.fileId).toBe(files.a.fileId);
+		expect(anchor.comparisonId).toBe(manifest.comparison.id);
+		expect(await resolveAnchor(anchor, { id: files.a.blob, lines })).toEqual(anchor);
+	}
+});
+
+test("C8 a span's last line holds its last byte, and an empty span is on its own line", async () => {
+	const { draft, new: files } = await oneChange("", "one\ntwo\nthree\n");
+	const linesOf = async (...spans: Array<[number, number]>) => {
+		const manifest = await finished(draft, answerTo(draft, imports(files.a, files.b, spans)));
+		return linesIn(manifest).map(({ startLine, endLine }) => [startLine, endLine]);
+	};
+
+	expect(await linesOf([0, 3])).toEqual([[1, 1]]);
+	// The newline is a line's own last byte.
+	expect(await linesOf([0, 4])).toEqual([[1, 1]]);
+	expect(await linesOf([0, 5])).toEqual([[1, 2]]);
+	expect(await linesOf([4, 14])).toEqual([[2, 3]]);
+	expect(await linesOf([4, 4])).toEqual([[2, 2]]);
+	expect(await linesOf([14, 14])).toEqual([[3, 3]]);
+	// In the order of the lines, and once for the same ones.
+	expect(await linesOf([8, 9], [0, 1], [2, 3], [0, 9])).toEqual([
+		[1, 1],
+		[1, 3],
+		[3, 3],
+	]);
+});
+
+test("C8 evidence that points where the comparison has nothing saves nothing", async () => {
+	const { draft, old, new: files } = await oneChange("", "é\n");
+	const { snapshots } = await temporaryStore();
+	const stranger = { ...files.a, fileId: "file_unknown" };
+	for (const message of [
+		imports(files.a, files.b, [[0, 4]]),
+		imports(files.a, files.b, [[2, 1]]),
+		imports(files.a, files.b, []),
+		imports(old.a, old.b, [[0, 0]]),
+		imports(stranger, files.b, [[0, 1]]),
+		imports(files.a, stranger, [[0, 1]]),
+		imports(files.a, files.b, [[0, 1]], { sourceFileId: files.b.fileId }),
+		coverageOf(stranger),
+	]) {
+		await expect(draft.finish(answerTo(draft, message), snapshots)).rejects.toMatchObject({
+			name: "SnapshotError",
+			code: "invalid-evidence",
+		});
+		expect(await snapshots.latest((await finished(draft)).comparison.id)).toBeUndefined();
+	}
+});
+
+test("a file only one side has is no place for the other side's evidence", async () => {
+	const repository = createRepository();
+	const base = repository.commit({ "a.toy": "use b\n" });
+	const head = repository.commit({ "a.toy": "use b\n", "b.toy": "b\n" }, base);
+	const draft = await draftOf(repository, base, head);
+	const [oldA, newB] = [fileAt(draft, "old", "a.toy"), fileAt(draft, "new", "b.toy")];
+
+	await expect(finished(draft, answerTo(draft, imports(oldA, newB, [[0, 5]])))).rejects.toThrow(
+		"ends at a file its old side doesn't have",
+	);
+	await expect(
+		finished(draft, answerTo(draft, coverageOf({ ...newB, side: "old" }))),
+	).rejects.toThrow("which the old side doesn't have");
+});
+
+test("an edge into a text that can't be read saves nothing", async () => {
+	const { repository, old, new: files } = await oneChange();
+	const opened = await openRepository(repository.folder);
+	const draft = await draftOf(repository, "0".repeat(40), "0".repeat(40), {
+		...opened,
+		filesAt: async () => [{ path: "a.toy", mode: "100644", blob: "f".repeat(40) }],
+		changes: async () => [],
+	});
+	const { a } = { ...old, ...files };
+
+	await expect(finished(draft, answerTo(draft, imports(a, "c", [[0, 1]])))).rejects.toMatchObject({
+		code: "missing-text",
+	});
+});
+
+const candidate = { status: "candidate" } as const;
+
+test("C9 an edge with one ID on both sides is one edge, with the anchors of both", async () => {
+	const { draft, old, new: files } = await oneChange("use b\n", "\nuse b\n");
+	const manifest = await finished(
+		draft,
+		answerTo(
+			draft,
+			imports(files.a, files.b, [[1, 6]]),
+			imports(old.a, old.b, [[0, 5]]),
+			imports(files.a, "missing", [[0, 1]]),
+			imports(old.a, "gone", [[0, 1]]),
+		),
+	);
+
+	expect(manifest.edges).toHaveLength(3);
+	const sidesOf = (reference: string | undefined) =>
+		linesIn({
+			...manifest,
+			edges: manifest.edges.filter(
+				({ target }) => (target.kind === "file" ? undefined : target.reference) === reference,
+			),
+		}).map(({ side, startLine }) => [side, startLine]);
+	expect(sidesOf(undefined)).toEqual([
+		["old", 1],
+		["new", 2],
+	]);
+	expect(sidesOf("missing")).toEqual([["new", 1]]);
+	expect(sidesOf("gone")).toEqual([["old", 1]]);
+	expect(manifest.edges.every((edge) => !("oldStatus" in edge))).toBe(true);
+});
+
+test("C9 an edge whose status alone changed is one edge that says both", async () => {
+	const { draft, old, new: files } = await oneChange("maybe b\n", "\nuse b\n");
+	const guess = imports(old.a, old.b, [[0, 7]], candidate);
+	const proof = imports(files.a, files.b, [[1, 6]]);
+	const { edges } = await finished(draft, answerTo(draft, guess, proof));
+	const [edge] = edges;
+
+	expect(edges).toHaveLength(1);
+	expect(edge).toMatchObject({
+		id: JSON.stringify([files.a.fileId, files.b.fileId, "resolved"]),
+		status: "resolved",
+		oldStatus: "candidate",
+	});
+	expect(edge?.anchors.map(({ blob, target }) => [blob, target])).toEqual([
+		[old.a.blob, expect.objectContaining({ side: "old", startLine: 1 })],
+		[files.a.blob, expect.objectContaining({ side: "new", startLine: 2 })],
+	]);
+});
+
+test("C9 edges that differ in more than their status stay apart", async () => {
+	const { draft, old, new: files } = await oneChange("maybe b\n", "use b\n");
+	const guess = (fields: Partial<DependencyEdge>) =>
+		imports(old.a, old.b, [[0, 7]], { ...candidate, ...fields });
+	const proof = imports(files.a, files.b, [[0, 5]]);
+	for (const other of [
+		guess({ kind: "calls" }),
+		guess({ producer: { id: "counter", version: "1.0.0" } }),
+		guess({ target: { kind: "unresolved", reference: files.b.fileId } }),
+	]) {
+		const { edges } = await finished(draft, answerTo(draft, other, proof));
+		expect(edges).toHaveLength(2);
+		expect(edges.every((edge) => edge.oldStatus === undefined)).toBe(true);
+	}
+});
+
+test("C9 a guess beside a proven link on the base leaves the proven one unchanged", async () => {
+	const { draft, old, new: files } = await oneChange("use b maybe b\n", "use b\n");
+	const { edges } = await finished(
+		draft,
+		answerTo(
+			draft,
+			imports(old.a, old.b, [[6, 13]], candidate),
+			imports(old.a, old.b, [[0, 5]]),
+			imports(files.a, files.b, [[0, 5]]),
+		),
+	);
+
+	expect(
+		edges.map(({ status, oldStatus, anchors }) => [status, oldStatus, anchors.length]),
+	).toEqual([
+		["candidate", undefined, 1],
+		["resolved", undefined, 2],
+	]);
+});
+
+const capabilityNames = ["syntax", "semantics", "framework", "verification"] as const;
+
+test("C10 each changed file has one coverage record, with a reason for what is missing", async () => {
+	const { repository, base, head } = everyKindOfChange();
+	const draft = await draftOf(repository, base, head);
+	const silent = fileAt(draft, "new", "added.txt").fileId;
+	const answer = answerTo(draft).filter(
+		(it) =>
+			it.type !== "coverage" ||
+			it.coverage.scope.kind !== "file" ||
+			it.coverage.scope.fileId !== silent,
+	);
+	const { files, coverage } = await finished(draft, answer);
+
+	expect(coverage.map(({ scope }) => scope)).toEqual(
+		files.map(({ fileId }) => ({ kind: "file", fileId })),
+	);
+	for (const { scope, capabilities } of coverage) {
+		const isSilent = scope.kind === "file" && scope.fileId === silent;
+		expect(capabilities.repository).toEqual({ status: "available" });
+		for (const name of capabilityNames) {
+			expect(capabilities[name]).toEqual({
+				status: "unavailable",
+				reason: isSilent
+					? "The analysis didn't cover this file."
+					: name === "verification"
+						? "The engine runs no checks."
+						: "No adapter reads this file.",
+			});
+		}
+	}
+});
+
+const because = (status: "partial" | "unavailable", reason: string) => ({ status, reason });
+
+test("C10 two sides that differ are partial, and the reason names its side", async () => {
+	const { draft, old, new: files } = await oneChange();
+	const available = { status: "available" } as const;
+	const root = (side: "old" | "new", path: string): AnalyzerMessage => {
+		const message = coverageOf({ fileId: "", side }, { syntax: available });
+		return message.type === "coverage"
+			? { ...message, coverage: { ...message.coverage, scope: { kind: "root", path } } }
+			: message;
+	};
+	const { coverage } = await finished(draft, [
+		coverageOf(old.a, {
+			syntax: available,
+			semantics: because("unavailable", "Old."),
+			framework: because("partial", "Same."),
+			verification: because("unavailable", "Old."),
+		}),
+		coverageOf(files.a, {
+			syntax: available,
+			semantics: available,
+			framework: because("unavailable", "Same."),
+			verification: because("unavailable", "New."),
+		}),
+		root("new", "b"),
+		root("old", "a"),
+		root("new", "a"),
+		complete(),
+	]);
+
+	expect(coverage.map(({ scope }) => scope)).toEqual([
+		{ kind: "file", fileId: files.a.fileId },
+		{ kind: "root", path: "a" },
+		{ kind: "root", path: "b" },
+	]);
+	expect(coverage[0]?.capabilities).toEqual({
+		repository: available,
+		syntax: available,
+		semantics: because("partial", "Base: Old."),
+		framework: because("partial", "Same."),
+		verification: because("unavailable", "Base: Old. Head: New."),
+	});
+	expect(coverage[1]?.capabilities.syntax).toEqual(available);
+});
+
+test("C11 each unchanged file an edge refers to is listed once, and in one list only", async () => {
+	const repository = createRepository();
+	const same = { "b.toy": "b\n", "c.toy": "use a\n", "d.toy": "d\n" };
+	const base = repository.commit({ ...same, "a.toy": "use b\n", "gone.toy": "x\n" });
+	const head = repository.commit({ ...same, "a.toy": "use b\n\n" }, base);
+	const draft = await draftOf(repository, base, head);
+	const at = (side: "old" | "new", path: string) => fileAt(draft, side, path);
+	const { files, unchangedFiles, coverage } = await finished(
+		draft,
+		answerTo(
+			draft,
+			imports(at("new", "a.toy"), at("new", "b.toy"), [[0, 5]]),
+			imports(at("new", "c.toy"), at("new", "a.toy"), [[0, 5]]),
+			imports(at("old", "c.toy"), at("old", "gone.toy"), [[0, 5]]),
+		),
+	);
+
+	expect(unchangedFiles.map(({ path, blob }) => [path, blob])).toEqual([
+		["b.toy", repository.blob("b\n")],
+		["c.toy", repository.blob("use a\n")],
+	]);
+	const ids = [...files, ...unchangedFiles].map(({ fileId }) => fileId);
+	expect(new Set(ids).size).toBe(4);
+	expect(coverage.map(({ scope }) => scope)).toEqual(
+		ids.map((fileId) => ({ kind: "file", fileId })),
+	);
+});
+
+/** Messages that stop with an error of their own, as a killed engine's do. */
+async function* cut(draft: SnapshotDraft): AsyncGenerator<AnalyzerMessage> {
+	yield* answerTo(draft).slice(0, 1);
+	throw new Error("The engine was killed.");
+}
+
+test("C14 an answer that isn't whole saves nothing, and the last snapshot reads back", async () => {
+	const { draft } = await oneChange();
+	const { snapshots } = await temporaryStore();
+	const { manifest } = await draft.finish(answerTo(draft), snapshots);
+	const whole = answerTo(draft);
+	const nameless: AnalyzerMessage = { type: "complete", requestId: "req_1", analyzers: [] };
+
+	const broken: Array<[messages: Parameters<SnapshotDraft["finish"]>[0], error: object]> = [
+		[whole.slice(0, -1), { code: "incomplete" }],
+		[[], { code: "incomplete" }],
+		[[...whole, ...whole.slice(0, 1)], { code: "incomplete" }],
+		[[nameless], { code: "incomplete" }],
+		[[...whole.slice(0, -1), failed], { code: "failed" }],
+		[[failed, complete("0.0.0+2")], { code: "failed" }],
+		[cut(draft), { message: "The engine was killed." }],
+	];
+	for (const [messages, error] of broken) {
+		await expect(draft.finish(messages, snapshots)).rejects.toMatchObject(error);
+		expect(await snapshots.latest(manifest.comparison.id)).toEqual(manifest);
+	}
+	await expect(draft.finish([failed], snapshots)).rejects.toThrow("It ran out of memory.");
+});
+
+test("the diagnostics come back beside the manifest, from a stream as from a list", async () => {
+	const { draft } = await oneChange();
+	const { snapshots } = await temporaryStore();
+	const diagnostic = {
+		type: "diagnostic",
+		requestId: "req_1",
+		severity: "warning",
+		message: "One import has no target.",
+	} as const;
+	const messages = answerTo(draft, diagnostic);
+	async function* stream() {
+		yield* messages;
+	}
+	const streamed = await draft.finish(stream(), snapshots);
+
+	expect(streamed.diagnostics).toEqual([diagnostic]);
+	expect(streamed).toEqual(await draft.finish(messages, snapshots));
+	expect(readSnapshotManifest(streamed.manifest)).toEqual(streamed.manifest);
+});
+
+test("C15 nothing the repository holds runs", async () => {
+	const repository = createRepository();
+	const markers = temporaryFolder();
+	const mark = (name: string) => `touch "${join(markers, name)}"`;
+	const hooks = ["post-checkout", "pre-commit", "post-index-change", "reference-transaction"];
+	const scripts = {
+		install: mark("install"),
+		prepare: mark("prepare"),
+		test: mark("test"),
+		postinstall: mark("postinstall"),
+	};
+	const programs = [
+		...hooks.map((hook) => writeProgram(repository.folder, `.git/hooks/${hook}`, mark(hook))),
+		...["filter", "textconv", "fsmonitor", "diff"].map((name) =>
+			writeProgram(repository.folder, name, mark(name)),
+		),
+		writeProgram(repository.folder, "a.test.sh", mark("a.test.sh")),
+	];
+	for (const [key, value] of [
+		["filter.trap.smudge", "./filter"],
+		["filter.trap.clean", "./filter"],
+		["diff.trap.textconv", "./textconv"],
+		["diff.trap.command", "./diff"],
+		["core.fsmonitor", "./fsmonitor"],
+	] as const) {
+		repository.git("config", key, join(repository.folder, value));
+	}
+	const files = {
+		"package.json": JSON.stringify({ name: "trap", scripts }),
+		".gitattributes": "* filter=trap diff=trap\n",
+		"a.test.sh": `#!/bin/sh\n${mark("a.test.sh")}\n`,
+	};
+
+	// The trap works: each script leaves its marker when it's run by hand.
+	for (const program of programs) {
+		expect(succeeds(repository.folder, program)).toBe(true);
+	}
+	for (const [name, script] of Object.entries(scripts)) {
+		expect(succeeds(repository.folder, "sh", "-c", script)).toBe(true);
+		expect(existsSync(join(markers, name))).toBe(true);
+	}
+	expect(readdirSync(markers)).toHaveLength(programs.length + Object.keys(scripts).length);
+
+	const base = repository.commit({});
+	const head = repository.commit(files, base);
+	for (const name of readdirSync(markers)) {
+		succeeds(markers, "rm", name);
+	}
+	const draft = await draftOf(repository, base, head);
+	const source = fileAt(draft, "new", "a.test.sh");
+	await finished(draft, answerTo(draft, imports(source, "b", [[0, 2]])));
+
+	expect(readdirSync(markers)).toEqual([]);
+});

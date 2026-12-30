@@ -36,6 +36,9 @@ export interface GitRepository extends Pick<ChangeProvider, "changes">, SourcePr
 	): Promise<void>;
 }
 
+/** Whether a value is an ID. Git would read anything else as a name. */
+const isId = (blob: string): boolean => objectIdPattern.test(blob);
+
 /** Whether a tree could hold the path. Git refuses the others, or reads them from a folder. */
 const isTreePath = (path: string): boolean =>
 	!path.includes("\0") && !path.split("/").some((name) => ["", ".", ".."].includes(name));
@@ -63,8 +66,6 @@ async function findBlob(git: Git, commit: string, path: string): Promise<string 
 export async function openRepository(directory: string): Promise<GitRepository> {
 	const git = await openGit(directory);
 	const readAll: GitRepository["texts"] = async (blobs, receive) => {
-		// Git would read anything else as a name.
-		const isId = (blob: string): boolean => objectIdPattern.test(blob);
 		await readTexts(git, blobs.filter(isId), receive);
 		for (const blob of new Set(blobs.filter((it) => !isId(it)))) {
 			receive(blob, undefined);
