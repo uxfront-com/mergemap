@@ -80,3 +80,31 @@ test("each ID that leads nowhere is a problem, and the others stay selected", ()
 	expect(address.selection).toMatchObject({ comparisonId: "cmp_1", pathId: "path_1" });
 	expect(address.selection.patternId).toBeUndefined();
 });
+
+test("a line needs a file, and a side that file has", () => {
+	const added = { side: "new", number: 4 } as const;
+	const old = { side: "old", number: 4 } as const;
+
+	const found = resolve({ fileId: "file_a", line: added });
+	expect(found.problems).toEqual([]);
+	expect(found.selected.line).toEqual(added);
+	expect(found.address.selection.line).toEqual(added);
+	expect(resolve({ fileId: "file_same", line: old }).selected.line).toEqual(old);
+
+	const noSide = resolve({ fileId: "file_a", line: old });
+	expect(noSide.problems).toEqual([
+		{
+			part: "line",
+			message: "The file “file_a” has no old side, so it has no line “old-4”.",
+		},
+	]);
+	expect(noSide.selected).toMatchObject({ file: { fileId: "file_a" }, line: undefined });
+	expect(noSide.address.selection.line).toBeUndefined();
+
+	expect(resolve({ line: added }).problems).toEqual([
+		{ part: "line", message: "The line “new-4” needs a file." },
+	]);
+	const unknown = resolve({ fileId: "file_x", line: added });
+	expect(unknown.problems.map(({ part }) => part)).toEqual(["file"]);
+	expect(unknown.selected.line).toBeUndefined();
+});

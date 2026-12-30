@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "3.1.0";
+export const SCHEMA_VERSION = "3.2.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -46,6 +46,7 @@ export interface Records {
 	coverage: Coverage;
 	evidence: Evidence;
 	"file-change": FileChange;
+	"file-patch": FilePatch;
 	pattern: Pattern;
 	"review-mark": ReviewMark;
 	"review-path": ReviewPath;
@@ -459,6 +460,55 @@ export interface FileChange {
 	 */
 	ownerIds: Array<string>;
 	coverage: "complete" | "partial";
+	changedLines?: ChangedLines;
+}
+/**
+ * How many lines the change adds and removes. Left out when the text isn't there to count.
+ */
+export interface ChangedLines {
+	added: number;
+	removed: number;
+}
+/**
+ * One changed file's diff, computed from the exact text of its two blobs, or the reason there is none.
+ */
+export interface FilePatch {
+	comparisonId: string;
+	fileId: string;
+	patchDigest: string;
+	content: HunksContent | UnavailableContent;
+}
+export interface HunksContent {
+	kind: "hunks";
+	/**
+	 * Empty when both sides have the same text, so only the path or the mode changed.
+	 */
+	hunks: Array<PatchHunk>;
+}
+/**
+ * Changed lines that are near each other, with the unchanged lines around them.
+ */
+export interface PatchHunk {
+	/**
+	 * The number of the hunk's first line on the old side, or 1 when that side has no text.
+	 */
+	oldStart: number;
+	/**
+	 * The number of the hunk's first line on the new side, or 1 when that side has no text.
+	 */
+	newStart: number;
+	lines: Array<PatchLine>;
+}
+export interface PatchLine {
+	kind: "context" | "added" | "removed";
+	/**
+	 * The line with its `\n`, which a file's last line may lack.
+	 */
+	text: string;
+}
+export interface UnavailableContent {
+	kind: "unavailable";
+	reason: "truncated" | "binary" | "inaccessible";
 }
 export interface Pattern {
 	id: string;

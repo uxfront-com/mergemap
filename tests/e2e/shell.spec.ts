@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
-import contract from "../../packages/contracts/schemas/version.json" with { type: "json" };
+import version from "../../packages/contracts/schemas/version.json" with { type: "json" };
 
 const changes = "/reviews/pr-482/review-changes";
 const patterns = "/reviews/scale%2Fpatterns";
@@ -394,7 +394,7 @@ for (const { name, message, answer } of [
 	{
 		name: "a snapshot of another major version",
 		message: "This snapshot uses contract version 99.0.0",
-		answer: (body: string) => body.replaceAll(contract.version, "99.0.0"),
+		answer: (body: string) => body.replaceAll(version.version, "99.0.0"),
 	},
 	{ name: "a provider that fails", message: "This review can't be opened.", answer: () => null },
 ]) {

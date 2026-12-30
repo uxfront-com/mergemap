@@ -1,0 +1,99 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "file-patch.schema.json",
+	"title": "FilePatch",
+	"description": "One changed file's diff, computed from the exact text of its two blobs, or the reason there is none.",
+	"type": "object",
+	"required": ["comparisonId", "fileId", "patchDigest", "content"],
+	"properties": {
+		"comparisonId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"fileId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"patchDigest": {
+			"$ref": "common.schema.json#/$defs/Digest"
+		},
+		"content": {
+			"oneOf": [
+				{
+					"title": "HunksContent",
+					"type": "object",
+					"required": ["kind", "hunks"],
+					"properties": {
+						"kind": {
+							"const": "hunks"
+						},
+						"hunks": {
+							"description": "Empty when both sides have the same text, so only the path or the mode changed.",
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/PatchHunk"
+							}
+						}
+					}
+				},
+				{
+					"title": "UnavailableContent",
+					"type": "object",
+					"required": ["kind", "reason"],
+					"properties": {
+						"kind": {
+							"const": "unavailable"
+						},
+						"reason": {
+							"type": "string",
+							"enum": ["truncated", "binary", "inaccessible"]
+						}
+					}
+				}
+			]
+		}
+	},
+	"$defs": {
+		"PatchHunk": {
+			"title": "PatchHunk",
+			"description": "Changed lines that are near each other, with the unchanged lines around them.",
+			"type": "object",
+			"required": ["oldStart", "newStart", "lines"],
+			"properties": {
+				"oldStart": {
+					"description": "The number of the hunk's first line on the old side, or 1 when that side has no text.",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"newStart": {
+					"description": "The number of the hunk's first line on the new side, or 1 when that side has no text.",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"lines": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/PatchLine"
+					}
+				}
+			}
+		},
+		"PatchLine": {
+			"title": "PatchLine",
+			"type": "object",
+			"required": ["kind", "text"],
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": ["context", "added", "removed"]
+				},
+				"text": {
+					"description": "The line with its `\\n`, which a file's last line may lack.",
+					"$ref": "common.schema.json#/$defs/Text"
+				}
+			}
+		}
+	}
+}

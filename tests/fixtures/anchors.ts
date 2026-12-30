@@ -184,7 +184,7 @@ export const anchors: Case = {
 			sectionId: "capacity",
 			baseText: "Every vehicle carries up to the depot's one load limit.",
 			proposedText: "Each vehicle carries up to its own load limit.",
-			line: 76,
+			at: { fileId: "file_route_planner", line: 76 },
 		},
 		{
 			...inRoutePlanner,
@@ -192,7 +192,7 @@ export const anchors: Case = {
 			sectionId: "arrival",
 			baseText: null,
 			proposedText: "An arrival is the route's clock and the time to drive at the plan's speed.",
-			line: 82,
+			at: { fileId: "file_route_planner", line: 82 },
 		},
 		{
 			...inRoutePlanner,
@@ -200,7 +200,7 @@ export const anchors: Case = {
 			sectionId: "order",
 			baseText: "Parcels are planned in the order they were booked.",
 			proposedText: "Heavy parcels are planned first.",
-			line: 147,
+			at: { fileId: "file_route_planner", line: 147 },
 		},
 		{
 			id: "bc_polling",

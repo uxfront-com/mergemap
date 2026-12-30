@@ -1,0 +1,28 @@
+{
+	"id": "bc_retry_policy_limit",
+	"entity": {
+		"kind": "file",
+		"id": "file_retry_policy"
+	},
+	"sectionId": "limit",
+	"baseText": null,
+	"proposedText": "Lets a step run 4 times at most, and never again after a permanent error.",
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_retry_policy",
+			"blob": "3c068a2eeeea52d94b420f66a3dd126413258620",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 11,
+				"endLine": 11,
+				"contextDigest": "sha256:d0a3ebe9a8757b1cf1eb29f92b2745f3039b0d0c3d791452d586d4c68c7dffc7"
+			}
+		}
+	]
+}

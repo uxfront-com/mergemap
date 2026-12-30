@@ -1,5 +1,5 @@
 {
-	"schemaVersion": "3.1.0",
+	"schemaVersion": "3.2.0",
 	"snapshotId": "snap_anchors",
 	"comparison": {
 		"id": "cmp_anchors",
@@ -14,7 +14,7 @@
 		},
 		"engineVersion": "0.1.0",
 		"configurationVersion": "1",
-		"schemaVersion": "3.1.0"
+		"schemaVersion": "3.2.0"
 	},
 	"analyzers": [
 		{
@@ -73,15 +73,19 @@
 			"fileId": "file_route_planner",
 			"oldPath": "services/dispatch/src/route-planner.ts",
 			"newPath": "services/dispatch/src/route-planner.ts",
-			"oldBlob": "7ac688d7737708f5af4c28319f70b6ae7dda4454",
+			"oldBlob": "2a42e077b4334f0c1d77cfa2572e4de67184acb6",
 			"newBlob": "b21fc8b142f1fa3d6388ad21b4ec195de6fea335",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:7613d935279dfd60c29b735ac610653e845e1e104e51e5f2baa81f96ed4d3fde",
+			"patchDigest": "sha256:ec71519e35f648ba53d42d86c3b12f056d68f79ed0f59e1e8168a0301581c27f",
 			"ownerIds": ["sub_planning"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 19,
+				"removed": 11
+			}
 		},
 		{
 			"fileId": "file_route_planner_test",
@@ -93,7 +97,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:ccf1dcbea80ab803b5fdca751ad522ac7b8726a36f5bfa45d7ce4496c5223242",
+			"patchDigest": "sha256:27653dfee7b2de0293d87a2f91246f6325d95a3d30fe8a36848ffbbcbd1cd6c4",
 			"ownerIds": ["sub_planning"],
 			"coverage": "complete"
 		},
@@ -107,7 +111,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:79c6cf08d345264a6c566a708185c77e836e69877cb6f20a29d3d02f49cfaab7",
+			"patchDigest": "sha256:d4261d820ac4a3ff0759419a2e918912296b2d6131e18ec6a5bf58a3b9ff0d57",
 			"ownerIds": ["sub_planning"],
 			"coverage": "complete"
 		},
@@ -121,7 +125,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:47da9ff87951a75477f51c49deb76b6ebf13bcb543e1660d52434ff5641f3c23",
+			"patchDigest": "sha256:a532c3f07bfa6c3755aeb7c183930155deddcf56a20caa4ac9b35ac614a28c53",
 			"ownerIds": ["sub_planning"],
 			"coverage": "complete"
 		},
@@ -135,7 +139,7 @@
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:68f6d44bd84d56b8888ad497dd23004d22bb4eea0fdd9bd5edeb719b1fb63ef4",
+			"patchDigest": "sha256:d3c6e6cbb526b9dd08c33d4e9b2a2268bfc1f5119a4e9bb803f31200ed70d509",
 			"ownerIds": ["sub_planning"],
 			"coverage": "complete"
 		},
@@ -149,7 +153,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:e3e901b98ad8a74a82404b48097ccceb94967240c1c0d5bc3731265bda85c0bf",
+			"patchDigest": "sha256:388c9b34266ca06a3f6255f6a47f1531db717a60acbf18c418e8c9d3c0626000",
 			"ownerIds": ["sub_fleet"],
 			"coverage": "complete"
 		},
@@ -157,15 +161,19 @@
 			"fileId": "file_status_feed",
 			"oldPath": "services/tracking/src/status-feed.ts",
 			"newPath": "services/tracking/src/status-feed.ts",
-			"oldBlob": "14baa9002a8196e7144ea979fba98cda8d95c485",
+			"oldBlob": "5c5ae298b50186406cb78b266ba01a6acfff9555",
 			"newBlob": "48c3b7f211195c575dcc7bf90f3da94504e16088",
 			"oldMode": "100644",
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:2ab73577671085994830600d1d43731930ea4f634092629c0429f5621552cb7b",
+			"patchDigest": "sha256:5d8ab4ba628567b39d117a38fbbf94e51c92cd766d05f8c20f0f592828c75c45",
 			"ownerIds": ["sub_feed"],
-			"coverage": "complete"
+			"coverage": "complete",
+			"changedLines": {
+				"added": 3,
+				"removed": 2
+			}
 		},
 		{
 			"fileId": "file_status_feed_test",
@@ -177,7 +185,7 @@
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:5c33e30d46a401f969557b30d238bf4bb36035f94ec0b24228bf3c1a4fecdcd2",
+			"patchDigest": "sha256:2d6c7b2765c3adf5a7b1cdc86a97d82994d832f6e7e12f4f23cc511bfa8046e9",
 			"ownerIds": ["sub_feed"],
 			"coverage": "complete"
 		},
@@ -191,7 +199,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:ab323d11a12984af5b5a670705f3767e9adca26b8dcd946b2f10f17914c87bd5",
+			"patchDigest": "sha256:a3ae3281e94d6adb0a8705e2ed22822646ef44dd4b96fe55e395c31d07990aba",
 			"ownerIds": ["sub_feed"],
 			"coverage": "complete"
 		},
@@ -205,7 +213,7 @@
 			"newMode": "100644",
 			"status": "added",
 			"patch": "complete",
-			"patchDigest": "sha256:6cae02dffae8bb968bbd19b0d4f0a31fc5811a1b32182ffe05490632df4fa5f4",
+			"patchDigest": "sha256:e613970f1213b03c23f214219d437c456f71501867594a70112dbb39f4c58630",
 			"ownerIds": ["sub_feed"],
 			"coverage": "complete"
 		},
@@ -219,7 +227,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:279fe58944db133100aa8f394f6cdb239331eaddaa151357b4922df90bd69bb2",
+			"patchDigest": "sha256:9cd9d35f429d0e6afd2fb83f25642682f95f9ae79289321d17176d7ae72d94f3",
 			"ownerIds": ["sub_notifications"],
 			"coverage": "complete"
 		},
@@ -233,7 +241,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:6c2b98032efa4e218d7684a98c3c0448f7a50a524a1509b33b706f3a236e6c30",
+			"patchDigest": "sha256:a0ef7ece4d257e861d7ecf8d26b39f9cc9f702680eecdbbc1fbb3a2ce6939e5d",
 			"ownerIds": ["sub_notifications"],
 			"coverage": "complete"
 		},
@@ -247,7 +255,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:507bb024acaed65ceeb91ef13a209805d7f9977acff8d537796075c202268273",
+			"patchDigest": "sha256:0195e883f7a45ffc35ed5120baa1a4d589d99743282b9c6ee3390125d377695d",
 			"ownerIds": ["sub_notifications"],
 			"coverage": "complete"
 		},
@@ -261,7 +269,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:c9476d89953c6896b576a342c5d0275fa78a009a206957f34e5c0724da534e7d",
+			"patchDigest": "sha256:54004d95fa0ce769124c06ff9b0ec2ad73ef9769a305d18b35c7cec7c6fe85de",
 			"ownerIds": ["sub_api"],
 			"coverage": "complete"
 		},
@@ -275,7 +283,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:641065418be439f75224b65d6f042ebd4281eef11a7a2b600683256e2c6cce1a",
+			"patchDigest": "sha256:e591e9c52eb376472004af10e1f160afef3edbe110394a5b0ae4251e5da2d68a",
 			"ownerIds": ["sub_api"],
 			"coverage": "complete"
 		},
@@ -289,7 +297,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:7dcf2d96a035bc2752ed20cc55fbb0733980bb24507fde43c3f0613adfb73909",
+			"patchDigest": "sha256:7b3d5fd1f8bfdd5dc2273ab5c52d87bb21ac46462a6e5ef452b739c47c8e94b3",
 			"ownerIds": ["sub_api"],
 			"coverage": "complete"
 		},
@@ -303,7 +311,7 @@
 			"newMode": "100644",
 			"status": "modified",
 			"patch": "complete",
-			"patchDigest": "sha256:4e10b2b42c445242b5bc9d233f8fc2671f59f01beb46a1541b60c31d0c89dcc0",
+			"patchDigest": "sha256:d25b94feefec13fc6446ffb88cce08961b4870e5683bcd6c6a0eba5d0c08b5b4",
 			"ownerIds": ["sub_api"],
 			"coverage": "complete"
 		}

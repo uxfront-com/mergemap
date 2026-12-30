@@ -156,7 +156,7 @@ test("T24: a finding belongs to one file and to the new side, and may share its 
 				tried += 1;
 			}
 		}
-		expect(tried, id).toBe(3);
+		expect(tried, id).toBe(17);
 	}
 
 	const lantern = await openFixture("scale/patterns");

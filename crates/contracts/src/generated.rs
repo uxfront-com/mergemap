@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "3.1.0";
+pub const SCHEMA_VERSION: &str = "3.2.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -679,6 +679,23 @@ pub enum Capability {
     ///UnavailableCapability
     #[serde(rename = "unavailable")]
     Unavailable(Text),
+}
+///How many lines the change adds and removes. Left out when the text isn't there to count.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ChangedLines {
+    pub added: u32,
+    pub removed: u32,
 }
 ///The `codespace.json` at the root of a repository: its systems, their subsystems and the paths each one owns.
 #[derive(
@@ -1441,6 +1458,13 @@ impl ::std::str::FromStr for EvidenceSource {
     PartialOrd
 )]
 pub struct FileChange {
+    #[serde(
+        rename = "changedLines",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub changed_lines: ::std::option::Option<ChangedLines>,
     pub coverage: FileChangeCoverage,
     #[serde(rename = "fileId")]
     pub file_id: Id,
@@ -1708,6 +1732,51 @@ impl<'de> ::serde::Deserialize<'de> for FileMode {
             })
     }
 }
+///One changed file's diff, computed from the exact text of its two blobs, or the reason there is none.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct FilePatch {
+    #[serde(rename = "comparisonId")]
+    pub comparison_id: Id,
+    pub content: FilePatchContent,
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    #[serde(rename = "patchDigest")]
+    pub patch_digest: Digest,
+}
+///`FilePatchContent`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "kind")]
+pub enum FilePatchContent {
+    ///HunksContent
+    #[serde(rename = "hunks")]
+    Hunks {
+        ///Empty when both sides have the same text, so only the path or the mode changed.
+        hunks: ::std::vec::Vec<PatchHunk>,
+    },
+    ///UnavailableContent
+    #[serde(rename = "unavailable")]
+    Unavailable { reason: UnavailableContentReason },
+}
 ///A file on one side of the comparison.
 #[derive(
     ::serde::Deserialize,
@@ -1973,6 +2042,103 @@ impl ::std::str::FromStr for OwnershipSourceSource {
         match value {
             "codespace" => Ok(Self::Codespace),
             "directories" => Ok(Self::Directories),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///Changed lines that are near each other, with the unchanged lines around them.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct PatchHunk {
+    pub lines: ::std::vec::Vec<PatchLine>,
+    ///The number of the hunk's first line on the new side, or 1 when that side has no text.
+    #[serde(rename = "newStart")]
+    pub new_start: ::std::num::NonZeroU32,
+    ///The number of the hunk's first line on the old side, or 1 when that side has no text.
+    #[serde(rename = "oldStart")]
+    pub old_start: ::std::num::NonZeroU32,
+}
+///`PatchLine`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct PatchLine {
+    pub kind: PatchLineKind,
+    ///The line with its `\n`, which a file's last line may lack.
+    pub text: Text,
+}
+///`PatchLineKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum PatchLineKind {
+    #[serde(rename = "context")]
+    Context,
+    #[serde(rename = "added")]
+    Added,
+    #[serde(rename = "removed")]
+    Removed,
+}
+impl ::std::convert::TryFrom<&str> for PatchLineKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PatchLineKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for PatchLineKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Context => f.write_str("context"),
+            Self::Added => f.write_str("added"),
+            Self::Removed => f.write_str("removed"),
+        }
+    }
+}
+impl ::std::str::FromStr for PatchLineKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "context" => Ok(Self::Context),
+            "added" => Ok(Self::Added),
+            "removed" => Ok(Self::Removed),
             _ => Err("invalid value".into()),
         }
     }
@@ -2928,6 +3094,65 @@ impl ::std::str::FromStr for UnavailableApiErrorReason {
             "restricted" => Ok(Self::Restricted),
             "binary" => Ok(Self::Binary),
             "missing" => Ok(Self::Missing),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`UnavailableContentReason`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum UnavailableContentReason {
+    #[serde(rename = "truncated")]
+    Truncated,
+    #[serde(rename = "binary")]
+    Binary,
+    #[serde(rename = "inaccessible")]
+    Inaccessible,
+}
+impl ::std::convert::TryFrom<&str> for UnavailableContentReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UnavailableContentReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for UnavailableContentReason {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Truncated => f.write_str("truncated"),
+            Self::Binary => f.write_str("binary"),
+            Self::Inaccessible => f.write_str("inaccessible"),
+        }
+    }
+}
+impl ::std::str::FromStr for UnavailableContentReason {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "truncated" => Ok(Self::Truncated),
+            "binary" => Ok(Self::Binary),
+            "inaccessible" => Ok(Self::Inaccessible),
             _ => Err("invalid value".into()),
         }
     }

@@ -7,6 +7,8 @@ import type {
 	Anchor,
 	BehaviorChange,
 	Evidence,
+	FileChange,
+	FilePatch,
 	Pattern,
 	RecordName,
 	Records,
@@ -16,7 +18,13 @@ import type {
 } from "../packages/contracts/src/index";
 import { references } from "../packages/contracts/src/schemas";
 import type { Json } from "../packages/contracts/src/test-support";
-import { contextDigest, manifestDigest, splitLines } from "../packages/review/src/digest";
+import {
+	contextDigest,
+	manifestDigest,
+	patchDigest,
+	splitLines,
+} from "../packages/review/src/digest";
+import { changedLinesOf, filePatch } from "../packages/review/src/patch";
 import { credentialShapes } from "./boundary";
 import { gitBlobId, patternId } from "./fixtures/digest";
 import { project } from "./fixtures/project";
@@ -272,6 +280,51 @@ async function anchorProblem(
 		: `has an anchor at ${range} whose context digest isn't the one its blob gives for those lines`;
 }
 
+/** What is wrong with a changed file's patch digest or its line totals. */
+async function changeProblems(file: FileChange, patch: FilePatch): Promise<Array<string>> {
+	const details: Array<string> = [];
+	if (file.patchDigest !== (await patchDigest(file))) {
+		details.push(`gives ${file.fileId} a patch digest that isn't the one its change gives`);
+	}
+	if (!isDeepStrictEqual(file.changedLines, changedLinesOf(patch))) {
+		details.push(`gives ${file.fileId} line totals that aren't the ones its text gives`);
+	}
+	return details;
+}
+
+/** The numbers of the lines a patch adds. */
+function addedLines({ content }: FilePatch): Set<number> {
+	const added = new Set<number>();
+	for (const { newStart, lines } of content.kind === "hunks" ? content.hunks : []) {
+		lines
+			.filter(({ kind }) => kind !== "removed")
+			.forEach(({ kind }, index) => {
+				if (kind === "added") {
+					added.add(newStart + index);
+				}
+			});
+	}
+	return added;
+}
+
+/** A finding's anchor on the new side of a changed file, at a line the change doesn't add. */
+function findingProblem(
+	{ fileId, target }: Anchor,
+	patches: Map<string, FilePatch>,
+): string | undefined {
+	const patch = patches.get(fileId);
+	if (patch === undefined || target.kind === "file" || target.side === "old") {
+		return undefined;
+	}
+	const added = addedLines(patch);
+	for (let line = target.startLine; line <= target.endLine; line += 1) {
+		if (!added.has(line)) {
+			return `is a finding at ${fileId}:${line}, which isn't a line the change adds`;
+		}
+	}
+	return undefined;
+}
+
 /** The IDs and paths of a manifest that repeat, or that lead nowhere. */
 function manifestProblems(
 	manifest: SnapshotManifest,
@@ -388,6 +441,13 @@ async function caseProblems(
 	};
 	const comparisonId = manifest.comparison.id;
 	const patchDigests = new Map(manifest.files.map((file) => [file.fileId, file.patchDigest]));
+	const patches = new Map<string, FilePatch>();
+	for (const file of manifest.files) {
+		const text = async (blob: string) => index.lines.get(blob)?.join("");
+		const patch = await filePatch(file, comparisonId, { text });
+		patches.set(file.fileId, patch);
+		report(manifestFile, await changeProblems(file, patch));
+	}
 	const evidenceIds = new Set(evidence.map(([, { id }]) => id));
 	const entityIds = {
 		system: new Set(manifest.systems.map(({ id }) => id)),
@@ -405,9 +465,12 @@ async function caseProblems(
 			stops.map(({ anchor }) => anchor),
 		]),
 	];
+	const findingFiles = new Set(evidence.map(([file]) => file));
 	for (const [file, anchors] of anchored) {
 		for (const anchor of anchors) {
-			const detail = await anchorProblem(anchor, comparisonId, index);
+			const detail =
+				(await anchorProblem(anchor, comparisonId, index)) ??
+				(findingFiles.has(file) ? findingProblem(anchor, patches) : undefined);
 			if (detail !== undefined) {
 				problems.push({ file, detail });
 			}

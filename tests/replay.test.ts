@@ -179,15 +179,18 @@ test("the #415 equivalent's batch adds 130 marks, and its undo leaves the manual
 	expect(await active()).toEqual([manual]);
 });
 
-test.each(["pr-482", "scale/anchors"] as const)(
+test.each([
+	["pr-482", 9],
+	["scale/anchors", 4],
+] as const)(
 	"an anchor whose digest matches nowhere is obsolete at the same line: %s",
-	async (name) => {
+	async (name, count) => {
 		const provider = await openFixture(name);
 		const { manifest, evidence, behaviorChanges } = provider.review;
 		const anchors = [...manifest.edges, ...evidence, ...behaviorChanges].flatMap(
 			(document) => document.anchors,
 		);
-		expect(anchors).toHaveLength(4);
+		expect(anchors).toHaveLength(count);
 		for (const anchor of anchors) {
 			expect((await resolvedIn(provider, anchor)).state).toBe("current");
 			const contextDigest = `sha256:${"0".repeat(64)}`;

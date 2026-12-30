@@ -1,0 +1,14 @@
+{
+	"id": "bc_core_failure",
+	"entity": {
+		"kind": "system",
+		"id": "sys_core"
+	},
+	"sectionId": "failure",
+	"baseText": "A step that fails ends its workflow.",
+	"proposedText": "A step that fails runs again, until it ends well or has failed 4 times.",
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": []
+}

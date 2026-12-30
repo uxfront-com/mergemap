@@ -10,5 +10,9 @@
 	"patch": "complete",
 	"patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
 	"ownerIds": ["sub_execution"],
-	"coverage": "complete"
+	"coverage": "complete",
+	"changedLines": {
+		"added": 1,
+		"removed": 1
+	}
 }

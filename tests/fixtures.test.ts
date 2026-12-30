@@ -1,8 +1,7 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { expect, onTestFinished, test } from "vitest";
+import { expect, test } from "vitest";
 
 import { readSnapshotManifest } from "../packages/contracts/src/index";
 import type {
@@ -16,9 +15,10 @@ import type {
 import type { Json } from "../packages/contracts/src/test-support";
 import { contextDigest, splitLines } from "../packages/review/src/digest";
 import { problems } from "./fixtures";
-import type { Problem } from "./fixtures";
 import { gitBlobId } from "./fixtures/digest";
 import { generateFixtures } from "./fixtures/generate";
+import { copyOfFixtures, edited, problemsWith } from "./fixtures/planted";
+import type { Change, Edit } from "./fixtures/planted";
 import { project } from "./fixtures/project";
 import type { Documents, Expected, ExpectedEdge } from "./fixtures/project";
 
@@ -211,7 +211,7 @@ test("every line anchor in the fixtures carries a blob and a context digest", ()
 			record === "edge" ? [] : json<Evidence>(`${fixture}/${record}/${id}.json`).anchors,
 		),
 	]);
-	expect(anchors).toHaveLength(8);
+	expect(anchors).toHaveLength(13);
 	for (const anchor of anchors) {
 		expect(anchor).toMatchObject({
 			blob: expect.stringMatching(/^[0-9a-f]{40}$/),
@@ -346,14 +346,6 @@ test("the order of the patterns and their exceptions changes nothing", () => {
 	expect(project({ ...documents, patterns: [later, marked] }).batch).toEqual(expected.batch);
 });
 
-/** A temporary copy of `fixtures/`, as a root of its own. */
-function copyOfFixtures(): string {
-	const copy = mkdtempSync(join(tmpdir(), "mergemap-fixtures-"));
-	onTestFinished(() => rmSync(copy, { recursive: true }));
-	cpSync(join(root, "fixtures"), join(copy, "fixtures"), { recursive: true });
-	return copy;
-}
-
 test("the generator refuses an anchor in a file with no text, or past the text's last line", async () => {
 	const copy = copyOfFixtures();
 	const scheduler = join(copy, flowkit, "source/head/src/execution/scheduler.ts");
@@ -366,36 +358,6 @@ test("the generator refuses an anchor in a file with no text, or past the text's
 		`${flowkit}/source/head/src/execution/scheduler.ts isn't there.`,
 	);
 });
-
-/** How a file's content changes. */
-type Edit = (content: string) => string;
-
-/** A file's new content, how its content changes, or null for a file taken away. */
-type Change = string | Edit | null;
-
-/** The problems in a temporary copy of `fixtures/` with the changes planted in it. */
-function problemsWith(changes: Record<string, Change>): Promise<Array<Problem>> {
-	const copy = copyOfFixtures();
-	for (const [file, change] of Object.entries(changes)) {
-		const path = join(copy, file);
-		if (change === null) {
-			rmSync(path);
-			continue;
-		}
-		mkdirSync(dirname(path), { recursive: true });
-		writeFileSync(path, typeof change === "string" ? change : change(readFileSync(path, "utf8")));
-	}
-	return problems(copy);
-}
-
-/** A JSON document with an edit made to it. */
-const edited =
-	<T>(edit: (document: T) => void): Edit =>
-	(content) => {
-		const document = JSON.parse(content) as T;
-		edit(document);
-		return JSON.stringify(document);
-	};
 
 /** Fields planted in a document, with values its type may not allow. */
 interface Planted {
@@ -412,6 +374,7 @@ const flowkitExpected = `${flowkit}/expected.json`;
 const retryPath = `${flowkit}/review-path/path_retry.json`;
 const executor = `${flowkit}/source/head/src/execution/executor.ts`;
 const capacity = `${anchorsCase}/behavior-change/bc_capacity.json`;
+const estimate = `${anchorsCase}/evidence/ev_stale_estimate.json`;
 const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
 const patternsManifest = `${patternsCase}/snapshot-manifest.json`;
 const guideLinks = `${patternsCase}/pattern/add-guide-link.json`;
@@ -445,6 +408,9 @@ const oldDatabaseBlob = manifestOf(flowkit).files.find(
 const pastTheEnd =
 	splitLines(readFileSync(join(root, flowkit, "source/head/src/storage/database.ts"), "utf8"))
 		.length + 1;
+const oldGeometryBlob = manifestOf(anchorsCase).files.find(
+	(file) => file.fileId === "file_geometry",
+)?.oldBlob;
 const lastModule = manifestOf(patternsCase).files.at(-1);
 
 const plantedProblems: Array<{
@@ -534,8 +500,42 @@ const plantedProblems: Array<{
 	},
 	{
 		name: "an anchor on the old side of a file whose old text the fixture doesn't hold",
-		changes: raceAnchor({ blob: oldDatabaseBlob }, { side: "old" }),
-		expected: [[race, "the fixture has no source text for those lines"], stale],
+		changes: {
+			[estimate]: edited<Evidence>(({ anchors }) => {
+				Object.assign(anchors[0] ?? {}, { fileId: "file_geometry", blob: oldGeometryBlob });
+				Object.assign(anchors[0]?.target ?? {}, { side: "old" });
+			}),
+		},
+		expected: [
+			[estimate, "the fixture has no source text for those lines"],
+			[`${anchorsCase}/expected.json`, "isn't what the fixture's documents give"],
+		],
+	},
+	{
+		name: "a patch digest that isn't its change's",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ files }) => {
+				Object.assign(files[0] ?? {}, { patchDigest: otherDigest });
+			}),
+		},
+		expected: [[flowkitManifest, "gives file_executor a patch digest that isn't"]],
+	},
+	{
+		name: "line totals that aren't the text's, that are missing, or that no text gives",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ files }) => {
+				Object.assign(files[0]?.changedLines ?? {}, { added: 1 });
+				delete files[1]?.changedLines;
+			}),
+			[patternsManifest]: edited<SnapshotManifest>(({ files }) => {
+				Object.assign(files.at(-1) ?? {}, { changedLines: { added: 0, removed: 0 } });
+			}),
+		},
+		expected: [
+			[flowkitManifest, "gives file_executor line totals that aren't"],
+			[flowkitManifest, "gives file_scheduler line totals that aren't"],
+			[patternsManifest, "gives file_module_024 line totals that aren't"],
+		],
 	},
 	{
 		name: "an anchor on another comparison",
@@ -587,17 +587,27 @@ const plantedProblems: Array<{
 	{
 		name: "evidence the manifest lists and no document gives",
 		changes: { [race]: null },
-		expected: [[flowkitManifest, "lists the evidence ev_race, and no document gives it"], stale],
+		expected: [
+			[flowkitManifest, "lists the evidence ev_race, and no document gives it"],
+			[`${flowkit}/behavior-change/bc_scheduler_start.json`, "cites the evidence ev_race"],
+			[`${flowkit}/behavior-change/bc_storage_booking.json`, "cites the evidence ev_race"],
+			stale,
+		],
 	},
 	{
 		name: "a source file that isn't its blob",
 		changes: { [executor]: (text) => `${text}\n` },
 		expected: [
 			[executor, "isn't its file's blob"],
-			[
-				`${flowkit}/evidence/ev_cancel_check.json`,
+			[flowkitManifest, "gives file_executor line totals that aren't"],
+			...[
+				"evidence/ev_cancel_check",
+				"behavior-change/bc_execution_recovery",
+				"behavior-change/bc_executor_failure",
+			].map((document): [file: string, detail: string] => [
+				`${flowkit}/${document}.json`,
 				"the fixture has no source text for those lines",
-			],
+			]),
 		],
 	},
 	{
@@ -610,7 +620,10 @@ const plantedProblems: Array<{
 	{
 		name: "a source file that isn't its old blob",
 		changes: { [basePage]: (text) => `${text}\n` },
-		expected: [[basePage, "isn't its file's blob"]],
+		expected: [
+			[basePage, "isn't its file's blob"],
+			[patternsManifest, "gives file_page_001 line totals that aren't"],
+		],
 	},
 	{
 		name: "a source file of no file in the manifest at the base",

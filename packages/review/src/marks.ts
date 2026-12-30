@@ -36,6 +36,16 @@ const byFileId = (a: ReviewMark, b: ReviewMark): number => byCodePoint(a.fileId,
 const idsOf = (marks: Array<ReviewMark>): Array<string> =>
 	marks.map((mark) => mark.fileId).sort(byCodePoint);
 
+/** Whether an operation unmarked the file, whatever has happened to the mark since. */
+const wasUnmarkedBy = (mark: ReviewMark, operationId: string): boolean =>
+	mark.history.some((event) => event.kind === "unmarked" && event.operationId === operationId);
+
+/** The mark with one more event at the end of its history. */
+const withEvent = (mark: ReviewMark, event: ReviewMarkEvent): ReviewMark => ({
+	...mark,
+	history: [...mark.history, event],
+});
+
 /** What a request adds to a mark's history. */
 function eventOf(
 	kind: ReviewMarkEvent["kind"],
@@ -198,17 +208,43 @@ export function undoBatch(
 	const { reviewId, reviewerId, comparisonId, operationId, batchId } = request;
 	return store.transaction({ reviewId, reviewerId, comparisonId }, async (marks) => {
 		const existing = await marks.list();
-		const repeated = existing.filter((mark) =>
-			mark.history.some((event) => event.kind === "unmarked" && event.operationId === operationId),
-		);
+		const repeated = existing.filter((mark) => wasUnmarkedBy(mark, operationId));
 		if (repeated.length > 0) {
 			return { removed: idsOf(repeated) };
 		}
 		const event = eventOf("unmarked", request);
 		const undone = existing
 			.filter((mark) => isActive(mark) && mark.batchId === batchId)
-			.map((mark): ReviewMark => ({ ...mark, history: [...mark.history, event] }));
+			.map((mark) => withEvent(mark, event));
 		await marks.put(undone);
 		return { removed: idsOf(undone) };
+	});
+}
+
+/**
+ * Takes the mark off one file, whether the reviewer or a batch made it. Undoing that batch later
+ * skips the file.
+ *
+ * @returns The file's ID, or nothing when the file has no active mark. An operation that unmarked
+ * the file gives the same answer again, even once the file is marked again.
+ */
+export function unmarkFile(
+	request: MarkRequest & { comparisonId: string; fileId: string },
+	store: MarkStore,
+): Promise<{ removed: Array<string> }> {
+	const { reviewId, reviewerId, comparisonId, fileId, operationId } = request;
+	return store.transaction({ reviewId, reviewerId, comparisonId }, async (marks) => {
+		const mark = (await marks.list()).find((existing) => existing.fileId === fileId);
+		if (mark === undefined) {
+			return { removed: [] };
+		}
+		if (wasUnmarkedBy(mark, operationId)) {
+			return { removed: [fileId] };
+		}
+		if (!isActive(mark)) {
+			return { removed: [] };
+		}
+		await marks.put([withEvent(mark, eventOf("unmarked", request))]);
+		return { removed: [fileId] };
 	});
 }
