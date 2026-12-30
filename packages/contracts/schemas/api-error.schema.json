@@ -1,0 +1,58 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "api-error.schema.json",
+	"title": "ApiError",
+	"description": "The body of every API error. An unknown and a forbidden resource both get not_found.",
+	"oneOf": [
+		{
+			"title": "PlainApiError",
+			"type": "object",
+			"required": ["code", "message"],
+			"properties": {
+				"code": {
+					"type": "string",
+					"enum": ["invalid_request", "unauthenticated", "not_found", "conflict", "cursor_expired"]
+				},
+				"message": {
+					"$ref": "common.schema.json#/$defs/Text"
+				}
+			}
+		},
+		{
+			"title": "UnavailableApiError",
+			"type": "object",
+			"required": ["code", "message", "reason"],
+			"properties": {
+				"code": {
+					"const": "unavailable"
+				},
+				"message": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"reason": {
+					"type": "string",
+					"enum": ["restricted", "binary", "missing"]
+				}
+			}
+		},
+		{
+			"title": "IncompatibleSchemaVersionApiError",
+			"type": "object",
+			"required": ["code", "message", "found", "supported"],
+			"properties": {
+				"code": {
+					"const": "incompatible_schema_version"
+				},
+				"message": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"found": {
+					"type": "string"
+				},
+				"supported": {
+					"type": "string"
+				}
+			}
+		}
+	]
+}

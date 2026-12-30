@@ -1,0 +1,77 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "pattern.schema.json",
+	"title": "Pattern",
+	"type": "object",
+	"required": [
+		"id",
+		"ruleId",
+		"ruleVersion",
+		"comparisonId",
+		"manifestDigest",
+		"candidates",
+		"matches",
+		"exceptions"
+	],
+	"properties": {
+		"id": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"ruleId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"ruleVersion": {
+			"$ref": "common.schema.json#/$defs/Text"
+		},
+		"comparisonId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"manifestDigest": {
+			"$ref": "common.schema.json#/$defs/Digest"
+		},
+		"candidates": {
+			"description": "The file IDs the rule was tried on. With manifestDigest, the immutable candidate manifest.",
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Id"
+			}
+		},
+		"matches": {
+			"type": "array",
+			"items": {
+				"title": "PatternMatch",
+				"type": "object",
+				"required": ["fileId", "occurrences"],
+				"properties": {
+					"fileId": {
+						"$ref": "common.schema.json#/$defs/Id"
+					},
+					"occurrences": {
+						"description": "How many times the rule applies in the file.",
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 4294967295,
+						"format": "uint32"
+					}
+				}
+			}
+		},
+		"exceptions": {
+			"description": "Candidates that stay out of the group.",
+			"type": "array",
+			"items": {
+				"title": "PatternException",
+				"type": "object",
+				"required": ["fileId", "reason"],
+				"properties": {
+					"fileId": {
+						"$ref": "common.schema.json#/$defs/Id"
+					},
+					"reason": {
+						"$ref": "common.schema.json#/$defs/Text"
+					}
+				}
+			}
+		}
+	}
+}

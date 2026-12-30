@@ -1,0 +1,72 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "snapshot-manifest.schema.json",
+	"title": "SnapshotManifest",
+	"description": "A snapshot's topology and references, apart from its patches. A count is read from its lists.",
+	"type": "object",
+	"required": [
+		"schemaVersion",
+		"snapshotId",
+		"comparison",
+		"analyzers",
+		"systems",
+		"subsystems",
+		"files",
+		"edges",
+		"coverage",
+		"evidenceIds"
+	],
+	"properties": {
+		"schemaVersion": {
+			"$ref": "common.schema.json#/$defs/SchemaVersion"
+		},
+		"snapshotId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"comparison": {
+			"$ref": "comparison.schema.json"
+		},
+		"analyzers": {
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Producer"
+			}
+		},
+		"systems": {
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/System"
+			}
+		},
+		"subsystems": {
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Subsystem"
+			}
+		},
+		"files": {
+			"type": "array",
+			"items": {
+				"$ref": "file-change.schema.json"
+			}
+		},
+		"edges": {
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/DependencyEdge"
+			}
+		},
+		"coverage": {
+			"type": "array",
+			"items": {
+				"$ref": "coverage.schema.json"
+			}
+		},
+		"evidenceIds": {
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Id"
+			}
+		}
+	}
+}

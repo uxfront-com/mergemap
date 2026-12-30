@@ -1,0 +1,354 @@
+import { expect, test } from "vitest";
+
+import { examples, withValue } from "./test-support";
+import type { Json } from "./test-support";
+import { validate } from "./validate";
+import type { RecordName } from "./validate";
+
+const commit = "c".repeat(40);
+// One more than the largest integer the contract takes, which fits 32 bits in every language.
+const tooLarge = 2 ** 32;
+
+/** A value a schema refuses, at a path in a record's example. */
+type Case = [record: keyof typeof examples, path: string, value: Json];
+
+const cases: Array<Case> = [
+	["comparison", "id", ""],
+	["comparison", "head", "main"],
+	["comparison", "head", commit.toUpperCase()],
+	["comparison", "head", "c".repeat(41)],
+	["comparison", "method", "guess"],
+	["comparison", "permissions.base", "some"],
+	["comparison", "engineVersion", ""],
+	["comparison", "configurationVersion", ""],
+	["comparison", "schemaVersion", "1.0"],
+	["comparison", "schemaVersion", "v1.0.0"],
+	["file-change", "oldPath", 7],
+	["file-change", "oldBlob", "none"],
+	["file-change", "newBlob", 0],
+	["file-change", "oldMode", "644"],
+	["file-change", "newMode", "100648"],
+	["file-change", "status", "copied"],
+	["file-change", "patch", "empty"],
+	["file-change", "patchDigest", "2".repeat(64)],
+	["file-change", "patchDigest", `md5:${"2".repeat(64)}`],
+	["file-change", "ownerIds", "sub_execution"],
+	["file-change", "ownerIds", [""]],
+	["file-change", "coverage", "none"],
+	["behavior-change", "entity.kind", "symbol"],
+	["behavior-change", "baseText", 0],
+	["behavior-change", "proposedText", null],
+	["behavior-change", "origin", "deterministic"],
+	["behavior-change", "evidenceIds", [7]],
+	["behavior-change", "verification", "passed"],
+	["behavior-change", "anchors", [{}]],
+	["anchor", "state", "stale"],
+	["anchor", "target", "L41"],
+	["anchor", "target.side", "both"],
+	["anchor", "target.startLine", 0],
+	["anchor", "target.endLine", 0],
+	["anchor", "target.startLine", 1.5],
+	["anchor", "target.startLine", tooLarge],
+	["anchor", "target.endLine", tooLarge],
+	["anchor", "target.endLine", "44"],
+	["review-path", "question", ""],
+	["review-path", "stops", {}],
+	["review-path", "stops.0.anchor.blob", "x"],
+	["review-path", "stops.0.reason", ""],
+	["review-path", "origin", "human"],
+	["review-path", "edgeIds", [""]],
+	["pattern", "ruleVersion", ""],
+	["pattern", "manifestDigest", "sha256:4"],
+	["pattern", "candidates", [7]],
+	["pattern", "matches", [{}]],
+	["pattern", "matches.0.occurrences", 0],
+	["pattern", "matches.0.occurrences", 1.5],
+	["pattern", "matches.0.occurrences", tooLarge],
+	["pattern", "exceptions.0.reason", ""],
+	["review-mark", "history", {}],
+	["review-mark", "history", [{}]],
+	["review-mark", "history.0.kind", "approved"],
+	["review-mark", "history.0.at", "2026-01-05"],
+	["review-mark", "history.0.at", "2026-01-05T10:00:00+02:00"],
+	["review-mark", "history.0.batchId", ""],
+	["coverage", "scope.kind", "repository"],
+	["coverage", "scope.fileId", ""],
+	["coverage", "capabilities.syntax.status", "unknown"],
+	["coverage", "capabilities.semantics.reason", ""],
+	["coverage", "capabilities.framework.reason", ""],
+	["snapshot-manifest", "schemaVersion", "one"],
+	["snapshot-manifest", "analyzers.0.version", ""],
+	["snapshot-manifest", "systems.0.name", 7],
+	["snapshot-manifest", "subsystems.0.systemId", ""],
+	["snapshot-manifest", "files", [{}]],
+	["snapshot-manifest", "edges.0.kind", "mentions"],
+	["snapshot-manifest", "edges.0.status", "guessed"],
+	["snapshot-manifest", "edges.0.target.kind", "symbol"],
+	["snapshot-manifest", "edges.0.anchors", [{}]],
+	["snapshot-manifest", "coverage", [{}]],
+	["snapshot-manifest", "evidenceIds", [""]],
+	["analyzer-message", "type", "hello"],
+	["analyzer-message", "path", ""],
+	["analyzer-message", "index", -1],
+	["analyzer-message", "index", 0.5],
+	["analyzer-message", "index", tooLarge],
+	["analyzer-message", "last", "yes"],
+	["analyzer-message", "data", 7],
+	["api-error", "code", "teapot"],
+	["api-error", "message", ""],
+	["api-error", "reason", "forbidden"],
+];
+
+test.each(cases)("%s rejects %s as %j", (record, path, value) => {
+	expect(validate(record, examples[record]).ok).toBe(true);
+	expect(validate(record, withValue(examples[record], path, value)).ok).toBe(false);
+});
+
+const [edge] = examples["snapshot-manifest"].edges;
+const evidence = {
+	id: "ev_race",
+	kind: "hypothesis",
+	revision: commit,
+	source: "managed-job",
+	recordedAt: "2026-01-05T10:00:00.5Z",
+	summary: "Two workers may cancel the same job.",
+	anchors: [],
+};
+const diagnostic = {
+	type: "diagnostic",
+	requestId: "req_1",
+	severity: "error",
+	message: "No grammar reads this file.",
+	path: "src/execution/scheduler.ts",
+	span: { start: 0, end: 12 },
+};
+
+/** The same, for a document no record's example holds. */
+const request = { requestId: "req_1" };
+const analyze = { type: "analyze", ...request, protocolVersion: 1, base: commit, head: commit };
+const incompatible = {
+	code: "incompatible_schema_version",
+	message: "This snapshot is from another version.",
+	found: "2.0.0",
+	supported: "1.0.0",
+};
+const unresolved = {
+	...examples["snapshot-manifest"],
+	edges: [{ ...edge, target: { kind: "unresolved", reference: "./missing" } }],
+};
+const root = { ...examples.coverage, scope: { kind: "root", path: "services/api" } };
+
+const otherCases: Array<
+	[name: string, record: RecordName, document: unknown, path: string, value: Json]
+> = [
+	["evidence", "evidence", evidence, "kind", "opinion"],
+	["evidence", "evidence", evidence, "revision", "head"],
+	["evidence", "evidence", evidence, "source", "laptop"],
+	["evidence", "evidence", evidence, "recordedAt", "yesterday"],
+	["evidence", "evidence", evidence, "summary", 7],
+	["analyze message", "analyzer-message", analyze, "type", "hello"],
+	["analyze message", "analyzer-message", analyze, "protocolVersion", 0],
+	["analyze message", "analyzer-message", analyze, "protocolVersion", tooLarge],
+	["analyze message", "analyzer-message", analyze, "requestId", ""],
+	[
+		"facts message",
+		"analyzer-message",
+		{ type: "facts", ...request, edges: [edge] },
+		"type",
+		"hello",
+	],
+	[
+		"facts message",
+		"analyzer-message",
+		{ type: "facts", ...request, edges: [edge] },
+		"edges",
+		[{}],
+	],
+	["diagnostic message", "analyzer-message", diagnostic, "type", "hello"],
+	["diagnostic message", "analyzer-message", diagnostic, "severity", "fatal"],
+	["diagnostic message", "analyzer-message", diagnostic, "message", ""],
+	["diagnostic message", "analyzer-message", diagnostic, "path", ""],
+	["diagnostic message", "analyzer-message", diagnostic, "span.start", -1],
+	["diagnostic message", "analyzer-message", diagnostic, "span.end", -1],
+	["diagnostic message", "analyzer-message", diagnostic, "span.start", tooLarge],
+	["diagnostic message", "analyzer-message", diagnostic, "span.end", tooLarge],
+	[
+		"coverage message",
+		"analyzer-message",
+		{ type: "coverage", ...request, coverage: root },
+		"type",
+		"hello",
+	],
+	[
+		"failed message",
+		"analyzer-message",
+		{ type: "failed", ...request, message: "It stopped." },
+		"message",
+		"",
+	],
+	["unresolved edge", "snapshot-manifest", unresolved, "edges.0.target.kind", "symbol"],
+	["unresolved edge", "snapshot-manifest", unresolved, "edges.0.target.reference", ""],
+	["coverage of a project root", "coverage", root, "scope.kind", "repository"],
+	["coverage of a project root", "coverage", root, "scope.path", 7],
+	["incompatible_schema_version api-error", "api-error", incompatible, "code", "teapot"],
+	["incompatible_schema_version api-error", "api-error", incompatible, "found", 2],
+	["incompatible_schema_version api-error", "api-error", incompatible, "supported", 1],
+];
+
+test.each(otherCases)("%s (%s) rejects %j with %s as %j", (_, record, document, path, value) => {
+	expect(validate(record, document).ok).toBe(true);
+	expect(validate(record, withValue(document, path, value)).ok).toBe(false);
+});
+
+const plainError = { code: "not_found", message: "No such review." };
+
+// Every value a schema allows, written out here and never read from the schemas, so a schema
+// that loses one fails. The wrong values above only show what a schema refuses.
+const allowed: Array<
+	[name: string, record: RecordName, document: unknown, path: string, values: Array<Json>]
+> = [
+	[
+		"comparison",
+		"comparison",
+		examples.comparison,
+		"method",
+		["merge-base", "provider", "explicit"],
+	],
+	[
+		"comparison",
+		"comparison",
+		examples.comparison,
+		"permissions.base",
+		["full", "metadata", "none"],
+	],
+	[
+		"comparison",
+		"comparison",
+		examples.comparison,
+		"permissions.head",
+		["full", "metadata", "none"],
+	],
+	[
+		"file-change",
+		"file-change",
+		examples["file-change"],
+		"status",
+		["added", "removed", "modified", "renamed"],
+	],
+	[
+		"file-change",
+		"file-change",
+		examples["file-change"],
+		"patch",
+		["complete", "truncated", "binary", "inaccessible"],
+	],
+	["file-change", "file-change", examples["file-change"], "coverage", ["complete", "partial"]],
+	["file-change", "file-change", examples["file-change"], "oldPath", [null, "src/old.ts"]],
+	["file-change", "file-change", examples["file-change"], "newPath", [null, "src/new.ts"]],
+	["file-change", "file-change", examples["file-change"], "oldBlob", [null, commit]],
+	["file-change", "file-change", examples["file-change"], "newBlob", [null, commit]],
+	["file-change", "file-change", examples["file-change"], "oldMode", [null, "100755"]],
+	["file-change", "file-change", examples["file-change"], "newMode", [null, "120000"]],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"entity.kind",
+		["system", "subsystem", "file"],
+	],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"baseText",
+		[null, "A cancelled job finishes its step."],
+	],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"origin",
+		["authored", "model"],
+	],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"verification",
+		["verified", "unverified", "failed"],
+	],
+	["anchor", "anchor", examples.anchor, "state", ["current", "outdated", "obsolete"]],
+	["anchor", "anchor", examples.anchor, "target.side", ["old", "new"]],
+	[
+		"review-path",
+		"review-path",
+		examples["review-path"],
+		"origin",
+		["authored", "deterministic", "model"],
+	],
+	["review-mark", "review-mark", examples["review-mark"], "history.0.kind", ["marked", "unmarked"]],
+	[
+		"snapshot-manifest",
+		"snapshot-manifest",
+		examples["snapshot-manifest"],
+		"edges.0.kind",
+		[
+			"imports",
+			"calls",
+			"implements",
+			"extends",
+			"publishes",
+			"subscribes",
+			"http",
+			"grpc",
+			"reads",
+			"writes",
+			"configures",
+		],
+	],
+	[
+		"snapshot-manifest",
+		"snapshot-manifest",
+		examples["snapshot-manifest"],
+		"edges.0.status",
+		["resolved", "unresolved", "candidate"],
+	],
+	["evidence", "evidence", evidence, "kind", ["check", "rule", "hypothesis"]],
+	[
+		"evidence",
+		"evidence",
+		evidence,
+		"source",
+		["personal-runner", "dedicated-runner", "managed-job", "independent-check"],
+	],
+	["diagnostic message", "analyzer-message", diagnostic, "severity", ["error", "warning", "info"]],
+	[
+		"api-error",
+		"api-error",
+		plainError,
+		"code",
+		["invalid_request", "unauthenticated", "not_found", "conflict", "cursor_expired"],
+	],
+	[
+		"unavailable api-error",
+		"api-error",
+		examples["api-error"],
+		"reason",
+		["restricted", "binary", "missing"],
+	],
+];
+
+test.each(
+	allowed.flatMap(([name, record, document, path, values]) =>
+		values.map((value) => ({ name, record, document, path, value })),
+	),
+)("$name ($record) accepts $path as $value", ({ record, document, path, value }) => {
+	expect(validate(record, withValue(document, path, value))).toEqual({
+		ok: true,
+		value: withValue(document, path, value),
+	});
+});
+
+test("an object ID is 40 or 64 hex characters", () => {
+	expect(validate("comparison", { ...examples.comparison, head: "c".repeat(64) }).ok).toBe(true);
+});

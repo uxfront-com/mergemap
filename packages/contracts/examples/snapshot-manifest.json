@@ -1,0 +1,161 @@
+{
+	"schemaVersion": "1.0.0",
+	"snapshotId": "snap_482",
+	"comparison": {
+		"id": "cmp_482",
+		"repositoryId": "repo_flowkit",
+		"targetTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		"head": "cccccccccccccccccccccccccccccccccccccccc",
+		"method": "merge-base",
+		"permissions": {
+			"base": "full",
+			"head": "full"
+		},
+		"engineVersion": "0.1.0",
+		"configurationVersion": "1",
+		"schemaVersion": "1.0.0"
+	},
+	"analyzers": [
+		{
+			"id": "typescript",
+			"version": "0.1.0"
+		}
+	],
+	"systems": [
+		{
+			"id": "sys_core",
+			"name": "Core Engine"
+		},
+		{
+			"id": "sys_data",
+			"name": "Data Layer"
+		}
+	],
+	"subsystems": [
+		{
+			"id": "sub_execution",
+			"name": "Execution",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_storage",
+			"name": "Storage",
+			"systemId": "sys_data"
+		}
+	],
+	"files": [
+		{
+			"fileId": "file_scheduler",
+			"oldPath": "src/execution/scheduler.ts",
+			"newPath": "src/execution/scheduler.ts",
+			"oldBlob": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+			"newBlob": "dddddddddddddddddddddddddddddddddddddddd",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+			"ownerIds": ["sub_execution"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_database",
+			"oldPath": "src/storage/database.ts",
+			"newPath": "src/storage/database.ts",
+			"oldBlob": "ffffffffffffffffffffffffffffffffffffffff",
+			"newBlob": "0000000000000000000000000000000000000000",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
+			"ownerIds": ["sub_storage"],
+			"coverage": "complete"
+		}
+	],
+	"edges": [
+		{
+			"id": "edge_scheduler_database",
+			"kind": "imports",
+			"sourceFileId": "file_scheduler",
+			"target": {
+				"kind": "file",
+				"fileId": "file_database"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": [
+				{
+					"comparisonId": "cmp_482",
+					"fileId": "file_scheduler",
+					"blob": "dddddddddddddddddddddddddddddddddddddddd",
+					"state": "current",
+					"target": {
+						"kind": "lines",
+						"side": "new",
+						"startLine": 3,
+						"endLine": 3,
+						"contextDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+					}
+				}
+			]
+		}
+	],
+	"coverage": [
+		{
+			"scope": {
+				"kind": "file",
+				"fileId": "file_scheduler"
+			},
+			"capabilities": {
+				"repository": {
+					"status": "available"
+				},
+				"syntax": {
+					"status": "available"
+				},
+				"semantics": {
+					"status": "partial",
+					"reason": "One import has no resolved target."
+				},
+				"framework": {
+					"status": "unavailable",
+					"reason": "No framework adapter matches this file."
+				},
+				"verification": {
+					"status": "available"
+				}
+			}
+		},
+		{
+			"scope": {
+				"kind": "root",
+				"path": ""
+			},
+			"capabilities": {
+				"repository": {
+					"status": "available"
+				},
+				"syntax": {
+					"status": "available"
+				},
+				"semantics": {
+					"status": "partial",
+					"reason": "One import has no resolved target."
+				},
+				"framework": {
+					"status": "unavailable",
+					"reason": "No framework adapter matches this file."
+				},
+				"verification": {
+					"status": "available"
+				}
+			}
+		}
+	],
+	"evidenceIds": ["ev_cancel_check", "ev_race", "ev_boundary"]
+}

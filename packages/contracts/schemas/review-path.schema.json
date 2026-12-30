@@ -1,0 +1,46 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "review-path.schema.json",
+	"title": "ReviewPath",
+	"type": "object",
+	"required": ["id", "question", "stops", "origin", "edgeIds"],
+	"properties": {
+		"id": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"question": {
+			"$ref": "common.schema.json#/$defs/Text"
+		},
+		"stops": {
+			"description": "The narrative steps, in order.",
+			"type": "array",
+			"items": {
+				"title": "ReviewPathStop",
+				"type": "object",
+				"required": ["fileId", "anchor", "reason"],
+				"properties": {
+					"fileId": {
+						"$ref": "common.schema.json#/$defs/Id"
+					},
+					"anchor": {
+						"$ref": "anchor.schema.json"
+					},
+					"reason": {
+						"$ref": "common.schema.json#/$defs/Text"
+					}
+				}
+			}
+		},
+		"origin": {
+			"type": "string",
+			"enum": ["authored", "deterministic", "model"]
+		},
+		"edgeIds": {
+			"description": "The dependency edges the path follows, by ID in the snapshot manifest.",
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Id"
+			}
+		}
+	}
+}

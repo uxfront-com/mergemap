@@ -1,0 +1,69 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "review-mark.schema.json",
+	"title": "ReviewMark",
+	"type": "object",
+	"required": [
+		"reviewerId",
+		"reviewId",
+		"comparisonId",
+		"fileId",
+		"patchDigest",
+		"contextDigest",
+		"operationId",
+		"history"
+	],
+	"properties": {
+		"reviewerId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"reviewId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"comparisonId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"fileId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"patchDigest": {
+			"$ref": "common.schema.json#/$defs/Digest"
+		},
+		"contextDigest": {
+			"$ref": "common.schema.json#/$defs/Digest"
+		},
+		"operationId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"batchId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"history": {
+			"description": "Every event on the mark, oldest first, so undo and reconsideration read the events.",
+			"type": "array",
+			"items": {
+				"title": "ReviewMarkEvent",
+				"type": "object",
+				"required": ["kind", "operationId", "actorId", "at"],
+				"properties": {
+					"kind": {
+						"type": "string",
+						"enum": ["marked", "unmarked"]
+					},
+					"operationId": {
+						"$ref": "common.schema.json#/$defs/Id"
+					},
+					"batchId": {
+						"$ref": "common.schema.json#/$defs/Id"
+					},
+					"actorId": {
+						"$ref": "common.schema.json#/$defs/Id"
+					},
+					"at": {
+						"$ref": "common.schema.json#/$defs/Timestamp"
+					}
+				}
+			}
+		}
+	}
+}

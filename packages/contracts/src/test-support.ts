@@ -1,0 +1,60 @@
+import analyzerMessage from "../examples/analyzer-message.json" with { type: "json" };
+import anchor from "../examples/anchor.json" with { type: "json" };
+import apiError from "../examples/api-error.json" with { type: "json" };
+import behaviorChange from "../examples/behavior-change.json" with { type: "json" };
+import comparison from "../examples/comparison.json" with { type: "json" };
+import coverage from "../examples/coverage.json" with { type: "json" };
+import fileChange from "../examples/file-change.json" with { type: "json" };
+import pattern from "../examples/pattern.json" with { type: "json" };
+import reviewMark from "../examples/review-mark.json" with { type: "json" };
+import reviewPath from "../examples/review-path.json" with { type: "json" };
+import snapshotManifest from "../examples/snapshot-manifest.json" with { type: "json" };
+
+/** The example document of each of the contract's 11 records. */
+export const examples = {
+	"analyzer-message": analyzerMessage,
+	anchor,
+	"api-error": apiError,
+	"behavior-change": behaviorChange,
+	comparison,
+	coverage,
+	"file-change": fileChange,
+	pattern,
+	"review-mark": reviewMark,
+	"review-path": reviewPath,
+	"snapshot-manifest": snapshotManifest,
+};
+
+/** Any JSON value. */
+export type Json = null | boolean | number | string | Array<Json> | { [key: string]: Json };
+
+/** An object or an array, read by key: an array answers to its indexes as strings. */
+type Keyed = { [key: string]: Json };
+
+const isKeyed = (value: unknown): value is Keyed => typeof value === "object" && value !== null;
+
+/** A copy of a document, edited at a path like `stops.0.anchor`. */
+function change<T>(document: T, path: string, edit: (parent: Keyed, key: string) => void): T {
+	const copy = structuredClone(document);
+	const keys = path.split(".");
+	const key = keys.pop() ?? "";
+	const parent = keys.reduce<unknown>(
+		(value, step) => (isKeyed(value) ? value[step] : undefined),
+		copy,
+	);
+	if (!isKeyed(parent) || !(key in parent)) {
+		throw new Error(`The document has nothing at ${path}.`);
+	}
+	edit(parent, key);
+	return copy;
+}
+
+/** A copy of a document with the value at a path left out. */
+export const without = <T>(document: T, path: string): T =>
+	change(document, path, (parent, key) => delete parent[key]);
+
+/** A copy of a document with the value at a path replaced. */
+export const withValue = <T>(document: T, path: string, value: Json): T =>
+	change(document, path, (parent, key) => {
+		parent[key] = value;
+	});

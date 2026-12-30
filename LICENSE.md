@@ -5,6 +5,7 @@ Mergemap's source is under two licences. This table says which one covers each p
 | Path                       | Licence        |
 | -------------------------- | -------------- |
 | `packages/contracts`       | `Apache-2.0`   |
+| `crates/contracts`         | `Apache-2.0`   |
 | `packages/sdk`             | `Apache-2.0`   |
 | `packages/runner-protocol` | `Apache-2.0`   |
 | `crates/languages/*`       | `Apache-2.0`   |

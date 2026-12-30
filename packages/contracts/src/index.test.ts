@@ -1,7 +1,37 @@
 import { expect, test } from "vitest";
 
-import { version } from "./index";
+import examples from "../examples/incompatible-version.json" with { type: "json" };
+import {
+	IncompatibleSchemaVersionError,
+	InvalidDocumentError,
+	readSnapshotManifest,
+	SCHEMA_VERSION,
+	schemas,
+	validate,
+} from "./index";
 
-test("version is zero", () => {
-	expect(version).toBe(0);
+test("the package exports the version, the validator and its two errors", () => {
+	expect(SCHEMA_VERSION).toBe("1.0.0");
+	expect(validate("anchor", {}).ok).toBe(false);
+	expect(() => readSnapshotManifest({})).toThrow(InvalidDocumentError);
+	expect(() => readSnapshotManifest(examples.newer)).toThrow(IncompatibleSchemaVersionError);
+});
+
+test("the package exports every schema file, each with its file name as its $id", () => {
+	expect(new Set(schemas.map((schema) => schema.$id))).toEqual(
+		new Set([
+			"analyzer-message.schema.json",
+			"anchor.schema.json",
+			"api-error.schema.json",
+			"behavior-change.schema.json",
+			"common.schema.json",
+			"comparison.schema.json",
+			"coverage.schema.json",
+			"file-change.schema.json",
+			"pattern.schema.json",
+			"review-mark.schema.json",
+			"review-path.schema.json",
+			"snapshot-manifest.schema.json",
+		]),
+	);
 });

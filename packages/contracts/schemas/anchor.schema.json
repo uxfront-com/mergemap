@@ -1,0 +1,65 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "anchor.schema.json",
+	"title": "Anchor",
+	"description": "Where evidence, a comment or a stop attaches. A line range always carries its blob and its context digest.",
+	"type": "object",
+	"required": ["comparisonId", "fileId", "blob", "state", "target"],
+	"properties": {
+		"comparisonId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"fileId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"blob": {
+			"$ref": "common.schema.json#/$defs/ObjectId"
+		},
+		"state": {
+			"type": "string",
+			"enum": ["current", "outdated", "obsolete"]
+		},
+		"target": {
+			"oneOf": [
+				{
+					"title": "FileTarget",
+					"type": "object",
+					"required": ["kind"],
+					"properties": {
+						"kind": {
+							"const": "file"
+						}
+					}
+				},
+				{
+					"title": "LinesTarget",
+					"type": "object",
+					"required": ["kind", "side", "startLine", "endLine", "contextDigest"],
+					"properties": {
+						"kind": {
+							"const": "lines"
+						},
+						"side": {
+							"$ref": "common.schema.json#/$defs/Side"
+						},
+						"startLine": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 4294967295,
+							"format": "uint32"
+						},
+						"endLine": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 4294967295,
+							"format": "uint32"
+						},
+						"contextDigest": {
+							"$ref": "common.schema.json#/$defs/Digest"
+						}
+					}
+				}
+			]
+		}
+	}
+}

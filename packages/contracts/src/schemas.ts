@@ -1,0 +1,44 @@
+import analyzerMessage from "../schemas/analyzer-message.schema.json" with { type: "json" };
+import anchor from "../schemas/anchor.schema.json" with { type: "json" };
+import apiError from "../schemas/api-error.schema.json" with { type: "json" };
+import behaviorChange from "../schemas/behavior-change.schema.json" with { type: "json" };
+import common from "../schemas/common.schema.json" with { type: "json" };
+import comparison from "../schemas/comparison.schema.json" with { type: "json" };
+import coverage from "../schemas/coverage.schema.json" with { type: "json" };
+import fileChange from "../schemas/file-change.schema.json" with { type: "json" };
+import pattern from "../schemas/pattern.schema.json" with { type: "json" };
+import reviewMark from "../schemas/review-mark.schema.json" with { type: "json" };
+import reviewPath from "../schemas/review-path.schema.json" with { type: "json" };
+import snapshotManifest from "../schemas/snapshot-manifest.schema.json" with { type: "json" };
+
+/** Every schema file of the contract. Each one's `$id` is its file name. */
+export const schemas = [
+	analyzerMessage,
+	anchor,
+	apiError,
+	behaviorChange,
+	common,
+	comparison,
+	coverage,
+	fileChange,
+	pattern,
+	reviewMark,
+	reviewPath,
+	snapshotManifest,
+];
+
+/** Where each record's schema is, as a `$ref` from any schema file. */
+export const references = {
+	"analyzer-message": "analyzer-message.schema.json",
+	anchor: "anchor.schema.json",
+	"api-error": "api-error.schema.json",
+	"behavior-change": "behavior-change.schema.json",
+	comparison: "comparison.schema.json",
+	coverage: "coverage.schema.json",
+	evidence: "common.schema.json#/$defs/Evidence",
+	"file-change": "file-change.schema.json",
+	pattern: "pattern.schema.json",
+	"review-mark": "review-mark.schema.json",
+	"review-path": "review-path.schema.json",
+	"snapshot-manifest": "snapshot-manifest.schema.json",
+};

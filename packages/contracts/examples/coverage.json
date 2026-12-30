@@ -1,0 +1,25 @@
+{
+	"scope": {
+		"kind": "file",
+		"fileId": "file_scheduler"
+	},
+	"capabilities": {
+		"repository": {
+			"status": "available"
+		},
+		"syntax": {
+			"status": "available"
+		},
+		"semantics": {
+			"status": "partial",
+			"reason": "One import has no resolved target."
+		},
+		"framework": {
+			"status": "unavailable",
+			"reason": "No framework adapter matches this file."
+		},
+		"verification": {
+			"status": "available"
+		}
+	}
+}

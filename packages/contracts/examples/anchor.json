@@ -1,0 +1,13 @@
+{
+	"comparisonId": "cmp_482",
+	"fileId": "file_scheduler",
+	"blob": "dddddddddddddddddddddddddddddddddddddddd",
+	"state": "current",
+	"target": {
+		"kind": "lines",
+		"side": "new",
+		"startLine": 41,
+		"endLine": 44,
+		"contextDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	}
+}
