@@ -8,3 +8,8 @@ catalog:
   oxfmt: ^0.85.0
   typescript: ^7.1.2
   vitest: ^5.1.2
+
+# `vue-tsc` crashes on TypeScript 7, so a package with Vue files takes TypeScript 6 from here.
+catalogs:
+  ts6:
+    typescript: npm:@typescript/typescript6@^6.0.2
