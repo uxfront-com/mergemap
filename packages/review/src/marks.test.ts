@@ -112,7 +112,8 @@ test("applyBatch refuses a file with partial coverage", async () => {
 test("applyBatch refuses a matched file with an incomplete patch or one that isn't in the files", async () => {
 	const store = markStore();
 	const files = filesOf(4);
-	const { pattern } = patternOf(files);
+	// The pattern lists its matches backwards, and the refusal still names the files in order.
+	const { pattern } = patternOf([...files].reverse());
 	const truncated = files.flatMap((file, index) =>
 		index === 0 ? [] : [index === 3 ? { ...file, patch: "truncated" as const } : file],
 	);

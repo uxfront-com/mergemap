@@ -53,10 +53,8 @@ function neighboursOf(edges: Array<DependencyEdge>) {
 		}
 		const source = edge.sourceFileId;
 		const target = edge.target.fileId;
-		if (source !== target) {
-			join(source, target, edge);
-			join(target, source, edge);
-		}
+		join(source, target, edge);
+		join(target, source, edge);
 	}
 	for (const list of neighbours.values()) {
 		list.sort((a, b) => byCodePoint(a.fileId, b.fileId) || byCodePoint(a.edge.id, b.edge.id));
