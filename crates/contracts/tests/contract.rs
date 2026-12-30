@@ -193,6 +193,12 @@ fn a_manifest_with_no_readable_version_is_invalid_not_incompatible() {
         manifest_with_version(json!(2)),
         manifest_with_version(json!("2")),
         manifest_with_version(json!("two")),
+        manifest_with_version(json!("2.x.0")),
+        manifest_with_version(json!("2.0.0-beta")),
+        manifest_with_version(json!("-2.0.0")),
+        manifest_with_version(json!(" 2.0.0")),
+        manifest_with_version(json!("2.0.0\n")),
+        manifest_with_version(json!("2.0.0.0")),
         manifest_with_version(json!(["2.0.0"])),
         "null".to_owned(),
         "\"2.0.0\"".to_owned(),
@@ -219,5 +225,22 @@ fn an_invalid_manifest_of_this_version_says_what_is_wrong() {
     assert_eq!(
         error.to_string(),
         "This isn't a valid snapshot manifest: missing field `head`."
+    );
+}
+
+#[test]
+fn a_major_version_is_compared_as_a_number_whatever_its_length() {
+    let error = |found: &str| ContractError::IncompatibleSchemaVersion {
+        found: found.to_owned(),
+        supported: "10.2.0".to_owned(),
+    };
+    assert_eq!(
+        error("9.0.0").to_string(),
+        "This snapshot uses contract version 9.0.0, and this Mergemap reads version 10.x. Run the analysis again to write a snapshot this version can read."
+    );
+    assert!(
+        error("11.0.0")
+            .to_string()
+            .ends_with("Update Mergemap to open it.")
     );
 }

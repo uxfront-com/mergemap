@@ -71,6 +71,12 @@ test("a manifest with no readable version is invalid, not incompatible", () => {
 		{ ...manifest, schemaVersion: 2 },
 		{ ...manifest, schemaVersion: "2" },
 		{ ...manifest, schemaVersion: "two" },
+		{ ...manifest, schemaVersion: "2.x.0" },
+		{ ...manifest, schemaVersion: "2.0.0-beta" },
+		{ ...manifest, schemaVersion: "-2.0.0" },
+		{ ...manifest, schemaVersion: " 2.0.0" },
+		{ ...manifest, schemaVersion: "2.0.0\n" },
+		{ ...manifest, schemaVersion: "2.0.0.0" },
 		{ ...manifest, schemaVersion: ["2.0.0"] },
 		null,
 		"2.0.0",
@@ -97,4 +103,14 @@ test("a version with leading zeros is read as its number", () => {
 		IncompatibleSchemaVersionError,
 	);
 	expect(readSnapshotManifest({ ...manifest, schemaVersion: "01.0.0" })).toBeDefined();
+});
+
+test("a major version is compared as a number, whatever its length", () => {
+	const older = new IncompatibleSchemaVersionError("9.0.0", "10.2.0");
+	expect(older.message).toBe(
+		"This snapshot uses contract version 9.0.0, and this Mergemap reads version 10.x. Run the analysis again to write a snapshot this version can read.",
+	);
+	expect(new IncompatibleSchemaVersionError("11.0.0", "10.2.0").message).toContain(
+		"Update Mergemap to open it.",
+	);
 });

@@ -70,16 +70,20 @@ const supportedMajor = majorOf(SCHEMA_VERSION) ?? "";
 /** A snapshot written under another major version of the contract. Its message says what to do. */
 export class IncompatibleSchemaVersionError extends Error {
 	override readonly name = "IncompatibleSchemaVersionError";
-	/** The version this package reads. */
-	readonly supported = SCHEMA_VERSION;
-
-	/** @param found The version the snapshot was written under. */
-	constructor(readonly found: string) {
-		const advice = isLater(majorOf(found) ?? "", supportedMajor)
+	/**
+	 * @param found The version the snapshot was written under.
+	 * @param supported The version the reader takes, which is this package's unless a host says.
+	 */
+	constructor(
+		readonly found: string,
+		readonly supported: string = SCHEMA_VERSION,
+	) {
+		const reads = majorOf(supported) ?? supported;
+		const advice = isLater(majorOf(found) ?? found, reads)
 			? "Update Mergemap to open it."
 			: "Run the analysis again to write a snapshot this version can read.";
 		super(
-			`This snapshot uses contract version ${found}, and this Mergemap reads version ${supportedMajor}.x. ${advice}`,
+			`This snapshot uses contract version ${found}, and this Mergemap reads version ${reads}.x. ${advice}`,
 		);
 	}
 }
