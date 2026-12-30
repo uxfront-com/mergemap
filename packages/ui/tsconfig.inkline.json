@@ -1,0 +1,10 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		// Inkline's types name `@vue/runtime-core` and `@vue/reactivity`, so package.json lists both.
+		// Without them each of its components is `any`, and this check passes whatever we hand them.
+		"customConditions": ["inkline"]
+	},
+	"include": ["src", "tests"],
+	"exclude": ["src/native"]
+}
