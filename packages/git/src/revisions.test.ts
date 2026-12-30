@@ -186,6 +186,59 @@ test("refuses a cut history that gives an older merge base", async () => {
 	});
 });
 
+test("refuses a cut history that adds an older merge base beside the right one", async () => {
+	const repository = createRepository();
+	const first = commit(repository, "first");
+	const base = Array.from({ length: 10 }, (_, index) => `main-${index}`).reduce(
+		(parent, name) => commit(repository, name, parent),
+		first,
+	);
+	// Both branches start at the first commit. One is merged into the target, and the other, the
+	// head, has merged the target into itself.
+	const target = commit(repository, "target", base, commit(repository, "other", first));
+	const head = commit(repository, "head", commit(repository, "feature", first), base);
+	repository.git("update-ref", "refs/heads/target", target);
+	repository.git("update-ref", "refs/heads/head", head);
+	const request = { target: "target", head: "head" };
+
+	for (const depth of [3, 4, 11]) {
+		const shallow = clone(repository, "--bare", `--depth=${depth}`, "--no-single-branch");
+		expect(shallow.git("merge-base", "--all", "target", "head").split("\n").sort()).toEqual(
+			[base, first].sort(),
+		);
+		await expect((await openRepository(shallow.folder)).compare(request)).rejects.toMatchObject({
+			code: "shallow-history",
+		});
+	}
+	const deepEnough = clone(repository, "--bare", "--depth=12", "--no-single-branch");
+	for (const { folder } of [deepEnough, repository]) {
+		expect(await (await openRepository(folder)).compare(request)).toMatchObject({
+			status: "pinned",
+			revisions: { base },
+		});
+	}
+});
+
+test("never guesses a base in a shallow clone that holds every candidate for certain", async () => {
+	const repository = createRepository();
+	const root = commit(repository, "root", commit(repository, "older"));
+	const left = commit(repository, "left", root);
+	const right = commit(repository, "right", root);
+	repository.git("update-ref", "refs/heads/target", commit(repository, "target", left, right));
+	repository.git("update-ref", "refs/heads/head", commit(repository, "head", right, left));
+	const shallow = clone(repository, "--bare", "--depth=3", "--no-single-branch");
+	const request = { target: "target", head: "head" };
+
+	expect(shallow.git("rev-parse", "--is-shallow-repository")).toBe("true");
+	// The cut is behind both candidates, so it hides nothing between them.
+	expect(await (await openRepository(shallow.folder)).compare(request)).toEqual(
+		await (await openRepository(repository.folder)).compare(request),
+	);
+	expect(await (await openRepository(shallow.folder)).compare(request)).toMatchObject({
+		status: "ambiguous",
+	});
+});
+
 test("pins the merge base of a shallow clone that holds all the history it needs", async () => {
 	const repository = createRepository();
 	const base = commit(repository, "base", commit(repository, "root"));

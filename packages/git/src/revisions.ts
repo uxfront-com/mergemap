@@ -77,7 +77,11 @@ async function cutCommits(git: Git): Promise<Set<string>> {
 	return new Set(linesOf(await readFile(path.toString().replace(/\n$/, ""))));
 }
 
-/** Whether a commit outside the bases' own history was cut, and could hide a newer common ancestor. */
+/**
+ * Whether a cut could have changed the bases. A cut commit in the history of every base can't:
+ * all it hides is older than each of them. Any other one could hide a newer common ancestor, or
+ * that one base is an ancestor of another.
+ */
 async function isCutShort(
 	git: Git,
 	target: string,
@@ -85,15 +89,21 @@ async function isCutShort(
 	bases: Array<string>,
 	cut: Set<string>,
 ): Promise<boolean> {
-	const outside = await git.read(["rev-list", target, head, "--not", ...bases, "--"]);
-	return linesOf(outside).some((commit) => cut.has(commit));
+	for (const base of bases) {
+		const outside = await git.read(["rev-list", target, head, "--not", base, "--"]);
+		if (linesOf(outside).some((commit) => cut.has(commit))) {
+			return true;
+		}
+	}
+	return false;
 }
 
 /**
  * Every merge base of two commits, best ones only.
  *
  * @throws GitError `no-common-history`, or `shallow-history` when the clone was cut before the
- * answer is certain. Git gives an older ancestor for such a clone, and no error.
+ * answer is certain. For such a clone Git can give an older ancestor, alone or beside the right
+ * base, and no error.
  */
 async function mergeBases(git: Git, target: string, head: string): Promise<Array<string>> {
 	const { status, stdout, stderr } = await git.attempt(["merge-base", "--all", target, head]);
