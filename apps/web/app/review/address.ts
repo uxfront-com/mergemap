@@ -1,4 +1,6 @@
-import type { LinesTarget } from "@mergemap/contracts";
+import type { FileLine } from "@mergemap/review";
+
+export type { FileLine };
 
 /** The six tabs, by their names in an address, in the order they show. */
 export const tabs = [
@@ -18,13 +20,6 @@ export type Scope = (typeof scopes)[number];
 /** What the navigator of Review changes lists. */
 const views = ["plan", "patterns", "tree"] as const;
 export type View = (typeof views)[number];
-
-/** One line of a file, on one side of its change. */
-export interface FileLine {
-	side: LinesTarget["side"];
-	/** The line's number in that side's text, from 1. */
-	number: number;
-}
 
 /** What an address selects in a review. Each ID is the contract's. */
 export interface Selection {

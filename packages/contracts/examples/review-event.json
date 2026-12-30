@@ -1,0 +1,14 @@
+{
+	"sequence": 4,
+	"operationId": "op_4",
+	"snapshotId": "snap_482",
+	"action": {
+		"kind": "mark-file",
+		"fileId": "file_scheduler",
+		"contextDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+	},
+	"actorId": "user_1",
+	"reviewId": "rev_1",
+	"comparisonId": "cmp_482",
+	"at": "2026-01-05T10:03:00Z"
+}

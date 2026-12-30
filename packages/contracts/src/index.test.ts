@@ -12,7 +12,7 @@ import {
 } from "./index";
 
 test("the package exports the versions, the validator and its two errors", () => {
-	expect(SCHEMA_VERSION).toBe("3.3.0");
+	expect(SCHEMA_VERSION).toBe("4.0.0");
 	expect(PROTOCOL_VERSION).toBe(1);
 	expect(validate("anchor", {}).ok).toBe(false);
 	expect(() => readSnapshotManifest({})).toThrow(InvalidDocumentError);
@@ -36,6 +36,8 @@ test("the package exports every schema file, each with its file name as its $id"
 			"file-patch.schema.json",
 			"pattern.schema.json",
 			"pull-request.schema.json",
+			"review-event-request.schema.json",
+			"review-event.schema.json",
 			"review-mark.schema.json",
 			"review-path.schema.json",
 			"snapshot-manifest.schema.json",

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import { references } from "./schemas";
 import { examples, withValue } from "./test-support";
@@ -56,5 +56,21 @@ test("a record name the contract doesn't have throws, since no document could be
 	for (const name of ["review", "toString", "__proto__", ""]) {
 		// @ts-expect-error The types refuse the name. A caller in JavaScript can still pass it.
 		expect(() => validate(name, {})).toThrow(`The contract has no record named ${name}.`);
+	}
+});
+
+test("C15: every record is checked where no code can be made from a string, as under a strict policy", async () => {
+	vi.resetModules();
+	vi.stubGlobal("Function", () => {
+		throw new Error("The policy refuses to make code from a string.");
+	});
+	try {
+		const strict = await import("./validate");
+		for (const [record, example] of Object.entries(examples)) {
+			expect(strict.validate(record as RecordName, example).ok, record).toBe(true);
+			expect(strict.validate(record as RecordName, {}).ok, record).toBe(false);
+		}
+	} finally {
+		vi.unstubAllGlobals();
 	}
 });

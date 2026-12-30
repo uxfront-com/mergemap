@@ -1,0 +1,86 @@
+import type {
+	BehaviorChange,
+	CheckRun,
+	Commit,
+	Evidence,
+	FilePatch,
+	Pattern,
+	PullRequest,
+	ReviewEvent,
+	ReviewMark,
+	ReviewPath,
+	SnapshotManifest,
+} from "@mergemap/contracts";
+import type { MarkStore, SourceProvider } from "@mergemap/review";
+import type { Context } from "hono";
+
+/** What a reader shows of a review, apart from what reviewers did on it. */
+export interface ReviewContent {
+	/** The review's current snapshot. */
+	manifest: SnapshotManifest;
+	title?: string;
+	pullRequest?: PullRequest;
+	checks: Array<CheckRun>;
+	/** From the first to the last, or `null` when there's only the combined patch. */
+	commits: Array<Commit> | null;
+	evidence: Array<Evidence>;
+	behaviorChanges: Array<BehaviorChange>;
+	patterns: Array<Pattern>;
+	paths: Array<ReviewPath>;
+}
+
+/** A review as one viewer may see it, all of it read at one moment. */
+export interface HeldReview extends ReviewContent {
+	/** The viewer's own marks on the current comparison, active or not. */
+	marks: Array<ReviewMark>;
+	/** Every reviewer's events on the review, by sequence. */
+	events: Array<ReviewEvent>;
+}
+
+/** A snapshot, and the text of the blobs its manifest names. */
+export interface HeldSnapshot extends SourceProvider {
+	manifest: SnapshotManifest;
+	/** The patch saved for a changed file, or nothing when it's lost or never had one. */
+	patch(fileId: string): Promise<FilePatch | undefined>;
+}
+
+/** One review inside a transaction, as no other writer can change it meanwhile. */
+export interface ReviewTransaction {
+	/** The review's current snapshot. */
+	snapshotId: string;
+	manifest: SnapshotManifest;
+	/** Reads and writes marks as a part of this transaction. */
+	marks: MarkStore;
+	/** Every reviewer's events on the review, by sequence. */
+	events: Array<ReviewEvent>;
+	/** The viewer's event with an operation ID, on this review or another one. */
+	eventOf(operationId: string): Promise<ReviewEvent | undefined>;
+	/** Adds an event, and gives it the sequence after the review's last one. */
+	append(event: Omit<ReviewEvent, "sequence">): Promise<ReviewEvent>;
+}
+
+/**
+ * What the routes ask of the program that serves them: who is calling, and where reviews are kept.
+ * A host passes the cases in `host-cases.ts`.
+ *
+ * Reading a saved snapshot of another major version of the contract throws the contract's
+ * `IncompatibleSchemaVersionError`, which the routes answer. Any other error is a failure.
+ */
+export interface ReviewHost<V extends { id: string }> {
+	/** Who is calling, or nothing with no session. The viewer's `id` is the actor of what they do. */
+	viewer(context: Context): Promise<V | undefined>;
+	/** Nothing for an unknown review and for one the viewer may not see. The same for `snapshot`. */
+	review(viewer: V, reviewId: string): Promise<HeldReview | undefined>;
+	snapshot(viewer: V, snapshotId: string): Promise<HeldSnapshot | undefined>;
+	/**
+	 * Runs `work` so that all of it lands or none does, with one writer at a time on a review.
+	 * Gives nothing, and runs nothing, for a review that `review` gives nothing for.
+	 */
+	transaction<T>(
+		viewer: V,
+		reviewId: string,
+		work: (held: ReviewTransaction) => Promise<T>,
+	): Promise<T | undefined>;
+	/** Takes an unexpected error, for a log. The caller of the API never sees it. */
+	report(error: unknown): void;
+}
