@@ -335,6 +335,7 @@ const race = `${flowkit}/evidence/ev_race.json`;
 const flowkitManifest = `${flowkit}/snapshot-manifest.json`;
 const flowkitExpected = `${flowkit}/expected.json`;
 const executor = `${flowkit}/source/head/src/execution/executor.ts`;
+const capacity = `${anchorsCase}/behavior-change/bc_capacity.json`;
 const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
 const patternsManifest = `${patternsCase}/snapshot-manifest.json`;
 const guideLinks = `${patternsCase}/pattern/add-guide-link.json`;
@@ -378,6 +379,11 @@ const plantedProblems: Array<{
 			[`${flowkit}/widget.json`, "matches no record of the contract"],
 			[`${flowkit}/widget/x.json`, "matches no record of the contract"],
 		],
+	},
+	{
+		name: "a document in a folder of its own under its record's",
+		changes: { [`${flowkit}/evidence/more/ev_race.json`]: "{}" },
+		expected: [[`${flowkit}/evidence/more/ev_race.json`, "matches no record of the contract"]],
 	},
 	{
 		name: "a document its schema refuses",
@@ -461,6 +467,26 @@ const plantedProblems: Array<{
 		expected: [[race, "has an anchor on file_nowhere, which is no file of the manifest"], stale],
 	},
 	{
+		name: "an edge's anchor on a blob its file doesn't have",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ edges }) => {
+				for (const anchor of edges.flatMap((edge) => edge.anchors)) {
+					anchor.blob = otherBlob;
+				}
+			}),
+		},
+		expected: [[flowkitManifest, `file_scheduler:3-3 on blob ${otherBlob}`]],
+	},
+	{
+		name: "a behavior change's anchor on a blob its file doesn't have",
+		changes: {
+			[capacity]: edited<BehaviorChange>(({ anchors }) => {
+				Object.assign(anchors[0] ?? {}, { blob: otherBlob });
+			}),
+		},
+		expected: [[capacity, `file_route_planner:76-76 on blob ${otherBlob}`]],
+	},
+	{
 		name: "evidence on a revision that isn't the head",
 		changes: { [race]: withFields({ revision: otherBlob }) },
 		expected: [[race, `is on revision ${otherBlob}, and the comparison's head is`]],
@@ -526,6 +552,18 @@ const plantedProblems: Array<{
 		changes: {
 			[flowkitManifest]: edited<SnapshotManifest>(({ edges }) => {
 				Object.assign(edges[0] ?? {}, { target: { kind: "file", fileId: "file_nowhere" } });
+			}),
+		},
+		expected: [
+			[flowkitManifest, "has the edge edge_executor_scheduler on file_nowhere, which is no file"],
+			stale,
+		],
+	},
+	{
+		name: "an edge from a file the manifest doesn't have",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ edges }) => {
+				Object.assign(edges[0] ?? {}, { sourceFileId: "file_nowhere" });
 			}),
 		},
 		expected: [
@@ -640,6 +678,15 @@ const plantedProblems: Array<{
 		expected: [[race, "names https://example.invalid/claims"]],
 	},
 	{
+		name: "a public pull request's URL outside the README",
+		changes: {
+			[race]: withFields({
+				summary: "See https://github.com/uxfront-com/unframework/pull/415 for it.",
+			}),
+		},
+		expected: [[race, "names https://github.com/uxfront-com/unframework/pull/415"]],
+	},
+	{
 		name: "a URL in the README that is neither public pull request",
 		changes: { "fixtures/README.md": (text) => `${text}\nSee https://example.invalid/claims.\n` },
 		expected: [["fixtures/README.md", "names https://example.invalid/claims"]],
@@ -660,3 +707,15 @@ test.each(plantedProblems.map(({ name, changes, expected }) => [name, changes, e
 		);
 	},
 );
+
+test("a pattern's manifest digest is the same whatever order its candidates are in", () => {
+	const reversed = edited<Pattern>(({ candidates }) => void candidates.reverse());
+	expect(problemsWith({ [guideLinks]: reversed })).toEqual([]);
+});
+
+test("a file anchor may be on its file's old blob", () => {
+	// Only expected.json is stale, since the finding no longer has a line.
+	expect(problemsWith(raceAnchor({ blob: oldDatabaseBlob, target: { kind: "file" } }))).toEqual([
+		{ file: stale[0], detail: expect.stringContaining(stale[1]) },
+	]);
+});
