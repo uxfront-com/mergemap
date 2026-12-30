@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 
-import { contextDigest, manifestDigest, splitLines } from "./digest";
+import { contextDigest, manifestDigest, patchDigest, splitLines } from "./digest";
 import { byCodePoint } from "./order";
-import { digestOf } from "./test-support";
+import { digestOf, objectId } from "./test-support";
 
 test.each(["", "\n", "a", "a\nb", "a\nb\n", "a\n\nb\n\n", "a\r\nb\r\n", "\u{1F600}\n"])(
 	"splitLines gives lines that put together are the text %j",
@@ -99,4 +99,35 @@ test("byCodePoint orders as UTF-8 bytes do, where UTF-16 units differ", () => {
 	expect([...names].sort(byCodePoint)).toEqual(["", "B", "a", "ab", "b", "\uFF5E", "\u{1F600}"]);
 	// JavaScript's own order puts the two the other way round.
 	expect(["\u{1F600}", "\uFF5E"].sort()).toEqual(["\u{1F600}", "\uFF5E"]);
+});
+
+const change = {
+	oldPath: "a.ts",
+	newPath: "b.ts",
+	oldMode: "100644",
+	newMode: "100755",
+	oldBlob: objectId("1"),
+	newBlob: objectId("2"),
+};
+
+test("patchDigest is the SHA-256 of a change's paths, modes and blob IDs", async () => {
+	// The SHA-256 of ["a.ts","b.ts","100644","100755","11…","22…"] as JSON.
+	expect(await patchDigest(change)).toBe(
+		"sha256:4e2395bceecee997bc7a47fb5eef4f5100c75464762d96b253d5d96a2d2805e1",
+	);
+});
+
+test("patchDigest changes with each side's path, mode and blob, and with a side that is gone", async () => {
+	const changes = [
+		change,
+		{ ...change, oldPath: "c.ts" },
+		{ ...change, newPath: "c.ts" },
+		{ ...change, oldMode: "100755" },
+		{ ...change, newMode: "100644" },
+		{ ...change, oldBlob: objectId("3") },
+		{ ...change, newBlob: objectId("3") },
+		{ ...change, oldPath: null, oldMode: null, oldBlob: null },
+	];
+
+	expect(new Set(await Promise.all(changes.map(patchDigest))).size).toBe(changes.length);
 });

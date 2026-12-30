@@ -13,7 +13,7 @@
 		"@mergemap/review": "workspace:*"
 	},
 	"devDependencies": {
-		"@types/node": "^26.0.0",
+		"@types/node": "catalog:",
 		"@uxfront/typescript-config": "catalog:",
 		"typescript": "catalog:",
 		"vite": "^8.4.6",
