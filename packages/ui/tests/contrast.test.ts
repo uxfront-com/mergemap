@@ -15,7 +15,7 @@ function contrast(first: string, second: string): number {
 	return (Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05);
 }
 
-const { base, focus, added, removed, severity } = tokens;
+const { base, focus, added, removed, severity, terrain } = tokens;
 const surfaces = { page: base.page, panel: base.panel, raised: base.raised };
 const text = 4.5;
 const nonText = 3;
@@ -43,6 +43,15 @@ test.each<Pair>([
 	{ pair: "removed on panel", colors: [removed.text, base.panel], minimum: text },
 	{ pair: "onAction on action", colors: [base.onAction, base.action], minimum: text },
 	{ pair: "white on action", colors: ["#ffffff", base.action], minimum: text },
+	{ pair: "text on the map", colors: [base.text, terrain.background], minimum: text },
+	{ pair: "muted on the map", colors: [base.muted, terrain.background], minimum: text },
+	{ pair: "focus ring on the map", colors: [focus.ring, terrain.background], minimum: nonText },
+	{ pair: "point on the map", colors: [terrain.point, terrain.background], minimum: nonText },
+	{
+		pair: "selected label's edge on the map",
+		colors: [terrain.borderActive, terrain.background],
+		minimum: nonText,
+	},
 	...onSurfaces("focus ring", focus.ring, nonText),
 	...onSurfaces("field edge", base.edge, nonText),
 ])("contrast: $pair reaches $minimum", ({ colors: [first, second], minimum }) => {

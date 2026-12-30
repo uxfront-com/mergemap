@@ -366,7 +366,8 @@ for (const { part, address, message, opens = true } of [
 		// The address stays as it was given, and names nothing the reader didn't ask for.
 		expect(page.url().endsWith(address)).toBe(true);
 		await expect(tabList(page)).toHaveCount(opens ? 1 : 0);
-		await expect(page.locator("main")).not.toContainText(/\.ts\b/);
+		// What the page shows, without the connections the map keeps in a closed list.
+		await expect(page.locator("main")).not.toContainText(/\.ts\b/, { useInnerText: true });
 		if (opens) {
 			await tabList(page).getByRole("link", { name: "Review changes" }).click();
 			await expect(page.getByRole("alert")).toHaveCount(0);
@@ -429,15 +430,36 @@ for (const { name, message, answer } of [
 	});
 }
 
-for (const { name, label } of tabs) {
+for (const { name, label } of tabs.filter((tab) => tab.name !== "review-changes")) {
 	test(`${label} says it has no content yet`, async ({ page }) => {
 		await page.goto(`/reviews/pr-482/${name}`);
 		const main = page.locator("main");
 		await expect(main.getByRole("heading", { level: 2 })).toHaveText(label);
 		await expect(main.locator("p")).toHaveText(["This tab has no content yet."]);
-		await expect(main.locator("dl")).toHaveCount(name === "review-changes" ? 1 : 0);
+		await expect(main.locator("dl")).toHaveCount(0);
 	});
 }
+
+test("text and headings have the theme's sizes, whichever controls the app is built with", async ({
+	page,
+}) => {
+	await page.goto(changes);
+	await expect(page.getByRole("heading", { level: 3 })).toBeVisible();
+	const sizes = await page.evaluate(() =>
+		["html", "body", "h1", "h2", "h3", "dd"].map((name) => {
+			const element = document.querySelector(name);
+			return [name, element === null ? "" : getComputedStyle(element).fontSize];
+		}),
+	);
+	expect(Object.fromEntries(sizes)).toEqual({
+		html: "16px",
+		body: "14px",
+		h1: "16px",
+		h2: "17px",
+		h3: "14px",
+		dd: "14px",
+	});
+});
 
 const violationsOn = async (page: Page) =>
 	(await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes }) => [
