@@ -48,6 +48,11 @@
 			"systemId": "sys_dispatch"
 		},
 		{
+			"id": "sub_vehicles",
+			"name": "Vehicle rules",
+			"systemId": "sys_dispatch"
+		},
+		{
 			"id": "sub_feed",
 			"name": "Status feed",
 			"systemId": "sys_tracking"
@@ -308,7 +313,7 @@
 			"fileId": "file_vehicle_limits",
 			"path": "services/dispatch/src/vehicle-limits.ts",
 			"blob": "02379b822f6603e5f13b02fedaef4da27186ef7f",
-			"ownerIds": ["sub_fleet"]
+			"ownerIds": ["sub_vehicles"]
 		}
 	],
 	"edges": [

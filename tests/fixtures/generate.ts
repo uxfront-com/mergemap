@@ -7,23 +7,20 @@ import config from "../../oxfmt.config";
 import version from "../../packages/contracts/schemas/version.json" with { type: "json" };
 import type {
 	Anchor,
+	BehaviorChange,
 	Comparison,
 	Coverage,
+	DependencyEdge,
+	Evidence,
 	FileChange,
+	Pattern,
 	UnchangedFile,
 } from "../../packages/contracts/src/index";
+import { contextDigest, manifestDigest, splitLines } from "../../packages/review/src/digest";
+import { byCodePoint } from "../../packages/review/src/order";
 import { anchors } from "./anchors";
 import type { Case, CaseLine } from "./case";
-import {
-	byCodePoint,
-	contextDigest,
-	gitBlobId,
-	manifestDigest,
-	patternId,
-	splitLines,
-	standInDigest,
-	standInObjectId,
-} from "./digest";
+import { gitBlobId, patternId, standInDigest, standInObjectId } from "./digest";
 import { patterns } from "./patterns";
 import { pr482 } from "./pr-482";
 import { project } from "./project";
@@ -50,7 +47,7 @@ const rootCoverage: Coverage = {
 };
 
 /** One case's contract documents, with each blob, digest and anchor filled in. */
-function documentsOf(root: string, fixture: Case): Documents {
+async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 	const label = (...parts: Array<string>): string => [fixture.folder, ...parts].join(":");
 	const paths = new Map(
 		[...fixture.files, ...fixture.unchangedFiles].map(({ fileId, path }) => [fileId, path]),
@@ -67,7 +64,7 @@ function documentsOf(root: string, fixture: Case): Documents {
 		return source === undefined ? standInObjectId(label(fileId, "new")) : gitBlobId(source);
 	};
 
-	function anchorAt({ fileId, line }: CaseLine): Anchor {
+	async function anchorAt({ fileId, line }: CaseLine): Promise<Anchor> {
 		const source = sourceOf(fileId);
 		const path = `fixtures/${fixture.folder}/source/head/${paths.get(fileId)}`;
 		if (source === undefined) {
@@ -87,7 +84,7 @@ function documentsOf(root: string, fixture: Case): Documents {
 				side: "new",
 				startLine: line,
 				endLine: line,
-				contextDigest: contextDigest(lines, line, line),
+				contextDigest: await contextDigest(lines, line, line),
 			},
 		};
 	}
@@ -133,6 +130,63 @@ function documentsOf(root: string, fixture: Case): Documents {
 		return digest;
 	};
 
+	const edges = fixture.edges.map(
+		async ({ id, kind, sourceFileId, targetFileId, line }): Promise<DependencyEdge> => ({
+			id,
+			kind,
+			sourceFileId,
+			target: { kind: "file", fileId: targetFileId },
+			status: "resolved",
+			producer: fixture.analyzer,
+			anchors: line === undefined ? [] : [await anchorAt({ fileId: sourceFileId, line })],
+		}),
+	);
+	const evidence = fixture.evidence.map(
+		async ({ id, kind, source, summary, ...at }): Promise<Evidence> => ({
+			id,
+			kind,
+			revision: comparison.head,
+			source,
+			recordedAt,
+			summary,
+			anchors: [await anchorAt(at)],
+		}),
+	);
+	const behaviorChanges = fixture.behaviorChanges.map(
+		async ({ line, ...change }): Promise<BehaviorChange> => ({
+			id: change.id,
+			entity: change.entity,
+			sectionId: change.sectionId,
+			baseText: change.baseText,
+			proposedText: change.proposedText,
+			origin: "authored",
+			evidenceIds: change.evidenceIds,
+			verification: change.verification,
+			anchors: line === undefined ? [] : [await anchorAt({ fileId: change.entity.id, line })],
+		}),
+	);
+	const patternDocuments = fixture.patterns.map(
+		async ({ ruleId, ruleVersion, matches, exceptions }): Promise<Pattern> => {
+			const { comparisonId } = fixture;
+			const candidates = [...matches, ...exceptions].map(({ fileId }) => fileId).sort(byCodePoint);
+			return {
+				id: patternId(comparisonId, ruleId),
+				ruleId,
+				ruleVersion,
+				comparisonId,
+				manifestDigest: await manifestDigest(
+					ruleId,
+					ruleVersion,
+					comparisonId,
+					candidates.map((fileId) => ({ fileId, patchDigest: patchDigestOf(fileId) })),
+				),
+				candidates,
+				matches,
+				exceptions,
+			};
+		},
+	);
+
 	return {
 		manifest: {
 			schemaVersion: version.version,
@@ -143,53 +197,13 @@ function documentsOf(root: string, fixture: Case): Documents {
 			subsystems: fixture.subsystems,
 			files,
 			unchangedFiles,
-			edges: fixture.edges.map(({ id, kind, sourceFileId, targetFileId, line }) => ({
-				id,
-				kind,
-				sourceFileId,
-				target: { kind: "file", fileId: targetFileId },
-				status: "resolved",
-				producer: fixture.analyzer,
-				anchors: line === undefined ? [] : [anchorAt({ fileId: sourceFileId, line })],
-			})),
+			edges: await Promise.all(edges),
 			coverage: [rootCoverage],
 			evidenceIds: fixture.evidence.map(({ id }) => id),
 		},
-		evidence: fixture.evidence.map(({ id, kind, source, summary, ...at }) => ({
-			id,
-			kind,
-			revision: comparison.head,
-			source,
-			recordedAt,
-			summary,
-			anchors: [anchorAt(at)],
-		})),
-		behaviorChanges: fixture.behaviorChanges.map(({ line, ...change }) => ({
-			id: change.id,
-			entity: change.entity,
-			sectionId: change.sectionId,
-			baseText: change.baseText,
-			proposedText: change.proposedText,
-			origin: "authored",
-			evidenceIds: change.evidenceIds,
-			verification: change.verification,
-			anchors: line === undefined ? [] : [anchorAt({ fileId: change.entity.id, line })],
-		})),
-		patterns: fixture.patterns.map(({ ruleId, ruleVersion, matches, exceptions }) => {
-			const candidates = [...matches, ...exceptions].map(({ fileId }) => fileId).sort(byCodePoint);
-			const rule = { ruleId, ruleVersion, comparisonId: fixture.comparisonId };
-			return {
-				id: patternId(fixture.comparisonId, ruleId),
-				...rule,
-				manifestDigest: manifestDigest(
-					rule,
-					candidates.map((fileId) => ({ fileId, patchDigest: patchDigestOf(fileId) })),
-				),
-				candidates,
-				matches,
-				exceptions,
-			};
-		}),
+		evidence: await Promise.all(evidence),
+		behaviorChanges: await Promise.all(behaviorChanges),
+		patterns: await Promise.all(patternDocuments),
 		marks: fixture.marks.map(({ fileId, reviewerId, reviewId, operationId }) => ({
 			reviewerId,
 			reviewId,
@@ -234,7 +248,7 @@ function filesOf(documents: Documents): Array<[path: string, document: object]> 
 export async function generateFixtures(root: string): Promise<Map<string, string>> {
 	const files = new Map<string, string>();
 	for (const fixture of cases) {
-		for (const [path, document] of filesOf(documentsOf(root, fixture))) {
+		for (const [path, document] of filesOf(await documentsOf(root, fixture))) {
 			const file = `fixtures/${fixture.folder}/${path}`;
 			const { code, errors } = await format(file, JSON.stringify(document, null, "\t"), config);
 			if (errors.length > 0) {

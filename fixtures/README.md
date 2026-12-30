@@ -34,7 +34,7 @@ A fixture holds no patch text and no base revision, so some values are the hash 
 - The blob of a file with no text under `source/head/`, and every `oldBlob`.
 - Every `patchDigest`, and a review mark's `contextDigest`.
 
-An anchor's blob and context digest, a pattern's `id` and its `manifestDigest` are real. `tests/fixtures/digest.ts` computes them.
+An anchor's blob and context digest, a pattern's `id` and its `manifestDigest` are real. `packages/review/src/digest.ts` computes the two digests, and `tests/fixtures/digest.ts` the rest.
 
 ## Changing a fixture
 

@@ -39,6 +39,8 @@ export const anchors: Case = {
 	subsystems: [
 		{ id: "sub_planning", name: "Route planning", systemId: "sys_dispatch" },
 		{ id: "sub_fleet", name: "Fleet", systemId: "sys_dispatch" },
+		// Only the unchanged file is here, so a count of touched subsystems that takes it in is wrong.
+		{ id: "sub_vehicles", name: "Vehicle rules", systemId: "sys_dispatch" },
 		{ id: "sub_feed", name: "Status feed", systemId: "sys_tracking" },
 		{ id: "sub_notifications", name: "Notifications", systemId: "sys_tracking" },
 		{ id: "sub_api", name: "Public API", systemId: "sys_platform" },
@@ -148,7 +150,11 @@ export const anchors: Case = {
 		},
 	],
 	unchangedFiles: [
-		{ fileId: "file_vehicle_limits", path: `${dispatch}/vehicle-limits.ts`, ownerId: "sub_fleet" },
+		{
+			fileId: "file_vehicle_limits",
+			path: `${dispatch}/vehicle-limits.ts`,
+			ownerId: "sub_vehicles",
+		},
 	],
 	edges: [
 		imports("route_planner", "geometry"),

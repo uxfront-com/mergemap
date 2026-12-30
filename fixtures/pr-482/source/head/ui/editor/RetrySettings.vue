@@ -1,23 +1,26 @@
 <script setup lang="ts">
-import { defaultMaxAttempts } from "@server/storage/config";
-import { computed, ref } from "vue";
+import { retryDefaults } from "@server/storage/config";
+import { computed } from "vue";
 
-import NumberField from "../design-system/NumberField.vue";
+import SliderInput from "../design-system/SliderInput.vue";
 
-const props = defineProps<{ maxAttempts?: number }>();
-const emit = defineEmits<{ change: [maxAttempts: number] }>();
+/** How many times a step may run, or nothing for the server's default. */
+const runs = defineModel<number>("runs");
 
-const limit = ref(props.maxAttempts ?? defaultMaxAttempts);
+const shown = computed({
+	get: () => runs.value ?? retryDefaults.runs,
+	set: (value) => {
+		runs.value = value === retryDefaults.runs ? undefined : value;
+	},
+});
 const hint = computed(() =>
-	limit.value === 1 ? "A failed job is not retried." : `A failed job runs up to ${limit.value} times.`,
+	shown.value === 1 ? "A step that fails ends the workflow." : `A step runs ${shown.value} times at most.`,
 );
-
-function update(value: number): void {
-	limit.value = value;
-	emit("change", value);
-}
 </script>
 
 <template>
-	<NumberField :model-value="limit" label="Attempts" :min="1" :max="10" :hint="hint" @update:model-value="update" />
+	<section aria-labelledby="retry-heading">
+		<h3 id="retry-heading">When a step fails</h3>
+		<SliderInput v-model="shown" :from="1" :to="10" :description="hint" />
+	</section>
 </template>

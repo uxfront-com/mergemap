@@ -1,7 +1,7 @@
 {
 	"counts": {
 		"systems": 3,
-		"subsystems": 5,
+		"subsystems": 6,
 		"touchedSubsystems": 5,
 		"files": 17,
 		"unchangedFiles": 1,
@@ -45,13 +45,6 @@
 			},
 			{
 				"sourceId": "sub_planning",
-				"targetId": "sub_fleet",
-				"kind": "imports",
-				"status": "resolved",
-				"fileEdgeIds": ["edge_route_planner_vehicle_limits"]
-			},
-			{
-				"sourceId": "sub_planning",
 				"targetId": "sub_planning",
 				"kind": "imports",
 				"status": "resolved",
@@ -60,6 +53,13 @@
 					"edge_route_planner_model",
 					"edge_route_planner_test_route_planner"
 				]
+			},
+			{
+				"sourceId": "sub_planning",
+				"targetId": "sub_vehicles",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_route_planner_vehicle_limits"]
 			}
 		],
 		"system": [

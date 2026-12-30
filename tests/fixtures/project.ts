@@ -7,7 +7,7 @@ import type {
 	ReviewMark,
 	SnapshotManifest,
 } from "../../packages/contracts/src/index";
-import { byCodePoint } from "./digest";
+import { byCodePoint } from "../../packages/review/src/order";
 
 /** One fixture's contract documents. */
 export interface Documents {

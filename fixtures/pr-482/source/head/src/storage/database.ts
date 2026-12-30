@@ -1,70 +1,68 @@
 import { readFile } from "node:fs/promises";
 
-import type { Job } from "../execution/job";
-
-/** A row of the `jobs` table. */
-export interface JobRow {
-	id: string;
-	workflow_id: string;
-	attempt: number;
-	retry_at: Date | null;
-	cancelled_at: Date | null;
+/** A run that waits for a process to pick it up. */
+export interface BookedRun {
+	jobId: string;
+	/** How many runs of the job failed before this one. */
+	failures: number;
+	dueAt: Date;
+	reservedBy?: string;
 }
 
-/** The one table this module reads and writes. */
-export interface JobsTable {
-	get(id: string): Promise<JobRow | undefined>;
-	update(id: string, values: Partial<JobRow>): Promise<void>;
-	run(statement: string): Promise<void>;
+/** The part of a database driver this module uses. */
+export interface Connection {
+	execute(sql: string): Promise<void>;
+	select(sql: string, parameters: Array<string | number>): Promise<Array<BookedRun>>;
+	write(sql: string, parameters: Array<string | number>): Promise<void>;
 }
 
-let jobs: JobsTable | undefined;
+const processId = `${process.pid}-${Date.now()}`;
 
-function table(): JobsTable {
-	if (jobs === undefined) {
-		throw new Error("The database is not connected.");
+let connection: Connection | undefined;
+
+function connected(): Connection {
+	if (connection === undefined) {
+		throw new Error("Call open() before the first query.");
 	}
-	return jobs;
+	return connection;
 }
 
-/** Connects the module to a table, and applies the retry migration to it. */
-async function connect(connection: JobsTable): Promise<void> {
-	jobs = connection;
-	const migration = await readFile(new URL("./migration.sql", import.meta.url), "utf8");
-	await connection.run(migration);
+/** Opens the store, and adds the columns a retry needs when they aren't there yet. */
+async function open(to: Connection): Promise<void> {
+	const migration = new URL("./migration.sql", import.meta.url);
+	await to.execute(await readFile(migration, "utf8"));
+	connection = to;
 }
 
-function toJob(row: JobRow): Pick<Job, "id" | "workflowId" | "attempt" | "cancelledAt"> {
-	return {
-		id: row.id,
-		workflowId: row.workflow_id,
-		attempt: row.attempt,
-		cancelledAt: row.cancelled_at ?? undefined,
-	};
+/** Saves a run for later, in place of any run the job already had booked. */
+async function book({ jobId, failures, dueAt }: BookedRun): Promise<void> {
+	await connected().write(
+		"REPLACE INTO booked_runs (job_id, failures, due_at) VALUES (?, ?, ?)",
+		[jobId, failures, dueAt.toISOString()],
+	);
 }
 
 /**
- * Claims a job's next attempt for one worker. Returns the job as it was before the claim, or
- * null when another worker already took this attempt.
+ * Reserves a booked run for this process, and says whether it got it. A run that is already
+ * reserved, or that was booked again since, stays as it is.
  */
-async function claim(
-	id: string,
-	attempt: number,
-): Promise<Pick<Job, "id" | "workflowId" | "attempt" | "cancelledAt"> | null> {
-	const row = await table().get(id);
-	if (row === undefined) {
-		return null;
+async function reserve(jobId: string, failures: number): Promise<boolean> {
+	const found = await connected().select(
+		"SELECT * FROM booked_runs WHERE job_id = ? AND failures = ?",
+		[jobId, failures],
+	);
+
+	const [booked] = found;
+
+	// Free when nobody's name is on it.
+	const free = booked !== undefined && booked.reservedBy === undefined;
+	if (free) {
+		await connected().write(
+			"UPDATE booked_runs SET reserved_by = ? WHERE job_id = ?",
+			[processId, jobId],
+		);
 	}
-	if (row.attempt !== attempt) {
-		return null;
-	}
-	await table().update(id, { attempt: attempt + 1, retry_at: null });
-	return toJob(row);
+	return free;
 }
 
-/** Sets when a job's next attempt may be claimed. */
-async function delay(id: string, until: Date): Promise<void> {
-	await table().update(id, { retry_at: until });
-}
-
-export const database = { connect, claim, delay };
+export const runStore = { open, book, reserve };

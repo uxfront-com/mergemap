@@ -13,8 +13,10 @@ import type {
 	SnapshotManifest,
 } from "../packages/contracts/src/index";
 import type { Json } from "../packages/contracts/src/test-support";
+import { contextDigest, splitLines } from "../packages/review/src/digest";
 import { problems } from "./fixtures";
 import type { Problem } from "./fixtures";
+import { gitBlobId } from "./fixtures/digest";
 import { generateFixtures } from "./fixtures/generate";
 import { project } from "./fixtures/project";
 import type { Documents, Expected, ExpectedEdge } from "./fixtures/project";
@@ -30,8 +32,8 @@ const manifestOf = (fixture: string): SnapshotManifest =>
 	readSnapshotManifest(json(`${fixture}/snapshot-manifest.json`));
 const expectedOf = (fixture: string): Expected => json(`${fixture}/expected.json`);
 
-test("the fixtures have no problem", () => {
-	expect(problems(root)).toEqual([]);
+test("the fixtures have no problem", async () => {
+	expect(await problems(root)).toEqual([]);
 });
 
 test("#482 has 6 systems, 21 subsystems with 8 touched, 18 files and 3 findings", () => {
@@ -129,6 +131,13 @@ test("the #46420 equivalent has 17 files, three behavior changes anchored in one
 			id: "file_route_planner",
 		});
 	}
+});
+
+test("the #46420 equivalent's unchanged file touches no subsystem, though it has one of its own", () => {
+	const { files, unchangedFiles } = manifestOf(anchorsCase);
+	expect(unchangedFiles.map((file) => file.ownerIds)).toEqual([["sub_vehicles"]]);
+	expect(files.flatMap((file) => file.ownerIds)).not.toContain("sub_vehicles");
+	expect(expectedOf(anchorsCase).counts).toMatchObject({ subsystems: 6, touchedSubsystems: 5 });
 });
 
 test("the #46420 equivalent has a behavior section the head removes", () => {
@@ -299,7 +308,7 @@ type Edit = (content: string) => string;
 type Change = string | Edit | null;
 
 /** The problems in a temporary copy of `fixtures/` with the changes planted in it. */
-function problemsWith(changes: Record<string, Change>): Array<Problem> {
+function problemsWith(changes: Record<string, Change>): Promise<Array<Problem>> {
 	const copy = copyOfFixtures();
 	for (const [file, change] of Object.entries(changes)) {
 		const path = join(copy, file);
@@ -364,6 +373,10 @@ const staleBatch: [file: string, detail: string] = [
 const oldDatabaseBlob = manifestOf(flowkit).files.find(
 	(file) => file.fileId === "file_database",
 )?.oldBlob;
+/** The first line `database.ts` doesn't have. */
+const pastTheEnd =
+	splitLines(readFileSync(join(root, flowkit, "source/head/src/storage/database.ts"), "utf8"))
+		.length + 1;
 const lastModule = manifestOf(patternsCase).files.at(-1);
 
 const plantedProblems: Array<{
@@ -448,7 +461,7 @@ const plantedProblems: Array<{
 	},
 	{
 		name: "an anchor past its file's last line",
-		changes: raceAnchor({}, { startLine: 900, endLine: 900 }),
+		changes: raceAnchor({}, { startLine: pastTheEnd, endLine: pastTheEnd }),
 		expected: [[race, "the fixture has no source text for those lines"], stale],
 	},
 	{
@@ -701,21 +714,42 @@ const plantedProblems: Array<{
 // `%s` prints a name whole, where `$name` cuts it at 40 characters.
 test.each(plantedProblems.map(({ name, changes, expected }) => [name, changes, expected] as const))(
 	"a fixture problem is found: %s",
-	(_, changes, expected) => {
-		expect(problemsWith(changes)).toEqual(
+	async (_, changes, expected) => {
+		expect(await problemsWith(changes)).toEqual(
 			expected.map(([file, detail]) => ({ file, detail: expect.stringContaining(detail) })),
 		);
 	},
 );
 
-test("a pattern's manifest digest is the same whatever order its candidates are in", () => {
+test("a pattern's manifest digest is the same whatever order its candidates are in", async () => {
 	const reversed = edited<Pattern>(({ candidates }) => void candidates.reverse());
-	expect(problemsWith({ [guideLinks]: reversed })).toEqual([]);
+	expect(await problemsWith({ [guideLinks]: reversed })).toEqual([]);
 });
 
-test("a file anchor may be on its file's old blob", () => {
+test("a file anchor may be on its file's old blob", async () => {
 	// Only expected.json is stale, since the finding no longer has a line.
-	expect(problemsWith(raceAnchor({ blob: oldDatabaseBlob, target: { kind: "file" } }))).toEqual([
-		{ file: stale[0], detail: expect.stringContaining(stale[1]) },
+	expect(
+		await problemsWith(raceAnchor({ blob: oldDatabaseBlob, target: { kind: "file" } })),
+	).toEqual([{ file: stale[0], detail: expect.stringContaining(stale[1]) }]);
+});
+
+test("an anchor may point into a file the comparison leaves as it is", async () => {
+	const text = "export const maxLoad = 900;\nexport const maxStops = 40;\n";
+	const blob = gitBlobId(Buffer.from(text));
+	const [file] = manifestOf(anchorsCase).unchangedFiles;
+	const digest = await contextDigest(splitLines(text), 1, 1);
+	const found = await problemsWith({
+		[`${anchorsCase}/source/head/${file?.path}`]: text,
+		[`${anchorsCase}/snapshot-manifest.json`]: edited<SnapshotManifest>(({ unchangedFiles }) => {
+			Object.assign(unchangedFiles[0] ?? {}, { blob });
+		}),
+		[`${anchorsCase}/evidence/ev_stale_estimate.json`]: edited<Evidence>(({ anchors }) => {
+			Object.assign(anchors[0] ?? {}, { fileId: file?.fileId, blob });
+			Object.assign(anchors[0]?.target ?? {}, { startLine: 1, endLine: 1, contextDigest: digest });
+		}),
+	});
+	// Only expected.json is stale, since the finding is on another line.
+	expect(found).toEqual([
+		{ file: `${anchorsCase}/expected.json`, detail: expect.stringContaining(stale[1]) },
 	]);
 });

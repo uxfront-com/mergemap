@@ -15,8 +15,9 @@ import type {
 } from "../packages/contracts/src/index";
 import { references } from "../packages/contracts/src/schemas";
 import type { Json } from "../packages/contracts/src/test-support";
+import { contextDigest, manifestDigest, splitLines } from "../packages/review/src/digest";
 import { credentialShapes } from "./boundary";
-import { contextDigest, gitBlobId, manifestDigest, patternId, splitLines } from "./fixtures/digest";
+import { gitBlobId, patternId } from "./fixtures/digest";
 import { project } from "./fixtures/project";
 
 /** One thing wrong under `fixtures/`, and the file it is in. */
@@ -224,7 +225,11 @@ function indexFiles(root: string, fixture: CaseFiles, manifest: SnapshotManifest
 }
 
 /** What is wrong with one anchor: a reference, its blob, its range or its context digest. */
-function anchorProblem(anchor: Anchor, comparisonId: string, index: FileIndex): string | undefined {
+async function anchorProblem(
+	anchor: Anchor,
+	comparisonId: string,
+	index: FileIndex,
+): Promise<string | undefined> {
 	const blobs = index.blobs.get(anchor.fileId);
 	const { target } = anchor;
 	if (anchor.comparisonId !== comparisonId) {
@@ -249,7 +254,7 @@ function anchorProblem(anchor: Anchor, comparisonId: string, index: FileIndex): 
 	if (lines === undefined || target.endLine > lines.length) {
 		return `has an anchor at ${range}, and the fixture has no source text for those lines`;
 	}
-	return target.contextDigest === contextDigest(lines, target.startLine, target.endLine)
+	return target.contextDigest === (await contextDigest(lines, target.startLine, target.endLine))
 		? undefined
 		: `has an anchor at ${range} whose context digest isn't the one its blob gives for those lines`;
 }
@@ -296,11 +301,12 @@ function manifestProblems(
 }
 
 /** What is wrong with a pattern: its comparison, its candidates, its digest or its ID. */
-function patternProblems(
+async function patternProblems(
 	pattern: Pattern,
 	comparisonId: string,
 	patchDigests: Map<string, string>,
-): Array<string> {
+): Promise<Array<string>> {
+	const { ruleId, ruleVersion, manifestDigest: found } = pattern;
 	const details: Array<string> = [];
 	const tried = [...pattern.matches, ...pattern.exceptions].map(({ fileId }) => fileId);
 	const candidates = pattern.candidates.flatMap((fileId) => {
@@ -312,13 +318,15 @@ function patternProblems(
 	}
 	if (candidates.length < pattern.candidates.length) {
 		details.push("has a candidate that is no changed file of the manifest");
-	} else if (pattern.manifestDigest !== manifestDigest(pattern, candidates)) {
+	} else if (
+		found !== (await manifestDigest(ruleId, ruleVersion, pattern.comparisonId, candidates))
+	) {
 		details.push("has a manifest digest that isn't the one its candidates give");
 	}
 	if (!isDeepStrictEqual([...tried].sort(), [...pattern.candidates].sort())) {
 		details.push("has candidates that aren't its matches and its exceptions, each once");
 	}
-	if (pattern.id !== patternId(pattern.comparisonId, pattern.ruleId)) {
+	if (pattern.id !== patternId(pattern.comparisonId, ruleId)) {
 		details.push(`has the ID ${pattern.id}, which isn't its comparison and its rule`);
 	}
 	return details;
@@ -343,7 +351,11 @@ function markProblems(
 }
 
 /** What is wrong inside one fixture whose documents the contract accepts. */
-function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<Problem> {
+async function caseProblems(
+	root: string,
+	fixture: CaseFiles,
+	documents: Read,
+): Promise<Array<Problem>> {
 	const { manifest, manifestFile, evidence, behaviorChanges, patterns, marks } = documents;
 	const { index, problems } = indexFiles(root, fixture, manifest);
 	const report = (file: string, details: Array<string>): void => {
@@ -366,7 +378,7 @@ function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<
 	];
 	for (const [file, anchors] of anchored) {
 		for (const anchor of anchors) {
-			const detail = anchorProblem(anchor, comparisonId, index);
+			const detail = await anchorProblem(anchor, comparisonId, index);
 			if (detail !== undefined) {
 				problems.push({ file, detail });
 			}
@@ -396,7 +408,7 @@ function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<
 		}
 	}
 	for (const [file, pattern] of patterns) {
-		report(file, patternProblems(pattern, comparisonId, patchDigests));
+		report(file, await patternProblems(pattern, comparisonId, patchDigests));
 	}
 	for (const [file, mark] of marks) {
 		report(file, markProblems(mark, comparisonId, patchDigests));
@@ -421,15 +433,18 @@ function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<
 }
 
 /** Everything wrong under `root/fixtures`: with a file's place, a document, a reference or a digest. */
-export function problems(root: string): Array<Problem> {
+export async function problems(root: string): Promise<Array<Problem>> {
 	const files = filesIn(root, "fixtures").sort();
 	const { cases, problems: misplaced } = layout(files);
-	return [
-		...misplaced,
-		...files.flatMap((file) => textProblems(file, readFileSync(join(root, file), "utf8"))),
-		...cases.flatMap((fixture) => {
+	const inCases = await Promise.all(
+		cases.map((fixture) => {
 			const documents = read(root, fixture);
 			return Array.isArray(documents) ? documents : caseProblems(root, fixture, documents);
 		}),
+	);
+	return [
+		...misplaced,
+		...files.flatMap((file) => textProblems(file, readFileSync(join(root, file), "utf8"))),
+		...inCases.flat(),
 	];
 }

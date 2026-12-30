@@ -116,7 +116,7 @@ export const pr482: Case = {
 			kind: "check",
 			source: "independent-check",
 			summary:
-				"A job cancelled during its backoff is still dispatched: the cancellation test expects no dispatch and sees one.",
+				"A step cancelled while it waits is still booked to run again: the cancellation test expects no booking and sees one.",
 			fileId: "file_executor",
 			line: 89,
 		},
@@ -125,7 +125,7 @@ export const pr482: Case = {
 			kind: "hypothesis",
 			source: "personal-runner",
 			summary:
-				"Two workers may read the same attempt before either writes its claim, and no check runs two claims at once.",
+				"Two processes may find the same run free before either reserves it, and no check reserves one run from two at once.",
 			fileId: "file_database",
 			line: 58,
 		},

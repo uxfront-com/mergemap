@@ -1,94 +1,92 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { backoff } from "./backoff";
-import type { Job, JobResult } from "./job";
 import { canRetry } from "./retryPolicy";
-import { scheduler } from "./scheduler";
+import { bookNextRun } from "./scheduler";
 import { metrics } from "../observability/metrics";
 
-/** What runs one step of a workflow. */
-export interface Worker {
-	run(job: Job): Promise<JobResult>;
+/** What a step of a workflow gives when it ends well. */
+export type StepOutput = Record<string, string | number | boolean | null>;
+
+/** One step to run, and the runs of it that already failed. */
+export interface Step {
+	id: string;
+	workflow: string;
+	failures: number;
+	perform(signal: AbortSignal): Promise<StepOutput>;
 }
 
-/** What the executor needs from the clock, so a test can move time itself. */
-export interface Clock {
-	now(): Date;
-	wait(milliseconds: number): Promise<void>;
-}
+/** How a run ended. */
+export type Outcome =
+	| { status: "succeeded"; output: StepOutput }
+	| { status: "failed"; cause: unknown }
+	| { status: "retrying"; after: number }
+	| { status: "cancelled" };
 
-const systemClock: Clock = {
-	now: () => new Date(),
-	wait: (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
-};
+/** Runs steps, and keeps the handle that cancels each one while it runs. */
+export class Executor {
+	readonly #running = new Map<string, AbortController>();
 
-export interface ExecutorOptions {
-	worker: Worker;
-	clock?: Clock;
-}
-
-/** A job that ended without a result. */
-export class JobFailedError extends Error {
-	override readonly name = "JobFailedError";
-
-	constructor(
-		readonly job: Job,
-		readonly reason: unknown,
-	) {
-		super(`Job ${job.id} failed on attempt ${job.attempt}.`);
+	/** The steps that run now, or wait to run again. */
+	get active(): Array<string> {
+		return [...this.#running.keys()];
 	}
-}
 
-function fail(job: Job, reason: unknown): never {
-	metrics.count("job.failed", { workflow: job.workflowId });
-	throw new JobFailedError(job, reason);
-}
-
-function succeed(job: Job, result: JobResult): JobResult {
-	metrics.count("job.succeeded", { workflow: job.workflowId });
-	if (job.attempt > 0) {
-		metrics.count("job.recovered", { workflow: job.workflowId });
+	/** Cancels a step. One that isn't running is left alone. */
+	cancel(stepId: string): void {
+		this.#running.get(stepId)?.abort();
 	}
-	return result;
-}
 
-/** Whether a job was cancelled at or before a moment. */
-function isCancelled(job: Job, at: Date): boolean {
-	return job.cancelledAt !== undefined && job.cancelledAt <= at;
-}
-
-export function createExecutor({ worker, clock = systemClock }: ExecutorOptions) {
-	/**
-	 * Runs a job once. A failure the policy allows is handed back to the scheduler after the
-	 * backoff delay, and any other failure ends the execution.
-	 */
-	async function execute(job: Job): Promise<JobResult | undefined> {
-		if (isCancelled(job, clock.now())) {
-			return undefined;
-		}
-
-		let result: JobResult;
+	/** Runs a step to its outcome. It never throws for a step that fails. */
+	async run(step: Step): Promise<Outcome> {
+		const controller = new AbortController();
+		this.#running.set(step.id, controller);
+		const startedAt = performance.now();
 		try {
-			result = await worker.run(job);
-		} catch (error) {
-			return retry(job, error);
+			const outcome = await this.#attempt(step, controller.signal);
+			metrics.count(`step.${outcome.status}`, { workflow: step.workflow });
+			return outcome;
+		} finally {
+			this.#running.delete(step.id);
+			metrics.record("step.duration", performance.now() - startedAt, {
+				workflow: step.workflow,
+			});
 		}
-		return succeed(job, result);
 	}
 
-	async function retry(job: Job, error: unknown): Promise<undefined> {
-		if (!canRetry(job, error)) {
-			fail(job, error);
+	async #attempt(step: Step, signal: AbortSignal): Promise<Outcome> {
+		if (signal.aborted) {
+			return { status: "cancelled" };
 		}
-
-		const delay = backoff(job.attempt);
-		metrics.record("job.backoff", delay, { workflow: job.workflowId });
-
-		// The job can be cancelled while this waits, and a cancelled job has to stay
-		// out of the queue.
-		await clock.wait(delay);
-
-		await scheduler.dispatch(job);
-		return undefined;
+		try {
+			return { status: "succeeded", output: await step.perform(signal) };
+		} catch (cause) {
+			// A step that stops because it was cancelled didn't fail.
+			if (signal.aborted) {
+				return { status: "cancelled" };
+			}
+			return this.#recover(step, cause);
+		}
 	}
 
-	return { execute };
+	/**
+	 * Decides what follows a failure. A failure the policy gives up on ends the step. Any other
+	 * one waits for its turn, then books the next run.
+	 */
+	async #recover(step: Step, cause: unknown): Promise<Outcome> {
+		const failures = step.failures + 1;
+		if (!canRetry(step, cause)) {
+			return { status: "failed", cause };
+		}
+
+		const after = backoff(failures);
+		metrics.record("step.backoff", after, { workflow: step.workflow });
+
+		// The step stays in `active` while it waits, so the workspace can show it and a
+		// person can cancel it.
+		await sleep(after);
+
+		await bookNextRun(step.id, failures);
+		return { status: "retrying", after };
+	}
 }
