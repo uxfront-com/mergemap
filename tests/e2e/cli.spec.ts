@@ -207,7 +207,7 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 	// Each once, the file with two owners too.
 	expect(ids).toHaveLength(listed.length);
 	expect(files.find(({ newPath }) => newPath === "shared.ts")?.ownerIds).toHaveLength(2);
-	const letters = { added: "A", modified: "M", deleted: "D", renamed: "R" };
+	const letters = { added: "A", modified: "M", removed: "D", renamed: "R" };
 	const shown: Array<string> = [];
 	for (const id of new Set(ids)) {
 		await rows
@@ -221,7 +221,7 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 		await expect(code(page)).toContainText(`Not analyzed. ${reason}`);
 		const from = code(page).locator(".diff-moves dd");
 		const paths = file?.status === "renamed" ? [await from.innerText(), path] : [path];
-		shown.push([letters[file?.status as keyof typeof letters], ...paths].join(" "));
+		shown.push([file && letters[file.status], ...paths].join(" "));
 	}
 	expect(shown.sort()).toEqual(listed);
 	await rows.and(page.getByRole("treeitem", { name: "logo.bin" })).click();
