@@ -1,0 +1,618 @@
+<script setup lang="ts">
+import { MessageSquarePlus, MessageSquareText, Square, SquareCheck } from "@lucide/vue";
+import type { Anchor, Evidence } from "@mergemap/contracts";
+import { UiButton } from "@mergemap/ui";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+
+import { lineName } from "../review/address";
+import type { FileLine } from "../review/address";
+import { codeHunks, patchMessage } from "../review/code-lines";
+import type { CodeLine } from "../review/code-lines";
+import { linesAt, placeNotes } from "../review/placement";
+import { citedPlaces, lineText } from "../review/places";
+import type { CitedPlace } from "../review/places";
+import type { Review } from "../review/provider";
+import type { Selected, SelectedFile } from "../review/selection";
+import type { PatchState } from "../stores/patch";
+import { isSamePlace } from "../stores/work";
+import type { Comment } from "../stores/work";
+import CommentEditor from "./CommentEditor.vue";
+import CommentNote from "./CommentNote.vue";
+import EvidenceNote from "./EvidenceNote.vue";
+import { stepTo } from "./step-focus";
+
+/** One file at a time, so the reader keys it by the file's ID. */
+const { review, file, selected, patch, names, comments, drafts, anchorOf } = defineProps<{
+	review: Review;
+	file: SelectedFile;
+	selected: Selected;
+	patch: PatchState;
+	/** What each file goes by. */
+	names: Map<string, string>;
+	comments: Array<Comment>;
+	drafts: Array<{ anchor: Anchor; body: string }>;
+	isMarked: boolean;
+	isSaved: boolean;
+	/** Gives the anchor of a line, or of the whole file. It rejects a line the file doesn't have. */
+	anchorOf: (line?: FileLine) => Promise<Anchor>;
+}>();
+const emit = defineEmits<{
+	retry: [];
+	toggle: [];
+	follow: [place: CitedPlace];
+	draft: [anchor: Anchor, body: string];
+	add: [anchor: Anchor, body: string];
+	remove: [comment: Comment];
+	restore: [comment: Comment];
+}>();
+
+const change = computed(() => review.manifest.files.find(({ fileId }) => fileId === file.fileId));
+const ready = computed(() => (patch.status === "ready" ? patch.patch : undefined));
+const hunks = computed(() =>
+	ready.value?.content.kind === "hunks" ? codeHunks(ready.value.content.hunks) : [],
+);
+const lines = computed(() => hunks.value.flatMap((hunk) => hunk.lines));
+const message = computed(() => ready.value && patchMessage(ready.value));
+
+/** The comment removed last, which keeps its place until the reader goes on. */
+const removed = shallowRef<Comment>();
+
+type Note =
+	| { kind: "evidence"; key: string; evidence: Evidence; others: Array<CitedPlace> }
+	| { kind: "comment"; key: string; comment: Comment; where: string };
+
+const onFile = ({ fileId }: Anchor): boolean => fileId === file.fileId;
+const whereOf = (anchor: Anchor): string => lineText(anchor) ?? "this file";
+
+const evidenceNotes = computed(() =>
+	review.evidence.flatMap((evidence) => {
+		const places = citedPlaces(evidence, names);
+		return places
+			.filter(({ anchor }) => onFile(anchor))
+			.map(({ anchor }, index) => ({
+				anchor,
+				item: {
+					kind: "evidence",
+					key: `${evidence.id} ${index}`,
+					evidence,
+					others: places.filter((place) => place.anchor !== anchor),
+				} satisfies Note,
+			}));
+	}),
+);
+const commentNotes = computed(() => {
+	const isBack = comments.some(({ id }) => id === removed.value?.id);
+	return [...comments, ...(removed.value && !isBack ? [removed.value] : [])]
+		.filter(({ anchor }) => onFile(anchor))
+		.sort((a, b) => (a.at < b.at ? -1 : 1))
+		.map((comment) => ({
+			anchor: comment.anchor,
+			item: {
+				kind: "comment",
+				key: comment.id,
+				comment,
+				where: whereOf(comment.anchor),
+			} satisfies Note,
+		}));
+});
+const isRemoved = ({ id }: Comment): boolean => comments.every((comment) => comment.id !== id);
+
+const notes = computed(() =>
+	ready.value === undefined || change.value === undefined
+		? undefined
+		: placeNotes<Note>(ready.value, change.value, [...evidenceNotes.value, ...commentNotes.value]),
+);
+const notesBelow = ({ names: lineNames }: CodeLine): Array<Note> =>
+	lineNames.flatMap((name) => notes.value?.below.get(name) ?? []);
+
+/** The one open editor, by its line's name. */
+const wholeFile = "file";
+const editing = ref<string>();
+const nameOf = ({ target }: Anchor): string =>
+	target.kind === "file" ? wholeFile : lineName({ side: target.side, number: target.startLine });
+const draftNames = computed(
+	() =>
+		new Map(drafts.filter(({ anchor }) => onFile(anchor)).map((d) => [nameOf(d.anchor), d.body])),
+);
+const placeName = ({ side, number }: FileLine): string =>
+	side === "old" ? `removed line ${number}` : `line ${number}`;
+const commentLabel = (name: string, where: string): string =>
+	`${draftNames.value.has(name) ? "Continue your draft" : "Comment"} on ${where}`;
+
+const section = useTemplateRef("section");
+const opener = (name: string) =>
+	section.value?.querySelector<HTMLElement>(`[data-comment-on="${name}"]`);
+
+/** The anchor of the open editor's place, which every draft of it is saved with. */
+let editingAnchor: Promise<Anchor> | undefined;
+function edit(name: string, line?: FileLine): void {
+	if (editing.value === name) {
+		close();
+		return;
+	}
+	editingAnchor = anchorOf(line);
+	editing.value = name;
+}
+function close(): void {
+	const name = editing.value;
+	editing.value = undefined;
+	if (name !== undefined) {
+		opener(name)?.focus();
+	}
+}
+async function write(event: "draft" | "add", body: string): Promise<void> {
+	const anchor = await editingAnchor;
+	if (anchor === undefined) {
+		return;
+	}
+	if (event === "draft") {
+		emit("draft", anchor, body);
+	} else {
+		emit("add", anchor, body);
+		close();
+	}
+}
+function remove(comment: Comment): void {
+	removed.value = comment;
+	emit("remove", comment);
+}
+
+/** A line the address names alone, once its file says it has one. */
+const lineAnchor = shallowRef<Anchor>();
+const lineError = ref<string>();
+watch(
+	[() => selected.line, ready],
+	async ([line]) => {
+		lineAnchor.value = undefined;
+		lineError.value = undefined;
+		if (line === undefined || lines.value.length === 0) {
+			return;
+		}
+		try {
+			const anchor = await anchorOf(line);
+			if (selected.line === line) {
+				lineAnchor.value = anchor;
+			}
+		} catch (error) {
+			if (selected.line === line) {
+				lineError.value = error instanceof Error ? error.message : String(error);
+			}
+		}
+	},
+	{ immediate: true },
+);
+
+/** What the address selects in this file: a line, the evidence's or a statement's. */
+const cited = computed(() => {
+	const id = selected.anchor?.id;
+	const record =
+		review.evidence.find((evidence) => evidence.id === id) ??
+		review.behaviorChanges.find((behavior) => behavior.id === id);
+	return lineAnchor.value ?? record?.anchors.find(onFile);
+});
+const citedLines = computed(() =>
+	cited.value === undefined || ready.value === undefined || change.value === undefined
+		? undefined
+		: linesAt(ready.value, change.value, cited.value),
+);
+/** Why the selected place has no line here. Evidence says so itself. */
+const citedMessage = computed(() => {
+	const place = citedLines.value;
+	const isEvidence = review.evidence.some(({ id }) => id === selected.anchor?.id);
+	return place === undefined || "last" in place || isEvidence ? undefined : place.message;
+});
+function isCited({ oldNumber, newNumber }: CodeLine): boolean {
+	const place = citedLines.value;
+	if (place === undefined || !("last" in place)) {
+		return false;
+	}
+	const { first, last } = place;
+	const number = first.side === "old" ? oldNumber : newNumber;
+	return number !== undefined && number >= first.number && number <= last.number;
+}
+
+/** The one line in the Tab order. The arrow keys go to the others. */
+const active = ref<string>();
+const activeName = computed(() => {
+	const isHere = lines.value.some(({ at }) => lineName(at) === active.value);
+	const first = lines.value.find(({ kind }) => kind !== "context") ?? lines.value[0];
+	return isHere ? active.value : first && lineName(first.at);
+});
+
+/** Whether the next place shown takes the focus, since the reviewer went to it from here. */
+let takesFocus = false;
+/** Brings what the address selects into view. A place with no line shows from the top. */
+async function reveal(): Promise<void> {
+	await nextTick();
+	const target =
+		section.value?.querySelector<HTMLElement>("tr[data-cited]") ??
+		section.value?.querySelector<HTMLElement>(".evidence-note[aria-current], .cited-message");
+	target?.scrollIntoView({ block: "center" });
+	if (takesFocus && target) {
+		takesFocus = false;
+		target.focus({ preventScroll: true });
+	}
+}
+watch(
+	[citedLines, lineError],
+	([place, error]) => {
+		// Tab goes on from the line, to the button that comments on it.
+		const line = lines.value.find(isCited);
+		if (line !== undefined) {
+			active.value = lineName(line.at);
+		}
+		if (place !== undefined || error !== undefined) {
+			void reveal();
+		}
+	},
+	{ immediate: true },
+);
+defineExpose({
+	/** Goes to what the address selects, with the focus. */
+	land(): void {
+		takesFocus = true;
+		if (citedLines.value !== undefined) {
+			void reveal();
+		}
+	},
+});
+</script>
+
+<template>
+	<section ref="section" class="diff" aria-labelledby="code-diff-title">
+		<header class="diff-head">
+			<h3 id="code-diff-title">Code diff</h3>
+			<p class="diff-path" :title="file.path">
+				<bdi>{{ file.path }}</bdi>
+			</p>
+			<p v-if="change?.changedLines" class="diff-totals">
+				<span class="is-added">+{{ change.changedLines.added }}</span>
+				{{ " " }}
+				<span class="is-removed">−{{ change.changedLines.removed }}</span>
+			</p>
+			<div v-if="change" class="diff-tools">
+				<UiButton
+					:data-comment-on="wholeFile"
+					:label="commentLabel(wholeFile, 'this file')"
+					:title="commentLabel(wholeFile, 'this file')"
+					variant="quiet"
+					icon-only
+					:aria-expanded="editing === wholeFile"
+					@click="edit(wholeFile)"
+				>
+					<template #icon>
+						<MessageSquareText v-if="draftNames.has(wholeFile)" class="has-draft" :size="16" />
+						<MessageSquarePlus v-else :size="16" />
+					</template>
+				</UiButton>
+				<!-- The box says whether it's on, since the word alone reads as done. -->
+				<UiButton label="Reviewed" :pressed="isMarked" @click="emit('toggle')">
+					<template #icon><component :is="isMarked ? SquareCheck : Square" :size="16" /></template>
+				</UiButton>
+			</div>
+		</header>
+
+		<div v-if="change === undefined" class="diff-message">
+			<p>This file isn't changed here.</p>
+		</div>
+		<div v-else-if="patch.status === 'failed'" class="diff-message" role="alert">
+			<p>This diff couldn't be loaded.</p>
+			<UiButton label="Try again" @click="emit('retry')" />
+		</div>
+		<p v-else-if="patch.status === 'loading'" class="diff-message">Loading the diff…</p>
+		<template v-else>
+			<p v-if="message" class="diff-message">{{ message }}</p>
+			<dl v-if="change.oldPath !== null && change.newPath !== null" class="diff-moves">
+				<template v-if="change.oldPath !== change.newPath">
+					<dt>Moved from</dt>
+					<dd>{{ change.oldPath }}</dd>
+				</template>
+				<template v-if="change.oldMode !== change.newMode">
+					<dt>Mode</dt>
+					<dd>{{ change.oldMode }} to {{ change.newMode }}</dd>
+				</template>
+			</dl>
+			<p v-if="lineError" class="diff-message cited-message" role="status" tabindex="-1">
+				{{ lineError }}
+			</p>
+			<p v-else-if="citedMessage" class="diff-message cited-message" role="status" tabindex="-1">
+				{{ citedMessage }}
+			</p>
+			<div v-if="notes && (notes.top.length > 0 || editing === wholeFile)" class="diff-notes">
+				<template v-for="{ item, message: why } in notes.top" :key="item.key">
+					<EvidenceNote
+						v-if="item.kind === 'evidence'"
+						tabindex="-1"
+						:evidence="item.evidence"
+						:others="item.others"
+						:message="why"
+						:is-selected="selected.anchor?.id === item.evidence.id"
+						@follow="emit('follow', $event)"
+					/>
+					<CommentNote
+						v-else
+						:comment="item.comment"
+						:where="item.where"
+						:message="why"
+						:is-removed="isRemoved(item.comment)"
+						@remove="remove(item.comment)"
+						@restore="emit('restore', item.comment)"
+					/>
+				</template>
+				<CommentEditor
+					v-if="editing === wholeFile"
+					where="this file"
+					:draft="draftNames.get(wholeFile) ?? ''"
+					:is-saved="isSaved"
+					@input="write('draft', $event)"
+					@add="write('add', $event)"
+					@close="close"
+				/>
+			</div>
+			<table v-if="lines.length > 0" class="code" @keydown="stepTo($event, '.code-comment')">
+				<caption class="visually-hidden">
+					Changed lines of
+					{{ file.path
+					}}. In the first column, the arrow keys go from line to line.
+				</caption>
+				<thead class="visually-hidden">
+					<tr>
+						<th scope="col">Comment</th>
+						<th scope="col">Old line</th>
+						<th scope="col">New line</th>
+						<th scope="col">Change</th>
+						<th scope="col">Code</th>
+					</tr>
+				</thead>
+				<tbody v-for="{ skipped, lines: hunkLines } in hunks" :key="hunkLines[0]?.names.join()">
+					<tr v-if="skipped > 0" class="code-skipped">
+						<td colspan="5">{{ skipped }} unchanged {{ skipped === 1 ? "line" : "lines" }}</td>
+					</tr>
+					<template v-for="line in hunkLines" :key="lineName(line.at)">
+						<tr
+							:class="`is-${line.kind}`"
+							:data-line="line.names.join(' ')"
+							:data-cited="isCited(line) ? '' : undefined"
+							:aria-current="isCited(line) ? 'true' : undefined"
+							tabindex="-1"
+						>
+							<td>
+								<button
+									type="button"
+									class="code-comment"
+									:data-comment-on="lineName(line.at)"
+									:tabindex="lineName(line.at) === activeName ? 0 : -1"
+									:aria-label="commentLabel(lineName(line.at), placeName(line.at))"
+									:aria-expanded="editing === lineName(line.at)"
+									@focus="active = lineName(line.at)"
+									@click="edit(lineName(line.at), line.at)"
+								>
+									<MessageSquareText
+										v-if="draftNames.has(lineName(line.at))"
+										class="has-draft"
+										:size="14"
+										aria-hidden="true"
+									/>
+									<MessageSquarePlus v-else :size="14" aria-hidden="true" />
+								</button>
+							</td>
+							<td class="code-number">{{ line.oldNumber }}</td>
+							<td class="code-number">{{ line.newNumber }}</td>
+							<td class="code-sign">{{ line.sign }}</td>
+							<td class="code-text">
+								<code>{{ line.text }}</code>
+								<small v-if="line.ending">{{ line.ending }}</small>
+							</td>
+						</tr>
+						<tr v-for="note in notesBelow(line)" :key="note.key" class="code-note">
+							<td colspan="5">
+								<EvidenceNote
+									v-if="note.kind === 'evidence'"
+									:evidence="note.evidence"
+									:others="note.others"
+									:is-selected="selected.anchor?.id === note.evidence.id"
+									@follow="emit('follow', $event)"
+								/>
+								<CommentNote
+									v-else
+									:comment="note.comment"
+									:where="note.where"
+									:is-removed="isRemoved(note.comment)"
+									@remove="remove(note.comment)"
+									@restore="emit('restore', note.comment)"
+								/>
+							</td>
+						</tr>
+						<tr v-if="editing === lineName(line.at)" class="code-note">
+							<td colspan="5">
+								<CommentEditor
+									:where="placeName(line.at)"
+									:draft="draftNames.get(lineName(line.at)) ?? ''"
+									:is-saved="isSaved"
+									@input="write('draft', $event)"
+									@add="write('add', $event)"
+									@close="close"
+								/>
+							</td>
+						</tr>
+					</template>
+				</tbody>
+			</table>
+		</template>
+	</section>
+</template>
+
+<style>
+/* A long path keeps its end, which is the file's name. */
+.diff-path {
+	flex: 1 1 8rem;
+	min-inline-size: 0;
+	color: var(--ui--base--muted);
+	direction: rtl;
+	text-align: end;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+
+.diff-totals {
+	font-family: var(--ui--typography--mono);
+	font-size: var(--ui--typography--small);
+	white-space: nowrap;
+}
+
+.diff-totals > .is-added {
+	color: var(--ui--added--text);
+}
+
+.diff-totals > .is-removed {
+	color: var(--ui--removed--text);
+}
+
+.diff-tools {
+	display: flex;
+	flex: none;
+	gap: var(--ui--spacing--sm);
+	margin-inline-start: auto;
+}
+
+.diff-moves {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: 0 var(--ui--spacing--md);
+	padding: 0 var(--ui--spacing--md);
+}
+
+.diff-moves:not(:empty) {
+	padding-block: var(--ui--spacing--sm);
+}
+
+.diff-moves > dt {
+	color: var(--ui--base--muted);
+}
+
+.diff-notes {
+	display: grid;
+	gap: var(--ui--spacing--sm);
+	padding: var(--ui--spacing--md);
+}
+
+.has-draft {
+	color: var(--ui--focus--ring);
+}
+
+.code {
+	inline-size: 100%;
+	border-collapse: collapse;
+	font-family: var(--ui--typography--mono);
+	font-size: var(--ui--typography--small);
+	line-height: 1.5rem;
+	tab-size: 2;
+}
+
+.code td {
+	padding: 0;
+	vertical-align: top;
+}
+
+.code td:first-child:not([colspan]) {
+	inline-size: 1.75rem;
+}
+
+.code .code-number {
+	inline-size: 1px;
+	padding-inline: var(--ui--spacing--xs);
+	color: var(--ui--base--muted);
+	text-align: end;
+	white-space: nowrap;
+	overflow-wrap: normal;
+	user-select: none;
+}
+
+.code .code-sign {
+	inline-size: 1.25rem;
+	text-align: center;
+	user-select: none;
+}
+
+.code-text {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.code-text > code {
+	font: inherit;
+}
+
+.code-text > small {
+	margin-inline-start: var(--ui--spacing--sm);
+	color: var(--ui--base--text);
+	font-style: italic;
+}
+
+.code tr.is-added {
+	background: var(--ui--added--surface);
+}
+
+.code tr.is-removed {
+	background: var(--ui--removed--surface);
+}
+
+.code tr.is-added > :is(.code-sign, .code-text) {
+	color: var(--ui--added--text);
+}
+
+.code tr.is-removed > :is(.code-sign, .code-text) {
+	color: var(--ui--removed--text);
+}
+
+.code tr:is(.is-added, .is-removed) > .code-number {
+	color: var(--ui--base--text);
+}
+
+.code tr[data-cited] {
+	box-shadow: inset 3px 0 0 var(--ui--severity--warning);
+}
+
+.code-skipped > td {
+	padding-inline: var(--ui--spacing--md);
+	border-block: 1px solid var(--ui--base--line);
+	color: var(--ui--base--muted);
+	font-family: var(--ui--typography--family);
+}
+
+.code-note > td {
+	padding: var(--ui--spacing--sm) var(--ui--spacing--md);
+	background: var(--ui--base--page);
+	font-family: var(--ui--typography--family);
+	font-size: var(--ui--typography--body);
+	line-height: 1.5;
+}
+
+.code-comment {
+	display: grid;
+	place-items: center;
+	inline-size: 1.75rem;
+	block-size: 1.5rem;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--ui--base--muted);
+	cursor: pointer;
+}
+
+/* It shows for the line under the pointer or with focus, and for a line with a draft. */
+@media (hover: hover) {
+	.code-comment:not(:focus-visible, [aria-expanded="true"]) > svg:not(.has-draft) {
+		opacity: 0;
+	}
+
+	.code tr:hover > td > .code-comment > svg {
+		opacity: 1;
+	}
+}
+
+.code-comment:hover {
+	color: var(--ui--base--text);
+}
+</style>
