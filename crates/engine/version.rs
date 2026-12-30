@@ -27,6 +27,11 @@ pub fn fingerprint(root: &Path) -> io::Result<String> {
     for input in inputs() {
         list(root, Path::new(&input), &mut files)?;
     }
+    digest(root, files)
+}
+
+/// The fingerprint of some files, in any order, since each disk lists a folder in its own.
+pub fn digest(root: &Path, mut files: Vec<PathBuf>) -> io::Result<String> {
     files.sort();
     // Its algorithm is fixed for one Rust version, which the repository pins.
     let mut hasher = DefaultHasher::new();

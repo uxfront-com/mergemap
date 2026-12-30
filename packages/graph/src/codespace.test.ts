@@ -80,6 +80,7 @@ test.each([
 	["", "isn't valid JSON"],
 	['{\n\t"version": 1\n\t"systems": []\n}', "isn't valid JSON at line 3, column 2"],
 	["[secret]", "isn't valid JSON"],
+	["\uFEFF{}", "starts with a byte order mark, which JSON doesn't allow"],
 	["null", "breaks its format: the document must be object"],
 	["{}", "breaks its format: the document must have required property 'version'"],
 	[{ version: 1 }, "breaks its format: the document must have required property 'systems'"],

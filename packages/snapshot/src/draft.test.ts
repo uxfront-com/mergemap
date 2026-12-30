@@ -114,17 +114,19 @@ test("C6 the same four inputs give one ID, and each one changed gives another", 
 	const head = source.commit({ "a.txt": "b\n" }, base);
 	const configured = source.commit({ "a.txt": "b\n", "codespace.json": codespace }, base);
 	const tip = source.commit({ "a.txt": "a\n", "c.txt": "c\n" }, base);
+	const otherBase = source.commit({ "a.txt": "a\n", "codespace.json": codespace });
 	source.git("update-ref", "refs/heads/main", configured);
 	source.git("update-ref", "refs/heads/head", head);
 	source.git("update-ref", "refs/heads/tip", tip);
+	source.git("update-ref", "refs/heads/other-base", otherBase);
 
 	const snapshot = async (
 		folder: string,
-		{ repositoryId = "repo_1", to = head, targetTip = base, engine = "0.0.0+1" } = {},
+		{ repositoryId = "repo_1", from = base, to = head, targetTip = base, engine = "0.0.0+1" } = {},
 	) => {
 		const draft = await openDraft(await openRepository(folder), {
 			repositoryId,
-			revisions: { targetTip, base, head: to, method: "merge-base" },
+			revisions: { targetTip, base: from, head: to, method: "merge-base" },
 		});
 		return finished(draft, [complete(engine)]);
 	};
@@ -137,18 +139,23 @@ test("C6 the same four inputs give one ID, and each one changed gives another", 
 		await snapshot(source.folder, { targetTip: tip }),
 		await snapshot(source.folder, { to: configured }),
 		await snapshot(source.folder, { engine: "0.0.0+2" }),
+		await snapshot(source.folder, { from: otherBase }),
 	];
-	expect(new Set([first, ...others].map(({ snapshotId }) => snapshotId)).size).toBe(5);
+	expect(new Set([first, ...others].map(({ snapshotId }) => snapshotId)).size).toBe(6);
 	// A reviewer's marks are kept by comparison, so a moved target or a new engine keeps them.
 	expect(others.map(({ comparison }) => comparison.id === first.comparison.id)).toEqual([
 		false,
 		true,
 		false,
 		true,
+		false,
 	]);
-	expect(others[2]?.comparison.configurationVersion).not.toBe(
-		first.comparison.configurationVersion,
-	);
+	// `codespace.json` is on the head alone in one, and on the base alone in the other.
+	expect(
+		others.map(
+			({ comparison }) => comparison.configurationVersion === first.comparison.configurationVersion,
+		),
+	).toEqual([true, true, false, true, false]);
 });
 
 /** A repository with one changed file `a` and one unchanged file `b`. */
@@ -329,6 +336,15 @@ test("C9 an edge with one ID on both sides is one edge, with the anchors of both
 	expect(sidesOf("missing")).toEqual([["new", 1]]);
 	expect(sidesOf("gone")).toEqual([["old", 1]]);
 	expect(manifest.edges.every((edge) => !("oldStatus" in edge))).toBe(true);
+});
+
+test("C9 an edge that one side reports twice keeps the evidence of both reports", async () => {
+	const { draft, new: files } = await oneChange("", "use b\n\nuse b\n");
+	const reports = [0, 7].map((start) => imports(files.a, files.b, [[start, start + 5]]));
+	const manifest = await finished(draft, answerTo(draft, ...reports));
+
+	expect(manifest.edges).toHaveLength(1);
+	expect(linesIn(manifest).map(({ startLine }) => startLine)).toEqual([1, 3]);
 });
 
 test("C9 an edge whose status alone changed is one edge that says both", async () => {

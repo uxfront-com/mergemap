@@ -5,7 +5,7 @@ mod version;
 
 use std::{fs, path::PathBuf};
 
-use version::fingerprint;
+use version::{digest, fingerprint};
 
 /// A folder with the inputs of the fingerprint, removed when the test ends.
 struct Sources(PathBuf);
@@ -80,12 +80,23 @@ fn an_added_and_a_renamed_source_each_give_another_fingerprint() {
     assert_ne!(before, added);
 
     let folder = sources.0.join("crates/engine/src");
-    fs::rename(folder.join("added.rs"), folder.join("renamed.rs")).unwrap();
+    // It stays the first file of its folder, so only its path can tell the two apart.
+    fs::rename(folder.join("added.rs"), folder.join("again.rs")).unwrap();
     let renamed = sources.fingerprint();
     assert_ne!(added, renamed);
 
-    fs::remove_file(folder.join("renamed.rs")).unwrap();
+    fs::remove_file(folder.join("again.rs")).unwrap();
     assert_eq!(before, sources.fingerprint());
+}
+
+#[test]
+fn the_order_a_disk_lists_its_files_in_changes_nothing() {
+    let sources = Sources::new("order");
+    let files = ["Cargo.lock", "crates/engine/src/lib.rs"].map(PathBuf::from);
+    let mut reversed = files.to_vec();
+    reversed.reverse();
+    let first = digest(&sources.0, files.to_vec()).unwrap();
+    assert_eq!(first, digest(&sources.0, reversed).unwrap());
 }
 
 #[test]

@@ -59,6 +59,9 @@ export function readCodespace(text: string): CodespaceReading {
 	try {
 		document = JSON.parse(text);
 	} catch (error) {
+		if (text.startsWith("\uFEFF")) {
+			return unusable("starts with a byte order mark, which JSON doesn't allow");
+		}
 		return unusable(`isn't valid JSON${placeOf(error)}`);
 	}
 	// The version comes first, since another version may have another shape.
