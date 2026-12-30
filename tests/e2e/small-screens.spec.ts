@@ -364,6 +364,7 @@ test.describe("C7: the focus after something closes", () => {
 		await press(page, navigator(page).locator("[data-file=file_backoff]"));
 		await expect(page.locator(".diff-path")).toContainText("backoff.ts");
 		await expect(page.locator(".reader")).toBeFocused();
+		await expect(page.locator(".reader")).toHaveAccessibleName("backoff.ts");
 		const top = await page.locator(".reader").evaluate((e) => e.getBoundingClientRect().top);
 		// A scroll position is a whole pixel, and the header's height can be a fraction.
 		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);

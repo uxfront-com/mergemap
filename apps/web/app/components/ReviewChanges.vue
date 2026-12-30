@@ -252,7 +252,14 @@ const isDone = computed(() => reviewed.value === files.length);
 					@tree="openTree"
 				/>
 			</div>
-			<div ref="reader" class="reader" tabindex="-1">
+			<!-- It takes the focus as a file opens, and its name says which. -->
+			<div
+				ref="reader"
+				class="reader"
+				role="group"
+				:aria-label="names.get(fileId ?? '') ?? 'No open file'"
+				tabindex="-1"
+			>
 				<div v-if="file === undefined" class="reader-empty">
 					<p>No file is open. Choose one from the navigator or the map.</p>
 					<UiButton v-if="!isDone" label="Open the first unreviewed file" @click="start" />
