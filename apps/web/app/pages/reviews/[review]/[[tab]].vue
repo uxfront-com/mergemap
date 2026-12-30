@@ -97,6 +97,7 @@ watch(
 				<h2>{{ tabDisplay[tab].label }}</h2>
 				<template v-if="tab === 'review-changes'">
 					<ImpactMap
+						:key="review.manifest.snapshotId"
 						v-model:view="mapView"
 						:manifest="review.manifest"
 						:selected-file-id="selection.selected.file?.fileId"

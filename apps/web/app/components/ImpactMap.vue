@@ -53,6 +53,7 @@ const ZOOM_STEP = 1.5;
 const FIT_MARGIN = 48;
 
 const { manifest, changedLines, selectedFileId, scope } = defineProps<{
+	/** One snapshot for as long as the map is mounted, so a screen keys the map by its ID. */
 	manifest: SnapshotManifest;
 	/** How many lines changed in each file, by file ID. */
 	changedLines?: Record<string, number>;
@@ -93,34 +94,19 @@ const resized = new ResizeObserver(([entry]) => {
 	}
 });
 
-onMounted(() => {
+onMounted(async () => {
 	context = canvas.value?.getContext("2d") ?? null;
 	if (context === null || stage.value === null) {
 		fail(new Error("The browser gives no 2D canvas."));
 		return;
 	}
 	resized.observe(stage.value);
-	watch(
-		() => manifest,
-		async (opened, _, onCleanup) => {
-			let isLatest = true;
-			onCleanup(() => (isLatest = false));
-			layout.value = undefined;
-			try {
-				const laidOut = await layoutOf(opened, changedLines);
-				if (isLatest) {
-					layout.value = laidOut;
-				}
-			} catch (error) {
-				if (isLatest) {
-					fail(error);
-				}
-			}
-		},
-		{ immediate: true },
-	);
+	try {
+		layout.value = await layoutOf(manifest, changedLines);
+	} catch (error) {
+		fail(error);
+	}
 });
-onBeforeUnmount(() => resized.disconnect());
 
 /** Everything the camera's functions need, once there's a map to show. */
 const shown = computed(() => {

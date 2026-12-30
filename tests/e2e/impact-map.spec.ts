@@ -57,6 +57,17 @@ async function open(page: Page, address: string): Promise<void> {
 	await expect(pointsOn(page).first()).toBeAttached();
 }
 
+/** Selects as another part of the screen would, through the store. */
+const selectElsewhere = (page: Page, change: Record<string, string>) =>
+	page.evaluate(
+		(selection) =>
+			window
+				.useNuxtApp()
+				.vueApp.config.globalProperties.$pinia._s.get("selection")
+				?.select(selection),
+		change,
+	);
+
 /** The center of a point, in the page. */
 async function centerOf(point: Locator): Promise<{ x: number; y: number }> {
 	const box = await point.boundingBox();
@@ -73,6 +84,30 @@ const middleOf = (page: Page) => centerOf(mapOn(page).locator(".impact-map-stage
 async function emptyPlace(page: Page): Promise<{ x: number; y: number }> {
 	const box = await mapOn(page).locator(".impact-map-stage").boundingBox();
 	return { x: (box?.x ?? 0) + 20, y: (box?.y ?? 0) + (box?.height ?? 0) - 20 };
+}
+
+/** Safari alone sends these events, so the tests send them themselves. */
+async function pinchInSafari(
+	page: Page,
+	at: { x: number; y: number },
+	scale: number,
+): Promise<void> {
+	for (const step of [
+		{ type: "gesturestart", scale: 1 },
+		{ type: "gesturechange", scale: Math.sqrt(scale) },
+		{ type: "gesturechange", scale },
+	]) {
+		await mapOn(page)
+			.locator(".impact-map-stage")
+			.evaluate(
+				(stage, given) => {
+					const init = { clientX: given.x, clientY: given.y, cancelable: true };
+					const event = new MouseEvent(given.type, init);
+					stage.dispatchEvent(Object.assign(event, { scale: given.scale }));
+				},
+				{ ...at, ...step },
+			);
+	}
 }
 
 function expectNear(
@@ -139,6 +174,11 @@ test("C18: a point with no changed file opens nothing, and says so", async ({ pa
 	);
 	expect(page.url()).toBe(before);
 
+	await selectElsewhere(page, { fileId: "file_executor" });
+	await expect(mapOn(page).getByRole("status")).toHaveText("");
+	await empty.focus();
+	await page.keyboard.press("Enter");
+	await expect(mapOn(page).getByRole("status")).not.toHaveText("");
 	await mapOn(page).getByRole("button", { name: "Storage, 2 files" }).focus();
 	await page.keyboard.press("Enter");
 	await expect(mapOn(page).getByRole("status")).toHaveText("");
@@ -154,6 +194,45 @@ test("C20: one worker lays the map out, once for all the tabs", async ({ page })
 	await tabs.getByRole("link", { name: "Review changes" }).click();
 	await expect(pointsOn(page).first()).toBeAttached();
 	expect(workers).toHaveLength(1);
+	await expect.poll(() => page.workers()).toHaveLength(0);
+});
+
+test("a layout that failed is tried again when the tab opens again", async ({ page }) => {
+	const scripts = /worker[^/]*\.js/;
+	await page.route(scripts, (route) => route.abort());
+	await page.goto(changes);
+	await expect(mapOn(page).getByRole("status")).toContainText("can't be drawn");
+	await page.unroute(scripts);
+	const tabs = page.getByRole("navigation", { name: "Review", exact: true });
+	await tabs.getByRole("link", { name: "Findings" }).click();
+	await tabs.getByRole("link", { name: "Review changes" }).click();
+	await expect(pointsOn(page).first()).toBeAttached();
+});
+
+test("another snapshot of the review gets its own map", async ({ page }) => {
+	await open(page, changes);
+	await expect(mapOn(page).getByRole("button", { name: "Data Layer, 3 files" })).toBeAttached();
+	// The store goes from one to the other at once, as with a provider that has both.
+	await page.evaluate(() => {
+		const store: unknown = window
+			.useNuxtApp()
+			.vueApp.config.globalProperties.$pinia._s.get("review");
+		const reviews = store as { state: { review: { manifest: SnapshotManifest } } };
+		const { review } = reviews.state;
+		const [first, ...files] = review.manifest.files.filter(({ ownerIds }) =>
+			ownerIds.includes("sub_storage"),
+		);
+		const manifest = {
+			...review.manifest,
+			snapshotId: "snap_next",
+			files: first ? [first] : files,
+		};
+		Object.assign(reviews, { state: { ...reviews.state, review: { ...review, manifest } } });
+	});
+	await expect(mapOn(page).getByRole("button", { name: "Data Layer, 1 file" })).toBeAttached();
+	await expect(
+		mapOn(page).getByRole("button", { name: "Core Engine, no changed files" }),
+	).toBeAttached();
 });
 
 test("C20: the canvas gets no call at rest, and one drawing for each change", async ({ page }) => {
@@ -263,6 +342,13 @@ test("a drag turns the map, and chooses nothing where it ends", async ({ page })
 		),
 	).toBeGreaterThan(5);
 	expect(page.url()).toBe(address);
+	// A key press isn't the click that ends the drag.
+	await core.focus();
+	await page.keyboard.press("Enter");
+	await expect(core).toHaveAttribute("aria-current", "true");
+	await page.goBack();
+	await expect(core).not.toHaveAttribute("aria-current");
+
 	// Chrome gives a drag's click to the map. Another browser may give it to the point below.
 	await integrations.dispatchEvent("click", { detail: 1 });
 	// The next press is a click again, and the only entry the drag and it left in the history.
@@ -271,6 +357,18 @@ test("a drag turns the map, and chooses nothing where it ends", async ({ page })
 	await page.goBack();
 	await expect(core).not.toHaveAttribute("aria-current");
 	expect(page.url()).toBe(address);
+});
+
+test("a press that slips by a few pixels is still a click", async ({ page }) => {
+	await open(page, changes);
+	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+	const start = await centerOf(core);
+	await page.mouse.move(start.x, start.y);
+	await page.mouse.down();
+	await page.mouse.move(start.x + 2, start.y + 2);
+	await page.mouse.up();
+	await expect(core).toHaveAttribute("aria-current", "true");
+	expect(await centerOf(core)).toEqual(start);
 });
 
 test("the right button turns nothing, and neither does a press that left the map", async ({
@@ -347,6 +445,10 @@ test("Shift and a drag slide the map with the pointer, and so does each arrow ke
 	await page.keyboard.press("ArrowLeft");
 	await page.keyboard.press("ArrowDown");
 	expectNear(await centerOf(core), { x: start.x + 60, y: start.y - 25 });
+
+	await tool(page, "Zoom out").focus();
+	await page.keyboard.press("ArrowRight");
+	expectNear(await centerOf(core), { x: start.x + 20, y: start.y - 25 });
 });
 
 test("a wheel and a trackpad's pinch zoom around the pointer, and never scroll the page", async ({
@@ -378,24 +480,45 @@ test("a wheel and a trackpad's pinch zoom around the pointer, and never scroll t
 	await expect.poll(async () => Math.abs((await apart()) - start)).toBeLessThan(1);
 	expect(await scrolls.jsonValue()).toEqual([]);
 
-	// Safari alone sends these, so the test sends them itself.
-	for (const [type, scale] of [
-		["gesturestart", 1],
-		["gesturechange", 1.25],
-		["gesturechange", 1.5],
-	] as const) {
+	await pinchInSafari(page, at, 1.5);
+	expect((await apart()) / start).toBeCloseTo(1.5, 1);
+});
+
+test("a trackpad's pinch and a wheel that counts lines zoom by their own steps", async ({
+	page,
+}) => {
+	await open(page, changes);
+	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+	const data = mapOn(page).getByRole("button", { name: "Data Layer, 3 files" });
+	const apart = async () => (await centerOf(data)).x - (await centerOf(core)).x;
+	const zoomBy = async (init: { deltaY: number; deltaMode: number; ctrlKey: boolean }) => {
+		const before = await apart();
 		await mapOn(page)
 			.locator(".impact-map-stage")
-			.evaluate(
-				(stage, given) => {
-					const init = { clientX: given.at.x, clientY: given.at.y, cancelable: true };
-					const event = new MouseEvent(given.type, init);
-					stage.dispatchEvent(Object.assign(event, { scale: given.scale }));
-				},
-				{ at, type, scale },
-			);
-	}
-	expect((await apart()) / start).toBeCloseTo(1.5, 1);
+			.evaluate((stage, given) => {
+				stage.dispatchEvent(new WheelEvent("wheel", { cancelable: true, ...given }));
+			}, init);
+		return (await apart()) / before;
+	};
+	expect(await zoomBy({ deltaY: -20, deltaMode: 0, ctrlKey: true })).toBeCloseTo(1.22, 1);
+	// One notch is 3 lines, which is 48 pixels.
+	expect((await zoomBy({ deltaY: -3, deltaMode: 1, ctrlKey: false })) - 1).toBeCloseTo(0.075, 2);
+});
+
+test("a zoom that goes back a little keeps the level it reached", async ({ page }) => {
+	await open(page, changes);
+	const system = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+	const { x, y } = await centerOf(system);
+	await page.mouse.move(x, y);
+	await expect(async () => {
+		await page.mouse.wheel(0, -20);
+		await expect(system).toHaveCount(0, { timeout: 50 });
+	}).toPass({ intervals: [0], timeout: 10_000 });
+	const point = mapOn(page).getByRole("button", { name: "Execution, 6 files" });
+	const before = await point.getAttribute("style");
+	await page.mouse.wheel(0, 40);
+	await expect(point).not.toHaveAttribute("style", before ?? "");
+	await expect(system).toHaveCount(0);
 });
 
 test.describe("on a phone", () => {
@@ -427,6 +550,9 @@ test.describe("on a phone", () => {
 
 		const before = await apart();
 		await send("touchStart", 0);
+		// Safari on a phone sends its own pinch as well, for fingers the map already follows.
+		await pinchInSafari(page, { x, y }, 2);
+		expect(await apart()).toBe(before);
 		await send("touchMove", 30);
 		await send("touchMove", 60);
 		await send("touchEnd");
@@ -498,12 +624,15 @@ test("no two labels overlap, at any level and angle", async ({ page }) => {
 	}
 });
 
-test("a point with no room for its label shows it under the pointer", async ({ page }) => {
+test("a crowded point shows its label under the pointer, with focus and while selected", async ({
+	page,
+}) => {
 	await page.setViewportSize({ width: 500, height: 900 });
 	await open(page, `${changes}?file=file_scheduler&scope=subsystem`);
 	await tool(page, "Center the open file").click();
 	const hidden = mapOn(page).locator(".impact-map-point:not(.is-outside)", {
 		has: page.locator(".impact-map-label:not(.is-placed)"),
+		hasNotText: "no changed files",
 	});
 	await expect(async () => {
 		await tool(page, "Zoom out").click();
@@ -511,9 +640,34 @@ test("a point with no room for its label shows it under the pointer", async ({ p
 	}).toPass({ timeout: 5000 });
 	const name = (await hidden.first().getAttribute("aria-label")) ?? "";
 	const point = mapOn(page).getByRole("button", { name, exact: true });
+	const label = point.locator(".impact-map-label");
 	const { x, y } = await centerOf(point);
 	await page.mouse.move(x, y);
-	await expect(point.locator(".impact-map-label")).toHaveClass(/is-placed/);
+	await expect(label).toHaveClass(/is-placed/);
+	await page.mouse.move(0, 0);
+	await expect(label).not.toHaveClass(/is-placed/);
+	await point.focus();
+	await expect(label).toHaveClass(/is-placed/);
+	await page.keyboard.press("Enter");
+	await expect(point).toHaveAttribute("aria-current", "true");
+	await point.blur();
+	await expect(label).toHaveClass(/is-placed/);
+});
+
+test("a label asked for shows even where every place covers another point", async ({ page }) => {
+	await open(page, `${patterns}?file=file_output_001`);
+	await tool(page, "Center the open file").click();
+	for (let step = 0; step < 4; step += 1) {
+		await tool(page, "Zoom out").click();
+		const names = await mapOn(page)
+			.locator(".impact-map-point:not(.is-outside)")
+			.evaluateAll((points) => points.map((point) => point.getAttribute("aria-label") ?? ""));
+		for (const name of names) {
+			const point = mapOn(page).getByRole("button", { name, exact: true });
+			await point.focus();
+			await expect(point.locator(".impact-map-label")).toHaveClass(/is-placed/, { timeout: 1000 });
+		}
+	}
 });
 
 test("Tab reaches every point, and brings one past the edge into view", async ({ page }) => {
