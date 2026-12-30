@@ -280,6 +280,70 @@ test("a batch counts a mark by its last event, and only one made by hand starts 
 	expect(batchWith([inBatch, undone])).toBeNull();
 });
 
+test("a file with two owners gives a row for each subsystem, and one row for a system they share", () => {
+	const manifest = manifestOf(flowkit);
+	manifest.edges = manifest.edges.filter(({ id }) => id === "edge_scheduler_database");
+	for (const file of manifest.files.filter(({ fileId }) => fileId === "file_scheduler")) {
+		file.ownerIds = ["sub_execution", "sub_triggers"];
+	}
+	const { subsystem, system } = project(alone(manifest)).edges;
+	expect(subsystem.map(({ sourceId, targetId }) => [sourceId, targetId])).toEqual([
+		["sub_execution", "sub_storage"],
+		["sub_triggers", "sub_storage"],
+	]);
+	expect(system).toMatchObject([
+		{ sourceId: "sys_core", targetId: "sys_data", fileEdgeIds: ["edge_scheduler_database"] },
+	]);
+});
+
+test("the anchors are the line anchors, by ID, then record, then line", () => {
+	const race = json<Evidence>(`${flowkit}/evidence/ev_race.json`);
+	const [anchor] = race.anchors;
+	if (anchor?.target.kind !== "lines") {
+		throw new Error("The fixture's finding has no line anchor.");
+	}
+	const { target } = anchor;
+	const at = (startLine: number) => ({ ...anchor, target: { ...target, startLine } });
+	const onFile = { ...anchor, target: { kind: "file" as const } };
+	const polling = json<BehaviorChange>(`${anchorsCase}/behavior-change/bc_polling.json`);
+	const { anchors } = project({
+		...alone({ ...manifestOf(flowkit), edges: [] }),
+		evidence: [{ ...race, anchors: [at(9), onFile, at(4)] }],
+		behaviorChanges: [{ ...polling, id: race.id, anchors: [at(30)] }],
+	});
+	expect(anchors.map(({ record, startLine }) => [record, startLine])).toEqual([
+		["behavior-change", 30],
+		["evidence", 4],
+		["evidence", 9],
+	]);
+});
+
+test("a finding is evidence the manifest lists", () => {
+	const evidence = ["ev_race", "ev_boundary"].map((id) =>
+		json<Evidence>(`${flowkit}/evidence/${id}.json`),
+	);
+	const manifest = { ...manifestOf(flowkit), evidenceIds: ["ev_race"] };
+	expect(project({ ...alone(manifest), evidence }).findings).toEqual([
+		{ evidenceId: "ev_race", kind: "hypothesis" },
+	]);
+});
+
+test("the order of the patterns and their exceptions changes nothing", () => {
+	const marked = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`);
+	const nearly = json<Pattern>(`${patternsCase}/pattern/rewrite-index-link.json`);
+	const documents = {
+		...alone(manifestOf(patternsCase)),
+		marks: [json<ReviewMark>(`${patternsCase}/review-mark/file_output_042.json`)],
+	};
+	const reversed = { ...nearly, exceptions: [...nearly.exceptions].reverse() };
+	const expected = expectedOf(patternsCase);
+	expect(project({ ...documents, patterns: [reversed, marked] })).toEqual(expected);
+
+	// The mark is in both patterns here, and the batch is over the first by ID.
+	const later = { ...marked, id: "cmp_patterns/later" };
+	expect(project({ ...documents, patterns: [later, marked] }).batch).toEqual(expected.batch);
+});
+
 /** A temporary copy of `fixtures/`, as a root of its own. */
 function copyOfFixtures(): string {
 	const copy = mkdtempSync(join(tmpdir(), "mergemap-fixtures-"));
