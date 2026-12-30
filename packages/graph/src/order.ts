@@ -10,7 +10,7 @@ export function byCodePoint(left: string, right: string): number {
 		if (a !== b) {
 			return a - b;
 		}
-		index += a > 0xff_ff ? 2 : 1;
+		index += 1;
 	}
 	return left.length - right.length;
 }

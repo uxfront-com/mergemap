@@ -68,6 +68,23 @@ test("resolveAnchor moves an anchor to the line its context digest matches", asy
 	});
 });
 
+test("resolveAnchor moves an anchor on the last line of a file, and one on the whole file", async () => {
+	const last = await anchorOn(before, 12, 12);
+	const all = await anchorOn(before, 1, 12);
+	const added = splitLines(`added\n${numbered(12)}`);
+
+	expect(await resolveAnchor(last, { id: newBlob, lines: added })).toEqual({
+		...last,
+		blob: newBlob,
+		target: { ...last.target, startLine: 13, endLine: 13 },
+	});
+	// The whole file is one range, and it stands on another blob with the same text.
+	expect(await resolveAnchor(all, { id: newBlob, lines: before })).toEqual({
+		...all,
+		blob: newBlob,
+	});
+});
+
 test("resolveAnchor reports an anchor whose context digest matches nowhere as obsolete", async () => {
 	const anchor = await anchorOn(before, 7, 7);
 	// Other text stands at line 7, so only the line number could attach it there.

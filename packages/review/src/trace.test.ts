@@ -151,8 +151,8 @@ test("traceOrder returns no stops and every file in the fallback when no entry p
 		{
 			...input,
 			files: [
-				...input.files,
 				fileChange("shared", { ownerIds: ["sub_core", "sub_util"] }),
+				...input.files,
 				fileChange("notes", { ownerIds: [] }),
 			],
 			entryPointIds: [],

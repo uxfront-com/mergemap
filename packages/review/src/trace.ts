@@ -45,7 +45,9 @@ interface Neighbour {
 function neighboursOf(edges: Array<DependencyEdge>) {
 	const neighbours = new Map<string, Array<Neighbour>>();
 	const join = (from: string, to: string, edge: DependencyEdge) => {
-		neighbours.set(from, [...(neighbours.get(from) ?? []), { fileId: to, edge }]);
+		const list = neighbours.get(from) ?? [];
+		list.push({ fileId: to, edge });
+		neighbours.set(from, list);
 	};
 	for (const edge of edges) {
 		if (edge.status !== "resolved" || edge.target.kind !== "file") {
@@ -131,7 +133,9 @@ export function traceOrder(input: TraceInput, about: Pick<ReviewPath, "id" | "qu
 		}
 		const [owner, ...others] = file.ownerIds;
 		const subsystemId = owner !== undefined && others.length === 0 ? owner : null;
-		groups.set(subsystemId, [...(groups.get(subsystemId) ?? []), file.fileId]);
+		const fileIds = groups.get(subsystemId) ?? [];
+		fileIds.push(file.fileId);
+		groups.set(subsystemId, fileIds);
 	}
 	const fallback = [...groups]
 		.map(([subsystemId, fileIds]) => ({ subsystemId, fileIds: fileIds.sort(byCodePoint) }))

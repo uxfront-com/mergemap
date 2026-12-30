@@ -222,6 +222,70 @@ test("applyBatch, undoBatch and markFile write nothing for an operation they alr
 	expect(store.marks(scope)).toEqual(afterUndo);
 });
 
+test("applyBatch repeats its first result after its batch was undone and marked again", async () => {
+	const store = markStore();
+	const current = patternOf(filesOf(3));
+	const [file = fileChange("none")] = current.files;
+	const first = await applyBatch(batch("op_batch"), current, store);
+
+	await undoBatch(undo("op_undo"), store);
+	expect(await applyBatch(batch("op_batch"), current, store)).toEqual(first);
+	await markFile(byHand("op_hand"), file, scope.comparisonId, store);
+	const after = store.marks(scope);
+	// A host may stamp the retry with a new time, and the first call's time stands.
+	const later = batch("op_batch", { at: "2026-01-05T11:00:00Z" });
+	expect(await applyBatch(later, current, store)).toEqual(first);
+	expect(store.marks(scope)).toEqual(after);
+});
+
+test("undoBatch repeats its first result after a file was marked again by hand", async () => {
+	const store = markStore();
+	const current = patternOf(filesOf(3));
+	const [file = fileChange("none")] = current.files;
+	await applyBatch(batch("op_batch"), current, store);
+	const first = await undoBatch(undo("op_undo"), store);
+
+	const mark = await markFile(byHand("op_hand"), file, scope.comparisonId, store);
+
+	expect(await undoBatch(undo("op_undo"), store)).toEqual(first);
+	expect(store.marks(scope).filter(isActive)).toEqual([mark]);
+});
+
+test("markFile repeats its first result after a batch marked the file again", async () => {
+	const store = markStore();
+	const current = patternOf(filesOf(1));
+	const [file = fileChange("none")] = current.files;
+	await applyBatch(batch("op_batch"), current, store);
+	const first = await markFile(byHand("op_hand"), file, scope.comparisonId, store);
+	// Nothing unmarks a mark made by hand yet, so the store is given one that was.
+	const event = {
+		kind: "unmarked" as const,
+		operationId: "op_x",
+		actorId: "user_1",
+		at: first.history[0]?.at ?? "",
+	};
+	await store.transaction(scope, (marks) =>
+		marks.put([{ ...first, history: [...first.history, event] }]),
+	);
+	await applyBatch(batch("op_second", { batchId: "batch_2" }), current, store);
+
+	expect(await markFile(byHand("op_hand"), file, scope.comparisonId, store)).toEqual(first);
+	expect(store.marks(scope)[0]).toMatchObject({ operationId: "op_second", batchId: "batch_2" });
+});
+
+test("applyBatch and undoBatch give files by ID, on the first call and on a retry", async () => {
+	const store = markStore();
+	const { pattern, files } = patternOf([...filesOf(3)].reverse());
+	const ids = ["file_000", "file_001", "file_002"];
+	const run = () => applyBatch(batch("op_batch"), { pattern, files }, store);
+
+	for (const result of [await run(), await run()]) {
+		expect(result.ok && result.inserted.map((mark) => mark.fileId)).toEqual(ids);
+	}
+	expect(await undoBatch(undo("op_undo"), store)).toEqual({ removed: ids });
+	expect(await undoBatch(undo("op_undo"), store)).toEqual({ removed: ids });
+});
+
 test("undoBatch leaves a mark the reviewer made again by hand after the batch", async () => {
 	const store = markStore();
 	const current = patternOf(filesOf(3));
@@ -239,7 +303,7 @@ test("undoBatch leaves a mark the reviewer made again by hand after the batch", 
 	expect(mark).toMatchObject({ operationId: "op_hand", contextDigest: digestOf("5") });
 	expect(mark).not.toHaveProperty("batchId");
 	expect(mark.history.map((event) => event.batchId)).toEqual(["batch_1", undefined]);
-	expect(removed.map((entry) => entry.fileId)).toEqual(["file_001", "file_002"]);
+	expect(removed).toEqual(["file_001", "file_002"]);
 	expect(store.marks(scope).filter(isActive)).toEqual([mark]);
 });
 
@@ -266,15 +330,17 @@ test("undoBatch keeps the mark's own operation and appends an unmarked event", a
 
 	const { removed } = await undoBatch(undo("op_undo"), store);
 
-	expect(removed).toMatchObject([{ operationId: "op_batch", batchId: "batch_1" }]);
-	expect(removed[0]?.history.at(-1)).toEqual({
+	expect(removed).toEqual(["file_000"]);
+	const [mark] = store.marks(scope);
+	expect(mark).toMatchObject({ operationId: "op_batch", batchId: "batch_1" });
+	expect(mark?.history.at(-1)).toEqual({
 		kind: "unmarked",
 		operationId: "op_undo",
 		batchId: "batch_1",
 		actorId: "user_1",
 		at: "2026-01-05T10:02:00Z",
 	});
-	expect(removed.some(isActive)).toBe(false);
+	expect(store.marks(scope).some(isActive)).toBe(false);
 });
 
 test("applyBatch and undoBatch touch only their own reviewer's marks", async () => {
