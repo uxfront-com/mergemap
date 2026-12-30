@@ -1,6 +1,6 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, three recorded reviews in `fixtures/`, the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the local storage in `packages/sqlite`, and one placeholder that later work fills: `crates/engine`.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/`, the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the local storage in `packages/sqlite`, and one placeholder that later work fills: `crates/engine`.
 
 ## Layout
 
@@ -12,11 +12,12 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                                                                                                         |
 | `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                                                                                                     |
 | `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                                                                                                   |
+| `packages/terrain`        | The impact map: a fixed layout of a review, computed in a worker or directly, with its camera and its Canvas 2D drawing. No Vue and no DOM: its `tsconfig.json` leaves the `dom` library out, so a reference to the page fails `typecheck`                                        |
 | `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                                                                                                |
 | `packages/ui`             | The reader's theme, as `tokens.css` and as plain data, and its button, menu, dialog and field: native Vue by default, and Inkline 5 when a build sets `MERGEMAP_UI=inkline`. A page that uses them imports `@mergemap/ui/tokens.css` and sets `data-theme="dark"` on its `<html>` |
 | `packages/sqlite`         | What stays on a reviewer's disk, in one folder for each account and workspace: the cached snapshots in `index.sqlite`, and the marks and unsent actions in `log.sqlite`                                                                                                           |
 | `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                                                                                                     |
-| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay and regression suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures                                                                         |
+| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay, regression and terrain suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures                                                                |
 | `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                                                                                            |
 
 ## Commands
@@ -42,7 +43,7 @@ CI's `Inkline` job runs that suite on Inkline 5, outside the gate.
 
 The narrower loops:
 
-- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review`, `@mergemap/graph` and `@mergemap/sqlite`, whose tests start processes of their own and take about 10 seconds. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
+- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review`, `@mergemap/graph`, `@mergemap/terrain` and `@mergemap/sqlite`, whose tests start processes of their own and take about 10 seconds. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
 - **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`.
 - **The controls:** `pnpm --filter @mergemap/ui run test` on native Vue. For Inkline 5, run `pnpm --filter @mergemap/ui run inkline` once, which builds it from its public source into `packages/ui/.inkline/`, then `test:inkline` and `typecheck:inkline`. Never set `MERGEMAP_UI=inkline` for a `build` before the gate: `dist/` would hold Inkline.
 - **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript, the tokens and the fixtures, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
@@ -50,6 +51,7 @@ The narrower loops:
 - **The fixture test:** `pnpm exec vitest run tests/fixtures.test.ts`.
 - **The replay suite:** `pnpm exec vitest run tests/replay.test.ts`, which compares the review logic's results with each `expected.json`.
 - **The regression suite:** `pnpm exec vitest run tests/regression.test.ts`, which holds the behavior a reviewer relies on.
+- **The terrain suite:** `pnpm exec vitest run tests/terrain.test.ts`, which lays out and draws the fixtures. The tests on made-up reviews are in the package.
 - **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
 
 ## The boundary
