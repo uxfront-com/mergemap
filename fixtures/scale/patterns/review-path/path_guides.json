@@ -1,0 +1,34 @@
+{
+	"id": "path_guides",
+	"question": "Do the new links point at the right guide?",
+	"stops": [
+		{
+			"fileId": "file_output_001",
+			"anchor": {
+				"comparisonId": "cmp_patterns",
+				"fileId": "file_output_001",
+				"blob": "f17abea45bffab59234302d7e1a6a4168aa594a4",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "An entry point the change touches."
+		},
+		{
+			"fileId": "file_page_001",
+			"anchor": {
+				"comparisonId": "cmp_patterns",
+				"fileId": "file_page_001",
+				"blob": "91c3dd35b960a5d74473e9c79a21fdc60b653dde",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "An entry point the change touches."
+		}
+	],
+	"origin": "deterministic",
+	"edgeIds": []
+}

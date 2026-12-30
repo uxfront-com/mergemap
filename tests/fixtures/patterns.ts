@@ -131,6 +131,14 @@ export const patterns: Case = {
 			})),
 		},
 	],
+	reviewPaths: [
+		{
+			id: "path_guides",
+			question: "Do the new links point at the right guide?",
+			entryPointIds: ["file_output_001", "file_page_001"],
+			testFileIds: [],
+		},
+	],
 	marks: [
 		{ fileId: "file_output_042", reviewerId: "user_1", reviewId: "rev_1", operationId: "op_1" },
 	],

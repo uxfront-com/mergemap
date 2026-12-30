@@ -1,0 +1,260 @@
+{
+	"id": "path_retry",
+	"question": "What runs when a workflow step is retried?",
+	"stops": [
+		{
+			"fileId": "file_workflows",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_workflows",
+				"blob": "71b83e80d56258a46d3b6d330f8878941226cf45",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "An entry point the change touches."
+		},
+		{
+			"fileId": "file_executor",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_executor",
+				"blob": "82a08f1a229e55ce6880daa86081e6a968dc5522",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/api/workflows.ts imports this file."
+		},
+		{
+			"fileId": "file_response",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_response",
+				"blob": "e806257e1c9266402bef92e7a1d95a0a57fdb287",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/api/workflows.ts imports this file."
+		},
+		{
+			"fileId": "file_retry_settings",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_retry_settings",
+				"blob": "60a8cdfcc2db7be392dfb2445bf6ca22e9a5e942",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "This file imports src/api/workflows.ts."
+		},
+		{
+			"fileId": "file_schema",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_schema",
+				"blob": "02528a71388a00a34f5c45f68a990929726cb761",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/api/workflows.ts imports this file."
+		},
+		{
+			"fileId": "file_backoff",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_backoff",
+				"blob": "d6e54878b6519b0826df67bb049ad0d6cff93ba9",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/execution/executor.ts imports this file."
+		},
+		{
+			"fileId": "file_executor_test",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_executor_test",
+				"blob": "83ec65b1ef3a0a6dc99f972249e79ab0d55ebb7e",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "This file imports src/execution/executor.ts."
+		},
+		{
+			"fileId": "file_metrics",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_metrics",
+				"blob": "d078e5b1ec55832f623c34ed6113432091ce0d1f",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/execution/executor.ts imports this file."
+		},
+		{
+			"fileId": "file_notify",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_notify",
+				"blob": "719b511ca620bbec640c952e17b0cda9725d625e",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "This file imports src/execution/executor.ts."
+		},
+		{
+			"fileId": "file_retry_policy",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_retry_policy",
+				"blob": "85d704c68258324cbb1c2f2608cd6c2e4ba1b961",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/execution/executor.ts imports this file."
+		},
+		{
+			"fileId": "file_scheduler",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_scheduler",
+				"blob": "736975b27503ed2f0c7cf526f297168d491facff",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/execution/executor.ts imports this file."
+		},
+		{
+			"fileId": "file_history",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_history",
+				"blob": "809c68cef9f01ca5fa2c458df8f5b27b441749da",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "This file imports src/api/response.ts."
+		},
+		{
+			"fileId": "file_attempt_badge",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_attempt_badge",
+				"blob": "5413af469b08a5071a24acd58366e11ab3ed482e",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "This file imports ui/editor/RetrySettings.vue."
+		},
+		{
+			"fileId": "file_database",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_database",
+				"blob": "aef391e1a941350450b5b99931d203fc703a19e0",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "ui/editor/RetrySettings.vue imports this file."
+		},
+		{
+			"fileId": "file_tracing",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_tracing",
+				"blob": "36fb432ae40fd4bcdd38845f7b8f34672e483a4a",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "This file imports src/observability/metrics.ts."
+		},
+		{
+			"fileId": "file_job",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_job",
+				"blob": "800a5c92698697b7e7e0725792141894d7cd584a",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/execution/retryPolicy.ts imports this file."
+		},
+		{
+			"fileId": "file_pending",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_pending",
+				"blob": "e4c791452ee254db4175d750f3475d7b148d0d07",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/execution/scheduler.ts imports this file."
+		},
+		{
+			"fileId": "file_migration",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_migration",
+				"blob": "43dc6e017badd41ef3843ffbc9315b5cf4495a71",
+				"state": "current",
+				"target": {
+					"kind": "file"
+				}
+			},
+			"reason": "src/storage/database.ts reads this file."
+		}
+	],
+	"origin": "deterministic",
+	"edgeIds": [
+		"edge_workflows_executor",
+		"edge_workflows_response",
+		"edge_retry_settings_workflows",
+		"edge_workflows_schema",
+		"edge_executor_backoff",
+		"edge_executor_test_executor",
+		"edge_executor_metrics",
+		"edge_notify_executor",
+		"edge_executor_retry_policy",
+		"edge_executor_scheduler",
+		"edge_history_response",
+		"edge_attempt_badge_retry_settings",
+		"edge_retry_settings_database",
+		"edge_tracing_metrics",
+		"edge_retry_policy_job",
+		"edge_scheduler_pending",
+		"edge_database_migration"
+	]
+}

@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	globSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
@@ -10,7 +18,7 @@ import type { Violation } from "./boundary";
 const root = join(import.meta.dirname, "..");
 
 /** What a copy leaves behind: nothing a rule reads on a clean tree, and the build's output. */
-const leftBehind = new Set(["node_modules", "target", ".turbo", "dist", ".git"]);
+const leftBehind = new Set(["node_modules", "target", ".turbo", ".nuxt", "dist", ".git"]);
 
 /** How a file's content changes. */
 type Edit = (content: string) => string;
@@ -57,6 +65,7 @@ const engineManifest = "crates/engine/Cargo.toml";
 const workflow = ".github/workflows/planted.yml";
 const sourceMap = `${contracts}/dist/x.js.map`;
 const outside = "../../../elsewhere";
+const web = "apps/web";
 
 /** Every edit, one after another. */
 const both =
@@ -509,6 +518,36 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 		],
 	},
 	{
+		name: "import: a private package in a Nuxt page",
+		changes: {
+			[`${web}/app/pages/planted.vue`]:
+				'<script setup lang="ts">\nimport x from "@planted/x";\n</script>\n',
+		},
+		expected: [
+			imported(
+				`${web}/app/pages/planted.vue`,
+				`@planted/x isn't a dependency in ${web}/package.json`,
+			),
+		],
+	},
+	{
+		name: "import: a file Nuxt generates isn't source",
+		changes: { [`${web}/.nuxt/planted.mjs`]: 'import "@planted/x";\n' },
+		expected: [],
+	},
+	{
+		name: "source map: an outside source in Nuxt's build",
+		changes: {
+			[`${web}/dist/public/_nuxt/x.js.map`]: map({ sources: [`../../../${outside}/x.ts`] }),
+		},
+		expected: [
+			mapped(
+				`${web}/dist/public/_nuxt/x.js.map`,
+				`names ../../../${outside}/x.ts, outside the repository`,
+			),
+		],
+	},
+	{
 		name: "workflow: the workflow's own token and a key that holds no credential pass",
 		changes: {
 			[workflow]: [
@@ -542,4 +581,9 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 	},
 ])("$name", ({ changes, expected }) => {
 	expect(violationsWith(changes)).toEqual(expected);
+});
+
+// The gate builds first. With no map in the build, the source map rule would pass on nothing.
+test("the Nuxt app's build wrote a source map for the rule to read", () => {
+	expect(globSync(`${web}/dist/public/**/*.map`, { cwd: root })).not.toEqual([]);
 });
