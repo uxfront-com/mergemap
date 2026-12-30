@@ -1,0 +1,15 @@
+{
+	"id": "cmp_482",
+	"repositoryId": "repo_flowkit",
+	"targetTip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+	"base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+	"head": "cccccccccccccccccccccccccccccccccccccccc",
+	"method": "merge-base",
+	"permissions": {
+		"base": "full",
+		"head": "full"
+	},
+	"engineVersion": "0.1.0",
+	"configurationVersion": "1",
+	"schemaVersion": "1.0.0"
+}

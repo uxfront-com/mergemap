@@ -1,0 +1,188 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "analyzer-message.schema.json",
+	"title": "AnalyzerMessage",
+	"description": "One line of the newline-delimited exchange between the runner and the engine.",
+	"oneOf": [
+		{
+			"title": "AnalyzeMessage",
+			"type": "object",
+			"required": ["type", "requestId", "protocolVersion", "base", "head"],
+			"properties": {
+				"type": {
+					"const": "analyze"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"protocolVersion": {
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"base": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				"head": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				}
+			}
+		},
+		{
+			"title": "SourceMessage",
+			"type": "object",
+			"required": ["type", "requestId", "revision", "path", "blob", "index", "last", "data"],
+			"properties": {
+				"type": {
+					"const": "source"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"revision": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				"path": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"blob": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				"index": {
+					"description": "The chunk's place in its file, from 0.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"last": {
+					"type": "boolean"
+				},
+				"data": {
+					"type": "string"
+				}
+			}
+		},
+		{
+			"title": "CancelMessage",
+			"type": "object",
+			"required": ["type", "requestId"],
+			"properties": {
+				"type": {
+					"const": "cancel"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				}
+			}
+		},
+		{
+			"title": "FactsMessage",
+			"type": "object",
+			"required": ["type", "requestId", "edges"],
+			"properties": {
+				"type": {
+					"const": "facts"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"edges": {
+					"type": "array",
+					"items": {
+						"$ref": "common.schema.json#/$defs/DependencyEdge"
+					}
+				}
+			}
+		},
+		{
+			"title": "DiagnosticMessage",
+			"type": "object",
+			"required": ["type", "requestId", "severity", "message"],
+			"properties": {
+				"type": {
+					"const": "diagnostic"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"severity": {
+					"type": "string",
+					"enum": ["error", "warning", "info"]
+				},
+				"message": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"path": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"span": {
+					"title": "ByteSpan",
+					"description": "A byte range in the original blob.",
+					"type": "object",
+					"required": ["start", "end"],
+					"properties": {
+						"start": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 4294967295,
+							"format": "uint32"
+						},
+						"end": {
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 4294967295,
+							"format": "uint32"
+						}
+					}
+				}
+			}
+		},
+		{
+			"title": "CoverageMessage",
+			"type": "object",
+			"required": ["type", "requestId", "coverage"],
+			"properties": {
+				"type": {
+					"const": "coverage"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"coverage": {
+					"$ref": "coverage.schema.json"
+				}
+			}
+		},
+		{
+			"title": "CompleteMessage",
+			"type": "object",
+			"required": ["type", "requestId"],
+			"properties": {
+				"type": {
+					"const": "complete"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				}
+			}
+		},
+		{
+			"title": "FailedMessage",
+			"type": "object",
+			"required": ["type", "requestId", "message"],
+			"properties": {
+				"type": {
+					"const": "failed"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"message": {
+					"$ref": "common.schema.json#/$defs/Text"
+				}
+			}
+		}
+	]
+}

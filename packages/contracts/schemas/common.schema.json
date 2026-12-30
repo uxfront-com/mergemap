@@ -1,0 +1,187 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "common.schema.json",
+	"$defs": {
+		"Id": {
+			"type": "string",
+			"minLength": 1
+		},
+		"Text": {
+			"description": "A string with something in it.",
+			"type": "string",
+			"minLength": 1
+		},
+		"ObjectId": {
+			"type": "string",
+			"pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"
+		},
+		"Digest": {
+			"type": "string",
+			"pattern": "^sha256:[0-9a-f]{64}$"
+		},
+		"Side": {
+			"type": "string",
+			"enum": ["old", "new"]
+		},
+		"Timestamp": {
+			"description": "A time in UTC, as RFC 3339 writes it.",
+			"type": "string",
+			"pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$"
+		},
+		"SchemaVersion": {
+			"description": "The contract version a document was written under.",
+			"type": "string",
+			"pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+		},
+		"Producer": {
+			"title": "Producer",
+			"description": "The analyzer or adapter that produced a fact.",
+			"type": "object",
+			"required": ["id", "version"],
+			"properties": {
+				"id": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"version": {
+					"$ref": "#/$defs/Text"
+				}
+			}
+		},
+		"System": {
+			"title": "System",
+			"type": "object",
+			"required": ["id", "name"],
+			"properties": {
+				"id": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"name": {
+					"type": "string"
+				}
+			}
+		},
+		"Subsystem": {
+			"title": "Subsystem",
+			"type": "object",
+			"required": ["id", "name", "systemId"],
+			"properties": {
+				"id": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"name": {
+					"type": "string"
+				},
+				"systemId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				}
+			}
+		},
+		"DependencyEdge": {
+			"title": "DependencyEdge",
+			"description": "One directed relationship from a file, kept apart from any review path's narrative steps.",
+			"type": "object",
+			"required": ["id", "kind", "sourceFileId", "target", "status", "producer", "anchors"],
+			"properties": {
+				"id": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"kind": {
+					"type": "string",
+					"enum": [
+						"imports",
+						"calls",
+						"implements",
+						"extends",
+						"publishes",
+						"subscribes",
+						"http",
+						"grpc",
+						"reads",
+						"writes",
+						"configures"
+					]
+				},
+				"sourceFileId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"target": {
+					"oneOf": [
+						{
+							"title": "FileEdgeTarget",
+							"type": "object",
+							"required": ["kind", "fileId"],
+							"properties": {
+								"kind": {
+									"const": "file"
+								},
+								"fileId": {
+									"$ref": "common.schema.json#/$defs/Id"
+								}
+							}
+						},
+						{
+							"title": "UnresolvedEdgeTarget",
+							"type": "object",
+							"required": ["kind", "reference"],
+							"properties": {
+								"kind": {
+									"const": "unresolved"
+								},
+								"reference": {
+									"$ref": "#/$defs/Text"
+								}
+							}
+						}
+					]
+				},
+				"status": {
+					"type": "string",
+					"enum": ["resolved", "unresolved", "candidate"]
+				},
+				"producer": {
+					"$ref": "#/$defs/Producer"
+				},
+				"anchors": {
+					"type": "array",
+					"items": {
+						"$ref": "anchor.schema.json"
+					}
+				}
+			}
+		},
+		"Evidence": {
+			"title": "Evidence",
+			"description": "A check's result, a rule violation or a hypothesis, attached to a revision.",
+			"type": "object",
+			"required": ["id", "kind", "revision", "source", "recordedAt", "summary", "anchors"],
+			"properties": {
+				"id": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"kind": {
+					"type": "string",
+					"enum": ["check", "rule", "hypothesis"]
+				},
+				"revision": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				"source": {
+					"type": "string",
+					"enum": ["personal-runner", "dedicated-runner", "managed-job", "independent-check"]
+				},
+				"recordedAt": {
+					"$ref": "#/$defs/Timestamp"
+				},
+				"summary": {
+					"type": "string"
+				},
+				"anchors": {
+					"type": "array",
+					"items": {
+						"$ref": "anchor.schema.json"
+					}
+				}
+			}
+		}
+	}
+}

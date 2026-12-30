@@ -1,0 +1,66 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "behavior-change.schema.json",
+	"title": "BehaviorChange",
+	"type": "object",
+	"required": [
+		"id",
+		"entity",
+		"sectionId",
+		"baseText",
+		"proposedText",
+		"origin",
+		"evidenceIds",
+		"verification",
+		"anchors"
+	],
+	"properties": {
+		"id": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"entity": {
+			"title": "BehaviorEntity",
+			"type": "object",
+			"required": ["kind", "id"],
+			"properties": {
+				"kind": {
+					"type": "string",
+					"enum": ["system", "subsystem", "file"]
+				},
+				"id": {
+					"$ref": "common.schema.json#/$defs/Id"
+				}
+			}
+		},
+		"sectionId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"baseText": {
+			"description": "Null when the base has no authored text: Undocumented.",
+			"type": ["string", "null"]
+		},
+		"proposedText": {
+			"type": "string"
+		},
+		"origin": {
+			"type": "string",
+			"enum": ["authored", "model"]
+		},
+		"evidenceIds": {
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Id"
+			}
+		},
+		"verification": {
+			"type": "string",
+			"enum": ["verified", "unverified", "failed"]
+		},
+		"anchors": {
+			"type": "array",
+			"items": {
+				"$ref": "anchor.schema.json"
+			}
+		}
+	}
+}

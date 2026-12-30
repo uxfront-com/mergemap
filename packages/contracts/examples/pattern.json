@@ -1,0 +1,24 @@
+{
+	"id": "pat_rename",
+	"ruleId": "rename-import",
+	"ruleVersion": "1",
+	"comparisonId": "cmp_482",
+	"manifestDigest": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+	"candidates": ["file_scheduler", "file_database", "file_queue"],
+	"matches": [
+		{
+			"fileId": "file_scheduler",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_database",
+			"occurrences": 1
+		}
+	],
+	"exceptions": [
+		{
+			"fileId": "file_queue",
+			"reason": "The file has an edit the rule does not explain."
+		}
+	]
+}

@@ -1,0 +1,25 @@
+{
+	"id": "path_cancel",
+	"question": "Does a cancelled job stop writing?",
+	"stops": [
+		{
+			"fileId": "file_scheduler",
+			"anchor": {
+				"comparisonId": "cmp_482",
+				"fileId": "file_scheduler",
+				"blob": "dddddddddddddddddddddddddddddddddddddddd",
+				"state": "current",
+				"target": {
+					"kind": "lines",
+					"side": "new",
+					"startLine": 41,
+					"endLine": 44,
+					"contextDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+				}
+			},
+			"reason": "The scheduler now checks for cancellation before each step."
+		}
+	],
+	"origin": "authored",
+	"edgeIds": ["edge_scheduler_database"]
+}

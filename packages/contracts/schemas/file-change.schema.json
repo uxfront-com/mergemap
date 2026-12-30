@@ -1,0 +1,102 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "file-change.schema.json",
+	"title": "FileChange",
+	"description": "One changed file. A side the change has no value for is null.",
+	"type": "object",
+	"required": [
+		"fileId",
+		"oldPath",
+		"newPath",
+		"oldBlob",
+		"newBlob",
+		"oldMode",
+		"newMode",
+		"status",
+		"patch",
+		"patchDigest",
+		"ownerIds",
+		"coverage"
+	],
+	"properties": {
+		"fileId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"oldPath": {
+			"type": ["string", "null"]
+		},
+		"newPath": {
+			"type": ["string", "null"]
+		},
+		"oldBlob": {
+			"oneOf": [
+				{
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
+		"newBlob": {
+			"oneOf": [
+				{
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
+		"oldMode": {
+			"oneOf": [
+				{
+					"$ref": "#/$defs/FileMode"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
+		"newMode": {
+			"oneOf": [
+				{
+					"$ref": "#/$defs/FileMode"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
+		"status": {
+			"type": "string",
+			"enum": ["added", "removed", "modified", "renamed"]
+		},
+		"patch": {
+			"description": "Whether the patch text is all there, so missing text never reads as an empty diff.",
+			"type": "string",
+			"enum": ["complete", "truncated", "binary", "inaccessible"]
+		},
+		"patchDigest": {
+			"$ref": "common.schema.json#/$defs/Digest"
+		},
+		"ownerIds": {
+			"description": "Subsystem IDs: none for an unmapped file, two or more for ambiguous ownership.",
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Id"
+			}
+		},
+		"coverage": {
+			"type": "string",
+			"enum": ["complete", "partial"]
+		}
+	},
+	"$defs": {
+		"FileMode": {
+			"description": "A Git file mode, like 100644.",
+			"type": "string",
+			"pattern": "^[0-7]{6}$"
+		}
+	}
+}

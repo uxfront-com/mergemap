@@ -1,0 +1,104 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "coverage.schema.json",
+	"title": "Coverage",
+	"description": "What analysis reached, for one file or one project root.",
+	"type": "object",
+	"required": ["scope", "capabilities"],
+	"properties": {
+		"scope": {
+			"oneOf": [
+				{
+					"title": "FileScope",
+					"type": "object",
+					"required": ["kind", "fileId"],
+					"properties": {
+						"kind": {
+							"const": "file"
+						},
+						"fileId": {
+							"$ref": "common.schema.json#/$defs/Id"
+						}
+					}
+				},
+				{
+					"title": "RootScope",
+					"type": "object",
+					"required": ["kind", "path"],
+					"properties": {
+						"kind": {
+							"const": "root"
+						},
+						"path": {
+							"type": "string"
+						}
+					}
+				}
+			]
+		},
+		"capabilities": {
+			"title": "Capabilities",
+			"type": "object",
+			"required": ["repository", "syntax", "semantics", "framework", "verification"],
+			"properties": {
+				"repository": {
+					"$ref": "#/$defs/Capability"
+				},
+				"syntax": {
+					"$ref": "#/$defs/Capability"
+				},
+				"semantics": {
+					"$ref": "#/$defs/Capability"
+				},
+				"framework": {
+					"$ref": "#/$defs/Capability"
+				},
+				"verification": {
+					"$ref": "#/$defs/Capability"
+				}
+			}
+		}
+	},
+	"$defs": {
+		"Capability": {
+			"oneOf": [
+				{
+					"title": "AvailableCapability",
+					"type": "object",
+					"required": ["status"],
+					"properties": {
+						"status": {
+							"const": "available"
+						}
+					}
+				},
+				{
+					"title": "PartialCapability",
+					"type": "object",
+					"required": ["status", "reason"],
+					"properties": {
+						"status": {
+							"const": "partial"
+						},
+						"reason": {
+							"$ref": "common.schema.json#/$defs/Text"
+						}
+					}
+				},
+				{
+					"title": "UnavailableCapability",
+					"type": "object",
+					"required": ["status", "reason"],
+					"properties": {
+						"status": {
+							"const": "unavailable"
+						},
+						"reason": {
+							"$ref": "common.schema.json#/$defs/Text"
+						}
+					}
+				}
+			]
+		}
+	}
+}

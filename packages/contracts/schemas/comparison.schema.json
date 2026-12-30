@@ -1,0 +1,70 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "comparison.schema.json",
+	"title": "Comparison",
+	"description": "The pinned pair of revisions a review reads.",
+	"type": "object",
+	"required": [
+		"id",
+		"repositoryId",
+		"targetTip",
+		"base",
+		"head",
+		"method",
+		"permissions",
+		"engineVersion",
+		"configurationVersion",
+		"schemaVersion"
+	],
+	"properties": {
+		"id": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"repositoryId": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"targetTip": {
+			"$ref": "common.schema.json#/$defs/ObjectId"
+		},
+		"base": {
+			"$ref": "common.schema.json#/$defs/ObjectId"
+		},
+		"head": {
+			"$ref": "common.schema.json#/$defs/ObjectId"
+		},
+		"method": {
+			"description": "How the base was chosen.",
+			"type": "string",
+			"enum": ["merge-base", "provider", "explicit"]
+		},
+		"permissions": {
+			"title": "ComparisonPermissions",
+			"description": "What the viewer may read of each revision.",
+			"type": "object",
+			"required": ["base", "head"],
+			"properties": {
+				"base": {
+					"$ref": "#/$defs/RevisionPermission"
+				},
+				"head": {
+					"$ref": "#/$defs/RevisionPermission"
+				}
+			}
+		},
+		"engineVersion": {
+			"$ref": "common.schema.json#/$defs/Text"
+		},
+		"configurationVersion": {
+			"$ref": "common.schema.json#/$defs/Text"
+		},
+		"schemaVersion": {
+			"$ref": "common.schema.json#/$defs/SchemaVersion"
+		}
+	},
+	"$defs": {
+		"RevisionPermission": {
+			"type": "string",
+			"enum": ["full", "metadata", "none"]
+		}
+	}
+}

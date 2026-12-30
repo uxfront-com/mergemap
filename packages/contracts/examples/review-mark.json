@@ -1,0 +1,31 @@
+{
+	"reviewerId": "user_1",
+	"reviewId": "rev_1",
+	"comparisonId": "cmp_482",
+	"fileId": "file_scheduler",
+	"patchDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+	"contextDigest": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+	"operationId": "op_3",
+	"history": [
+		{
+			"kind": "marked",
+			"operationId": "op_1",
+			"batchId": "batch_1",
+			"actorId": "user_1",
+			"at": "2026-01-05T10:00:00Z"
+		},
+		{
+			"kind": "unmarked",
+			"operationId": "op_2",
+			"batchId": "batch_1",
+			"actorId": "user_1",
+			"at": "2026-01-05T10:01:00Z"
+		},
+		{
+			"kind": "marked",
+			"operationId": "op_3",
+			"actorId": "user_1",
+			"at": "2026-01-05T10:02:30.250Z"
+		}
+	]
+}

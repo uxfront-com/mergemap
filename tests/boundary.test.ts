@@ -69,17 +69,25 @@ const append =
 	(content) =>
 		content + text;
 
+/** Plants fields in a package.json, beside the dependencies the package already has. */
 const withManifest =
 	(fields: ManifestFields): Edit =>
-	(content) =>
-		JSON.stringify({ ...JSON.parse(content), ...fields });
+	(content) => {
+		const manifest = JSON.parse(content);
+		return JSON.stringify({
+			...manifest,
+			...fields,
+			dependencies: { ...manifest.dependencies, ...fields.dependencies },
+		});
+	};
 
 /** Adds a dependency to the `packages/contracts` importer in pnpm-lock.yaml. */
 const withLocked =
 	(name: string, version: string): Edit =>
 	(content) =>
 		content.replace(
-			`  ${contracts}:\n    devDependencies:\n`,
+			// The importer's first group, whichever it is.
+			new RegExp(String.raw`^  ${contracts}:\n    \w+:\n`, "m"),
 			`$&      '${name}':\n        specifier: ${version}\n        version: ${version}\n`,
 		);
 

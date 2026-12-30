@@ -1,0 +1,28 @@
+{
+	"id": "bc_cancel",
+	"entity": {
+		"kind": "subsystem",
+		"id": "sub_execution"
+	},
+	"sectionId": "cancellation",
+	"baseText": null,
+	"proposedText": "A cancelled job stops before its next step starts.",
+	"origin": "authored",
+	"evidenceIds": ["ev_cancel_check"],
+	"verification": "failed",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_scheduler",
+			"blob": "dddddddddddddddddddddddddddddddddddddddd",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 41,
+				"endLine": 44,
+				"contextDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+			}
+		}
+	]
+}

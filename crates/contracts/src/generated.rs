@@ -1,0 +1,2427 @@
+// Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
+// `pnpm run generate`.
+
+pub const SCHEMA_VERSION: &str = "1.0.0";
+
+///One line of the newline-delimited exchange between the runner and the engine.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "type")]
+pub enum AnalyzerMessage {
+    ///AnalyzeMessage
+    #[serde(rename = "analyze")]
+    Analyze {
+        base: ObjectId,
+        head: ObjectId,
+        #[serde(rename = "protocolVersion")]
+        protocol_version: ::std::num::NonZeroU32,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+    },
+    ///SourceMessage
+    #[serde(rename = "source")]
+    Source {
+        blob: ObjectId,
+        data: ::std::string::String,
+        ///The chunk's place in its file, from 0.
+        index: u32,
+        last: bool,
+        path: Text,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+        revision: ObjectId,
+    },
+    ///CancelMessage
+    #[serde(rename = "cancel")]
+    Cancel { #[serde(rename = "requestId")] request_id: Id },
+    ///FactsMessage
+    #[serde(rename = "facts")]
+    Facts {
+        edges: ::std::vec::Vec<DependencyEdge>,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+    },
+    ///DiagnosticMessage
+    #[serde(rename = "diagnostic")]
+    Diagnostic {
+        message: Text,
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        path: ::std::option::Option<Text>,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+        severity: AnalyzerMessageSeverity,
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        span: ::std::option::Option<ByteSpan>,
+    },
+    ///CoverageMessage
+    #[serde(rename = "coverage")]
+    Coverage { coverage: Coverage, #[serde(rename = "requestId")] request_id: Id },
+    ///CompleteMessage
+    #[serde(rename = "complete")]
+    Complete { #[serde(rename = "requestId")] request_id: Id },
+    ///FailedMessage
+    #[serde(rename = "failed")]
+    Failed { message: Text, #[serde(rename = "requestId")] request_id: Id },
+}
+///`AnalyzerMessageSeverity`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum AnalyzerMessageSeverity {
+    #[serde(rename = "error")]
+    Error,
+    #[serde(rename = "warning")]
+    Warning,
+    #[serde(rename = "info")]
+    Info,
+}
+impl ::std::convert::TryFrom<&str> for AnalyzerMessageSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AnalyzerMessageSeverity {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for AnalyzerMessageSeverity {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Error => f.write_str("error"),
+            Self::Warning => f.write_str("warning"),
+            Self::Info => f.write_str("info"),
+        }
+    }
+}
+impl ::std::str::FromStr for AnalyzerMessageSeverity {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "error" => Ok(Self::Error),
+            "warning" => Ok(Self::Warning),
+            "info" => Ok(Self::Info),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///Where evidence, a comment or a stop attaches. A line range always carries its blob and its context digest.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Anchor {
+    pub blob: ObjectId,
+    #[serde(rename = "comparisonId")]
+    pub comparison_id: Id,
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    pub state: AnchorState,
+    pub target: AnchorTarget,
+}
+///`AnchorState`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum AnchorState {
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "outdated")]
+    Outdated,
+    #[serde(rename = "obsolete")]
+    Obsolete,
+}
+impl ::std::convert::TryFrom<&str> for AnchorState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AnchorState {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for AnchorState {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Current => f.write_str("current"),
+            Self::Outdated => f.write_str("outdated"),
+            Self::Obsolete => f.write_str("obsolete"),
+        }
+    }
+}
+impl ::std::str::FromStr for AnchorState {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "current" => Ok(Self::Current),
+            "outdated" => Ok(Self::Outdated),
+            "obsolete" => Ok(Self::Obsolete),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`AnchorTarget`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "kind")]
+pub enum AnchorTarget {
+    ///FileTarget
+    #[serde(rename = "file")]
+    File,
+    ///LinesTarget
+    #[serde(rename = "lines")]
+    Lines {
+        #[serde(rename = "contextDigest")]
+        context_digest: Digest,
+        #[serde(rename = "endLine")]
+        end_line: ::std::num::NonZeroU32,
+        side: Side,
+        #[serde(rename = "startLine")]
+        start_line: ::std::num::NonZeroU32,
+    },
+}
+///The body of every API error. An unknown and a forbidden resource both get not_found.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(untagged)]
+pub enum ApiError {
+    PlainApiError { code: PlainApiErrorCode, message: Text },
+    UnavailableApiError {
+        code: UnavailableApiErrorCode,
+        message: Text,
+        reason: UnavailableApiErrorReason,
+    },
+    IncompatibleSchemaVersionApiError {
+        code: IncompatibleSchemaVersionApiErrorCode,
+        found: ::std::string::String,
+        message: Text,
+        supported: ::std::string::String,
+    },
+}
+///`BehaviorChange`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct BehaviorChange {
+    pub anchors: ::std::vec::Vec<Anchor>,
+    ///Null when the base has no authored text: Undocumented.
+    #[serde(
+        rename = "baseText",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub base_text: ::std::option::Option<::std::string::String>,
+    pub entity: BehaviorEntity,
+    #[serde(rename = "evidenceIds")]
+    pub evidence_ids: ::std::vec::Vec<Id>,
+    pub id: Id,
+    pub origin: BehaviorChangeOrigin,
+    #[serde(rename = "proposedText")]
+    pub proposed_text: ::std::string::String,
+    #[serde(rename = "sectionId")]
+    pub section_id: Id,
+    pub verification: BehaviorChangeVerification,
+}
+///`BehaviorChangeOrigin`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum BehaviorChangeOrigin {
+    #[serde(rename = "authored")]
+    Authored,
+    #[serde(rename = "model")]
+    Model,
+}
+impl ::std::convert::TryFrom<&str> for BehaviorChangeOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for BehaviorChangeOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for BehaviorChangeOrigin {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Authored => f.write_str("authored"),
+            Self::Model => f.write_str("model"),
+        }
+    }
+}
+impl ::std::str::FromStr for BehaviorChangeOrigin {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "authored" => Ok(Self::Authored),
+            "model" => Ok(Self::Model),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`BehaviorChangeVerification`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum BehaviorChangeVerification {
+    #[serde(rename = "verified")]
+    Verified,
+    #[serde(rename = "unverified")]
+    Unverified,
+    #[serde(rename = "failed")]
+    Failed,
+}
+impl ::std::convert::TryFrom<&str> for BehaviorChangeVerification {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for BehaviorChangeVerification {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for BehaviorChangeVerification {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Verified => f.write_str("verified"),
+            Self::Unverified => f.write_str("unverified"),
+            Self::Failed => f.write_str("failed"),
+        }
+    }
+}
+impl ::std::str::FromStr for BehaviorChangeVerification {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "verified" => Ok(Self::Verified),
+            "unverified" => Ok(Self::Unverified),
+            "failed" => Ok(Self::Failed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`BehaviorEntity`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct BehaviorEntity {
+    pub id: Id,
+    pub kind: BehaviorEntityKind,
+}
+///`BehaviorEntityKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum BehaviorEntityKind {
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "subsystem")]
+    Subsystem,
+    #[serde(rename = "file")]
+    File,
+}
+impl ::std::convert::TryFrom<&str> for BehaviorEntityKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for BehaviorEntityKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for BehaviorEntityKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::System => f.write_str("system"),
+            Self::Subsystem => f.write_str("subsystem"),
+            Self::File => f.write_str("file"),
+        }
+    }
+}
+impl ::std::str::FromStr for BehaviorEntityKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "system" => Ok(Self::System),
+            "subsystem" => Ok(Self::Subsystem),
+            "file" => Ok(Self::File),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///A byte range in the original blob.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ByteSpan {
+    pub end: u32,
+    pub start: u32,
+}
+///`Capabilities`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Capabilities {
+    pub framework: Capability,
+    pub repository: Capability,
+    pub semantics: Capability,
+    pub syntax: Capability,
+    pub verification: Capability,
+}
+///`Capability`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "status", content = "reason")]
+pub enum Capability {
+    ///AvailableCapability
+    #[serde(rename = "available")]
+    Available,
+    ///PartialCapability
+    #[serde(rename = "partial")]
+    Partial(Text),
+    ///UnavailableCapability
+    #[serde(rename = "unavailable")]
+    Unavailable(Text),
+}
+///The pinned pair of revisions a review reads.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Comparison {
+    pub base: ObjectId,
+    #[serde(rename = "configurationVersion")]
+    pub configuration_version: Text,
+    #[serde(rename = "engineVersion")]
+    pub engine_version: Text,
+    pub head: ObjectId,
+    pub id: Id,
+    ///How the base was chosen.
+    pub method: ComparisonMethod,
+    pub permissions: ComparisonPermissions,
+    #[serde(rename = "repositoryId")]
+    pub repository_id: Id,
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: SchemaVersion,
+    #[serde(rename = "targetTip")]
+    pub target_tip: ObjectId,
+}
+///How the base was chosen.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum ComparisonMethod {
+    #[serde(rename = "merge-base")]
+    MergeBase,
+    #[serde(rename = "provider")]
+    Provider,
+    #[serde(rename = "explicit")]
+    Explicit,
+}
+impl ::std::convert::TryFrom<&str> for ComparisonMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ComparisonMethod {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ComparisonMethod {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::MergeBase => f.write_str("merge-base"),
+            Self::Provider => f.write_str("provider"),
+            Self::Explicit => f.write_str("explicit"),
+        }
+    }
+}
+impl ::std::str::FromStr for ComparisonMethod {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "merge-base" => Ok(Self::MergeBase),
+            "provider" => Ok(Self::Provider),
+            "explicit" => Ok(Self::Explicit),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///What the viewer may read of each revision.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ComparisonPermissions {
+    pub base: RevisionPermission,
+    pub head: RevisionPermission,
+}
+///What analysis reached, for one file or one project root.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Coverage {
+    pub capabilities: Capabilities,
+    pub scope: CoverageScope,
+}
+///`CoverageScope`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "kind")]
+pub enum CoverageScope {
+    ///FileScope
+    #[serde(rename = "file")]
+    File { #[serde(rename = "fileId")] file_id: Id },
+    ///RootScope
+    #[serde(rename = "root")]
+    Root { path: ::std::string::String },
+}
+///One directed relationship from a file, kept apart from any review path's narrative steps.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct DependencyEdge {
+    pub anchors: ::std::vec::Vec<Anchor>,
+    pub id: Id,
+    pub kind: DependencyEdgeKind,
+    pub producer: Producer,
+    #[serde(rename = "sourceFileId")]
+    pub source_file_id: Id,
+    pub status: DependencyEdgeStatus,
+    pub target: DependencyEdgeTarget,
+}
+///`DependencyEdgeKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum DependencyEdgeKind {
+    #[serde(rename = "imports")]
+    Imports,
+    #[serde(rename = "calls")]
+    Calls,
+    #[serde(rename = "implements")]
+    Implements,
+    #[serde(rename = "extends")]
+    Extends,
+    #[serde(rename = "publishes")]
+    Publishes,
+    #[serde(rename = "subscribes")]
+    Subscribes,
+    #[serde(rename = "http")]
+    Http,
+    #[serde(rename = "grpc")]
+    Grpc,
+    #[serde(rename = "reads")]
+    Reads,
+    #[serde(rename = "writes")]
+    Writes,
+    #[serde(rename = "configures")]
+    Configures,
+}
+impl ::std::convert::TryFrom<&str> for DependencyEdgeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DependencyEdgeKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for DependencyEdgeKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Imports => f.write_str("imports"),
+            Self::Calls => f.write_str("calls"),
+            Self::Implements => f.write_str("implements"),
+            Self::Extends => f.write_str("extends"),
+            Self::Publishes => f.write_str("publishes"),
+            Self::Subscribes => f.write_str("subscribes"),
+            Self::Http => f.write_str("http"),
+            Self::Grpc => f.write_str("grpc"),
+            Self::Reads => f.write_str("reads"),
+            Self::Writes => f.write_str("writes"),
+            Self::Configures => f.write_str("configures"),
+        }
+    }
+}
+impl ::std::str::FromStr for DependencyEdgeKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "imports" => Ok(Self::Imports),
+            "calls" => Ok(Self::Calls),
+            "implements" => Ok(Self::Implements),
+            "extends" => Ok(Self::Extends),
+            "publishes" => Ok(Self::Publishes),
+            "subscribes" => Ok(Self::Subscribes),
+            "http" => Ok(Self::Http),
+            "grpc" => Ok(Self::Grpc),
+            "reads" => Ok(Self::Reads),
+            "writes" => Ok(Self::Writes),
+            "configures" => Ok(Self::Configures),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`DependencyEdgeStatus`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum DependencyEdgeStatus {
+    #[serde(rename = "resolved")]
+    Resolved,
+    #[serde(rename = "unresolved")]
+    Unresolved,
+    #[serde(rename = "candidate")]
+    Candidate,
+}
+impl ::std::convert::TryFrom<&str> for DependencyEdgeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DependencyEdgeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for DependencyEdgeStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Resolved => f.write_str("resolved"),
+            Self::Unresolved => f.write_str("unresolved"),
+            Self::Candidate => f.write_str("candidate"),
+        }
+    }
+}
+impl ::std::str::FromStr for DependencyEdgeStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "resolved" => Ok(Self::Resolved),
+            "unresolved" => Ok(Self::Unresolved),
+            "candidate" => Ok(Self::Candidate),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`DependencyEdgeTarget`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "kind")]
+pub enum DependencyEdgeTarget {
+    ///FileEdgeTarget
+    #[serde(rename = "file")]
+    File { #[serde(rename = "fileId")] file_id: Id },
+    ///UnresolvedEdgeTarget
+    #[serde(rename = "unresolved")]
+    Unresolved { reference: Text },
+}
+///`Digest`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Digest(::std::string::String);
+impl ::std::ops::Deref for Digest {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<Digest> for ::std::string::String {
+    fn from(value: Digest) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for Digest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^sha256:[0-9a-f]{64}$", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^sha256:[0-9a-f]{64}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Digest {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for Digest {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for Digest {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Digest {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///A check's result, a rule violation or a hypothesis, attached to a revision.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Evidence {
+    pub anchors: ::std::vec::Vec<Anchor>,
+    pub id: Id,
+    pub kind: EvidenceKind,
+    #[serde(rename = "recordedAt")]
+    pub recorded_at: Timestamp,
+    pub revision: ObjectId,
+    pub source: EvidenceSource,
+    pub summary: ::std::string::String,
+}
+///`EvidenceKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum EvidenceKind {
+    #[serde(rename = "check")]
+    Check,
+    #[serde(rename = "rule")]
+    Rule,
+    #[serde(rename = "hypothesis")]
+    Hypothesis,
+}
+impl ::std::convert::TryFrom<&str> for EvidenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EvidenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for EvidenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Check => f.write_str("check"),
+            Self::Rule => f.write_str("rule"),
+            Self::Hypothesis => f.write_str("hypothesis"),
+        }
+    }
+}
+impl ::std::str::FromStr for EvidenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "check" => Ok(Self::Check),
+            "rule" => Ok(Self::Rule),
+            "hypothesis" => Ok(Self::Hypothesis),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`EvidenceSource`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum EvidenceSource {
+    #[serde(rename = "personal-runner")]
+    PersonalRunner,
+    #[serde(rename = "dedicated-runner")]
+    DedicatedRunner,
+    #[serde(rename = "managed-job")]
+    ManagedJob,
+    #[serde(rename = "independent-check")]
+    IndependentCheck,
+}
+impl ::std::convert::TryFrom<&str> for EvidenceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for EvidenceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for EvidenceSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::PersonalRunner => f.write_str("personal-runner"),
+            Self::DedicatedRunner => f.write_str("dedicated-runner"),
+            Self::ManagedJob => f.write_str("managed-job"),
+            Self::IndependentCheck => f.write_str("independent-check"),
+        }
+    }
+}
+impl ::std::str::FromStr for EvidenceSource {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "personal-runner" => Ok(Self::PersonalRunner),
+            "dedicated-runner" => Ok(Self::DedicatedRunner),
+            "managed-job" => Ok(Self::ManagedJob),
+            "independent-check" => Ok(Self::IndependentCheck),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///One changed file. A side the change has no value for is null.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct FileChange {
+    pub coverage: FileChangeCoverage,
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    #[serde(rename = "newBlob", deserialize_with = "::std::option::Option::deserialize")]
+    pub new_blob: ::std::option::Option<ObjectId>,
+    #[serde(rename = "newMode", deserialize_with = "::std::option::Option::deserialize")]
+    pub new_mode: ::std::option::Option<FileMode>,
+    #[serde(rename = "newPath", deserialize_with = "::std::option::Option::deserialize")]
+    pub new_path: ::std::option::Option<::std::string::String>,
+    #[serde(rename = "oldBlob", deserialize_with = "::std::option::Option::deserialize")]
+    pub old_blob: ::std::option::Option<ObjectId>,
+    #[serde(rename = "oldMode", deserialize_with = "::std::option::Option::deserialize")]
+    pub old_mode: ::std::option::Option<FileMode>,
+    #[serde(rename = "oldPath", deserialize_with = "::std::option::Option::deserialize")]
+    pub old_path: ::std::option::Option<::std::string::String>,
+    ///Subsystem IDs: none for an unmapped file, two or more for ambiguous ownership.
+    #[serde(rename = "ownerIds")]
+    pub owner_ids: ::std::vec::Vec<Id>,
+    ///Whether the patch text is all there, so missing text never reads as an empty diff.
+    pub patch: FileChangePatch,
+    #[serde(rename = "patchDigest")]
+    pub patch_digest: Digest,
+    pub status: FileChangeStatus,
+}
+///`FileChangeCoverage`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum FileChangeCoverage {
+    #[serde(rename = "complete")]
+    Complete,
+    #[serde(rename = "partial")]
+    Partial,
+}
+impl ::std::convert::TryFrom<&str> for FileChangeCoverage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FileChangeCoverage {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for FileChangeCoverage {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Complete => f.write_str("complete"),
+            Self::Partial => f.write_str("partial"),
+        }
+    }
+}
+impl ::std::str::FromStr for FileChangeCoverage {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "complete" => Ok(Self::Complete),
+            "partial" => Ok(Self::Partial),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///Whether the patch text is all there, so missing text never reads as an empty diff.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum FileChangePatch {
+    #[serde(rename = "complete")]
+    Complete,
+    #[serde(rename = "truncated")]
+    Truncated,
+    #[serde(rename = "binary")]
+    Binary,
+    #[serde(rename = "inaccessible")]
+    Inaccessible,
+}
+impl ::std::convert::TryFrom<&str> for FileChangePatch {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FileChangePatch {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for FileChangePatch {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Complete => f.write_str("complete"),
+            Self::Truncated => f.write_str("truncated"),
+            Self::Binary => f.write_str("binary"),
+            Self::Inaccessible => f.write_str("inaccessible"),
+        }
+    }
+}
+impl ::std::str::FromStr for FileChangePatch {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "complete" => Ok(Self::Complete),
+            "truncated" => Ok(Self::Truncated),
+            "binary" => Ok(Self::Binary),
+            "inaccessible" => Ok(Self::Inaccessible),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`FileChangeStatus`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum FileChangeStatus {
+    #[serde(rename = "added")]
+    Added,
+    #[serde(rename = "removed")]
+    Removed,
+    #[serde(rename = "modified")]
+    Modified,
+    #[serde(rename = "renamed")]
+    Renamed,
+}
+impl ::std::convert::TryFrom<&str> for FileChangeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FileChangeStatus {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for FileChangeStatus {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Added => f.write_str("added"),
+            Self::Removed => f.write_str("removed"),
+            Self::Modified => f.write_str("modified"),
+            Self::Renamed => f.write_str("renamed"),
+        }
+    }
+}
+impl ::std::str::FromStr for FileChangeStatus {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "added" => Ok(Self::Added),
+            "removed" => Ok(Self::Removed),
+            "modified" => Ok(Self::Modified),
+            "renamed" => Ok(Self::Renamed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///A Git file mode, like 100644.
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct FileMode(::std::string::String);
+impl ::std::ops::Deref for FileMode {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<FileMode> for ::std::string::String {
+    fn from(value: FileMode) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for FileMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^[0-7]{6}$", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-7]{6}$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for FileMode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for FileMode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for FileMode {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for FileMode {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`Id`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Id(::std::string::String);
+impl ::std::ops::Deref for Id {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<Id> for ::std::string::String {
+    fn from(value: Id) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for Id {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Id {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for Id {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for Id {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Id {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`IncompatibleSchemaVersionApiErrorCode`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum IncompatibleSchemaVersionApiErrorCode {
+    #[serde(rename = "incompatible_schema_version")]
+    IncompatibleSchemaVersion,
+}
+impl ::std::convert::TryFrom<&str> for IncompatibleSchemaVersionApiErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+for IncompatibleSchemaVersionApiErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for IncompatibleSchemaVersionApiErrorCode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::IncompatibleSchemaVersion => f.write_str("incompatible_schema_version"),
+        }
+    }
+}
+impl ::std::str::FromStr for IncompatibleSchemaVersionApiErrorCode {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "incompatible_schema_version" => Ok(Self::IncompatibleSchemaVersion),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`ObjectId`
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct ObjectId(::std::string::String);
+impl ::std::ops::Deref for ObjectId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ObjectId> for ::std::string::String {
+    fn from(value: ObjectId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ObjectId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^[0-9a-f]{40}([0-9a-f]{24})?$", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9a-f]{40}([0-9a-f]{24})?$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ObjectId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for ObjectId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for ObjectId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ObjectId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`Pattern`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Pattern {
+    ///The file IDs the rule was tried on. With manifestDigest, the immutable candidate manifest.
+    pub candidates: ::std::vec::Vec<Id>,
+    #[serde(rename = "comparisonId")]
+    pub comparison_id: Id,
+    ///Candidates that stay out of the group.
+    pub exceptions: ::std::vec::Vec<PatternException>,
+    pub id: Id,
+    #[serde(rename = "manifestDigest")]
+    pub manifest_digest: Digest,
+    pub matches: ::std::vec::Vec<PatternMatch>,
+    #[serde(rename = "ruleId")]
+    pub rule_id: Id,
+    #[serde(rename = "ruleVersion")]
+    pub rule_version: Text,
+}
+///`PatternException`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct PatternException {
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    pub reason: Text,
+}
+///`PatternMatch`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct PatternMatch {
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    ///How many times the rule applies in the file.
+    pub occurrences: ::std::num::NonZeroU32,
+}
+///`PlainApiErrorCode`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum PlainApiErrorCode {
+    #[serde(rename = "invalid_request")]
+    InvalidRequest,
+    #[serde(rename = "unauthenticated")]
+    Unauthenticated,
+    #[serde(rename = "not_found")]
+    NotFound,
+    #[serde(rename = "conflict")]
+    Conflict,
+    #[serde(rename = "cursor_expired")]
+    CursorExpired,
+}
+impl ::std::convert::TryFrom<&str> for PlainApiErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PlainApiErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for PlainApiErrorCode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::InvalidRequest => f.write_str("invalid_request"),
+            Self::Unauthenticated => f.write_str("unauthenticated"),
+            Self::NotFound => f.write_str("not_found"),
+            Self::Conflict => f.write_str("conflict"),
+            Self::CursorExpired => f.write_str("cursor_expired"),
+        }
+    }
+}
+impl ::std::str::FromStr for PlainApiErrorCode {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "invalid_request" => Ok(Self::InvalidRequest),
+            "unauthenticated" => Ok(Self::Unauthenticated),
+            "not_found" => Ok(Self::NotFound),
+            "conflict" => Ok(Self::Conflict),
+            "cursor_expired" => Ok(Self::CursorExpired),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///The analyzer or adapter that produced a fact.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Producer {
+    pub id: Id,
+    pub version: Text,
+}
+///`ReviewMark`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ReviewMark {
+    #[serde(
+        rename = "batchId",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub batch_id: ::std::option::Option<Id>,
+    #[serde(rename = "comparisonId")]
+    pub comparison_id: Id,
+    #[serde(rename = "contextDigest")]
+    pub context_digest: Digest,
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    ///Every event on the mark, oldest first, so undo and reconsideration read the events.
+    pub history: ::std::vec::Vec<ReviewMarkEvent>,
+    #[serde(rename = "operationId")]
+    pub operation_id: Id,
+    #[serde(rename = "patchDigest")]
+    pub patch_digest: Digest,
+    #[serde(rename = "reviewId")]
+    pub review_id: Id,
+    #[serde(rename = "reviewerId")]
+    pub reviewer_id: Id,
+}
+///`ReviewMarkEvent`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ReviewMarkEvent {
+    #[serde(rename = "actorId")]
+    pub actor_id: Id,
+    pub at: Timestamp,
+    #[serde(
+        rename = "batchId",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub batch_id: ::std::option::Option<Id>,
+    pub kind: ReviewMarkEventKind,
+    #[serde(rename = "operationId")]
+    pub operation_id: Id,
+}
+///`ReviewMarkEventKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum ReviewMarkEventKind {
+    #[serde(rename = "marked")]
+    Marked,
+    #[serde(rename = "unmarked")]
+    Unmarked,
+}
+impl ::std::convert::TryFrom<&str> for ReviewMarkEventKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewMarkEventKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ReviewMarkEventKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Marked => f.write_str("marked"),
+            Self::Unmarked => f.write_str("unmarked"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewMarkEventKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "marked" => Ok(Self::Marked),
+            "unmarked" => Ok(Self::Unmarked),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`ReviewPath`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ReviewPath {
+    ///The dependency edges the path follows, by ID in the snapshot manifest.
+    #[serde(rename = "edgeIds")]
+    pub edge_ids: ::std::vec::Vec<Id>,
+    pub id: Id,
+    pub origin: ReviewPathOrigin,
+    pub question: Text,
+    ///The narrative steps, in order.
+    pub stops: ::std::vec::Vec<ReviewPathStop>,
+}
+///`ReviewPathOrigin`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum ReviewPathOrigin {
+    #[serde(rename = "authored")]
+    Authored,
+    #[serde(rename = "deterministic")]
+    Deterministic,
+    #[serde(rename = "model")]
+    Model,
+}
+impl ::std::convert::TryFrom<&str> for ReviewPathOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReviewPathOrigin {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ReviewPathOrigin {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Authored => f.write_str("authored"),
+            Self::Deterministic => f.write_str("deterministic"),
+            Self::Model => f.write_str("model"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReviewPathOrigin {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "authored" => Ok(Self::Authored),
+            "deterministic" => Ok(Self::Deterministic),
+            "model" => Ok(Self::Model),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`ReviewPathStop`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct ReviewPathStop {
+    pub anchor: Anchor,
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    pub reason: Text,
+}
+///`RevisionPermission`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum RevisionPermission {
+    #[serde(rename = "full")]
+    Full,
+    #[serde(rename = "metadata")]
+    Metadata,
+    #[serde(rename = "none")]
+    None,
+}
+impl ::std::convert::TryFrom<&str> for RevisionPermission {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for RevisionPermission {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for RevisionPermission {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Full => f.write_str("full"),
+            Self::Metadata => f.write_str("metadata"),
+            Self::None => f.write_str("none"),
+        }
+    }
+}
+impl ::std::str::FromStr for RevisionPermission {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "full" => Ok(Self::Full),
+            "metadata" => Ok(Self::Metadata),
+            "none" => Ok(Self::None),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///The contract version a document was written under.
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct SchemaVersion(::std::string::String);
+impl ::std::ops::Deref for SchemaVersion {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<SchemaVersion> for ::std::string::String {
+    fn from(value: SchemaVersion) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for SchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^[0-9]+\\.[0-9]+\\.[0-9]+$", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[0-9]+\\.[0-9]+\\.[0-9]+$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for SchemaVersion {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for SchemaVersion {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for SchemaVersion {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for SchemaVersion {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`Side`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum Side {
+    #[serde(rename = "old")]
+    Old,
+    #[serde(rename = "new")]
+    New,
+}
+impl ::std::convert::TryFrom<&str> for Side {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Side {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for Side {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Old => f.write_str("old"),
+            Self::New => f.write_str("new"),
+        }
+    }
+}
+impl ::std::str::FromStr for Side {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "old" => Ok(Self::Old),
+            "new" => Ok(Self::New),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///A snapshot's topology and references, apart from its patches. A count is read from its lists.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct SnapshotManifest {
+    pub analyzers: ::std::vec::Vec<Producer>,
+    pub comparison: Comparison,
+    pub coverage: ::std::vec::Vec<Coverage>,
+    pub edges: ::std::vec::Vec<DependencyEdge>,
+    #[serde(rename = "evidenceIds")]
+    pub evidence_ids: ::std::vec::Vec<Id>,
+    pub files: ::std::vec::Vec<FileChange>,
+    #[serde(rename = "schemaVersion")]
+    pub schema_version: SchemaVersion,
+    #[serde(rename = "snapshotId")]
+    pub snapshot_id: Id,
+    pub subsystems: ::std::vec::Vec<Subsystem>,
+    pub systems: ::std::vec::Vec<System>,
+}
+///`Subsystem`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Subsystem {
+    pub id: Id,
+    pub name: ::std::string::String,
+    #[serde(rename = "systemId")]
+    pub system_id: Id,
+}
+///`System`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct System {
+    pub id: Id,
+    pub name: ::std::string::String,
+}
+///A string with something in it.
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Text(::std::string::String);
+impl ::std::ops::Deref for Text {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<Text> for ::std::string::String {
+    fn from(value: Text) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for Text {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() < 1usize {
+            return Err("shorter than 1 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Text {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for Text {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for Text {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Text {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///A time in UTC, as RFC 3339 writes it.
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct Timestamp(::std::string::String);
+impl ::std::ops::Deref for Timestamp {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<Timestamp> for ::std::string::String {
+    fn from(value: Timestamp) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for Timestamp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        {
+            ::regress::Regex::with_flags(
+                    "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$",
+                    "u",
+                )
+                .unwrap()
+        });
+        if PATTERN.find(value).is_none() {
+            return Err(
+                "doesn't match pattern \"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?Z$\""
+                    .into(),
+            );
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for Timestamp {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for Timestamp {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for Timestamp {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`UnavailableApiErrorCode`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum UnavailableApiErrorCode {
+    #[serde(rename = "unavailable")]
+    Unavailable,
+}
+impl ::std::convert::TryFrom<&str> for UnavailableApiErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UnavailableApiErrorCode {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for UnavailableApiErrorCode {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Unavailable => f.write_str("unavailable"),
+        }
+    }
+}
+impl ::std::str::FromStr for UnavailableApiErrorCode {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "unavailable" => Ok(Self::Unavailable),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///`UnavailableApiErrorReason`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum UnavailableApiErrorReason {
+    #[serde(rename = "restricted")]
+    Restricted,
+    #[serde(rename = "binary")]
+    Binary,
+    #[serde(rename = "missing")]
+    Missing,
+}
+impl ::std::convert::TryFrom<&str> for UnavailableApiErrorReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for UnavailableApiErrorReason {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for UnavailableApiErrorReason {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Restricted => f.write_str("restricted"),
+            Self::Binary => f.write_str("binary"),
+            Self::Missing => f.write_str("missing"),
+        }
+    }
+}
+impl ::std::str::FromStr for UnavailableApiErrorReason {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "restricted" => Ok(Self::Restricted),
+            "binary" => Ok(Self::Binary),
+            "missing" => Ok(Self::Missing),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+/// Error types.
+pub mod error {
+    /// Error from a `TryFrom` or `FromStr` implementation.
+    pub struct ConversionError(::std::borrow::Cow<'static, str>);
+    impl ::std::error::Error for ConversionError {}
+    impl ::std::fmt::Display for ConversionError {
+        fn fmt(
+            &self,
+            f: &mut ::std::fmt::Formatter<'_>,
+        ) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Display::fmt(&self.0, f)
+        }
+    }
+    impl ::std::fmt::Debug for ConversionError {
+        fn fmt(
+            &self,
+            f: &mut ::std::fmt::Formatter<'_>,
+        ) -> Result<(), ::std::fmt::Error> {
+            ::std::fmt::Debug::fmt(&self.0, f)
+        }
+    }
+    impl From<&'static str> for ConversionError {
+        fn from(value: &'static str) -> Self {
+            Self(value.into())
+        }
+    }
+    impl From<String> for ConversionError {
+        fn from(value: String) -> Self {
+            Self(value.into())
+        }
+    }
+}
