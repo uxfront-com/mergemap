@@ -1,5 +1,5 @@
 {
-	"schemaVersion": "3.0.0",
+	"schemaVersion": "3.1.0",
 	"snapshotId": "snap_patterns",
 	"comparison": {
 		"id": "cmp_patterns",
@@ -14,7 +14,7 @@
 		},
 		"engineVersion": "0.1.0",
 		"configurationVersion": "1",
-		"schemaVersion": "3.0.0"
+		"schemaVersion": "3.1.0"
 	},
 	"analyzers": [
 		{

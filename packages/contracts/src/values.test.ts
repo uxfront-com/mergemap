@@ -13,6 +13,22 @@ const tooLarge = 2 ** 32;
 type Case = [record: keyof typeof examples, path: string, value: Json];
 
 const cases: Array<Case> = [
+	["codespace", "version", 0],
+	["codespace", "version", 1.5],
+	["codespace", "version", "1"],
+	["codespace", "version", tooLarge],
+	["codespace", "systems", {}],
+	["codespace", "systems.0.id", ""],
+	["codespace", "systems.0.id", "inferred-system:src"],
+	["codespace", "systems.0.id", "-engine"],
+	["codespace", "systems.0.id", "engine\n"],
+	["codespace", "systems.0.name", ""],
+	["codespace", "systems.0.subsystems", {}],
+	["codespace", "systems.0.subsystems.0.id", "the scheduler"],
+	["codespace", "systems.0.subsystems.0.name", ""],
+	["codespace", "systems.0.subsystems.0.paths", "src/"],
+	["codespace", "systems.0.subsystems.0.paths", [""]],
+	["codespace", "systems.0.subsystems.0.paths", [7]],
 	["comparison", "id", ""],
 	["comparison", "head", "main"],
 	["comparison", "head", commit.toUpperCase()],
@@ -88,6 +104,9 @@ const cases: Array<Case> = [
 	["snapshot-manifest", "unchangedFiles.0.blob", "none"],
 	["snapshot-manifest", "unchangedFiles.0.ownerIds", "sub_storage"],
 	["snapshot-manifest", "unchangedFiles.0.ownerIds", [""]],
+	["snapshot-manifest", "ownership", "codespace"],
+	["snapshot-manifest", "ownership.head.source", "guessed"],
+	["snapshot-manifest", "ownership.base.problem", ""],
 	["snapshot-manifest", "edges.0.kind", "mentions"],
 	["snapshot-manifest", "edges.0.status", "guessed"],
 	["snapshot-manifest", "edges.0.target.kind", "symbol"],
@@ -167,6 +186,10 @@ const unresolved = {
 	...examples["snapshot-manifest"],
 	edges: [{ ...edge, target: { kind: "unresolved", reference: "./missing" } }],
 };
+const changedStatus = {
+	...examples["snapshot-manifest"],
+	edges: [{ ...edge, oldStatus: "candidate" }],
+};
 const root = { ...examples.coverage, scope: { kind: "root", path: "services/api" } };
 
 const otherCases: Array<
@@ -226,6 +249,8 @@ const otherCases: Array<
 	],
 	["unresolved edge", "snapshot-manifest", unresolved, "edges.0.target.kind", "symbol"],
 	["unresolved edge", "snapshot-manifest", unresolved, "edges.0.target.reference", ""],
+	["edge with a changed status", "snapshot-manifest", changedStatus, "edges.0.oldStatus", "guessed"],
+	["edge with a changed status", "snapshot-manifest", changedStatus, "edges.0.oldStatus", null],
 	["coverage of a project root", "coverage", root, "scope.kind", "repository"],
 	["coverage of a project root", "coverage", root, "scope.path", 7],
 	["incompatible_schema_version api-error", "api-error", incompatible, "code", "teapot"],
@@ -357,6 +382,27 @@ const allowed: Array<
 		examples["snapshot-manifest"],
 		"edges.0.status",
 		["resolved", "unresolved", "candidate"],
+	],
+	[
+		"edge with a changed status",
+		"snapshot-manifest",
+		changedStatus,
+		"edges.0.oldStatus",
+		["resolved", "unresolved", "candidate"],
+	],
+	[
+		"snapshot-manifest",
+		"snapshot-manifest",
+		examples["snapshot-manifest"],
+		"ownership.head.source",
+		["codespace", "directories"],
+	],
+	[
+		"codespace",
+		"codespace",
+		examples.codespace,
+		"systems.0.subsystems.0.id",
+		["a", "7", "Core.queue_2-b"],
 	],
 	["evidence", "evidence", evidence, "kind", ["check", "rule", "hypothesis"]],
 	[

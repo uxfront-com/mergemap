@@ -470,6 +470,7 @@ fn edge(producer: &Producer, link: ResolvedEdge, name: &Text) -> DependencyEdge 
         source_file_id: link.source,
         target,
         status,
+        old_status: None,
         producer: producer.clone(),
         anchors: Vec::new(),
     }

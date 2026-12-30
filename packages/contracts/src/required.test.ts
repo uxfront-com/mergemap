@@ -126,7 +126,7 @@ const evidence = {
 };
 
 // What every other shape requires: the fields the 7 records need beyond the contract table, and
-// the 4 records and shared shapes the table has no row for.
+// the 5 records and shared shapes the table has no row for.
 const otherCases: Array<{
 	record: RecordName;
 	of: string;
@@ -154,6 +154,21 @@ const otherCases: Array<{
 		of: "review-mark",
 		document: examples["review-mark"],
 		paths: ["history.0.kind", "history.0.operationId", "history.0.actorId", "history.0.at"],
+	},
+	{
+		record: "codespace",
+		of: "codespace",
+		document: examples.codespace,
+		paths: [
+			"version",
+			"systems",
+			"systems.0.id",
+			"systems.0.name",
+			"systems.0.subsystems",
+			"systems.0.subsystems.0.id",
+			"systems.0.subsystems.0.name",
+			"systems.0.subsystems.0.paths",
+		],
 	},
 	{
 		record: "coverage",
@@ -200,6 +215,9 @@ const otherCases: Array<{
 			"subsystems.0.id",
 			"subsystems.0.name",
 			"subsystems.0.systemId",
+			"ownership.base",
+			"ownership.base.source",
+			"ownership.head",
 			"files",
 			"unchangedFiles",
 			"unchangedFiles.0.fileId",

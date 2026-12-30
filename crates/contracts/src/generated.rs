@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "3.0.0";
+pub const SCHEMA_VERSION: &str = "3.1.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -680,6 +680,120 @@ pub enum Capability {
     #[serde(rename = "unavailable")]
     Unavailable(Text),
 }
+///The `codespace.json` at the root of a repository: its systems, their subsystems and the paths each one owns.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Codespace {
+    pub systems: ::std::vec::Vec<CodespaceSystem>,
+    ///The version of this format. 1 is the only one so far.
+    pub version: ::std::num::NonZeroU32,
+}
+///No two systems share one, and no two subsystems do.
+#[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[serde(transparent)]
+pub struct CodespaceId(::std::string::String);
+impl ::std::ops::Deref for CodespaceId {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<CodespaceId> for ::std::string::String {
+    fn from(value: CodespaceId) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for CodespaceId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        static PATTERN: ::std::sync::LazyLock<::regress::Regex> = ::std::sync::LazyLock::new(||
+        { ::regress::Regex::with_flags("^[A-Za-z0-9][A-Za-z0-9._-]*$", "u").unwrap() });
+        if PATTERN.find(value).is_none() {
+            return Err("doesn't match pattern \"^[A-Za-z0-9][A-Za-z0-9._-]*$\"".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for CodespaceId {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl ::std::fmt::Display for CodespaceId {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl ::std::str::FromStr for CodespaceId {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value)
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for CodespaceId {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(
+                ::std::string::String::deserialize(deserializer)?,
+            )
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
+}
+///`CodespaceSubsystem`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct CodespaceSubsystem {
+    pub id: CodespaceId,
+    pub name: Text,
+    ///Files, and folders with everything under them, from the root of the repository. A slash at the end is optional, and there are no wildcards.
+    pub paths: ::std::vec::Vec<Text>,
+}
+///`CodespaceSystem`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct CodespaceSystem {
+    pub id: CodespaceId,
+    pub name: Text,
+    pub subsystems: ::std::vec::Vec<CodespaceSubsystem>,
+}
 ///The pinned pair of revisions a review reads.
 #[derive(
     ::serde::Deserialize,
@@ -923,6 +1037,14 @@ pub struct DependencyEdge {
     pub anchors: ::std::vec::Vec<Anchor>,
     pub id: Id,
     pub kind: DependencyEdgeKind,
+    ///The edge's status on the base, only where it differs from `status`, which is then the head's.
+    #[serde(
+        rename = "oldStatus",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub old_status: ::std::option::Option<DependencyEdgeStatus>,
     pub producer: Producer,
     #[serde(rename = "sourceFileId")]
     pub source_file_id: Id,
@@ -1777,6 +1899,84 @@ impl<'de> ::serde::Deserialize<'de> for ObjectId {
             })
     }
 }
+///`OwnershipSource`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct OwnershipSource {
+    ///Why the revision's `codespace.json` couldn't be used, in one sentence.
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub problem: ::std::option::Option<Text>,
+    ///`directories` means the owners are inferred from the folders, since `codespace.json` gave none.
+    pub source: OwnershipSourceSource,
+}
+///`directories` means the owners are inferred from the folders, since `codespace.json` gave none.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum OwnershipSourceSource {
+    #[serde(rename = "codespace")]
+    Codespace,
+    #[serde(rename = "directories")]
+    Directories,
+}
+impl ::std::convert::TryFrom<&str> for OwnershipSourceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for OwnershipSourceSource {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for OwnershipSourceSource {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Codespace => f.write_str("codespace"),
+            Self::Directories => f.write_str("directories"),
+        }
+    }
+}
+impl ::std::str::FromStr for OwnershipSourceSource {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "codespace" => Ok(Self::Codespace),
+            "directories" => Ok(Self::Directories),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 ///`Pattern`
 #[derive(
     ::serde::Deserialize,
@@ -2409,6 +2609,12 @@ pub struct SnapshotManifest {
     #[serde(rename = "evidenceIds")]
     pub evidence_ids: ::std::vec::Vec<Id>,
     pub files: ::std::vec::Vec<FileChange>,
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub ownership: ::std::option::Option<SnapshotOwnership>,
     #[serde(rename = "schemaVersion")]
     pub schema_version: SchemaVersion,
     #[serde(rename = "snapshotId")]
@@ -2418,6 +2624,22 @@ pub struct SnapshotManifest {
     ///The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
     #[serde(rename = "unchangedFiles")]
     pub unchanged_files: ::std::vec::Vec<UnchangedFile>,
+}
+///Where the owners on each side come from. A manifest without it doesn't say.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct SnapshotOwnership {
+    pub base: OwnershipSource,
+    pub head: OwnershipSource,
 }
 ///An edge, and where in its source file it comes from. The edge's `anchors` is empty: whoever assembles the snapshot builds the anchors from the spans.
 #[derive(

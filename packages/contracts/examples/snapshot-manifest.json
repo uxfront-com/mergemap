@@ -1,5 +1,5 @@
 {
-	"schemaVersion": "3.0.0",
+	"schemaVersion": "3.1.0",
 	"snapshotId": "snap_482",
 	"comparison": {
 		"id": "cmp_482",
@@ -14,7 +14,7 @@
 		},
 		"engineVersion": "0.1.0",
 		"configurationVersion": "1",
-		"schemaVersion": "3.0.0"
+		"schemaVersion": "3.1.0"
 	},
 	"analyzers": [
 		{
@@ -44,6 +44,15 @@
 			"systemId": "sys_data"
 		}
 	],
+	"ownership": {
+		"base": {
+			"source": "directories",
+			"problem": "The codespace.json of the base isn't valid JSON."
+		},
+		"head": {
+			"source": "codespace"
+		}
+	},
 	"files": [
 		{
 			"fileId": "file_scheduler",
