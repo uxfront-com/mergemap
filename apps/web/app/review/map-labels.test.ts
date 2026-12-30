@@ -58,3 +58,10 @@ test("only a label that leads may cover another point", () => {
 	const leading = label("one", 200, 150, { leads: true });
 	expect(placeLabels([leading, ...around], area).get("one")).toEqual({ left: 150, top: 120 });
 });
+
+test("a crowded label slides along its point, where its other places have none", () => {
+	const around = [130, 170].flatMap((y) => [160, 300].map((x) => label(`${x} ${y}`, x, y)));
+	const beside = [label("before", 160, 150), label("after", 240, 150)];
+	const places = placeLabels([label("one", 200, 150), ...around, ...beside], area);
+	expect(places.get("one")).toEqual({ left: 175, top: 120 });
+});

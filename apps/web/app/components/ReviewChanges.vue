@@ -304,7 +304,12 @@ const isDone = computed(() => reviewed.value === files.length);
 
 /* The diff needs the room more than the map does here. */
 .review-changes .impact-map-stage {
-	block-size: clamp(12rem, 24vh, 18rem);
+	block-size: clamp(14rem, 24vh, 18rem);
+}
+
+/* A map this low has room for its names alone. A point's own name still has its count. */
+.review-changes .impact-map-label small {
+	display: none;
 }
 
 .review-columns {
@@ -461,11 +466,6 @@ const isDone = computed(() => reviewed.value === files.length);
 }
 
 @media (max-width: 56rem) {
-	/* The least height that has room for the label of every system. */
-	.review-changes .impact-map-stage {
-		block-size: clamp(14rem, 24vh, 18rem);
-	}
-
 	.review-columns {
 		grid-template-columns: minmax(0, 1fr);
 	}

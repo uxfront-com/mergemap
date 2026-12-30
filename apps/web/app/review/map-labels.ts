@@ -18,6 +18,8 @@ export interface LabelPlace {
 /** From a point's center to its label, and the free room around a point that no label covers. */
 const POINT_GAP = 10;
 const POINT_ROOM = 7;
+/** How much of a label is before its point when it slides, from all of it to none. */
+const SLIDES = [1, 0.875, 0.75, 0.625, 0.375, 0.25, 0.125, 0];
 /** The least room between two labels. */
 const LABEL_GAP = 2;
 
@@ -67,6 +69,13 @@ export function placeLabels(
 			{ ...size, left: before, top: above },
 			{ ...size, left: after, top: below },
 			{ ...size, left: before, top: below },
+			// Slid along its point, for a crowded map. It still touches the room around the point.
+			...SLIDES.flatMap((slide) => [
+				{ ...size, left: x - width * slide, top: above },
+				{ ...size, left: x - width * slide, top: below },
+				{ ...size, left: after, top: y - height * slide },
+				{ ...size, left: before, top: y - height * slide },
+			]),
 		];
 		const free = candidates.filter(
 			(box) => isWithin(box, area) && ![...placed.values()].some((other) => overlap(box, other)),
