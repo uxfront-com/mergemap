@@ -234,6 +234,7 @@ const isDone = computed(() => reviewed.value === files.length);
 						:names="names"
 						:comments="work.notes.comments"
 						:drafts="work.notes.drafts"
+						:unsaved="work.unsaved"
 						:is-marked="work.marked.has(file.fileId)"
 						:is-saved="work.saving"
 						:saved-where="work.savedWhere"

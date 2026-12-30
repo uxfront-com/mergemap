@@ -2,14 +2,14 @@ import { ReviewApiError, reviewClient } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
 import type { ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
 import { blobsOf } from "@mergemap/review";
-import { ref } from "vue";
+import { computed, ref, shallowRef } from "vue";
 
 import { missing, missingAt } from "./address";
 import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
-import { withComment, withDraft, withoutComment } from "./notes";
+import { anchorIn, spotKey, spotOf, withComment, withDraft, withoutComment } from "./notes";
 import { NotFoundError, NotSavedError } from "./provider";
-import type { Milestone, Notes, Review, ReviewProvider, SavedWork } from "./provider";
+import type { Milestone, Notes, Place, Review, ReviewProvider, SavedWork } from "./provider";
 
 const noSession = "This page has no session. Run mergemap again and open its link.";
 
@@ -38,13 +38,23 @@ function unsavedText(error: unknown): string | undefined {
 }
 
 /**
+ * What can fail apart from the rest: the session, what the reviewer did, and the draft of a place.
+ * Saving one says nothing of another, whose text may still be unsaved.
+ */
+type Subject = "session" | "event" | `draft ${string}`;
+
+const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
+
+/**
  * Serves the review a run of the `mergemap` command opened, and saves the reviewer's work through
  * it. A local review has one comparison, no pattern and no finding.
  */
 export function liveReviews(fetch: Fetch): ReviewProvider {
 	const client = reviewClient(fetch);
 	const local = localRoutes(fetch);
-	const problem = ref<string>();
+	/** Why each thing that isn't saved wasn't, with the last failure last. */
+	const failures = shallowRef<ReadonlyMap<Subject, string>>(new Map());
+	const problem = computed(() => [...failures.value.values()].at(-1));
 	const notices = ref<Array<string>>([]);
 	const start = ref<{ reviewId: string; label: string }>();
 	/** The work on each snapshot that was opened, as the server last said it is. */
@@ -54,13 +64,22 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 	/** One write after another, so a draft typed first never lands last. */
 	const inTurn = browserLock(undefined);
 
+	/** Forgets the failures of these, which are saved now. */
+	const settle = (...saved: Array<Subject>): void => {
+		failures.value = new Map([...failures.value].filter(([subject]) => !saved.includes(subject)));
+	};
+	const fail = (subject: Subject, text: string): void => {
+		settle(subject);
+		failures.value = new Map([...failures.value, [subject, text]]);
+	};
+
 	/** Waits for the server, and says so on the page when the session is gone. */
 	async function answerTo<T>(asked: Promise<T>): Promise<T> {
 		try {
 			return await asked;
 		} catch (error) {
 			if (isRefusedAs(error, "unauthenticated")) {
-				problem.value = noSession;
+				fail("session", noSession);
 				// The server's own words are for an app that has a way to sign in.
 				throw new ReviewApiError(error.status, { ...error.error, message: noSession });
 			}
@@ -78,9 +97,14 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 		return work;
 	};
 
-	/** Runs one write, and keeps what it changed once all of it is saved. */
+	/**
+	 * Runs one write, and keeps what it changed once all of it is saved.
+	 *
+	 * @param subjects What it saves. A failure is the first one's, and stands until that is saved.
+	 */
 	const save = <Part extends Partial<SavedWork>>(
 		review: Review,
+		subjects: [Subject, ...Array<Subject>],
 		write: () => Promise<(work: SavedWork) => Part>,
 	): Promise<Part> =>
 		inTurn(review.id, async () => {
@@ -89,14 +113,14 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 				const work = workOn(review);
 				const part = change(work);
 				held.set(review.manifest.snapshotId, { ...work, ...part });
-				problem.value = undefined;
+				settle("session", ...subjects);
 				return part;
 			} catch (error) {
 				const text = unsavedText(error);
 				if (text === undefined) {
 					throw error;
 				}
-				problem.value = text;
+				fail(subjects[0], text);
 				throw new NotSavedError(text, { cause: error });
 			}
 		});
@@ -133,7 +157,7 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 	}
 
 	async function changeMark(review: Review, action: ReviewAction & { fileId: string }) {
-		const { marks } = await save(review, async () => {
+		const { marks } = await save(review, ["event"], async () => {
 			const answer = await send(review, `file ${action.fileId}`, () => action);
 			const written = new Map(answer.marks.map((mark) => [mark.fileId, mark]));
 			return (work) => ({
@@ -144,9 +168,10 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 	}
 	async function changeNotes(
 		review: Review,
+		subjects: [Subject, ...Array<Subject>],
 		write: () => Promise<(notes: Notes) => Notes>,
 	): Promise<Notes> {
-		const { notes } = await save(review, async () => {
+		const { notes } = await save(review, subjects, async () => {
 			const change = await write();
 			return (work) => ({ notes: change(work.notes) });
 		});
@@ -262,14 +287,14 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 				changeMark(review, { kind: "mark-file", fileId, contextDigest }),
 			unmark: (review, fileId) => changeMark(review, { kind: "unmark-file", fileId }),
 			keepDraft: (review, place, body) =>
-				changeNotes(review, async () => {
-					const draft = { anchor: await place, body: body.trim() === "" ? "" : body };
+				changeNotes(review, [draftAt(place)], async () => {
+					const draft = { anchor: await anchorIn(place), body: body.trim() === "" ? "" : body };
 					await answerTo(local.keepDraft(review.id, draft));
 					return (notes) => withDraft(notes, draft.anchor, draft.body);
 				}),
 			addComment: (review, place, body) =>
-				changeNotes(review, async () => {
-					const anchor = await place;
+				changeNotes(review, ["event", draftAt(place)], async () => {
+					const anchor = await anchorIn(place);
 					const { fileId, target } = anchor;
 					const { event } = await send(
 						review,
@@ -281,12 +306,12 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 					return (notes) => withComment(notes, comment);
 				}),
 			removeComment: (review, commentId) =>
-				changeNotes(review, async () => {
+				changeNotes(review, ["event"], async () => {
 					await send(review, `comment ${commentId}`, () => ({ kind: "remove-comment", commentId }));
 					return (notes) => withoutComment(notes, commentId);
 				}),
 			restoreComment: (review, comment) =>
-				changeNotes(review, async () => {
+				changeNotes(review, ["event"], async () => {
 					const { id: commentId } = comment;
 					await send(review, `comment ${commentId}`, () => ({
 						kind: "restore-comment",
@@ -295,7 +320,7 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 					return (notes) => ({ ...notes, comments: [...notes.comments, comment] });
 				}),
 			decide: (review, kind, body) =>
-				changeNotes(review, async () => {
+				changeNotes(review, ["event"], async () => {
 					const { event } = await send(review, "decision", () => ({
 						kind: "decide",
 						decision: kind,

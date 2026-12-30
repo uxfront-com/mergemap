@@ -6,8 +6,9 @@ import { computed, shallowRef, watch } from "vue";
 
 import { behaviorAround } from "../review/behavior";
 import type { GroupPreview } from "../review/groups";
+import { spotKey, spotOf } from "../review/notes";
 import { NotSavedError } from "../review/provider";
-import type { Notes, Place, Review } from "../review/provider";
+import type { Notes, Place, Review, Spot } from "../review/provider";
 import { pathOf } from "../review/selection";
 import { useReviewProvider, useReviewStore } from "./review";
 
@@ -28,6 +29,9 @@ async function isSaved(action: Promise<unknown>): Promise<boolean> {
 		throw error;
 	}
 }
+
+/** What a draft goes by among those of every review. */
+const draftKey = (on: Review, place: Place): string => `${on.id} ${spotKey(spotOf(place))}`;
 
 /** The reviewer's own work on the open review: marks, comments, drafts and the decision. */
 export const useWorkStore = defineStore("work", () => {
@@ -119,12 +123,40 @@ export const useWorkStore = defineStore("work", () => {
 		const on = opened();
 		return isSaved(change(on).then((notes) => keep(on, { notes })));
 	}
+	/**
+	 * The last text of each draft until it's saved, by its review and spot. The page holds the only
+	 * copy, so it outlasts its editor and a visit to another review.
+	 */
+	const unsaved = shallowRef<ReadonlyMap<string, Spot & { reviewId: string; body: string }>>(
+		new Map(),
+	);
+	/** Lets go of a draft that's saved, unless something else was typed since. */
+	function letGo(key: string, body: string): void {
+		if (unsaved.value.get(key)?.body === body) {
+			unsaved.value = new Map([...unsaved.value].filter(([held]) => held !== key));
+		}
+	}
 	/** Keeps an unsent comment of its place. An empty one is no draft. */
-	const keepDraft = (anchor: Place, body: string) =>
-		changeNotes((on) => provider.work.keepDraft(on, anchor, body));
+	async function keepDraft(place: Place, body: string): Promise<boolean> {
+		const on = opened();
+		const key = draftKey(on, place);
+		const held = { ...spotOf(place), reviewId: on.id, body };
+		unsaved.value = new Map([...unsaved.value, [key, held]]);
+		const isKept = await changeNotes(() => provider.work.keepDraft(on, place, body));
+		if (isKept) {
+			letGo(key, body);
+		}
+		return isKept;
+	}
 	/** Adds a comment, which takes the place of its draft, and says whether that was saved. */
-	const addComment = (anchor: Place, body: string) =>
-		changeNotes((on) => provider.work.addComment(on, anchor, body));
+	async function addComment(place: Place, body: string): Promise<boolean> {
+		const on = opened();
+		const isAdded = await changeNotes(() => provider.work.addComment(on, place, body));
+		if (isAdded) {
+			letGo(draftKey(on, place), body);
+		}
+		return isAdded;
+	}
 	const removeComment = (id: string) => changeNotes((on) => provider.work.removeComment(on, id));
 	/** Puts back a comment that was removed. */
 	const restoreComment = (comment: Comment) =>
@@ -142,6 +174,9 @@ export const useWorkStore = defineStore("work", () => {
 		marks,
 		marked,
 		notes,
+		unsaved: computed(() =>
+			[...unsaved.value.values()].filter(({ reviewId }) => reviewId === review.value?.id),
+		),
 		mark,
 		toggleMark,
 		markGroup,

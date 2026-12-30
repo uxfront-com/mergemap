@@ -12,7 +12,7 @@ import { unanalyzed } from "../review/coverage";
 import { linesAt, placeNotes } from "../review/placement";
 import { citedPlaces, lineText } from "../review/places";
 import type { CitedPlace } from "../review/places";
-import type { Place, Review, ReviewProvider } from "../review/provider";
+import type { Place, Review, ReviewProvider, Spot } from "../review/provider";
 import type { Selected, SelectedFile } from "../review/selection";
 import type { PatchState } from "../stores/patch";
 import { isSamePlace } from "../stores/work";
@@ -23,26 +23,39 @@ import EvidenceNote from "./EvidenceNote.vue";
 import { stepTo } from "./step-focus";
 
 /** One file at a time, so the reader keys it by the file's ID. */
-const { review, file, selected, patch, names, comments, drafts, anchorOf, keepDraft, addComment } =
-	defineProps<{
-		review: Review;
-		file: SelectedFile;
-		selected: Selected;
-		patch: PatchState;
-		/** What each file goes by. */
-		names: Map<string, string>;
-		comments: Array<Comment>;
-		drafts: Array<{ anchor: Anchor; body: string }>;
-		isMarked: boolean;
-		isSaved: boolean;
-		savedWhere: ReviewProvider["savedWhere"];
-		/** Saves an unsent comment. */
-		keepDraft: (anchor: Place, body: string) => Promise<boolean>;
-		/** Adds a comment, and says whether that was saved. */
-		addComment: (anchor: Place, body: string) => Promise<boolean>;
-		/** Gives the anchor of a line, or of the whole file. It rejects a line the file doesn't have. */
-		anchorOf: (line?: FileLine) => Promise<Anchor>;
-	}>();
+const {
+	review,
+	file,
+	selected,
+	patch,
+	names,
+	comments,
+	drafts,
+	unsaved,
+	anchorOf,
+	keepDraft,
+	addComment,
+} = defineProps<{
+	review: Review;
+	file: SelectedFile;
+	selected: Selected;
+	patch: PatchState;
+	/** What each file goes by. */
+	names: Map<string, string>;
+	comments: Array<Comment>;
+	drafts: Array<{ anchor: Anchor; body: string }>;
+	/** The drafts whose last text wasn't saved, which is still what the reviewer wrote. */
+	unsaved: Array<Spot & { body: string }>;
+	isMarked: boolean;
+	isSaved: boolean;
+	savedWhere: ReviewProvider["savedWhere"];
+	/** Saves an unsent comment. */
+	keepDraft: (anchor: Place, body: string) => Promise<boolean>;
+	/** Adds a comment, and says whether that was saved. */
+	addComment: (anchor: Place, body: string) => Promise<boolean>;
+	/** Gives the anchor of a line, or of the whole file. It rejects a line the file doesn't have. */
+	anchorOf: (line?: FileLine) => Promise<Anchor>;
+}>();
 const emit = defineEmits<{
 	retry: [];
 	toggle: [];
@@ -124,23 +137,37 @@ const wholeFile = "file";
 const editing = ref<string>();
 const nameOf = ({ target }: Anchor): string =>
 	target.kind === "file" ? wholeFile : lineName({ side: target.side, number: target.startLine });
-const draftNames = computed(
+/** The saved text of each draft on this file, by its line's name. */
+const savedDrafts = computed(
 	() =>
 		new Map(drafts.filter(({ anchor }) => onFile(anchor)).map((d) => [nameOf(d.anchor), d.body])),
+);
+/** What was last written in each place that has something, saved or not. */
+const written = computed(
+	() =>
+		new Map(
+			[
+				...savedDrafts.value,
+				...unsaved
+					.filter(({ fileId }) => fileId === file.fileId)
+					.map(({ line, body }) => [line ? lineName(line) : wholeFile, body] as const),
+			].filter(([, body]) => body.trim() !== ""),
+		),
 );
 const placeName = ({ side, number }: FileLine): string =>
 	side === "old" ? `removed line ${number}` : `line ${number}`;
 const commentLabel = (name: string, where: string): string =>
-	`${draftNames.value.has(name) ? "Continue your draft" : "Comment"} on ${where}`;
+	`${written.value.has(name) ? "Continue your draft" : "Comment"} on ${where}`;
 
 const section = useTemplateRef("section");
 const opener = (name: string) =>
 	section.value?.querySelector<HTMLElement>(`[data-comment-on="${name}"]`);
 
-/** Gives the anchor of the open editor's place, which every draft of it is saved with. */
-let editingAnchor: (() => Promise<Anchor>) | undefined;
-/** Asks for an anchor once, and again only after it couldn't be had. */
-function askOnce(line?: FileLine): () => Promise<Anchor> {
+/** Gives the open editor's place, which every draft of it is saved with. */
+let editingPlace: (() => Place) | undefined;
+/** Asks for a place's anchor once, and again only after it couldn't be had. */
+function askOnce(line?: FileLine): () => Place {
+	const { fileId } = file;
 	let asked: Promise<Anchor> | undefined;
 	return () => {
 		if (asked === undefined) {
@@ -148,7 +175,7 @@ function askOnce(line?: FileLine): () => Promise<Anchor> {
 			// Who writes with it hears of the failure. This only lets the next write ask again.
 			asked.catch(() => (asked = undefined));
 		}
-		return asked;
+		return { fileId, line, anchor: asked };
 	};
 }
 function edit(name: string, line?: FileLine): void {
@@ -156,8 +183,8 @@ function edit(name: string, line?: FileLine): void {
 		close();
 		return;
 	}
-	editingAnchor = askOnce(line);
-	void editingAnchor();
+	editingPlace = askOnce(line);
+	editingPlace();
 	editing.value = name;
 }
 function close(): void {
@@ -168,8 +195,8 @@ function close(): void {
 	}
 }
 function draft(body: string): void {
-	if (editingAnchor !== undefined) {
-		void keepDraft(editingAnchor(), body);
+	if (editingPlace !== undefined) {
+		void keepDraft(editingPlace(), body);
 	}
 }
 /** Whether a comment is on its way, since a second press would add it twice. */
@@ -177,12 +204,12 @@ let isAdding = false;
 /** Adds the comment. Its editor closes only once it's saved, so what was typed is never lost. */
 async function add(body: string): Promise<void> {
 	const name = editing.value;
-	if (editingAnchor === undefined || isAdding) {
+	if (editingPlace === undefined || isAdding) {
 		return;
 	}
 	isAdding = true;
 	try {
-		if ((await addComment(editingAnchor(), body)) && editing.value === name) {
+		if ((await addComment(editingPlace(), body)) && editing.value === name) {
 			close();
 		}
 	} finally {
@@ -336,7 +363,7 @@ defineExpose({
 					@click="edit(wholeFile)"
 				>
 					<template #icon>
-						<MessageSquareText v-if="draftNames.has(wholeFile)" class="has-draft" :size="16" />
+						<MessageSquareText v-if="written.has(wholeFile)" class="has-draft" :size="16" />
 						<MessageSquarePlus v-else :size="16" />
 					</template>
 				</UiButton>
@@ -398,7 +425,8 @@ defineExpose({
 				<CommentEditor
 					v-if="editing === wholeFile"
 					where="this file"
-					:draft="draftNames.get(wholeFile) ?? ''"
+					:draft="written.get(wholeFile) ?? ''"
+					:saved="savedDrafts.get(wholeFile) ?? ''"
 					:is-saved="isSaved"
 					:saved-where="savedWhere"
 					@input="draft"
@@ -445,7 +473,7 @@ defineExpose({
 									@click="edit(lineName(line.at), line.at)"
 								>
 									<MessageSquareText
-										v-if="draftNames.has(lineName(line.at))"
+										v-if="written.has(lineName(line.at))"
 										class="has-draft"
 										:size="14"
 										aria-hidden="true"
@@ -484,7 +512,8 @@ defineExpose({
 							<td colspan="5">
 								<CommentEditor
 									:where="placeName(line.at)"
-									:draft="draftNames.get(lineName(line.at)) ?? ''"
+									:draft="written.get(lineName(line.at)) ?? ''"
+									:saved="savedDrafts.get(lineName(line.at)) ?? ''"
 									:is-saved="isSaved"
 									:saved-where="savedWhere"
 									@input="draft"

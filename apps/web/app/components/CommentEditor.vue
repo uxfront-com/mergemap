@@ -4,12 +4,14 @@ import { onMounted, ref, useId, useTemplateRef } from "vue";
 
 import type { ReviewProvider } from "../review/provider";
 
-const { where, draft } = defineProps<{
+const { where, draft, saved } = defineProps<{
 	/** What the comment is on, like `line 89`. */
 	where: string;
 	/** What was typed here before. */
 	draft: string;
-	/** Whether what's typed is saved. */
+	/** What's saved of it, which is behind what's typed until each save is done. */
+	saved: string;
+	/** Whether work is being saved at all. */
 	isSaved: boolean;
 	savedWhere: ReviewProvider["savedWhere"];
 }>();
@@ -68,7 +70,7 @@ function closeOnEscape(event: KeyboardEvent): void {
 			@update:model-value="type"
 		/>
 		<div class="comment-actions">
-			<small v-if="isSaved && body !== ''">Saved {{ savedWhere }}</small>
+			<small v-if="isSaved && body !== '' && body === saved">Saved {{ savedWhere }}</small>
 			<UiButton label="Close" variant="quiet" @click="emit('close')" />
 			<UiButton label="Add comment" type="submit" />
 		</div>

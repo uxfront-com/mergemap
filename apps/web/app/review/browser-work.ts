@@ -4,7 +4,7 @@ import type { BatchResult, MarkRequest, MarkScope } from "@mergemap/review";
 import { computed } from "vue";
 
 import type { BrowserStore } from "./browser-store";
-import { withComment, withDraft, withoutComment } from "./notes";
+import { anchorIn, withComment, withDraft, withoutComment } from "./notes";
 import type { Notes, Review, ReviewProvider } from "./provider";
 
 /** What one click asks for. Each has an operation of its own, so repeating a click counts. */
@@ -79,11 +79,11 @@ export function browserWork({
 				return { removed: removed.length, marks: await listMarks(scope) };
 			},
 			async keepDraft(review, place, body) {
-				const anchor = await place;
+				const anchor = await anchorIn(place);
 				return change(review, (saved) => withDraft(saved, anchor, body));
 			},
 			async addComment(review, place, body) {
-				const anchor = await place;
+				const anchor = await anchorIn(place);
 				const comment = {
 					id: crypto.randomUUID(),
 					anchor,

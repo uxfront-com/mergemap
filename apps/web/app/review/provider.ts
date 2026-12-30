@@ -102,8 +102,14 @@ export interface ReviewWork {
 	setResolved(review: Review, evidenceId: string, isResolved: boolean): Promise<Notes>;
 }
 
-/** An anchor to write at. One still being asked for is a part of the action that needs it. */
-export type Place = Anchor | Promise<Anchor>;
+/** Where a comment goes: a line of a file, or the whole file. */
+export interface Spot {
+	fileId: string;
+	line?: FileLine;
+}
+
+/** An anchor to write at, or a spot whose anchor is still asked for, as a part of the write. */
+export type Place = Anchor | (Spot & { anchor: Promise<Anchor> });
 
 /** What a run of the `mergemap` command times: the map is drawn, or the open file's diff shows. */
 export type Milestone = "map" | "patch";

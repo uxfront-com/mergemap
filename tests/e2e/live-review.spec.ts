@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 
 import { madeUpCommand } from "../../apps/web/app/review/live-support";
 import { files, madeUpReview, movedOn } from "../../packages/api/src/made-up-review";
+import type { DependencyEdge } from "../../packages/contracts/src/index";
 
 // The built app as the `mergemap` command serves it: the page names the local provider, and a
 // made-up command in the test's own process answers its requests.
@@ -92,6 +93,7 @@ const alert = (page: Page, text: string) => page.getByRole("alert").filter({ has
 const code = (page: Page) => page.getByRole("region", { name: "Code diff" });
 const details = (page: Page) => page.getByRole("region", { name: "Impact details" });
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const savedText = (page: Page) => page.getByText("Saved on this machine", { exact: true });
 const editor = (page: Page) => page.getByRole("textbox", { name: "Comment on line 2" });
 const milestones = ({ command }: Awaited<ReturnType<typeof serve>>) =>
 	command.received.filter(({ path }) => path === "/api/local/milestones").map(({ body }) => body);
@@ -141,6 +143,36 @@ test("C3: no tab says that dependencies are absent or complete when nothing was 
 	expect(problems).toEqual([]);
 });
 
+test("C3: an area whose connections aren't listed doesn't say that it has none", async ({
+	page,
+}) => {
+	const review = await unanalyzedReview();
+	const edge = {
+		kind: "imports" as const,
+		sourceFileId: files.changed,
+		producer: { id: "made-up", version: "1" },
+		anchors: [],
+	} satisfies Partial<DependencyEdge>;
+	const edges: Array<DependencyEdge> = [
+		{ ...edge, id: "edge_in", status: "resolved", target: { kind: "file", fileId: files.binary } },
+		{
+			...edge,
+			id: "edge_out",
+			status: "unresolved",
+			target: { kind: "unresolved", reference: "x" },
+		},
+	];
+	for (const listed of edges) {
+		const manifest = { ...review.manifest, edges: [listed] };
+		await serve(page, await madeUpCommand({ ...review, manifest }));
+		await page.goto("/reviews/rev_1?area=sub_src");
+		await expect(details(page)).toContainText(
+			"Some files weren't analyzed, so there may be more dependencies.",
+		);
+		await page.unrouteAll();
+	}
+});
+
 test("C14: what a reviewer writes is saved on this machine, for a browser that kept nothing", async ({
 	page,
 	browser,
@@ -149,7 +181,7 @@ test("C14: what a reviewer writes is saved on this machine, for a browser that k
 	await page.goto(changes);
 	await button(page, "Comment on line 2").click();
 	await editor(page).fill("Why 3?");
-	await expect(page.getByText("Saved on this machine", { exact: true })).toBeVisible();
+	await expect(savedText(page)).toBeVisible();
 	await button(page, "Add comment").click();
 	await expect(editor(page)).toHaveCount(0);
 	await expect(code(page).locator("[data-comment]")).toContainText("Why 3?");
@@ -181,11 +213,11 @@ test("C14: a write that fails keeps what was typed, says why and shows nothing a
 	await page.goto(changes);
 	await button(page, "Comment on line 2").click();
 	await editor(page).fill("Why");
-	await expect(page.getByText("Saved on this machine", { exact: true })).toBeVisible();
+	await expect(savedText(page)).toBeVisible();
 	state.isUp = false;
 	await editor(page).fill("Why 3?");
 	await expect(alert(page, stopped)).toBeVisible();
-	await expect(page.getByText("Saved on this machine", { exact: true })).toHaveCount(0);
+	await expect(savedText(page)).toHaveCount(0);
 	await button(page, "Add comment").click();
 	await expect(editor(page)).toHaveValue("Why 3?");
 	await expect(code(page).locator("[data-comment]")).toHaveCount(0);
@@ -228,7 +260,7 @@ test("C14: a place that couldn't be asked for is asked for again by the next wri
 	await expect(alert(page, stopped)).toBeVisible();
 	state.isUp = true;
 	await editor(page).fill("Why?");
-	await expect(page.getByText("Saved on this machine", { exact: true })).toBeVisible();
+	await expect(savedText(page)).toBeVisible();
 	await expect(alert(page, stopped)).toHaveCount(0);
 });
 
@@ -282,7 +314,7 @@ test("C17: the page reports the map, and a patch or the sentence in its place, o
 	await expect.poll(sorted).toEqual([{ name: "map" }]);
 });
 
-test("the home page leads to the review this run opened, and to no recorded one", async ({
+test("C1: the home page leads to the review this run opened, and to no recorded one", async ({
 	page,
 }) => {
 	await serve(page);
@@ -297,4 +329,102 @@ test("the home page leads to the review this run opened, and to no recorded one"
 	await page.getByRole("link", { name: "the one this run of mergemap opened" }).click();
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText("limit-retries");
 	expect(recorded).toEqual([]);
+});
+
+/** What a test makes of the drafts a page saves. */
+interface DraftAnswers {
+	answer: "saved" | "refused" | "none";
+}
+/** Takes a test's say on whether drafts are saved, refused, or never answered. */
+async function onDrafts(page: Page) {
+	const error = { code: "internal_error", message: "Something went wrong." };
+	const drafts: DraftAnswers = { answer: "saved" };
+	await page.route("**/drafts", async (route) => {
+		if (route.request().method() !== "PUT" || drafts.answer === "saved") {
+			await route.fallback();
+		} else if (drafts.answer === "refused") {
+			await route.fulfill({ status: 500, json: error });
+		}
+	});
+	return drafts;
+}
+const unsaved = "This wasn't saved.";
+
+test("C14: a draft that wasn't saved is never shown as saved, whatever is saved after it", async ({
+	page,
+}) => {
+	const { command } = await serve(page);
+	const drafts = await onDrafts(page);
+	await page.goto(changes);
+	await button(page, "Comment on line 2").click();
+	await editor(page).fill("Why");
+	await expect(savedText(page)).toBeVisible();
+	drafts.answer = "refused";
+	await editor(page).fill("Why 3?");
+	await expect(alert(page, unsaved)).toBeVisible();
+	await button(page, "Reviewed").click();
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+	expect(command.drafts().map(({ body }) => body)).toEqual(["Why"]);
+	await expect(savedText(page)).toHaveCount(0);
+	await expect(alert(page, unsaved)).toBeVisible();
+});
+
+test("C14: a draft whose save is never answered isn't shown as saved, and outlasts its editor", async ({
+	page,
+}) => {
+	await serve(page);
+	const drafts = await onDrafts(page);
+	await page.goto(changes);
+	await button(page, "Comment on line 2").click();
+	await editor(page).fill("Why");
+	await expect(savedText(page)).toBeVisible();
+	drafts.answer = "none";
+	const asked = page.waitForRequest((request) => request.method() === "PUT");
+	await editor(page).fill("Why 3?");
+	await asked;
+	await expect(savedText(page)).toHaveCount(0);
+	await button(page, "Close").click();
+	await button(page, "Continue your draft on line 2").click();
+	await expect(editor(page)).toHaveValue("Why 3?");
+	await expect(savedText(page)).toHaveCount(0);
+});
+
+test("C14: text that wasn't saved outlasts its editor and a visit to another file, until it's saved", async ({
+	page,
+}) => {
+	const { command } = await serve(page);
+	const drafts = await onDrafts(page);
+	await page.goto(changes);
+	await button(page, "Comment on line 2").click();
+	drafts.answer = "refused";
+	await editor(page).fill("Why 3?");
+	await expect(alert(page, unsaved)).toBeVisible();
+	drafts.answer = "saved";
+
+	await button(page, "Comment on this file").click();
+	const onFile = page.getByRole("textbox", { name: "Comment on this file" });
+	await onFile.fill("Fine.");
+	await expect.poll(() => command.drafts().map(({ body }) => body)).toEqual(["Fine."]);
+	await expect(alert(page, unsaved)).toBeVisible();
+	drafts.answer = "refused";
+	await onFile.fill("Fine now.");
+	await expect(savedText(page)).toHaveCount(0);
+	await button(page, "Mark & next").click();
+	await expect(code(page)).toContainText("This is a binary file.");
+	await expect(page.getByRole("button", { name: /^Continue your draft/ })).toHaveCount(0);
+	await page.goBack();
+	drafts.answer = "saved";
+
+	await button(page, "Continue your draft on this file").click();
+	await expect(onFile).toHaveValue("Fine now.");
+	await onFile.fill("Fine.");
+	await expect.poll(() => command.drafts().map(({ body }) => body)).toEqual(["Fine."]);
+	await expect(alert(page, unsaved)).toBeVisible();
+	await button(page, "Continue your draft on line 2").click();
+	await expect(editor(page)).toHaveValue("Why 3?");
+	await expect(savedText(page)).toHaveCount(0);
+	await editor(page).fill("Why 3 now?");
+	await expect(savedText(page)).toBeVisible();
+	await expect(alert(page, unsaved)).toHaveCount(0);
+	expect(command.drafts().map(({ body }) => body)).toEqual(["Fine.", "Why 3 now?"]);
 });

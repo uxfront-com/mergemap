@@ -108,7 +108,8 @@ test("C14: a draft typed quickly ends as its last text, and one emptied is gone"
 		return forward(url, init);
 	});
 	const review = await provider.open("rev_1");
-	const place = provider.anchor(review, files.changed, line);
+	const anchor = provider.anchor(review, files.changed, line);
+	const place = { fileId: files.changed, line, anchor };
 	await Promise.all(["a", "ab", "abc"].map((body) => provider.work.keepDraft(review, place, body)));
 	expect(command.drafts().map(({ body }) => body)).toEqual(["abc"]);
 	await provider.work.keepDraft(review, place, "  ");
@@ -120,7 +121,8 @@ test("C14: another reviewer's comments and decision are never shown as one's own
 	const command = await madeUpCommand();
 	const other = liveReviews(command.fetchAs("user_2"));
 	const theirs = await other.open("rev_1");
-	await other.work.addComment(theirs, other.anchor(theirs, files.changed), "Theirs.");
+	const place = await other.anchor(theirs, files.changed);
+	await other.work.addComment(theirs, place, "Theirs.");
 	await other.work.decide(theirs, "approve", "");
 	const { review, work } = await pageOn(command);
 	expect(review.scope.reviewerId).toBe("user_1");
@@ -266,6 +268,31 @@ test("C14: a comment whose draft couldn't be taken off is added once, by the ret
 	expect(await saved(command)).toHaveLength(1);
 });
 
+test("C14: a draft that wasn't saved is a problem until that draft is, or its comment", async () => {
+	const { provider, review, work, set } = await pageOn(await madeUpCommand());
+	const onLine = await provider.anchor(review, files.changed, line);
+	const onFile = await provider.anchor(review, files.changed);
+	const lose = async () => {
+		set("down");
+		await expect(work.keepDraft(review, onLine, "Why 3?")).rejects.toThrow(stopped);
+		set("up");
+	};
+
+	await lose();
+	await work.mark(review, files.changed, digest);
+	await work.keepDraft(review, onFile, "Another place.");
+	await work.addComment(review, onFile, "Another place.");
+	expect(provider.problem.value).toBe(stopped);
+	// The same line, whose anchor is asked for again.
+	const anchor = provider.anchor(review, files.changed, line);
+	await work.keepDraft(review, { fileId: files.changed, line, anchor }, "Why 3?");
+	expect(provider.problem.value).toBeUndefined();
+
+	await lose();
+	await work.addComment(review, onLine, "Why 3?");
+	expect(provider.problem.value).toBeUndefined();
+});
+
 test("C7: once the review has moved on, nothing more is saved from this page", async () => {
 	const made = await madeUpReview();
 	const command = await madeUpCommand(made);
@@ -274,6 +301,9 @@ test("C7: once the review has moved on, nothing more is saved from this page", a
 	await expect(work.mark(review, files.changed, digest)).rejects.toThrow(movedText);
 	expect(provider.problem.value).toBe(movedText);
 	expect((await work.read(review)).marks).toEqual([]);
+	// A draft can still be saved, which doesn't make the page current.
+	await work.keepDraft(review, await provider.anchor(review, files.changed, line), "Why 3?");
+	expect(provider.problem.value).toBe(movedText);
 	// What was open can still be read.
 	expect(await provider.patch(review, files.changed)).toEqual(made.patches[0]);
 });
@@ -281,11 +311,13 @@ test("C7: once the review has moved on, nothing more is saved from this page", a
 test("C14: any other refusal says what the server said", async () => {
 	const { provider, review, work } = await pageOn(await madeUpCommand());
 	const body = "a".repeat(300 * 1024);
-	const adding = work.addComment(review, provider.anchor(review, files.changed), body);
+	const adding = work.addComment(review, await provider.anchor(review, files.changed), body);
 	await expect(adding).rejects.toThrow("This wasn't saved. The request is too large.");
 	// The place itself may be what's missing.
-	const nowhere = provider.anchor(review, files.changed, { side: "new", number: 99 });
-	await expect(work.keepDraft(review, nowhere, "x")).rejects.toThrow(
+	const nowhere = { side: "new", number: 99 } as const;
+	const anchor = provider.anchor(review, files.changed, nowhere);
+	const place = { fileId: files.changed, line: nowhere, anchor };
+	await expect(work.keepDraft(review, place, "x")).rejects.toThrow(
 		"This wasn't saved. This review has no line “new-99”.",
 	);
 });
@@ -326,7 +358,7 @@ test("C14: a server that stopped before the page opened says so", async () => {
 	vi.restoreAllMocks();
 });
 
-test("a local review takes no group and no finding", async () => {
+test("C14: a local review takes no group and no finding", async () => {
 	const { review, work } = await pageOn(await madeUpCommand());
 	await expect(work.undoGroup(review, "batch")).rejects.toThrow("no pattern");
 	await expect(work.setResolved(review, "ev", true)).rejects.toThrow("no finding");
@@ -341,12 +373,12 @@ async function storesOn(provider: ReviewProvider) {
 	const [reviews, work] = [useReviewStore(pinia), useWorkStore(pinia)];
 	await reviews.open("rev_1");
 	await vi.waitFor(() => expect(work.isRead).toBe(true));
-	return work;
+	return { reviews, work };
 }
 
 test("C14: the store says whether each action was saved, and shows only what was", async () => {
 	const { provider, set } = await pageOn(await madeUpCommand());
-	const work = await storesOn(provider);
+	const { work } = await storesOn(provider);
 	set("down");
 	expect(await work.toggleMark(files.changed)).toBe(false);
 	expect(await work.decide("approve", "")).toBe(false);
@@ -358,4 +390,30 @@ test("C14: the store says whether each action was saved, and shows only what was
 	expect([...work.marked]).toEqual([files.changed]);
 	expect(await work.toggleMark(files.changed)).toBe(true);
 	expect([...work.marked]).toEqual([]);
+});
+
+test("C14: the store holds a draft's last text until it's saved, on its own review only", async () => {
+	const { provider, review, set } = await pageOn(await madeUpCommand());
+	const { reviews, work } = await storesOn(provider);
+	const place = await provider.anchor(review, files.changed, line);
+	const held = () => work.unsaved.map(({ body }) => body);
+
+	const first = work.keepDraft(place, "W");
+	const second = work.keepDraft(place, "Why?");
+	expect(held()).toEqual(["Why?"]);
+	expect(await first).toBe(true);
+	expect(held()).toEqual(["Why?"]);
+	expect(await second).toBe(true);
+	expect(held()).toEqual([]);
+
+	set("down");
+	expect(await work.keepDraft(place, "Why 3?")).toBe(false);
+	expect(work.unsaved).toMatchObject([{ fileId: files.changed, line, body: "Why 3?" }]);
+	set("up");
+	await reviews.open("rev_2");
+	expect(held()).toEqual([]);
+	await reviews.open("rev_1");
+	expect(held()).toEqual(["Why 3?"]);
+	expect(await work.addComment(place, "Why 3?")).toBe(true);
+	expect(held()).toEqual([]);
 });
