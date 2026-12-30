@@ -45,6 +45,20 @@
 				"$ref": "common.schema.json#/$defs/Subsystem"
 			}
 		},
+		"ownership": {
+			"title": "SnapshotOwnership",
+			"description": "Where the owners on each side come from. A manifest without it doesn't say.",
+			"type": "object",
+			"required": ["base", "head"],
+			"properties": {
+				"base": {
+					"$ref": "#/$defs/OwnershipSource"
+				},
+				"head": {
+					"$ref": "#/$defs/OwnershipSource"
+				}
+			}
+		},
 		"files": {
 			"type": "array",
 			"items": {
@@ -74,6 +88,24 @@
 			"type": "array",
 			"items": {
 				"$ref": "common.schema.json#/$defs/Id"
+			}
+		}
+	},
+	"$defs": {
+		"OwnershipSource": {
+			"title": "OwnershipSource",
+			"type": "object",
+			"required": ["source"],
+			"properties": {
+				"source": {
+					"description": "`directories` means the owners are inferred from the folders, since `codespace.json` gave none.",
+					"type": "string",
+					"enum": ["codespace", "directories"]
+				},
+				"problem": {
+					"description": "Why the revision's `codespace.json` couldn't be used, in one sentence.",
+					"$ref": "common.schema.json#/$defs/Text"
+				}
 			}
 		}
 	}

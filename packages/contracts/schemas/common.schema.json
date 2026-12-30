@@ -100,6 +100,10 @@
 				}
 			}
 		},
+		"DependencyEdgeStatus": {
+			"type": "string",
+			"enum": ["resolved", "unresolved", "candidate"]
+		},
 		"DependencyEdge": {
 			"title": "DependencyEdge",
 			"description": "One directed relationship from a file, kept apart from any review path's narrative steps.",
@@ -159,8 +163,11 @@
 					]
 				},
 				"status": {
-					"type": "string",
-					"enum": ["resolved", "unresolved", "candidate"]
+					"$ref": "#/$defs/DependencyEdgeStatus"
+				},
+				"oldStatus": {
+					"description": "The edge's status on the base, only where it differs from `status`, which is then the head's.",
+					"$ref": "#/$defs/DependencyEdgeStatus"
 				},
 				"producer": {
 					"$ref": "#/$defs/Producer"

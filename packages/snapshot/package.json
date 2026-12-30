@@ -1,0 +1,24 @@
+{
+	"name": "@mergemap/snapshot",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"exports": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@mergemap/contracts": "workspace:*",
+		"@mergemap/git": "workspace:*",
+		"@mergemap/graph": "workspace:*",
+		"@mergemap/review": "workspace:*",
+		"@mergemap/sqlite": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"@uxfront/typescript-config": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
+	}
+}

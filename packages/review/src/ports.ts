@@ -6,7 +6,7 @@ export type ChangedPath = Omit<FileChange, "fileId" | "ownerIds">;
 /** What changed between two revisions, and which file each path is. */
 export interface ChangeProvider {
 	/** Every changed path of a comparison. A rename is one entry with both paths. */
-	changes(comparison: Comparison): Promise<Array<ChangedPath>>;
+	changes(comparison: Pick<Comparison, "base" | "head">): Promise<Array<ChangedPath>>;
 	/** A file's stable ID and its subsystem IDs, read from one revision's tree. */
 	identify(revision: string, path: string): Promise<Pick<FileChange, "fileId" | "ownerIds">>;
 }

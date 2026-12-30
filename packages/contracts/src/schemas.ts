@@ -2,6 +2,7 @@ import analyzerMessage from "../schemas/analyzer-message.schema.json" with { typ
 import anchor from "../schemas/anchor.schema.json" with { type: "json" };
 import apiError from "../schemas/api-error.schema.json" with { type: "json" };
 import behaviorChange from "../schemas/behavior-change.schema.json" with { type: "json" };
+import codespace from "../schemas/codespace.schema.json" with { type: "json" };
 import common from "../schemas/common.schema.json" with { type: "json" };
 import comparison from "../schemas/comparison.schema.json" with { type: "json" };
 import coverage from "../schemas/coverage.schema.json" with { type: "json" };
@@ -18,6 +19,7 @@ export const schemas = [
 	anchor,
 	apiError,
 	behaviorChange,
+	codespace,
 	common,
 	comparison,
 	coverage,
@@ -35,6 +37,7 @@ export const references = {
 	anchor: "anchor.schema.json",
 	"api-error": "api-error.schema.json",
 	"behavior-change": "behavior-change.schema.json",
+	codespace: "codespace.schema.json",
 	comparison: "comparison.schema.json",
 	coverage: "coverage.schema.json",
 	evidence: "common.schema.json#/$defs/Evidence",

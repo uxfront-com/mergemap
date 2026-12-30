@@ -5,7 +5,7 @@ import { SCHEMA_VERSION } from "./generated";
 import type { Records, SnapshotManifest } from "./generated";
 import { references, schemas } from "./schemas";
 
-/** A record `validate` can check: the contract's 12 records, and `evidence`. */
+/** A record `validate` can check: the contract's 13 records, and `evidence`. */
 export type RecordName = keyof Records;
 
 /** One reason a document isn't the record it was checked as. */
