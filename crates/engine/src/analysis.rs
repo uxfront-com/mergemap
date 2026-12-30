@@ -1,0 +1,581 @@
+//! Running the adapters over a request's files. A bad result from an adapter costs only that
+//! result, and never reads as `available`.
+
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    panic::{AssertUnwindSafe, catch_unwind},
+};
+
+use mergemap_contracts::{
+    AnalyzerMessage, AnalyzerMessageSeverity, ByteSpan, Capabilities, Capability, Coverage,
+    CoverageScope, DependencyEdge, DependencyEdgeStatus, DependencyEdgeTarget, FileSide, Id,
+    Producer, Side, SpannedEdge, Text,
+};
+use mergemap_language_core::{
+    AdapterError, CapabilityName, CapabilityReport, Diagnostic, FileFacts, Place, ProjectFile,
+    ProjectIndex, Resolution, ResolvedEdge, ResolvedTarget, SourceFile,
+};
+
+use crate::{
+    ENGINE_ID,
+    registry::{Registered, Registry},
+    request::{Content, SentFile},
+};
+
+// Why the engine refuses what an adapter returned.
+const BAD_SPAN: &str = "It returned a span that isn't one of the file's.";
+const BAD_CAPABILITY: &str = "It reported a capability its descriptor doesn't declare.";
+const BAD_FILE: &str = "It named a file that isn't on this side.";
+const BAD_REFERENCE: &str = "It linked a reference that doesn't exist.";
+const PANICKED: &str = "It stopped unexpectedly.";
+
+/// The results so far. It holds each file's facts, and never its text.
+pub(crate) struct Analysis<'r> {
+    registry: &'r Registry,
+    files: Vec<AnalyzedFile<'r>>,
+}
+
+struct AnalyzedFile<'r> {
+    id: Id,
+    side: Side,
+    path: Text,
+    /// Why no adapter read the file, for one that none did.
+    unread: &'static str,
+    /// One for each adapter that claims the file, in the order of their IDs.
+    readings: Vec<Reading<'r>>,
+    diagnostics: Vec<(&'r Producer, Diagnostic)>,
+}
+
+/// One adapter's results for one file.
+struct Reading<'r> {
+    adapter: &'r Registered,
+    /// Nothing when the adapter failed on the file.
+    facts: Option<FileFacts>,
+    edges: Vec<SpannedEdge>,
+    coverage: Vec<CapabilityReport>,
+}
+
+/// What the adapters found for one side as a whole.
+#[derive(Default)]
+struct SideResults<'r> {
+    /// Each adapter's reports, by the root's path.
+    roots: BTreeMap<String, Vec<(&'r Registered, Vec<CapabilityReport>)>>,
+    diagnostics: Vec<(&'r Producer, Diagnostic)>,
+}
+
+/// A resolution the engine has checked, with its links as edges.
+struct Resolved {
+    edges: Vec<SpannedEdge>,
+    diagnostics: Vec<(Place, Diagnostic)>,
+    coverage: Vec<(Place, CapabilityReport)>,
+}
+
+impl<'r> Analysis<'r> {
+    pub fn new(registry: &'r Registry) -> Self {
+        Self {
+            registry,
+            files: Vec::new(),
+        }
+    }
+
+    /// Extracts from one file, and lets its text go.
+    pub fn add(&mut self, file: SentFile) {
+        let mut analyzed = AnalyzedFile {
+            id: file.id,
+            side: file.side,
+            path: file.path,
+            unread: match file.content {
+                Content::Text(_) => "No adapter reads this file.",
+                Content::Binary => "This file is binary.",
+                Content::Truncated => "This file is too large to read.",
+                Content::Inaccessible => "This file's text isn't available.",
+            },
+            readings: Vec::new(),
+            diagnostics: Vec::new(),
+        };
+        if let Content::Text(text) = &file.content {
+            for adapter in self.registry.adapters() {
+                if let Some(kind) = adapter.kind_of(&analyzed.path) {
+                    analyzed.read(adapter, &SourceFile { kind, text });
+                }
+            }
+        }
+        self.files.push(analyzed);
+    }
+
+    /// Resolves both sides, and gives every result: the files in the order they came, then the
+    /// project roots, then what is about no file.
+    pub fn finish(mut self, request_id: &Id) -> Vec<AnalyzerMessage> {
+        let sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+        let mut messages = Vec::new();
+        for file in self.files {
+            file.write(request_id, &mut messages);
+        }
+        for (side, results) in &sides {
+            for (path, reports) in &results.roots {
+                let reports: Vec<_> = reports
+                    .iter()
+                    .map(|(adapter, reports)| (*adapter, reports.as_slice()))
+                    .collect();
+                let scope = CoverageScope::Root { path: path.clone() };
+                messages.push(AnalyzerMessage::Coverage {
+                    request_id: request_id.clone(),
+                    side: *side,
+                    coverage: coverage(scope, &reports, "No adapter reads this root."),
+                });
+            }
+        }
+        for (_, results) in sides {
+            for (producer, found) in results.diagnostics {
+                messages.push(diagnostic(request_id, None, producer, found));
+            }
+        }
+        let engine = Producer {
+            id: Id::try_from(ENGINE_ID).expect("the engine's ID isn't empty"),
+            version: text(env!("CARGO_PKG_VERSION").to_owned()),
+        };
+        let adapters = self.registry.adapters().iter();
+        messages.push(AnalyzerMessage::Complete {
+            request_id: request_id.clone(),
+            analyzers: std::iter::once(engine)
+                .chain(adapters.map(|adapter| adapter.producer.clone()))
+                .collect(),
+        });
+        messages
+    }
+
+    /// Runs every adapter over one side, and adds what each found to its files.
+    fn resolve(&mut self, side: Side) -> SideResults<'r> {
+        let mut results = SideResults::default();
+        let positions: HashMap<Id, usize> = (0..)
+            .zip(&self.files)
+            .filter(|(_, file)| file.side == side)
+            .map(|(position, file)| (file.id.clone(), position))
+            .collect();
+        if positions.is_empty() {
+            return results;
+        }
+        for adapter in self.registry.adapters() {
+            match self.resolve_with(adapter, side, &positions) {
+                Ok(resolved) => self.keep(adapter, resolved, &positions, &mut results),
+                Err(error) => {
+                    self.lose_semantics(adapter, side);
+                    let message = format!(
+                        "The adapter {:?} failed to link the files of the {side} side. {error}",
+                        *adapter.producer.id
+                    );
+                    results
+                        .diagnostics
+                        .push((&adapter.producer, failure(message)));
+                }
+            }
+        }
+        results
+    }
+
+    /// Runs one adapter over one side, and checks what it returns.
+    fn resolve_with(
+        &self,
+        adapter: &Registered,
+        side: Side,
+        positions: &HashMap<Id, usize>,
+    ) -> Result<Resolved, AdapterError> {
+        let of_side = self.files.iter().filter(|file| file.side == side);
+        let files: Vec<ProjectFile<'_>> = of_side
+            .map(|file| ProjectFile {
+                id: &file.id,
+                path: &file.path,
+                facts: file.facts_from(adapter),
+            })
+            .collect();
+        let index = ProjectIndex {
+            side,
+            files: &files,
+        };
+        let Resolution {
+            edges,
+            diagnostics,
+            coverage,
+        } = guarded(|| adapter.analyzer.resolve(&index))?;
+
+        let file_of = |id: &Id| match positions.get(id) {
+            Some(position) => Ok(&self.files[*position]),
+            None => Err(refused(BAD_FILE)),
+        };
+        for (place, diagnostic) in &diagnostics {
+            let facts = match place {
+                Place::File(id) => file_of(id)?.facts_from(adapter),
+                Place::Root(_) => None,
+            };
+            // The text is gone by now, so the only spans to trust are the ones checked before.
+            let is_known = |span: &ByteSpan| {
+                facts.is_some_and(|facts| facts.references.iter().any(|known| known.span == *span))
+            };
+            if diagnostic.span.as_ref().is_some_and(|span| !is_known(span)) {
+                return Err(refused(BAD_SPAN));
+            }
+        }
+        for (place, report) in &coverage {
+            if let Place::File(id) = place {
+                file_of(id)?;
+            }
+            check_capability(adapter, report)?;
+        }
+        // By source and ID, so links with the same ID become one edge, in an order of their own.
+        let mut linked: BTreeMap<(Id, Id), (DependencyEdge, BTreeSet<ByteSpan>)> = BTreeMap::new();
+        for link in edges {
+            if let ResolvedTarget::File(id) | ResolvedTarget::Candidate(id) = &link.target {
+                file_of(id)?;
+            }
+            let facts = file_of(&link.source)?.facts_from(adapter);
+            let reference = facts
+                .and_then(|facts| facts.references.get(link.reference))
+                .ok_or_else(|| refused(BAD_REFERENCE))?;
+            let edge = edge(&adapter.producer, link, &reference.name);
+            let (_, spans) = linked
+                .entry((edge.source_file_id.clone(), edge.id.clone()))
+                .or_insert_with(|| (edge, BTreeSet::new()));
+            spans.insert(reference.span);
+        }
+        let edges = linked.into_values().map(|(edge, spans)| SpannedEdge {
+            edge,
+            spans: spans.into_iter().collect(),
+        });
+        Ok(Resolved {
+            edges: edges.collect(),
+            diagnostics,
+            coverage,
+        })
+    }
+
+    /// Adds one adapter's checked links and reports to the files and roots they're about.
+    fn keep(
+        &mut self,
+        adapter: &'r Registered,
+        resolved: Resolved,
+        positions: &HashMap<Id, usize>,
+        results: &mut SideResults<'r>,
+    ) {
+        for spanned in resolved.edges {
+            let file = &mut self.files[positions[&spanned.edge.source_file_id]];
+            if let Some(reading) = file.reading_from(adapter) {
+                reading.edges.push(spanned);
+            }
+        }
+        for (place, found) in resolved.diagnostics {
+            let diagnostics = match place {
+                Place::File(id) => &mut self.files[positions[&id]].diagnostics,
+                Place::Root(_) => &mut results.diagnostics,
+            };
+            diagnostics.push((&adapter.producer, found));
+        }
+        let mut roots: BTreeMap<String, Vec<CapabilityReport>> = BTreeMap::new();
+        for (place, report) in resolved.coverage {
+            match place {
+                Place::File(id) => {
+                    let file = &mut self.files[positions[&id]];
+                    // A file the adapter has no facts for keeps the reason it already has.
+                    if let Some(reading) = file.reading_from(adapter)
+                        && reading.facts.is_some()
+                    {
+                        reading.coverage.push(report);
+                    }
+                }
+                Place::Root(path) => roots.entry(path).or_default().push(report),
+            }
+        }
+        for (path, reports) in roots {
+            results
+                .roots
+                .entry(path)
+                .or_default()
+                .push((adapter, reports));
+        }
+    }
+
+    /// Records that an adapter linked nothing on a side, whatever its files said before.
+    fn lose_semantics(&mut self, adapter: &Registered, side: Side) {
+        if !adapter.capabilities.contains(&CapabilityName::Semantics) {
+            return;
+        }
+        let of_side = self.files.iter_mut().filter(|file| file.side == side);
+        for reading in of_side.filter_map(|file| file.reading_from(adapter)) {
+            reading
+                .coverage
+                .retain(|report| report.capability != CapabilityName::Semantics);
+            reading.coverage.push(CapabilityReport {
+                capability: CapabilityName::Semantics,
+                status: Capability::Unavailable(text(format!(
+                    "The adapter {:?} failed to link this side's files.",
+                    *adapter.producer.id
+                ))),
+            });
+        }
+    }
+}
+
+impl<'r> AnalyzedFile<'r> {
+    /// Runs one adapter over the file's text, and keeps its result or why it has none.
+    fn read(&mut self, adapter: &'r Registered, file: &SourceFile<'_>) {
+        let extraction = guarded(|| adapter.analyzer.extract(file)).and_then(|extraction| {
+            let declared = extraction.facts.declarations.iter().map(|it| &it.span);
+            let referred = extraction.facts.references.iter().map(|it| &it.span);
+            let diagnosed = extraction
+                .diagnostics
+                .iter()
+                .filter_map(|it| it.span.as_ref());
+            let mut spans = declared.chain(referred).chain(diagnosed);
+            if spans.any(|span| file.slice(span).is_none()) {
+                return Err(refused(BAD_SPAN));
+            }
+            for report in &extraction.coverage {
+                check_capability(adapter, report)?;
+            }
+            Ok(extraction)
+        });
+        let id = &*adapter.producer.id;
+        let (facts, coverage) = match extraction {
+            Ok(extraction) => {
+                let found = extraction.diagnostics.into_iter();
+                self.diagnostics
+                    .extend(found.map(|it| (&adapter.producer, it)));
+                (Some(extraction.facts), extraction.coverage)
+            }
+            Err(error) => {
+                let message = format!("The adapter {id:?} failed on this file. {error}");
+                self.diagnostics.push((&adapter.producer, failure(message)));
+                let failed = text(format!("The adapter {id:?} failed on this file."));
+                let failed = adapter
+                    .capabilities
+                    .iter()
+                    .map(|capability| CapabilityReport {
+                        capability: *capability,
+                        status: Capability::Unavailable(failed.clone()),
+                    });
+                (None, failed.collect())
+            }
+        };
+        self.readings.push(Reading {
+            adapter,
+            facts,
+            edges: Vec::new(),
+            coverage,
+        });
+    }
+
+    fn reading_from(&mut self, adapter: &Registered) -> Option<&mut Reading<'r>> {
+        let mut readings = self.readings.iter_mut();
+        readings.find(|reading| reading.adapter.producer.id == adapter.producer.id)
+    }
+
+    fn facts_from(&self, adapter: &Registered) -> Option<&FileFacts> {
+        let mut readings = self.readings.iter();
+        readings
+            .find(|reading| reading.adapter.producer.id == adapter.producer.id)
+            .and_then(|reading| reading.facts.as_ref())
+    }
+
+    /// The file's messages: each adapter's facts, the diagnostics, then the one coverage record.
+    fn write(self, request_id: &Id, messages: &mut Vec<AnalyzerMessage>) {
+        let reports: Vec<_> = self
+            .readings
+            .iter()
+            .map(|reading| (reading.adapter, reading.coverage.as_slice()))
+            .collect();
+        let scope = CoverageScope::File {
+            file_id: self.id.clone(),
+        };
+        let coverage = AnalyzerMessage::Coverage {
+            request_id: request_id.clone(),
+            side: self.side,
+            coverage: coverage(scope, &reports, self.unread),
+        };
+        for reading in self.readings {
+            if let Some(facts) = reading.facts {
+                messages.push(AnalyzerMessage::Facts {
+                    request_id: request_id.clone(),
+                    file_id: self.id.clone(),
+                    side: self.side,
+                    producer: reading.adapter.producer.clone(),
+                    declarations: facts.declarations,
+                    references: facts.references,
+                    edges: reading.edges,
+                });
+            }
+        }
+        for (producer, found) in self.diagnostics {
+            let file = FileSide {
+                file_id: self.id.clone(),
+                side: self.side,
+            };
+            messages.push(diagnostic(request_id, Some(file), producer, found));
+        }
+        messages.push(coverage);
+    }
+}
+
+/// Calls an adapter, and turns a panic into an error that quotes nothing: a panic's message can
+/// hold source text.
+fn guarded<T>(call: impl FnOnce() -> Result<T, AdapterError>) -> Result<T, AdapterError> {
+    catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| Err(refused(PANICKED)))
+}
+
+fn refused(reason: &str) -> AdapterError {
+    AdapterError {
+        message: reason.to_owned(),
+    }
+}
+
+fn check_capability(adapter: &Registered, report: &CapabilityReport) -> Result<(), AdapterError> {
+    if adapter.capabilities.contains(&report.capability) {
+        Ok(())
+    } else {
+        Err(refused(BAD_CAPABILITY))
+    }
+}
+
+/// The edge of one link. Its anchors stay empty, for whoever assembles the snapshot to fill.
+fn edge(producer: &Producer, link: ResolvedEdge, name: &Text) -> DependencyEdge {
+    let (target, status) = match link.target {
+        ResolvedTarget::File(file_id) => (
+            DependencyEdgeTarget::File { file_id },
+            DependencyEdgeStatus::Resolved,
+        ),
+        ResolvedTarget::Candidate(file_id) => (
+            DependencyEdgeTarget::File { file_id },
+            DependencyEdgeStatus::Candidate,
+        ),
+        ResolvedTarget::Unresolved => (
+            DependencyEdgeTarget::Unresolved {
+                reference: name.clone(),
+            },
+            DependencyEdgeStatus::Unresolved,
+        ),
+    };
+    let (target_kind, target_id) = match &target {
+        DependencyEdgeTarget::File { file_id } => ("file", file_id.as_str()),
+        DependencyEdgeTarget::Unresolved { reference } => ("unresolved", reference.as_str()),
+    };
+    // A JSON array, so no two sets of values give one ID. It leaves the side out, so a link that
+    // is the same on both sides has one ID, and holds the status, so a guess is never one with a
+    // proven link.
+    let id = serde_json::json!([
+        producer.id,
+        link.kind,
+        link.source,
+        target_kind,
+        target_id,
+        status
+    ]);
+    DependencyEdge {
+        id: Id::try_from(id.to_string()).expect("an array's text isn't empty"),
+        kind: link.kind,
+        source_file_id: link.source,
+        target,
+        status,
+        producer: producer.clone(),
+        anchors: Vec::new(),
+    }
+}
+
+/// The five capabilities of one file or root, from the reports of the adapters that read it.
+/// `unread` says why there are none.
+fn coverage(
+    scope: CoverageScope,
+    readings: &[(&Registered, &[CapabilityReport])],
+    unread: &str,
+) -> Coverage {
+    let status = |capability| {
+        if readings.is_empty() {
+            return Capability::Unavailable(text(unread.to_owned()));
+        }
+        let declared = readings
+            .iter()
+            .filter(|(adapter, _)| adapter.capabilities.contains(&capability));
+        let statuses = declared.flat_map(|(adapter, reports)| {
+            let mut given: Vec<Capability> = reports
+                .iter()
+                .filter(|report| report.capability == capability)
+                .map(|report| report.status.clone())
+                .collect();
+            if given.is_empty() {
+                let id = &*adapter.producer.id;
+                given.push(Capability::Unavailable(text(format!(
+                    "The adapter {id:?} doesn't say how far it got."
+                ))));
+            }
+            given
+        });
+        combine(statuses)
+    };
+    Coverage {
+        scope,
+        capabilities: Capabilities {
+            repository: Capability::Available,
+            syntax: status(CapabilityName::Syntax),
+            semantics: status(CapabilityName::Semantics),
+            framework: status(CapabilityName::Framework),
+            verification: Capability::Unavailable(text("The engine runs no checks.".to_owned())),
+        },
+    }
+}
+
+/// One status from several: `available` or `unavailable` when they all are, or else `partial`.
+fn combine(statuses: impl Iterator<Item = Capability>) -> Capability {
+    let (mut available, mut partial) = (false, false);
+    let mut reasons: Vec<Text> = Vec::new();
+    for status in statuses {
+        let reason = match status {
+            Capability::Available => {
+                available = true;
+                continue;
+            }
+            Capability::Partial(reason) => {
+                partial = true;
+                reason
+            }
+            Capability::Unavailable(reason) => reason,
+        };
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
+    }
+    let reasons: Vec<&str> = reasons.iter().map(|reason| reason.as_str()).collect();
+    match (available, reasons.is_empty()) {
+        (true, true) => Capability::Available,
+        (false, true) => {
+            Capability::Unavailable(text("No adapter reports this capability.".to_owned()))
+        }
+        (false, false) if !partial => Capability::Unavailable(text(reasons.join(" "))),
+        _ => Capability::Partial(text(reasons.join(" "))),
+    }
+}
+
+fn failure(message: String) -> Diagnostic {
+    Diagnostic {
+        severity: AnalyzerMessageSeverity::Error,
+        message: text(message),
+        span: None,
+    }
+}
+
+fn diagnostic(
+    request_id: &Id,
+    file: Option<FileSide>,
+    producer: &Producer,
+    found: Diagnostic,
+) -> AnalyzerMessage {
+    AnalyzerMessage::Diagnostic {
+        request_id: request_id.clone(),
+        severity: found.severity,
+        message: found.message,
+        file,
+        span: found.span,
+        producer: Some(producer.clone()),
+    }
+}
+
+/// A sentence as contract text. Every one the engine writes has words of its own in it.
+pub(crate) fn text(sentence: String) -> Text {
+    Text::try_from(sentence).expect("a sentence isn't empty")
+}

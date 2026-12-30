@@ -1,0 +1,22 @@
+[package]
+name = "mergemap-cli"
+version = "0.0.0"
+edition = "2024"
+license = "FSL-1.1-ALv2"
+publish = false
+
+[lints]
+workspace = true
+
+# `mergemap` is the name of the command a person runs, which isn't this one.
+[[bin]]
+name = "mergemap-engine"
+path = "src/main.rs"
+
+[dependencies]
+mergemap-engine = { path = "../engine" }
+mergemap-language-core = { path = "../languages/core" }
+
+[dev-dependencies]
+mergemap-contracts = { path = "../contracts" }
+serde_json = "1"

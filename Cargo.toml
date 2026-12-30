@@ -1,3 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+# By name, since `crates/languages` holds crates and is none itself.
+members = ["crates/cli", "crates/contracts", "crates/engine", "crates/languages/*"]
+
+# The engine's standard output holds protocol messages only.
+[workspace.lints.clippy]
+dbg_macro = "deny"
+print_stdout = "deny"
