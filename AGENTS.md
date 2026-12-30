@@ -4,15 +4,15 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 
 ## Layout
 
-| Path                      | What it is                                                                                                                                                                                              |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`)                                                                        |
-| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                                                                                        |
-| `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`                                                                         |
-| `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                               |
-| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                           |
-| `tests/`                  | Checks on the repository itself: the licence test, the boundary test, the fixture test and the stale check on what `pnpm run generate` writes from TypeScript. `tests/fixtures/` generates the fixtures |
-| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                  |
+| Path                      | What it is                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`) |
+| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                 |
+| `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`  |
+| `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                        |
+| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                    |
+| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. `tests/fixtures/` writes the fixtures    |
+| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                           |
 
 ## Commands
 
