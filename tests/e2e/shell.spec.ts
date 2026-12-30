@@ -33,8 +33,9 @@ async function parameters(page: Page): Promise<Record<string, string>> {
 	return Object.fromEntries(new URL(page.url()).searchParams);
 }
 
-/** What the browser tests reach of the running app: the one store action no control calls yet. */
+/** What the browser tests reach of the running app, for what no control does yet. */
 interface RunningApp {
+	$router: { push(address: string): Promise<void> };
 	vueApp: {
 		config: {
 			globalProperties: {
@@ -192,6 +193,39 @@ test("Back and Forward restore the tab and the selection after a tab change", as
 	await page.goForward();
 	await expect(currentTab(page)).toHaveText(/Findings/);
 });
+
+// No fixture has two comparisons, so the one the address changes to is unknown.
+for (const { part, unknown, message } of [
+	{
+		part: "comparison",
+		unknown: `${changes}?comparison=cmp_9&file=file_executor`,
+		message: "This review has no comparison “cmp_9”.",
+	},
+	{
+		part: "review",
+		unknown: "/reviews/pr-9/review-changes?comparison=cmp_482&file=file_executor",
+		message: "There is no review “pr-9”.",
+	},
+]) {
+	test(`the page follows a changed ${part}, and history restores each`, async ({ page }) => {
+		const opened = `${changes}?comparison=cmp_482&file=file_executor`;
+		await page.goto(opened);
+		const before = await selected(page);
+
+		await page.evaluate((address) => window.useNuxtApp().$router.push(address), unknown);
+		await expect(page.getByRole("alert")).toHaveText(message);
+		await expect(page.getByRole("status")).toHaveCount(0);
+		await expect(tabList(page)).toHaveCount(0);
+
+		await page.goBack();
+		await expect(currentTab(page)).toHaveText(/Review changes/);
+		expect(await selected(page)).toEqual(before);
+		expect(page.url().endsWith(opened)).toBe(true);
+		await page.goForward();
+		await expect(page.getByRole("alert")).toHaveText(message);
+		expect(page.url().endsWith(unknown)).toBe(true);
+	});
+}
 
 test("leaving a review whose address the app rewrote", async ({ page }) => {
 	await page.goto("/");

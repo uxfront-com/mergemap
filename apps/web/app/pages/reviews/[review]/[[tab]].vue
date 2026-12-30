@@ -30,8 +30,8 @@ const tab = computed(() => selection.address.tab);
 const ambiguous = computed(() => selection.problems.find(({ part }) => part === "comparison"));
 
 watch(
-	() => [selection.address.reviewId, route.query.comparison] as const,
-	([reviewId]) => void reviews.open(reviewId, selection.address.selection.comparisonId),
+	[() => selection.address.reviewId, () => selection.address.selection.comparisonId],
+	([reviewId, comparisonId]) => void reviews.open(reviewId, comparisonId),
 	{ immediate: true },
 );
 
