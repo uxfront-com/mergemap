@@ -1,18 +1,14 @@
 :root {
-	color-scheme: dark;
-	--page: #0d1014;
-	--raised: #1c2128;
-	--line: #272c33;
-	--text: #f2f5f8;
-	--muted: #a2abb9;
-	--accent: #69ebca;
-	--error: #ff8187;
 	--inset: clamp(1.25rem, 2.1vw, 2.375rem);
-	background: var(--page);
-	color: var(--text);
-	font:
-		0.875rem/1.5 system-ui,
-		sans-serif;
+}
+
+/* Not on the root, where a font size would change what every `rem` in the tokens means. */
+body {
+	background: var(--ui--base--page);
+	color: var(--ui--base--text);
+	font-family: var(--ui--typography--family);
+	font-size: var(--ui--typography--body);
+	line-height: 1.5;
 }
 
 *,
@@ -24,18 +20,34 @@
 body,
 h1,
 h2,
+h3,
 p,
 dl,
 dd {
 	margin: 0;
 }
 
+/* Each heading has its size here, since Inkline sets its own. */
+h1,
+h2 {
+	font-size: var(--ui--typography--title);
+	font-weight: 650;
+	line-height: 1.25;
+}
+
+h3 {
+	font-size: var(--ui--typography--body);
+	font-weight: 650;
+	line-height: 1.25;
+}
+
 a {
-	color: var(--accent);
+	color: var(--ui--focus--ring);
+	text-decoration: underline;
 }
 
 :focus-visible {
-	outline: 2px solid var(--accent);
+	outline: var(--ui--focus--width) solid var(--ui--focus--ring);
 	outline-offset: -2px;
 	border-radius: 0.3125rem;
 }
@@ -47,18 +59,18 @@ a {
 	gap: 0.25rem 1rem;
 	min-height: 3.875rem;
 	padding: 0.5rem var(--inset);
-	border-bottom: 1px solid var(--line);
-	color: var(--muted);
+	border-bottom: 1px solid var(--ui--base--line);
+	color: var(--ui--base--muted);
 }
 
 .top h1 {
-	color: var(--text);
+	color: var(--ui--base--text);
 	font-size: 1rem;
 	overflow-wrap: anywhere;
 }
 
 .home {
-	color: var(--text);
+	color: var(--ui--base--text);
 	font-size: 1.25rem;
 	font-weight: 650;
 	text-decoration: none;
@@ -68,7 +80,7 @@ a {
 	display: flex;
 	gap: clamp(0.875rem, 2vw, 2.125rem);
 	padding: 0 var(--inset);
-	border-bottom: 1px solid var(--line);
+	border-bottom: 1px solid var(--ui--base--line);
 	overflow-x: auto;
 }
 
@@ -79,25 +91,25 @@ a {
 	gap: 0.5rem;
 	height: 3rem;
 	border-block: 2px solid transparent;
-	color: var(--muted);
+	color: var(--ui--base--muted);
 	font-weight: 500;
 	text-decoration: none;
 }
 
 .tabs a:hover {
-	color: var(--text);
+	color: var(--ui--base--text);
 }
 
 .tabs a[aria-current] {
-	border-bottom-color: var(--accent);
-	color: var(--accent);
+	border-bottom-color: var(--ui--focus--ring);
+	color: var(--ui--focus--ring);
 }
 
 .tabs small {
 	padding: 0 0.375rem;
 	border-radius: 0.375rem;
-	background: var(--raised);
-	color: var(--text);
+	background: var(--ui--base--raised);
+	color: var(--ui--base--text);
 }
 
 .page {
@@ -108,7 +120,7 @@ a {
 }
 
 [role="alert"] {
-	color: var(--error);
+	color: var(--ui--severity--error);
 }
 
 .selected {
@@ -118,5 +130,5 @@ a {
 }
 
 .selected dt {
-	color: var(--muted);
+	color: var(--ui--base--muted);
 }

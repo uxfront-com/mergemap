@@ -1,4 +1,10 @@
-import type { Anchor, Pattern, ReviewPath, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	Anchor,
+	FileChange,
+	Pattern,
+	ReviewPath,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 
 import { missing } from "./address";
 import type { Address, Problem, Scope, View } from "./address";
@@ -31,11 +37,14 @@ export interface Resolution {
 	problems: Array<Problem>;
 }
 
+/** The path a changed file goes by: its new one, or its old one when it was removed. */
+export const pathOf = ({ newPath, oldPath, fileId }: FileChange): string =>
+	newPath ?? oldPath ?? fileId;
+
 function findFile(manifest: SnapshotManifest, fileId: string): SelectedFile | undefined {
 	const changed = manifest.files.find((file) => file.fileId === fileId);
 	if (changed !== undefined) {
-		const path = changed.newPath ?? changed.oldPath ?? fileId;
-		return { fileId, path, ownerIds: changed.ownerIds };
+		return { fileId, path: pathOf(changed), ownerIds: changed.ownerIds };
 	}
 	return manifest.unchangedFiles.find((file) => file.fileId === fileId);
 }

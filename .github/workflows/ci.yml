@@ -63,9 +63,9 @@ jobs:
           test -n "$gate"
           bash -c "$gate"
 
-  # Runs the control suite of packages/ui on Inkline 5, which the gate never installs. The build comes
-  # from Inkline's public source at a pinned commit, takes no secret and stays on this runner: the job
-  # saves no cache and uploads nothing.
+  # Runs the control suite of packages/ui and the app's browser tests on Inkline 5, which the gate
+  # never installs. The build comes from Inkline's public source at a pinned commit, takes no secret
+  # and stays on this runner: the job saves no cache and uploads nothing.
   inkline:
     name: Inkline
     runs-on: ubuntu-latest
@@ -89,3 +89,11 @@ jobs:
         run: |
           pnpm --filter @mergemap/ui run typecheck:inkline
           pnpm --filter @mergemap/ui run test:inkline
+
+      # The gate tests the app on native Vue. This is the same app, built on Inkline.
+      - name: Build the app on Inkline and run its browser tests
+        run: |
+          pnpm run build
+          pnpm exec playwright test --project=built
+        env:
+          MERGEMAP_UI: inkline

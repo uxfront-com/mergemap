@@ -1,0 +1,571 @@
+<script setup lang="ts">
+import { LocateFixed, RotateCcw, Waypoints, ZoomIn, ZoomOut } from "@lucide/vue";
+import type { SnapshotManifest } from "@mergemap/contracts";
+import {
+	draw,
+	edgesAt,
+	fitConnections,
+	frame,
+	initialView,
+	levelAt,
+	orbit,
+	pan,
+	pinch,
+	pointsAt,
+	projectionOf,
+	zoomAt,
+} from "@mergemap/terrain";
+import type {
+	Level,
+	ScreenPoint,
+	TerrainLayout,
+	TerrainPoint,
+	View,
+	Viewport,
+} from "@mergemap/terrain";
+import { UiButton } from "@mergemap/ui";
+import { tokens } from "@mergemap/ui/tokens";
+import {
+	computed,
+	onBeforeUnmount,
+	onMounted,
+	shallowRef,
+	useId,
+	useTemplateRef,
+	watch,
+} from "vue";
+
+import type { Scope } from "../review/address";
+import { placeLabels } from "../review/map-labels";
+import { layoutOf } from "../review/map-layout";
+import { fileNames, pointText, undrawnConnections } from "../review/map-text";
+import type { PointText } from "../review/map-text";
+import { mapGestures, panByArrow } from "./map-gestures";
+import UndrawnConnections from "./UndrawnConnections.vue";
+
+/** The most canvas pixels for each CSS pixel. More costs time and shows no difference. */
+const MOST_PIXELS = 2;
+/** Radians for each pixel of a drag. */
+const ORBIT_SPEED = 0.007;
+/** How much one press of a zoom button zooms. */
+const ZOOM_STEP = 1.5;
+/** The room that fitting the connections leaves for labels, in CSS pixels. */
+const FIT_MARGIN = 48;
+
+const { manifest, changedLines, selectedFileId, scope } = defineProps<{
+	manifest: SnapshotManifest;
+	/** How many lines changed in each file, by file ID. */
+	changedLines?: Record<string, number>;
+	selectedFileId?: string;
+	scope: Scope;
+}>();
+const emit = defineEmits<{ select: [point: TerrainPoint] }>();
+/** Where the camera is. Unset, it shows the whole map. */
+const view = defineModel<View>("view");
+
+const id = useId();
+const stage = useTemplateRef("stage");
+const canvas = useTemplateRef("canvas");
+const layout = shallowRef<TerrainLayout>();
+const viewport = shallowRef<Viewport>({ width: 0, height: 0, pixelRatio: 1 });
+const failed = shallowRef(false);
+/** What a choice that opened nothing says. */
+const notice = shallowRef("");
+
+const status = computed(() => {
+	if (failed.value) {
+		return "The map can't be drawn here. Use Tree to reach every changed file.";
+	}
+	return layout.value === undefined ? "Drawing the map…" : notice.value;
+});
+
+function fail(error: unknown): void {
+	// oxlint-disable-next-line no-console -- the sentence on the page doesn't say why, and nothing else would.
+	console.error("The impact map can't be drawn.", error);
+	failed.value = true;
+}
+
+let context: CanvasRenderingContext2D | null = null;
+const resized = new ResizeObserver(([entry]) => {
+	if (entry !== undefined) {
+		const { width, height } = entry.contentRect;
+		viewport.value = { width, height, pixelRatio: Math.min(devicePixelRatio, MOST_PIXELS) };
+	}
+});
+
+onMounted(() => {
+	context = canvas.value?.getContext("2d") ?? null;
+	if (context === null || stage.value === null) {
+		fail(new Error("The browser gives no 2D canvas."));
+		return;
+	}
+	resized.observe(stage.value);
+	watch(
+		() => manifest,
+		async (opened, _, onCleanup) => {
+			let isLatest = true;
+			onCleanup(() => (isLatest = false));
+			layout.value = undefined;
+			try {
+				const laidOut = await layoutOf(opened, changedLines);
+				if (isLatest) {
+					layout.value = laidOut;
+				}
+			} catch (error) {
+				if (isLatest) {
+					fail(error);
+				}
+			}
+		},
+		{ immediate: true },
+	);
+});
+onBeforeUnmount(() => resized.disconnect());
+
+/** Everything the camera's functions need, once there's a map to show. */
+const shown = computed(() => {
+	const { width, height } = viewport.value;
+	return layout.value !== undefined && width > 0 && height > 0
+		? {
+				layout: layout.value,
+				viewport: viewport.value,
+				view: view.value ?? initialView(layout.value),
+			}
+		: undefined;
+});
+/** It reads its own last value, so a zoom at rest on a threshold doesn't flicker. */
+const level = computed<Level>((before) =>
+	shown.value === undefined
+		? (before ?? "system")
+		: levelAt(shown.value.layout, shown.value.view, shown.value.viewport, before),
+);
+const edges = computed(
+	() => layout.value && edgesAt(layout.value, manifest.edges, level.value, selectedFileId),
+);
+
+const names = computed(() => fileNames(manifest));
+const undrawn = computed(() => edges.value && undrawnConnections(edges.value, names.value));
+
+/** A point's label, and where the point is. */
+interface Place extends PointText {
+	key: string;
+	point: TerrainPoint;
+	title: string;
+	isSelected: boolean;
+}
+
+const places = computed<Array<Place>>(() => {
+	if (layout.value === undefined) {
+		return [];
+	}
+	const regionNames = new Map(layout.value.regions.map((region) => [region.id, region.name]));
+	return pointsAt(layout.value, level.value, selectedFileId).map((point) => {
+		const named = point.kind === "file" ? names.value : regionNames;
+		const text = pointText(point, named.get(point.id) ?? point.id);
+		return {
+			...text,
+			key: `${point.kind} ${point.id}`,
+			point,
+			title: [text.name, text.detail].filter(Boolean).join(", "),
+			isSelected: selectedFileId !== undefined && point.fileIds.includes(selectedFileId),
+		};
+	});
+});
+
+const onScreen = computed(() => {
+	if (shown.value === undefined) {
+		return [];
+	}
+	const { width, height } = shown.value.viewport;
+	const projection = projectionOf(shown.value.layout, shown.value.view, shown.value.viewport);
+	return places.value.map((place) => {
+		const at = projection.point(place.point.position);
+		return {
+			...place,
+			at,
+			isInside: at.x >= 0 && at.x <= width && at.y >= 0 && at.y <= height,
+			// A point past the edge waits on it, so its button never widens or scrolls the page.
+			style: {
+				insetInlineStart: `${Math.min(width, Math.max(0, at.x))}px`,
+				insetBlockStart: `${Math.min(height, Math.max(0, at.y))}px`,
+			},
+		};
+	});
+});
+
+const hovered = shallowRef<string>();
+const focused = shallowRef<string>();
+const labelElements = useTemplateRef<Array<HTMLElement>>("labels");
+const labelSizes = shallowRef(new Map<string, { width: number; height: number }>());
+
+// A label's size is the browser's to say. It changes with the points shown and the map's width.
+watch(
+	[places, viewport],
+	() => {
+		labelSizes.value = new Map(
+			(labelElements.value ?? []).map(({ dataset, offsetWidth, offsetHeight }) => [
+				dataset.key ?? "",
+				{ width: offsetWidth, height: offsetHeight },
+			]),
+		);
+	},
+	{ flush: "post" },
+);
+
+/** Which labels get their place first: what a person points at, then the selection, then the most files. */
+const rank = ({ key, isSelected, point }: Place): number => {
+	if (key === hovered.value) {
+		return Number.POSITIVE_INFINITY;
+	}
+	if (key === focused.value) {
+		return Number.MAX_VALUE;
+	}
+	return isSelected ? Number.MAX_SAFE_INTEGER : point.fileIds.length;
+};
+
+const labelStyles = computed(() => {
+	const labels = onScreen.value
+		.filter(({ isInside }) => isInside)
+		.sort((a, b) => (rank(a) === rank(b) ? 0 : rank(b) - rank(a)))
+		.flatMap((place) => {
+			const size = labelSizes.value.get(place.key);
+			return size === undefined
+				? []
+				: [
+						{
+							key: place.key,
+							...place.at,
+							...size,
+							leads: rank(place) >= Number.MAX_SAFE_INTEGER,
+						},
+					];
+		});
+	const at = new Map(labels.map(({ key, x, y }) => [key, { x, y }]));
+	return new Map(
+		[...placeLabels(labels, viewport.value)].map(([key, { left, top }]) => {
+			const { x = 0, y = 0 } = at.get(key) ?? {};
+			return [key, { transform: `translate(${left - x}px, ${top - y}px)` }];
+		}),
+	);
+});
+
+// One draw for each change, after the page has it. Nothing runs between changes.
+watch(
+	[shown, edges, () => selectedFileId],
+	() => {
+		if (context === null || shown.value === undefined || edges.value === undefined) {
+			return;
+		}
+		const { width, height, pixelRatio } = shown.value.viewport;
+		const size = { width: Math.round(width * pixelRatio), height: Math.round(height * pixelRatio) };
+		// Setting a canvas's size clears it and gives it a new buffer, even at the same size.
+		if (context.canvas.width !== size.width || context.canvas.height !== size.height) {
+			Object.assign(context.canvas, size);
+		}
+		draw(context, {
+			...shown.value,
+			level: level.value,
+			edges: edges.value,
+			palette: tokens.terrain,
+			...(selectedFileId !== undefined && { selectedFileId }),
+		});
+	},
+	{ flush: "post" },
+);
+
+/** Moves the camera, once there's a map. */
+function look(from: (current: NonNullable<typeof shown.value>) => View): void {
+	if (shown.value !== undefined) {
+		view.value = from(shown.value);
+	}
+}
+
+const moves = {
+	orbit: ({ x, y }: ScreenPoint) =>
+		look((now) => orbit(now.view, { yaw: -x * ORBIT_SPEED, pitch: y * ORBIT_SPEED })),
+	pan: (by: ScreenPoint) => look((now) => pan(now.layout, now.view, now.viewport, by)),
+	zoom: (ratio: number, at: ScreenPoint) =>
+		look((now) => zoomAt(now.layout, now.view, now.viewport, now.view.zoom * ratio, at)),
+	pinch: (...fingers: [Parameters<typeof pinch>[3], Parameters<typeof pinch>[4]]) =>
+		look((now) => pinch(now.layout, now.view, now.viewport, ...fingers)),
+};
+const gestures = mapGestures(moves);
+
+const middle = (): ScreenPoint => ({
+	x: viewport.value.width / 2,
+	y: viewport.value.height / 2,
+});
+function center(): void {
+	const fileId = selectedFileId;
+	if (fileId !== undefined) {
+		look((now) => frame(now.layout, now.view, now.viewport, fileId, scope));
+	}
+}
+function fit(): void {
+	const fileId = selectedFileId;
+	if (fileId !== undefined) {
+		look((now) =>
+			fitConnections(now.layout, now.view, now.viewport, manifest.edges, fileId, FIT_MARGIN),
+		);
+	}
+}
+
+const tools = computed(() => {
+	const needsFile = selectedFileId === undefined;
+	return [
+		{ label: "Zoom in", icon: ZoomIn, run: () => moves.zoom(ZOOM_STEP, middle()) },
+		{ label: "Zoom out", icon: ZoomOut, run: () => moves.zoom(1 / ZOOM_STEP, middle()) },
+		{ label: "Fit connections", icon: Waypoints, run: fit, disabled: needsFile },
+		{ label: "Center the open file", icon: LocateFixed, run: center, disabled: needsFile },
+		{ label: "Reset the map", icon: RotateCcw, run: () => (view.value = undefined) },
+	];
+});
+
+// A selection made on the map is already in view, and the camera stays. Any other is brought in.
+watch([() => selectedFileId, () => scope], () => {
+	notice.value = "";
+	const isInView =
+		level.value === scope &&
+		onScreen.value.some(({ isSelected, isInside }) => isSelected && isInside);
+	if (!isInView) {
+		center();
+	}
+});
+
+function choose({ point, name }: Place): void {
+	notice.value = point.fileIds.length === 0 ? `${name} has no changed files to open.` : "";
+	emit("select", point);
+}
+
+/** The keyboard reaches every point, so one past the edge comes to the middle. */
+function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
+	focused.value = key;
+	if (!isInside) {
+		const { x, y } = middle();
+		moves.pan({ x: x - at.x, y: y - at.y });
+	}
+}
+</script>
+
+<template>
+	<section class="impact-map" :aria-labelledby="`${id}-title`" :aria-describedby="`${id}-help`">
+		<header class="impact-map-head" @keydown="panByArrow($event, moves)">
+			<h3 :id="`${id}-title`">Impact map</h3>
+			<div v-if="!failed" class="impact-map-tools">
+				<UiButton
+					v-for="{ label, icon, run, disabled } in tools"
+					:key="label"
+					:label="label"
+					:title="label"
+					:disabled="disabled"
+					variant="quiet"
+					icon-only
+					@click="run"
+				>
+					<template #icon><component :is="icon" :size="16" /></template>
+				</UiButton>
+			</div>
+		</header>
+		<!-- It takes focus from a press, so the arrow keys work after one, and Tab goes to its points. -->
+		<div
+			v-if="!failed"
+			ref="stage"
+			class="impact-map-stage"
+			tabindex="-1"
+			v-on="gestures"
+			@keydown="panByArrow($event, moves)"
+		>
+			<canvas ref="canvas" aria-hidden="true" />
+			<button
+				v-for="place in onScreen"
+				:key="place.key"
+				type="button"
+				class="impact-map-point"
+				:class="{ 'is-outside': !place.isInside }"
+				:style="place.style"
+				:aria-label="place.title"
+				:aria-current="place.isSelected ? 'true' : undefined"
+				@click="choose(place)"
+				@focus="reach(place)"
+				@blur="focused = undefined"
+				@pointerenter="hovered = place.key"
+				@pointerleave="hovered = undefined"
+			>
+				<span
+					ref="labels"
+					class="impact-map-label"
+					:class="{ 'is-placed': labelStyles.has(place.key) }"
+					:data-key="place.key"
+					:style="labelStyles.get(place.key)"
+				>
+					<span>
+						{{ place.name }}
+						<small v-if="place.detail">{{ place.detail }}</small>
+					</span>
+				</span>
+			</button>
+		</div>
+		<footer class="impact-map-foot">
+			<UndrawnConnections v-if="undrawn && !failed" :groups="undrawn" />
+			<!-- The status stays in the page while it is empty, or a screen reader would miss its text. -->
+			<div>
+				<p v-show="!status" :id="`${id}-help`">
+					<span class="impact-map-mouse">
+						Drag to turn, scroll or pinch to zoom, Shift-drag or arrow keys to move.
+					</span>
+					<span class="impact-map-touch">Drag to turn, two fingers to move and zoom.</span>
+				</p>
+				<p role="status">{{ status }}</p>
+			</div>
+		</footer>
+	</section>
+</template>
+
+<style>
+.impact-map {
+	display: grid;
+	gap: var(--ui--spacing--sm);
+	min-inline-size: 0;
+}
+
+.impact-map-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+}
+
+.impact-map-tools {
+	display: flex;
+}
+
+.impact-map-stage {
+	container-type: inline-size;
+	position: relative;
+	block-size: clamp(15rem, 42vh, 30rem);
+	/* The help below says how to move the map, so a finger on it never scrolls the page. */
+	touch-action: none;
+	border-radius: var(--ui--base--radius);
+	background: var(--ui--terrain--background);
+	overflow: clip;
+	cursor: grab;
+	user-select: none;
+}
+
+.impact-map-stage:active {
+	cursor: grabbing;
+}
+
+.impact-map-stage > canvas {
+	position: absolute;
+	inset: 0;
+	inline-size: 100%;
+	block-size: 100%;
+}
+
+.impact-map-point {
+	position: absolute;
+	inline-size: 1.5rem;
+	block-size: 1.5rem;
+	margin: -0.75rem;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: none;
+	color: var(--ui--base--text);
+	font: inherit;
+	font-size: var(--ui--typography--small);
+	line-height: 1.25;
+	cursor: pointer;
+}
+
+.impact-map-point:focus-visible {
+	border-radius: 50%;
+	outline-offset: 0;
+}
+
+.impact-map-point.is-outside {
+	opacity: 0;
+	pointer-events: none;
+}
+
+/* It starts at the point's center, and its place is measured from there. */
+.impact-map-label {
+	position: absolute;
+	inset-block-start: 50%;
+	inset-inline-start: 50%;
+	max-inline-size: 16rem;
+	visibility: hidden;
+}
+
+.impact-map-label.is-placed {
+	visibility: visible;
+}
+
+.impact-map-label > span {
+	display: block;
+	padding: 0.1875rem var(--ui--spacing--sm);
+	border: 1px solid transparent;
+	border-radius: 0.3125rem;
+	background: var(--ui--terrain--background);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	overflow: hidden;
+}
+
+.impact-map-label small {
+	color: var(--ui--base--muted);
+	font-size: inherit;
+}
+
+/* A narrow map has room for its names alone. The button's own name still has the count. */
+@container (max-inline-size: 30rem) {
+	.impact-map-label small {
+		display: none;
+	}
+}
+
+.impact-map-point:hover .impact-map-label > span {
+	border-color: var(--ui--terrain--border);
+}
+
+.impact-map-point[aria-current] .impact-map-label > span {
+	border-color: var(--ui--terrain--borderActive);
+}
+
+.impact-map-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: start;
+	justify-content: space-between;
+	gap: 0 var(--ui--spacing--xl);
+	color: var(--ui--base--muted);
+	font-size: var(--ui--typography--small);
+}
+
+.impact-map-foot > div {
+	padding-block: var(--ui--spacing--xs);
+}
+
+.impact-map-touch {
+	display: none;
+}
+
+@media (pointer: coarse) {
+	/* A finger gets a taller target than the label it sees. */
+	.impact-map-label::before {
+		content: "";
+		position: absolute;
+		inset-block: -0.625rem;
+		inset-inline: 0;
+	}
+
+	.impact-map-mouse {
+		display: none;
+	}
+
+	.impact-map-touch {
+		display: inline;
+	}
+}
+</style>

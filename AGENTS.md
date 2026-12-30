@@ -40,7 +40,7 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 - **pnpm** is `packageManager` in the root `package.json`.
 - **Chromium** is the build Playwright pins. The gate line installs it, and the control suite of `packages/ui` and the browser tests in `tests/e2e/` run in it.
 
-CI's `Inkline` job runs that suite on Inkline 5, outside the gate.
+CI's `Inkline` job runs both on Inkline 5, outside the gate: the control suite, then the browser tests on an app built with it.
 
 `packages/git` and its tests run the `git` on your `PATH`: 2.34 or later, and 2.45 or later for the tests, since they read a partial clone. macOS and Linux are covered, and Windows isn't tested.
 
@@ -54,6 +54,7 @@ The narrower loops:
 - **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`, `-p mergemap-language-core` or `-p mergemap-cli`. Run the last one without `--test`, which skips building the example its tests start.
 - **The engine through the contract:** `pnpm exec vitest run tests/engine.test.ts`, which builds the executable and checks its output with `validate`.
 - **The controls:** `pnpm --filter @mergemap/ui run test` on native Vue. For Inkline 5, run `pnpm --filter @mergemap/ui run inkline` once, which builds it from its public source into `packages/ui/.inkline/`, then `test:inkline` and `typecheck:inkline`. Never set `MERGEMAP_UI=inkline` for a `build` before the gate: `dist/` would hold Inkline.
+- **The app on Inkline 5:** after that `inkline` script, `MERGEMAP_UI=inkline pnpm run build && pnpm exec playwright test --project=built`. Then run a plain `pnpm run build`, so `dist/` holds native Vue again.
 - **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript, the tokens and the fixtures, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
 - **The licence test:** `pnpm exec vitest run tests/licences.test.ts`.
 - **The fixture test:** `pnpm exec vitest run tests/fixtures.test.ts`.
@@ -94,6 +95,7 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 - **A new check:** the gate line above. `.github/workflows/ci.yml` changes only when a check needs something the gate line can't give it.
 - **A version shared by several packages:** the `catalog` in `pnpm-workspace.yaml`, then `pnpm-lock.yaml`. A package with Vue files takes TypeScript from the `ts6` catalog, since `vue-tsc` crashes on TypeScript 7.
 - **A tab, a parameter or an old name in the review app's address:** `apps/web/app/review/address.ts`, the one place that reads and writes an address.
+- **The impact map in the review app:** `apps/web/app/components/ImpactMap.vue`, which every screen with a map uses. The screen keeps the camera's `View`, and `apps/web/app/review/map-selection.ts` says what a chosen point opens. The layout stays out of every store, in `map-layout.ts` beside it.
 - **Where the review app's data comes from:** `apps/web/app/plugins/provider.ts`, which gives the app its `ReviewProvider`. A screen or a store reads a review through that interface only.
 - **The Node or Rust version:** its pin, and nothing else. No workflow names a version.
 - **`.editorconfig`:** a copy of the one in `uxfront-com/.github`. Change it there, then copy it.

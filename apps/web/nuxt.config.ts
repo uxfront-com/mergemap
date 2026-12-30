@@ -1,3 +1,4 @@
+import { mergemapUi } from "@mergemap/ui/vite";
 import { defineNuxtConfig } from "nuxt/config";
 
 export default defineNuxtConfig({
@@ -9,8 +10,9 @@ export default defineNuxtConfig({
 	imports: { autoImport: false },
 	components: false,
 	app: {
-		head: { title: "Mergemap", htmlAttrs: { lang: "en" } },
+		head: { title: "Mergemap", htmlAttrs: { lang: "en", "data-theme": "dark" } },
 	},
+	vite: { plugins: [mergemapUi()] },
 	// The boundary test reads the built source maps.
 	sourcemap: { client: true, server: false },
 	nitro: {

@@ -1,11 +1,14 @@
 <script setup lang="ts">
-import { computed, watch } from "vue";
+import type { TerrainPoint, View } from "@mergemap/terrain";
+import { computed, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
+import ImpactMap from "../../../components/ImpactMap.vue";
 import ReviewTabs from "../../../components/ReviewTabs.vue";
 import SelectedList from "../../../components/SelectedList.vue";
 import { tabDisplay } from "../../../components/tabs";
 import { writeAddress } from "../../../review/address";
+import { mapSelection } from "../../../review/map-selection";
 import { useReviewStore } from "../../../stores/review";
 import { useSelectionStore } from "../../../stores/selection";
 
@@ -25,6 +28,21 @@ const revisions = computed(() => {
 	return comparison && [comparison.base, comparison.head].map((id) => id.slice(0, shortRevision));
 });
 const tab = computed(() => selection.address.tab);
+
+/** Where the map's camera is. The page keeps it, so it's still there after another tab. */
+const mapView = shallowRef<View>();
+watch(
+	() => review.value?.manifest,
+	() => (mapView.value = undefined),
+);
+
+function openPoint(point: TerrainPoint): void {
+	const { fileId } = selection.address.selection;
+	const opened = review.value && mapSelection(review.value.manifest, point, fileId);
+	if (opened !== undefined) {
+		void selection.select(opened);
+	}
+}
 
 /** An address with two comparisons doesn't say which revisions to show, so the page shows neither. */
 const ambiguous = computed(() => selection.problems.find(({ part }) => part === "comparison"));
@@ -77,8 +95,17 @@ watch(
 			</p>
 			<template v-if="tab">
 				<h2>{{ tabDisplay[tab].label }}</h2>
-				<p>This tab has no content yet.</p>
-				<SelectedList v-if="tab === 'review-changes'" :selected="selection.selected" />
+				<template v-if="tab === 'review-changes'">
+					<ImpactMap
+						v-model:view="mapView"
+						:manifest="review.manifest"
+						:selected-file-id="selection.selected.file?.fileId"
+						:scope="selection.selected.scope"
+						@select="openPoint"
+					/>
+					<SelectedList :selected="selection.selected" />
+				</template>
+				<p v-else>This tab has no content yet.</p>
 			</template>
 		</main>
 	</template>
