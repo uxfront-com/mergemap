@@ -1,6 +1,6 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the review app in `apps/web`, and the analysis engine in `crates/engine`, `crates/cli` and `crates/languages/core`, with no language adapter yet.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, read-only Git access in `packages/git`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the review app in `apps/web`, and the analysis engine in `crates/engine`, `crates/cli` and `crates/languages/core`, with no language adapter yet.
 
 ## Layout
 
@@ -15,6 +15,7 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `crates/cli`              | The `mergemap-engine` executable: standard streams, the exit code and the list of adapters                                                                                                                                                                                        |
 | `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                                                                                                     |
 | `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                                                                                                   |
+| `packages/git`            | A local repository, read through the installed Git: the pinned comparison, every changed path and the text of a blob. It writes nothing, fetches nothing and runs none of the repository's code                                                                                   |
 | `packages/terrain`        | The impact map: a fixed layout of a review, computed in a worker or directly, with its camera and its Canvas 2D drawing. No Vue and no DOM: its `tsconfig.json` leaves the `dom` library out, so a reference to the page fails `typecheck`                                        |
 | `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                                                                                                |
 | `packages/ui`             | The reader's theme, as `tokens.css` and as plain data, and its button, menu, dialog and field: native Vue by default, and Inkline 5 when a build sets `MERGEMAP_UI=inkline`. A page that uses them imports `@mergemap/ui/tokens.css` and sets `data-theme="dark"` on its `<html>` |
@@ -40,13 +41,15 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 
 CI's `Inkline` job runs that suite on Inkline 5, outside the gate.
 
+`packages/git` and its tests run the `git` on your `PATH`: 2.34 or later, and 2.45 or later for the tests, since they read a partial clone. macOS and Linux are covered, and Windows isn't tested.
+
 `pnpm run lint` runs oxlint and then `cargo clippy`, and `pnpm run format:check` runs oxfmt and then `cargo fmt`, so one script covers both languages. `pnpm run format` fixes what the format check reports.
 
 `pnpm run generate` rewrites `packages/contracts/src/generated.ts` and `crates/contracts/src/generated.rs` from the schemas, `packages/ui/src/tokens.css` from `src/tokens.ts` beside it, and every `.json` file under `fixtures/`, with the text of `fixtures/scale/patterns`, from `tests/fixtures/`. The gate fails when any of them is stale. The Rust generator is a test of its crate, so the crate has to compile first: when a stale `generated.rs` stops it, restore the file from the last commit, then generate.
 
 The narrower loops:
 
-- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review`, `@mergemap/graph` and `@mergemap/terrain`. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
+- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review`, `@mergemap/graph`, `@mergemap/git` and `@mergemap/terrain`. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
 - **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`, `-p mergemap-language-core` or `-p mergemap-cli`. Run the last one without `--test`, which skips building the example its tests start.
 - **The engine through the contract:** `pnpm exec vitest run tests/engine.test.ts`, which builds the executable and checks its output with `validate`.
 - **The controls:** `pnpm --filter @mergemap/ui run test` on native Vue. For Inkline 5, run `pnpm --filter @mergemap/ui run inkline` once, which builds it from its public source into `packages/ui/.inkline/`, then `test:inkline` and `typecheck:inkline`. Never set `MERGEMAP_UI=inkline` for a `build` before the gate: `dist/` would hold Inkline.
@@ -102,5 +105,6 @@ Nothing here is published yet. Every package is `"private": true` and every crat
 - `.github/workflows/ci.yml`, for what CI does around the gate line.
 - `packages/contracts/schemas/`, before you read or write a review record. `common.schema.json` holds what the records share.
 - `crates/languages/core/src/lib.rs`, before you write a language adapter.
-- `packages/review/src/digest.ts`, before you compute an anchor's `contextDigest` or a pattern's `manifestDigest`. It holds the one definition of each.
+- `packages/review/src/digest.ts`, before you compute an anchor's `contextDigest`, a change's `patchDigest` or a pattern's `manifestDigest`. It holds the one definition of each.
+- `packages/git/src/process.ts`, before you run `git`. Every call goes through it, with the rules that keep a repository's code from running.
 - `fixtures/README.md`, before you read or change a fixture.

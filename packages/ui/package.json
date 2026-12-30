@@ -32,7 +32,7 @@
 		"vue": "^3.5.48"
 	},
 	"devDependencies": {
-		"@types/node": "^26.0.0",
+		"@types/node": "catalog:",
 		"@uxfront/typescript-config": "catalog:",
 		"@vitejs/plugin-vue": "^6.1.2",
 		"@vitest/browser-playwright": "^5.1.2",
