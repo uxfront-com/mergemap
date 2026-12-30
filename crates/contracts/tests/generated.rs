@@ -87,8 +87,11 @@ fn generate() -> String {
     let types = prettyplease::unparse(&syn::parse2(space.to_stream().unwrap()).unwrap());
 
     let version = read_json(&schemas.join("version.json"));
-    let version = version["version"].as_str().unwrap();
-    format!("{BANNER}\npub const SCHEMA_VERSION: &str = {version:?};\n\n{types}")
+    let schema_version = version["version"].as_str().unwrap();
+    let protocol_version = version["protocol"].as_u64().unwrap();
+    format!(
+        "{BANNER}\npub const SCHEMA_VERSION: &str = {schema_version:?};\n\npub const PROTOCOL_VERSION: u32 = {protocol_version};\n\n{types}"
+    )
 }
 
 // `pnpm run generate` sets UPDATE_GENERATED, which rewrites the file before the comparison.

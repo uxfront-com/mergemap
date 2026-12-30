@@ -391,8 +391,8 @@ test("an older link with an unknown file still shows its tab", async ({ page }) 
 for (const { name, message, answer } of [
 	{
 		name: "a snapshot of another major version",
-		message: "This snapshot uses contract version 3.0.0",
-		answer: (body: string) => body.replaceAll("2.0.0", "3.0.0"),
+		message: "This snapshot uses contract version 99.0.0",
+		answer: (body: string) => body.replaceAll("3.0.0", "99.0.0"),
 	},
 	{ name: "a provider that fails", message: "This review can't be opened.", answer: () => null },
 ]) {

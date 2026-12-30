@@ -1,0 +1,12 @@
+[package]
+name = "mergemap-language-core"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mergemap-contracts = { path = "../../contracts" }

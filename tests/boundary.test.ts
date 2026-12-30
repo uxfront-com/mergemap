@@ -259,10 +259,13 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 			[engineManifest]: append(
 				[
 					"",
-					"[dependencies]",
-					'planted-a = { git = "https://git.invalid/a" }',
-					'planted-b = { version = "1", registry = "planted" }',
-					`planted-c = { path = "${outside}/c" }`,
+					"[dependencies.planted-a]",
+					'git = "https://git.invalid/a"',
+					"[dependencies.planted-b]",
+					'version = "1"',
+					'registry = "planted"',
+					"[dependencies.planted-c]",
+					`path = "${outside}/c"`,
 					"",
 					"[target.'cfg(unix)'.dev-dependencies]",
 					'planted-d = { version = "1", registry-index = "https://index.invalid/" }',
@@ -286,6 +289,14 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 		],
 	},
 	{
+		name: "import: a bare import with no space around it, after a string",
+		changes: { [planted]: '"use strict";import"@planted/x";\n"a"\nimport"@planted/y";\n' },
+		expected: [
+			imported(planted, `@planted/x isn't a dependency in ${manifest}`),
+			imported(planted, `@planted/y isn't a dependency in ${manifest}`),
+		],
+	},
+	{
 		name: "import: what is public passes",
 		changes: {
 			[planted]: [
@@ -297,6 +308,7 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				'import "#index";',
 				'import "#src/index.ts";',
 				"const name = 'x';",
+				"const kinds = [\"import\" , \"call\", 'import' , 'call'];",
 				"await import(`@planted/${name}`);",
 				"await import(name);",
 				"",
@@ -307,7 +319,7 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				imports: { "#index": { types: "./src/index.ts", default: "vitest" }, "#src/*": "./src/*" },
 			}),
 			[engineManifest]: append(
-				'\n[dependencies]\nplanted-a = "1"\nplanted-b = { version = "1", path = "../planted-b" }\n',
+				'\n[dependencies.planted-a]\nversion = "1"\n[dependencies.planted-b]\nversion = "1"\npath = "../planted-b"\n',
 			),
 		},
 		expected: [],
