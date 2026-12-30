@@ -2,7 +2,7 @@ import { validate } from "@mergemap/contracts";
 import type { FileChange, Pattern, ReviewMark } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { applyBatch, isActive, markFile, undoBatch } from "./marks";
+import { applyBatch, isActive, markFile, undoBatch, unmarkFile } from "./marks";
 import type { BatchRequest, MarkRequest } from "./marks";
 import type { MarkScope, MarkStore } from "./ports";
 import { digestOf, fileChange } from "./test-support";
@@ -28,6 +28,11 @@ const undo = (operationId: string) => ({
 	...request(operationId, 2),
 	comparisonId: scope.comparisonId,
 	batchId: "batch_1",
+});
+const unmark = (operationId: string, fileId: string) => ({
+	...request(operationId, 3),
+	comparisonId: scope.comparisonId,
+	fileId,
 });
 
 /** A pattern that matches every file given. */
@@ -275,16 +280,7 @@ export function markStoreCases(open: () => Promise<MarkStore>): void {
 		const [file = fileChange("none")] = current.files;
 		await applyBatch(batch("op_batch"), current, store);
 		const first = await markFile(byHand("op_hand"), file, scope.comparisonId, store);
-		// Nothing unmarks a mark made by hand yet, so the store is given one that was.
-		const event = {
-			kind: "unmarked" as const,
-			operationId: "op_x",
-			actorId: "user_1",
-			at: first.history[0]?.at ?? "",
-		};
-		await store.transaction(scope, (marks) =>
-			marks.put([{ ...first, history: [...first.history, event] }]),
-		);
+		await unmarkFile(unmark("op_x", file.fileId), store);
 		await applyBatch(batch("op_second", { batchId: "batch_2" }), current, store);
 
 		expect(await markFile(byHand("op_hand"), file, scope.comparisonId, store)).toEqual(first);
@@ -362,6 +358,93 @@ export function markStoreCases(open: () => Promise<MarkStore>): void {
 			at: "2026-01-05T10:02:00Z",
 		});
 		expect((await marksIn(store)).some(isActive)).toBe(false);
+	});
+
+	test("unmarkFile takes off a mark made by hand, and appends an unmarked event", async () => {
+		const store = await open();
+		const mark = await markFile(byHand("op_hand"), fileChange("a"), scope.comparisonId, store);
+
+		expect(await unmarkFile(unmark("op_unmark", "file_a"), store)).toEqual({ removed: ["file_a"] });
+
+		const event = {
+			kind: "unmarked",
+			operationId: "op_unmark",
+			actorId: "user_1",
+			at: "2026-01-05T10:03:00Z",
+		};
+		const after = await marksIn(store);
+		expect(after).toEqual([{ ...mark, history: [...mark.history, event] }]);
+		expect(after.some(isActive)).toBe(false);
+		expect(validate("review-mark", after[0]).ok).toBe(true);
+	});
+
+	test("unmarkFile takes off one mark of a batch, and undoing the batch later skips it", async () => {
+		const store = await open();
+		await applyBatch(batch("op_batch"), patternOf(filesOf(3)), store);
+
+		expect(await unmarkFile(unmark("op_unmark", "file_001"), store)).toEqual({
+			removed: ["file_001"],
+		});
+		expect((await marksIn(store)).filter(isActive).map((mark) => mark.fileId)).toEqual([
+			"file_000",
+			"file_002",
+		]);
+
+		expect(await undoBatch(undo("op_undo"), store)).toEqual({ removed: ["file_000", "file_002"] });
+		expect((await marksIn(store)).map((mark) => mark.history.length)).toEqual([2, 2, 2]);
+	});
+
+	test("unmarkFile repeats its first answer and writes nothing, even once the file is marked again", async () => {
+		const store = await open();
+		const file = fileChange("a");
+		await markFile(byHand("op_1"), file, scope.comparisonId, store);
+		const first = await unmarkFile(unmark("op_unmark", file.fileId), store);
+		expect(await unmarkFile(unmark("op_unmark", file.fileId), store)).toEqual(first);
+
+		const again = await markFile(byHand("op_2"), file, scope.comparisonId, store);
+
+		expect(await unmarkFile(unmark("op_unmark", file.fileId), store)).toEqual(first);
+		expect(await marksIn(store)).toEqual([again]);
+		expect(isActive(again)).toBe(true);
+	});
+
+	test("unmarkFile removes nothing from a file with no active mark, and writes nothing", async () => {
+		const store = await open();
+		const file = fileChange("a");
+		expect(await unmarkFile(unmark("op_1", file.fileId), store)).toEqual({ removed: [] });
+		expect(await marksIn(store)).toEqual([]);
+
+		await markFile(byHand("op_2"), file, scope.comparisonId, store);
+		await unmarkFile(unmark("op_3", file.fileId), store);
+		const before = await marksIn(store);
+		expect(await unmarkFile(unmark("op_4", file.fileId), store)).toEqual({ removed: [] });
+		expect(await marksIn(store)).toEqual(before);
+	});
+
+	test("unmarkFile touches only its own reviewer's mark", async () => {
+		const store = await open();
+		const file = fileChange("a");
+		const theirs = { ...byHand("op_theirs"), reviewerId: "user_2" };
+		const other = await markFile(theirs, file, scope.comparisonId, store);
+		await markFile(byHand("op_mine"), file, scope.comparisonId, store);
+
+		await unmarkFile(unmark("op_unmark", file.fileId), store);
+
+		expect((await marksIn(store)).some(isActive)).toBe(false);
+		expect(await marksIn(store, { ...scope, reviewerId: "user_2" })).toEqual([other]);
+	});
+
+	test("two calls of unmarkFile at once unmark the file once", async () => {
+		const store = await open();
+		await markFile(byHand("op_hand"), fileChange("a"), scope.comparisonId, store);
+
+		const results = await Promise.all([
+			unmarkFile(unmark("op_a", "file_a"), store),
+			unmarkFile(unmark("op_b", "file_a"), store),
+		]);
+
+		expect(results).toEqual([{ removed: ["file_a"] }, { removed: [] }]);
+		expect((await marksIn(store))[0]?.history).toHaveLength(2);
 	});
 
 	test("applyBatch and undoBatch touch only their own reviewer's marks", async () => {

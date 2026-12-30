@@ -1,0 +1,28 @@
+{
+	"id": "bc_storage_booking",
+	"entity": {
+		"kind": "subsystem",
+		"id": "sub_storage"
+	},
+	"sectionId": "booking",
+	"baseText": "A booked run has its job and the time it is due.",
+	"proposedText": "A booked run has its job, the time it is due, how often the job failed and the process that reserved it.",
+	"origin": "authored",
+	"evidenceIds": ["ev_race"],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_database",
+			"blob": "aef391e1a941350450b5b99931d203fc703a19e0",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 40,
+				"endLine": 40,
+				"contextDigest": "sha256:8da68e2b264c05d1d2ab40678d8aba2c587a00827b0e904b5252f9ac85830231"
+			}
+		}
+	]
+}

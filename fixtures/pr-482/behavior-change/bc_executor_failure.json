@@ -1,0 +1,28 @@
+{
+	"id": "bc_executor_failure",
+	"entity": {
+		"kind": "file",
+		"id": "file_executor"
+	},
+	"sectionId": "failure",
+	"baseText": "A step that throws has failed, and its cause is returned.",
+	"proposedText": "A step that throws waits and books its next run, unless the retry policy gives up on it. A step cancelled while it waits isn't booked.",
+	"origin": "authored",
+	"evidenceIds": ["ev_cancel_check"],
+	"verification": "failed",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_executor",
+			"blob": "82a08f1a229e55ce6880daa86081e6a968dc5522",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 78,
+				"endLine": 78,
+				"contextDigest": "sha256:9e1ec4743a51b1d53caa3259ac3867a8b1695138bb4373a0f9e8f7dcbb0b251a"
+			}
+		}
+	]
+}

@@ -49,7 +49,7 @@ export interface Case {
 		Pick<DependencyEdge, "id" | "kind" | "sourceFileId"> & { targetFileId: string; line?: number }
 	>;
 	evidence: Array<Pick<Evidence, "id" | "kind" | "source" | "summary"> & CaseLine>;
-	behaviorChanges: Array<Omit<BehaviorChange, "anchors" | "origin"> & { line?: number }>;
+	behaviorChanges: Array<Omit<BehaviorChange, "anchors" | "origin"> & { at?: CaseLine }>;
 	patterns: Array<{
 		ruleId: string;
 		ruleVersion: string;
