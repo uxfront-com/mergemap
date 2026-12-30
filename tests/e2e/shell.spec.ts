@@ -167,7 +167,8 @@ for (const { field, review, change, parameter, shown } of [
 		await select(page, change);
 		const before = await selected(page);
 		expect(before).toMatchObject(shown);
-		expect(await parameters(page)).toMatchObject(parameter);
+		// An anchor's file joins the address just after the anchor does.
+		await expect.poll(() => parameters(page)).toMatchObject(parameter);
 
 		const other = await browser.newContext();
 		const opened = await other.newPage();
