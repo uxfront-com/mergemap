@@ -11,6 +11,7 @@ import type {
 	RecordName,
 	Records,
 	ReviewMark,
+	ReviewPath,
 	SnapshotManifest,
 } from "../packages/contracts/src/index";
 import { references } from "../packages/contracts/src/schemas";
@@ -124,6 +125,7 @@ interface Read {
 	evidence: Array<[file: string, document: Evidence]>;
 	behaviorChanges: Array<[file: string, document: BehaviorChange]>;
 	patterns: Array<[file: string, document: Pattern]>;
+	paths: Array<[file: string, document: ReviewPath]>;
 	marks: Array<[file: string, document: ReviewMark]>;
 }
 
@@ -179,6 +181,7 @@ function read(root: string, fixture: CaseFiles): Read | Array<Problem> {
 		evidence: readRecord(root, fixture, "evidence").documents,
 		behaviorChanges: readRecord(root, fixture, "behavior-change").documents,
 		patterns: readRecord(root, fixture, "pattern").documents,
+		paths: readRecord(root, fixture, "review-path").documents,
 		marks: readRecord(root, fixture, "review-mark").documents,
 	};
 }
@@ -342,6 +345,18 @@ async function patternProblems(
 	return details;
 }
 
+/** What is wrong with a review path's references, apart from its anchors. */
+function pathProblems(path: ReviewPath, edgeIds: Set<string>): Array<string> {
+	return [
+		...path.stops
+			.filter(({ fileId, anchor }) => anchor.fileId !== fileId)
+			.map(({ fileId, anchor }) => `stops at ${fileId} with an anchor on ${anchor.fileId}`),
+		...path.edgeIds
+			.filter((id) => !edgeIds.has(id))
+			.map((id) => `follows ${id}, which is no edge of the manifest`),
+	];
+}
+
 /** What is wrong with a review mark: its comparison, its file or its patch digest. */
 function markProblems(
 	mark: ReviewMark,
@@ -366,7 +381,7 @@ async function caseProblems(
 	fixture: CaseFiles,
 	documents: Read,
 ): Promise<Array<Problem>> {
-	const { manifest, manifestFile, evidence, behaviorChanges, patterns, marks } = documents;
+	const { manifest, manifestFile, evidence, behaviorChanges, patterns, paths, marks } = documents;
 	const { index, problems } = indexFiles(root, fixture, manifest);
 	const report = (file: string, details: Array<string>): void => {
 		problems.push(...details.map((detail) => ({ file, detail })));
@@ -385,6 +400,10 @@ async function caseProblems(
 		...manifest.edges.map(({ anchors }): [string, Array<Anchor>] => [manifestFile, anchors]),
 		...evidence.map(([file, { anchors }]): [string, Array<Anchor>] => [file, anchors]),
 		...behaviorChanges.map(([file, { anchors }]): [string, Array<Anchor>] => [file, anchors]),
+		...paths.map(([file, { stops }]): [string, Array<Anchor>] => [
+			file,
+			stops.map(({ anchor }) => anchor),
+		]),
 	];
 	for (const [file, anchors] of anchored) {
 		for (const anchor of anchors) {
@@ -420,6 +439,10 @@ async function caseProblems(
 	for (const [file, pattern] of patterns) {
 		report(file, await patternProblems(pattern, comparisonId, patchDigests));
 	}
+	const edgeIds = new Set(manifest.edges.map(({ id }) => id));
+	for (const [file, path] of paths) {
+		report(file, pathProblems(path, edgeIds));
+	}
 	for (const [file, mark] of marks) {
 		report(file, markProblems(mark, comparisonId, patchDigests));
 	}
@@ -429,6 +452,7 @@ async function caseProblems(
 		evidence: evidence.map(([, document]) => document),
 		behaviorChanges: behaviorChanges.map(([, document]) => document),
 		patterns: patterns.map(([, document]) => document),
+		paths: paths.map(([, document]) => document),
 		marks: marks.map(([, document]) => document),
 	});
 	if (fixture.expected === undefined) {

@@ -5,6 +5,7 @@ import type {
 	LinesTarget,
 	Pattern,
 	ReviewMark,
+	ReviewPath,
 	SnapshotManifest,
 } from "../../packages/contracts/src/index";
 import { byCodePoint } from "../../packages/review/src/order";
@@ -15,6 +16,7 @@ export interface Documents {
 	evidence: Array<Evidence>;
 	behaviorChanges: Array<BehaviorChange>;
 	patterns: Array<Pattern>;
+	paths: Array<ReviewPath>;
 	marks: Array<ReviewMark>;
 }
 

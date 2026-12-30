@@ -213,5 +213,6 @@ export const anchors: Case = {
 		},
 	],
 	patterns: [],
+	reviewPaths: [],
 	marks: [],
 };

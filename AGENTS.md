@@ -1,6 +1,6 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, and one placeholder that later work fills: `crates/engine`.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the review app in `apps/web`, and one placeholder that later work fills: `crates/engine`.
 
 ## Layout
 
@@ -15,6 +15,7 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `packages/terrain`        | The impact map: a fixed layout of a review, computed in a worker or directly, with its camera and its Canvas 2D drawing. No Vue and no DOM: its `tsconfig.json` leaves the `dom` library out, so a reference to the page fails `typecheck`                                        |
 | `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                                                                                                |
 | `packages/ui`             | The reader's theme, as `tokens.css` and as plain data, and its button, menu, dialog and field: native Vue by default, and Inkline 5 when a build sets `MERGEMAP_UI=inkline`. A page that uses them imports `@mergemap/ui/tokens.css` and sets `data-theme="dark"` on its `<html>` |
+| `apps/web`                | The review app: a Nuxt app with no server rendering, built to static files in `dist/public`. Its address holds what's selected. Only `app/plugins/`, `app/pages/` and `app/app.vue` import `nuxt/app`, so the rest runs in plain Vitest                                           |
 | `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                                                                                                     |
 | `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay, regression and terrain suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures                                                                |
 | `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                                                                                            |
@@ -32,7 +33,7 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 - **Node** is `devEngines.runtime` in the root `package.json`. pnpm downloads it and runs every script with it, so run scripts with `pnpm run` or `pnpm exec`, never with a bare `node`, which is whatever your machine has.
 - **Rust** is `rust-toolchain.toml`. rustup installs it, with `clippy` and `rustfmt`, on the first `cargo` call.
 - **pnpm** is `packageManager` in the root `package.json`.
-- **Chromium** is the build Playwright pins. The gate line installs it, and the control suite of `packages/ui` runs in it.
+- **Chromium** is the build Playwright pins. The gate line installs it, and the control suite of `packages/ui` and the browser tests in `tests/e2e/` run in it.
 
 CI's `Inkline` job runs that suite on Inkline 5, outside the gate.
 
@@ -51,6 +52,8 @@ The narrower loops:
 - **The replay suite:** `pnpm exec vitest run tests/replay.test.ts`, which compares the review logic's results with each `expected.json`.
 - **The regression suite:** `pnpm exec vitest run tests/regression.test.ts`, which holds the behavior a reviewer relies on.
 - **The terrain suite:** `pnpm exec vitest run tests/terrain.test.ts`, which lays out and draws the fixtures. The tests on made-up reviews are in the package.
+- **The review app:** `pnpm --filter @mergemap/web run dev` serves it, and `run test` runs its stores and its address on a made-up review. A test that needs a fixture goes in `tests/`, since Turborepo would miss a changed one.
+- **The browser tests:** `pnpm run build && pnpm exec playwright test`. They open the built app and the development server, and never build it themselves. Add `--project=built` or `-g` for fewer.
 - **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
 
 ## The boundary
@@ -74,9 +77,11 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 - **The Inkline version:** the commit in `packages/ui/scripts/inkline.ts`, then the `inkline` script and both `:inkline` checks.
 - **The wording of the version diagnostic:** `packages/contracts/examples/incompatible-version.json`, then `src/validate.ts` and `crates/contracts/src/lib.rs`, which both have to give its messages.
 - **A package that builds:** a `build` script, and its output folder under `outputs` of the `build` task in `turbo.json`, so a cached build still restores the source maps the boundary test reads.
-- **A new import alias, public host or stored secret a workflow needs:** its list in `tests/boundary.ts`. An alias is one a bundler resolves with no `imports` entry in `package.json`.
+- **A new import alias, public host or stored secret a workflow needs:** its list in `tests/boundary.ts`. An alias is one a bundler resolves with no `imports` entry in `package.json`. One that starts with `#`, like Nuxt's `#imports`, needs that entry instead, so import Nuxt's own functions from `nuxt/app`.
 - **A new check:** the gate line above. `.github/workflows/ci.yml` changes only when a check needs something the gate line can't give it.
-- **A version shared by several packages:** the `catalog` in `pnpm-workspace.yaml`, then `pnpm-lock.yaml`.
+- **A version shared by several packages:** the `catalog` in `pnpm-workspace.yaml`, then `pnpm-lock.yaml`. A package with Vue files takes TypeScript from the `ts6` catalog, since `vue-tsc` crashes on TypeScript 7.
+- **A tab, a parameter or an old name in the review app's address:** `apps/web/app/review/address.ts`, the one place that reads and writes an address.
+- **Where the review app's data comes from:** `apps/web/app/plugins/provider.ts`, which gives the app its `ReviewProvider`. A screen or a store reads a review through that interface only.
 - **The Node or Rust version:** its pin, and nothing else. No workflow names a version.
 - **`.editorconfig`:** a copy of the one in `uxfront-com/.github`. Change it there, then copy it.
 

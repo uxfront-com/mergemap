@@ -39,6 +39,7 @@ function documentsOf({ review }: FixtureProvider): Array<[RecordName, object]> {
 			document,
 		]),
 		...review.patterns.map((document): [RecordName, object] => ["pattern", document]),
+		...review.paths.map((document): [RecordName, object] => ["review-path", document]),
 		...review.marks.map((document): [RecordName, object] => ["review-mark", document]),
 	];
 }

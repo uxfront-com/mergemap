@@ -18,6 +18,7 @@ import type {
 } from "../../packages/contracts/src/index";
 import { contextDigest, manifestDigest, splitLines } from "../../packages/review/src/digest";
 import { byCodePoint } from "../../packages/review/src/order";
+import { traceOrder } from "../../packages/review/src/trace";
 import { anchors } from "./anchors";
 import type { Case, CaseChange, CaseLine } from "./case";
 import { gitBlobId, patternId, standInDigest, standInObjectId } from "./digest";
@@ -145,16 +146,18 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 		return digest;
 	};
 
-	const edges = fixture.edges.map(
-		async ({ id, kind, sourceFileId, targetFileId, line }): Promise<DependencyEdge> => ({
-			id,
-			kind,
-			sourceFileId,
-			target: { kind: "file", fileId: targetFileId },
-			status: "resolved",
-			producer: fixture.analyzer,
-			anchors: line === undefined ? [] : [await anchorAt({ fileId: sourceFileId, line })],
-		}),
+	const edges = await Promise.all(
+		fixture.edges.map(
+			async ({ id, kind, sourceFileId, targetFileId, line }): Promise<DependencyEdge> => ({
+				id,
+				kind,
+				sourceFileId,
+				target: { kind: "file", fileId: targetFileId },
+				status: "resolved",
+				producer: fixture.analyzer,
+				anchors: line === undefined ? [] : [await anchorAt({ fileId: sourceFileId, line })],
+			}),
+		),
 	);
 	const evidence = fixture.evidence.map(
 		async ({ id, kind, source, summary, ...at }): Promise<Evidence> => ({
@@ -212,13 +215,20 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 			subsystems: fixture.subsystems,
 			files,
 			unchangedFiles,
-			edges: await Promise.all(edges),
+			edges,
 			coverage: [rootCoverage],
 			evidenceIds: fixture.evidence.map(({ id }) => id),
 		},
 		evidence: await Promise.all(evidence),
 		behaviorChanges: await Promise.all(behaviorChanges),
 		patterns: await Promise.all(patternDocuments),
+		paths: fixture.reviewPaths.map(
+			({ id, question, entryPointIds, testFileIds }) =>
+				traceOrder(
+					{ comparisonId: fixture.comparisonId, files, edges, entryPointIds, testFileIds },
+					{ id, question },
+				).path,
+		),
 		marks: fixture.marks.map(({ fileId, reviewerId, reviewId, operationId }) => ({
 			reviewerId,
 			reviewId,
@@ -246,6 +256,10 @@ function filesOf(documents: Documents): Array<[path: string, document: object]> 
 		]),
 		...documents.patterns.map((document): [string, object] => [
 			`pattern/${document.ruleId}.json`,
+			document,
+		]),
+		...documents.paths.map((document): [string, object] => [
+			`review-path/${document.id}.json`,
 			document,
 		]),
 		...documents.marks.map((document): [string, object] => [
