@@ -291,6 +291,14 @@ dialog {
 	}
 }
 
+/*
+ * The reader places the page itself, and nothing above what's read changes its height. The
+ * browser's own correction would take the page past the start of a file as its diff loads.
+ */
+:root:has(.app.is-fixed) {
+	overflow-anchor: none;
+}
+
 .masthead {
 	flex-shrink: 0;
 }

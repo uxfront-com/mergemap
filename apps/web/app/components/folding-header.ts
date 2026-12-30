@@ -44,9 +44,10 @@ export function useFoldingHeader(header: Part, title: Part) {
 	}
 	/** Opens the header where the page is, and moves the page along, so its text stays under it. */
 	function open(): void {
-		const { folded } = foldHeader(position, travel, openedAt);
-		if (folded > 0) {
-			openedAt = position - folded;
+		// Right after a scroll, the page may not have been seen yet where it is.
+		const from = [position, window.scrollY].find((y) => foldHeader(y, travel, openedAt).folded > 0);
+		if (from !== undefined) {
+			openedAt = from - foldHeader(from, travel, openedAt).folded;
 			window.scrollTo({ top: openedAt, behavior: "instant" });
 			follow();
 		}

@@ -256,6 +256,12 @@ test("C6: the open tab is in view, and the bar says at which edge more follow", 
 		expect(isClear, `${tab} is in view`).toBe(true);
 		expect(await scrollY(page)).toBe(0);
 	}
+	// While another tab has the focus, a resize keeps that one in view.
+	const overview = page.locator(".tabs a").first();
+	await overview.focus();
+	await page.setViewportSize({ ...phone, width: 360 });
+	await settle(page);
+	await expect(overview).toBeInViewport({ ratio: 1 });
 	// A wider bar has room for every tab.
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await expect(page.locator(".tabs")).not.toHaveAttribute("data-more");
@@ -360,6 +366,17 @@ test.describe("C7: the focus after something closes", () => {
 		await expect(page.locator(".reader")).toBeFocused();
 		const top = await page.locator(".reader").evaluate((e) => e.getBoundingClientRect().top);
 		// A scroll position is a whole pixel, and the header's height can be a fraction.
+		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);
+	});
+	test("goes on to the next file, which starts under the header", async ({ page }) => {
+		// Low enough that the behavior alone fills it, so the page is long before the diff is here.
+		await page.setViewportSize({ width: 390, height: 500 });
+		await open(page, `${reader}&scope=system&view=tree`);
+		await scroll(page, 1500);
+		await press(page, button(page, "Mark & next"));
+		await expect(page.locator(".reader")).toBeFocused();
+		await expect(page.getByText("Loading the diff…")).toHaveCount(0);
+		const top = await page.locator(".reader").evaluate((e) => e.getBoundingClientRect().top);
 		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);
 	});
 	test("goes on from the header's button when a scroll takes it away", async ({ page }) => {
