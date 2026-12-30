@@ -14,7 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { openStore } from "./store";
 import type { LocalStore } from "./store";
@@ -340,6 +340,19 @@ test("lists marks in the order they were first added", async () => {
 	expect(files).toEqual(["file_z", "file_a", "file_m"]);
 });
 
+test("lists only the marks of the review, reviewer and comparison it is asked for", async () => {
+	const { marks } = await open();
+	await addMark(marks, "op_1");
+
+	for (const other of [
+		{ reviewId: "rev_2" },
+		{ reviewerId: "user_2" },
+		{ comparisonId: "cmp_2" },
+	]) {
+		expect(await marks.transaction({ ...scope, ...other }, (given) => given.list())).toEqual([]);
+	}
+});
+
 test("puts more marks at once than a call takes arguments", async () => {
 	const { marks, pending } = await open();
 	const mark = await addMark(marks, "op_1");
@@ -602,12 +615,15 @@ async function damageWal(name: string, damage: (bytes: Buffer) => Buffer): Promi
 const flip = (index: number) => (bytes: Buffer) =>
 	bytes.fill((bytes[index] ?? 0) ^ 0xff, index, index + 1);
 
-// The header's parts: how it starts, the page size, a salt and the checksum.
+// The header's parts: how it starts, the page size, a salt and the checksum's two halves. The
+// checksum of zeros is zero, so only the start gives that one away.
 const walDamage: Array<[string, (bytes: Buffer) => Buffer]> = [
 	["byte 0", flip(0)],
 	["byte 10", flip(10)],
 	["byte 16", flip(16)],
+	["byte 24", flip(24)],
 	["byte 31", flip(31)],
+	["all zeros", (bytes) => bytes.fill(0)],
 	["all text", (bytes) => bytes.fill("garbage")],
 ];
 
@@ -651,6 +667,51 @@ test("opens a store whose -wal was cut off before its first commit", async () =>
 
 	expect(await operationsIn(store)).toEqual(["op_1"]);
 	expect(await store.snapshots.latest(scope.comparisonId)).toEqual(manifestOf("snap_1"));
+});
+
+test("opens a store whose -wal was written on a big-endian machine", async () => {
+	await closedStore();
+	// A valid header with that byte order, and the start of a commit that was cut off.
+	const header = "377f0683002de218000010000000000000000001000000021604e6d8bcddce93";
+	writeFileSync(pathOf("log.sqlite-wal"), Buffer.from(`${header}00`, "hex"));
+
+	expect(await operationsIn(await open())).toEqual(["op_1"]);
+});
+
+test("names a file it can't create", async () => {
+	await closedStore();
+	const folder = workspaceFolder(directory);
+	const path = pathOf("log.sqlite");
+	rmSync(path);
+	chmodSync(folder, 0o500);
+
+	try {
+		await expect(open()).rejects.toThrow(path);
+	} finally {
+		chmodSync(folder, 0o700);
+	}
+});
+
+test("gives up on a file that stays in use, and names it", async () => {
+	const store = await open();
+	await addMark(store.marks, "op_1");
+	const other = new DatabaseSync(pathOf("log.sqlite"));
+	other.exec("BEGIN IMMEDIATE");
+	// Each look at the clock is a minute after the one before.
+	let minutes = 0;
+	const clock = vi.spyOn(performance, "now").mockImplementation(() => ++minutes * 60_000);
+
+	try {
+		await expect(addMark(store.marks, "op_2")).rejects.toMatchObject({
+			code: "busy",
+			message: expect.stringContaining(pathOf("log.sqlite")),
+		});
+	} finally {
+		clock.mockRestore();
+		other.close();
+	}
+
+	expect(await operationsIn(store)).toEqual(["op_1"]);
 });
 
 test("names a file it isn't allowed to read, without waiting", async () => {

@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { afterEach, beforeEach, expect, test } from "vitest";
 
-import { DatabaseFile } from "./database";
+import { DatabaseFile, isDamage } from "./database";
 import { indexMigrations, logMigrations } from "./migrations";
 import { openStore } from "./store";
 import { addMark, locationIn, temporaryFolder, workspaceFolder } from "./test-support";
@@ -90,4 +90,13 @@ test("migrates each file: one that became newer after its version was checked st
 	).rejects.toMatchObject({ code: "newer-store" });
 
 	expect(read(path, "PRAGMA user_version")).toEqual([{ user_version: newer.length }]);
+});
+
+const errorOf = (errcode: number) => Object.assign(new Error("SQLite"), { errcode });
+
+test("isDamage reads SQLite's extended codes too", () => {
+	// `SQLITE_CORRUPT`, `SQLITE_CORRUPT_INDEX` and `SQLITE_NOTADB`.
+	expect([11, 779, 26].map(errorOf).every(isDamage)).toBe(true);
+	// `SQLITE_IOERR`, `SQLITE_BUSY` and an error that isn't SQLite's.
+	expect([errorOf(10), errorOf(5), new Error("other")].some(isDamage)).toBe(false);
 });
