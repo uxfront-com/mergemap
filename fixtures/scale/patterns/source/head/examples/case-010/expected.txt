@@ -1,0 +1,8 @@
+Checked 1 page.
+
+warning L010: line 14 breaks this rule
+  guide: ../../docs/guides/guide-010.md
+warning L060: line 64 breaks this rule
+  guide: ../../docs/guides/guide-060.md
+
+Warnings: 2

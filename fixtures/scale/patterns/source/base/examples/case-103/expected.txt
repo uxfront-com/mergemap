@@ -1,0 +1,5 @@
+Checked 1 page.
+
+warning L103: line 107 breaks this rule
+
+Warnings: 1

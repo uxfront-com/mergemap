@@ -1,0 +1,8 @@
+Checked 1 page.
+
+warning L039: line 43 breaks this rule
+  guide: ../../docs/guides/guide-039.md
+warning L089: line 93 breaks this rule
+  guide: ../../docs/guides/guide-089.md
+
+Warnings: 2

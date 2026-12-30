@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L103: line 107 breaks this rule
+  guide: ../../docs/guides/guide-103.md
+
+Warnings: 1

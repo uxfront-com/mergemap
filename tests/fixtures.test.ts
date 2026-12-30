@@ -413,6 +413,7 @@ const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
 const patternsManifest = `${patternsCase}/snapshot-manifest.json`;
 const guideLinks = `${patternsCase}/pattern/add-guide-link.json`;
 const mark = `${patternsCase}/review-mark/file_output_042.json`;
+const basePage = `${patternsCase}/source/base/docs/reference/page-001.md`;
 const otherBlob = "a".repeat(40);
 const otherDigest = `sha256:${"0".repeat(64)}`;
 // Joined at run time, so no line here has the shape of a credential.
@@ -529,7 +530,7 @@ const plantedProblems: Array<{
 		expected: [[race, "the fixture has no source text for those lines"], stale],
 	},
 	{
-		name: "an anchor on the old side, whose text no fixture holds",
+		name: "an anchor on the old side of a file whose old text the fixture doesn't hold",
 		changes: raceAnchor({ blob: oldDatabaseBlob }, { side: "old" }),
 		expected: [[race, "the fixture has no source text for those lines"], stale],
 	},
@@ -601,6 +602,28 @@ const plantedProblems: Array<{
 		changes: { [`${flowkit}/source/head/src/nowhere.ts`]: "export {};\n" },
 		expected: [
 			[`${flowkit}/source/head/src/nowhere.ts`, "is the text of no file the manifest has"],
+		],
+	},
+	{
+		name: "a source file that isn't its old blob",
+		changes: { [basePage]: (text) => `${text}\n` },
+		expected: [[basePage, "isn't its file's blob"]],
+	},
+	{
+		name: "a source file of no file in the manifest at the base",
+		changes: {
+			[`${patternsCase}/source/base/docs/guides/guide-001.md`]: "# Guide 001\n",
+			[`${anchorsCase}/source/base/services/dispatch/src/vehicle-limits.ts`]: "export {};\n",
+		},
+		expected: [
+			[
+				`${anchorsCase}/source/base/services/dispatch/src/vehicle-limits.ts`,
+				"is the text of no file the manifest has at the base",
+			],
+			[
+				`${patternsCase}/source/base/docs/guides/guide-001.md`,
+				"is the text of no file the manifest has at the base",
+			],
 		],
 	},
 	{

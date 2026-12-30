@@ -1,0 +1,5 @@
+Checked 1 page.
+
+warning L056: line 60 breaks this rule
+
+Warnings: 1

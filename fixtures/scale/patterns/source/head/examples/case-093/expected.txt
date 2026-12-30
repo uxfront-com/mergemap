@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L093: line 97 breaks this rule
+  guide: ../../docs/guides/guide-093.md
+
+Warnings: 1

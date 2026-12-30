@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L131: line 135 breaks this rule
+  guide: ../../docs/guides/guide-131.md
+
+Warnings: 1

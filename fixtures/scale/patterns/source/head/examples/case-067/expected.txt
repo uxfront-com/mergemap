@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L067: line 71 breaks this rule
+  guide: ../../docs/guides/guide-067.md
+
+Warnings: 1
