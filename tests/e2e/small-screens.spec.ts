@@ -376,6 +376,7 @@ test.describe("C7: the focus after something closes", () => {
 		await scroll(page, 1500);
 		await press(page, button(page, "Mark & next"));
 		await expect(page.locator(".reader")).toBeFocused();
+		await expect(page.locator(".diff-path")).not.toContainText("executor.ts");
 		await expect(page.getByText("Loading the diff…")).toHaveCount(0);
 		const top = await page.locator(".reader").evaluate((e) => e.getBoundingClientRect().top);
 		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);
