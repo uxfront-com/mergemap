@@ -234,10 +234,14 @@ test("C14: a lost action that another one replaced is never sent again", async (
 	set("lost");
 	await expect(work.decide(review, "approve", "")).rejects.toBeInstanceOf(NotSavedError);
 	set("up");
+	const savedKind = async () => {
+		const next = await pageOn(command);
+		return (await next.work.read(next.review)).notes.decision?.kind;
+	};
 	await work.decide(review, "comment", "Wait.");
+	expect(await savedKind()).toBe("comment");
 	await work.decide(review, "approve", "");
-	const next = await pageOn(command);
-	expect((await next.work.read(next.review)).notes.decision?.kind).toBe("approve");
+	expect(await savedKind()).toBe("approve");
 });
 
 test("C14: a comment whose draft couldn't be taken off is added once, by the retry", async () => {
