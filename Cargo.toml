@@ -3,7 +3,8 @@ resolver = "3"
 # By name, since `crates/languages` holds crates and is none itself.
 members = ["crates/cli", "crates/contracts", "crates/engine", "crates/languages/*"]
 
-# The engine's standard output holds protocol messages only.
+# The engine's standard output holds protocol messages only. Its standard error goes through
+# `crates/cli/src/log.rs`, since `eprintln!` panics or waits when nobody reads it.
 [workspace.lints.clippy]
 dbg_macro = "deny"
 print_stdout = "deny"

@@ -417,7 +417,7 @@ fn refuses_spans() {
 
 #[test]
 fn refuses_a_resolution_that_names_what_does_not_exist() {
-    let breaks: [(&str, Resolve); 7] = [
+    let breaks: [(&str, Resolve); 8] = [
         ("a source file", |_| {
             edges(vec![link(id("gone"), 0, ResolvedTarget::Unresolved)])
         }),
@@ -444,6 +444,15 @@ fn refuses_a_resolution_that_names_what_does_not_exist() {
             let span = ByteSpan { start: 0, end: 1 };
             Ok(Resolution {
                 diagnostics: vec![(Place::File(id("a.x")), diagnostic(Some(span)))],
+                ..Resolution::default()
+            })
+        }),
+        ("a report's file", |_| {
+            Ok(Resolution {
+                coverage: vec![(
+                    Place::File(id("gone")),
+                    available(CapabilityName::Semantics),
+                )],
                 ..Resolution::default()
             })
         }),
@@ -552,6 +561,91 @@ fn a_declared_capability_nobody_reports_is_unavailable() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn refuses_an_extraction_that_reports_an_undeclared_capability() {
+    let extract: Extract = |file| {
+        let mut extraction = extracts(file)?;
+        extraction
+            .coverage
+            .push(available(CapabilityName::Framework));
+        Ok(extraction)
+    };
+    let messages = answered(
+        vec![fake("a", extract, resolves)],
+        request(&[("a.x", "text")]),
+    );
+    assert_eq!(
+        about(&messages, "diagnostic", "a.x")[0]["severity"],
+        "error"
+    );
+    for name in ["syntax", "semantics", "framework"] {
+        assert_eq!(
+            capability(&messages, "a.x", name)["status"],
+            "unavailable",
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_reason_two_adapters_share_is_given_once() {
+    let extract: Extract = |_| {
+        Ok(Extraction {
+            coverage: vec![CapabilityReport {
+                capability: CapabilityName::Syntax,
+                status: Capability::Partial(text("One part can't be parsed.")),
+            }],
+            ..Extraction::default()
+        })
+    };
+    let adapters = vec![fake("a", extract, resolves), fake("b", extract, resolves)];
+    let messages = answered(adapters, request(&[("a.x", "text")]));
+    let expected = json!({ "status": "partial", "reason": "One part can't be parsed." });
+    assert_eq!(capability(&messages, "a.x", "syntax"), &expected);
+}
+
+/// An output that panics.
+struct Breaks;
+
+impl Write for Breaks {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        panic!("the output broke")
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_panic_outside_an_adapter_ends_a_request_whose_input_stays_open() {
+    // Held to the end of the test, so the input never closes.
+    let (_open, completed) = mpsc::channel();
+    let input = CancelsLate {
+        request: Cursor::new(request(&[("a", "")])),
+        cancel: Cursor::new(String::new()),
+        completed,
+    };
+    // On a thread of its own, since an engine that misses the panic never returns.
+    let (sender, stopped) = mpsc::channel();
+    std::thread::spawn(move || {
+        let registry = Registry::new(vec![]).unwrap();
+        let _ = sender.send(serve(
+            BufReader::new(input),
+            Breaks,
+            registry,
+            Limits::default(),
+        ));
+    });
+    let result = stopped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("it missed the panic");
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "The engine stopped unexpectedly."
+    );
 }
 
 #[test]
@@ -808,6 +902,30 @@ fn acts_only_on_its_own_cancel_after_the_end() {
     assert_eq!(failure.unwrap(), "The request was cancelled.");
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0]["type"], "failed");
+}
+
+#[test]
+fn acts_on_a_cancel_after_more_input_than_a_request_holds() {
+    let spin: Extract = |_| loop {
+        std::thread::park();
+    };
+    let whole = request(&[("a.x", "")]);
+    let limits = Limits {
+        request: whole.len(),
+        ..Limits::default()
+    };
+    let cancel = json!({ "type": "cancel", "requestId": "r" });
+    let input = format!("{whole}oops\n{}", lines(&[cancel]));
+    // On a thread of its own, since an engine that misses the cancel never returns.
+    let (sender, stopped) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (_, failure) = answer(vec![fake("a", spin, resolves)], limits, input);
+        let _ = sender.send(failure);
+    });
+    let failure = stopped
+        .recv_timeout(Duration::from_secs(5))
+        .expect("it missed the cancel");
+    assert_eq!(failure.unwrap(), "The request was cancelled.");
 }
 
 /// An input that gives its last lines only once the output is complete.

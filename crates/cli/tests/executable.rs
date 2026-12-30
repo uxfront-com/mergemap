@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeSet,
     fs,
-    io::{ErrorKind, Read, Write},
+    io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
     thread,
@@ -431,7 +431,7 @@ fn wait_within(child: &mut Child, limit: Duration) {
     while child.try_wait().unwrap().is_none() {
         if started.elapsed() > limit {
             child.kill().unwrap();
-            panic!("the engine still runs {limit:?} after the cancel");
+            panic!("the engine still runs after {limit:?}");
         }
         thread::sleep(Duration::from_millis(5));
     }
@@ -516,6 +516,92 @@ fn keeps_stdout_for_the_protocol() {
         answer.assert_failed("Line 2");
         assert!(!answer.stdout.contains(MARKER) && !answer.stderr.contains(MARKER));
     }
+}
+
+/// Runs a program whose standard error nobody can read any more.
+fn run_with_closed_stderr(program: impl AsRef<Path>, input: &str) -> Answer {
+    let (reader, writer) = io::pipe().unwrap();
+    drop(reader);
+    let mut child = Command::new(program.as_ref())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(writer)
+        .spawn()
+        .unwrap();
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    finish(child)
+}
+
+#[test]
+fn answers_with_standard_error_closed() {
+    let input = request(&[
+        ("a", "new", "a.toy", "break\n"),
+        ("b", "new", "b.toy", "def q"),
+    ]);
+    let closed = run_with_closed_stderr(with_adapter(), &input);
+    assert_eq!(closed.status.code(), Some(0), "{:?}", closed.status);
+    assert_eq!(closed.stdout, run(with_adapter(), &input).stdout);
+    assert_eq!(closed.of_type("coverage").len(), 2);
+
+    let before = run_with_closed_stderr(ENGINE, "{bad\n");
+    assert_eq!(before.status.code(), Some(1), "{:?}", before.status);
+    assert_eq!(before.stdout, "");
+    let after = run_with_closed_stderr(ENGINE, &format!("{}{{bad\n", lines(&[analyze()])));
+    assert_eq!(after.status.code(), Some(1), "{:?}", after.status);
+    assert_eq!(after.messages()[0]["type"], "failed");
+}
+
+/// More files an adapter panics on than a pipe holds lines for.
+fn breaking_files() -> Vec<String> {
+    (0..3000).map(|n| format!("{n}.toy")).collect()
+}
+
+#[test]
+fn answers_with_standard_error_full_and_unread() {
+    let paths = breaking_files();
+    let files: Vec<_> = paths
+        .iter()
+        .map(|path| (&**path, "new", &**path, "break\n"))
+        .collect();
+    let mut child = start(with_adapter());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(request(&files).as_bytes())
+        .unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let reader = thread::spawn(move || {
+        let mut answer = String::new();
+        stdout.read_to_string(&mut answer).unwrap();
+        answer
+    });
+    wait_within(&mut child, Duration::from_secs(20));
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+    let answer = reader.join().unwrap();
+    assert_eq!(answer.matches("\"type\":\"coverage\"").count(), paths.len());
+}
+
+#[test]
+fn stops_on_cancel_with_standard_error_full_and_unread() {
+    let paths = breaking_files();
+    let mut files: Vec<_> = paths
+        .iter()
+        .map(|path| (&**path, "new", &**path, "break\n"))
+        .collect();
+    files.push(("spin", "new", "spin.toy", "spin\n"));
+    let mut child = start(with_adapter());
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(request(&files).as_bytes()).unwrap();
+    thread::sleep(Duration::from_millis(500));
+    stdin.write_all(lines(&[cancel()]).as_bytes()).unwrap();
+    wait_within(&mut child, CANCEL_LIMIT);
+    let answer = finish(child);
+    assert_eq!(answer.status.code(), Some(1));
+    assert_eq!(
+        answer.messages()[0]["message"],
+        "The request was cancelled."
+    );
 }
 
 #[test]

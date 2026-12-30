@@ -295,9 +295,6 @@ impl<'r> Analysis<'r> {
 
     /// Records that an adapter linked nothing on a side, whatever its files said before.
     fn lose_semantics(&mut self, adapter: &Registered, side: Side) {
-        if !adapter.capabilities.contains(&CapabilityName::Semantics) {
-            return;
-        }
         let of_side = self.files.iter_mut().filter(|file| file.side == side);
         for reading in of_side.filter_map(|file| file.reading_from(adapter)) {
             reading

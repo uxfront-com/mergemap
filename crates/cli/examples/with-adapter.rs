@@ -6,6 +6,7 @@
 //! - `use b` refers to the file `b.toy`, and `maybe b` guesses at it.
 //! - `note a` leaves a diagnostic.
 //! - `spin` never returns, and `crash` panics with the whole file as its message.
+//! - `break` panics too, and writes nothing to standard error itself.
 
 use std::{process::ExitCode, thread, time::Duration};
 
@@ -82,6 +83,7 @@ impl LanguageAnalyzer for Toy {
                     eprintln!("toy: about to crash");
                     panic!("{}", file.text);
                 }
+                "break" => panic!("{}", file.text),
                 _ => {}
             }
         }
