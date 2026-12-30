@@ -17,16 +17,41 @@ const tabs = [
 	{ name: "activity", label: "Activity" },
 ];
 
-const tabList = (page: Page) => page.getByRole("navigation", { name: "Review" });
+const tabList = (page: Page) => page.getByRole("navigation", { name: "Review", exact: true });
 const currentTab = (page: Page) => tabList(page).locator('[aria-current="page"]');
 
-/** What Review changes says the address selects, by its label. */
-async function selected(page: Page): Promise<Record<string, string>> {
-	const list = page.locator("dl.selected");
-	await expect(list).toBeVisible();
-	const labels = await list.locator("dt").allTextContents();
-	const values = await list.locator("dd").allTextContents();
-	return Object.fromEntries(labels.map((label, index) => [label, values[index] ?? ""]));
+const navigatorOn = (page: Page) => page.getByRole("navigation", { name: "Review navigator" });
+const codeOn = (page: Page) => page.getByRole("region", { name: "Code diff" });
+const scopesOn = (page: Page) => page.getByRole("navigation", { name: "Behavior scope" });
+
+/** What Review changes marks as current, once the open file's diff is there. */
+async function selected(page: Page) {
+	await expect(navigatorOn(page)).toBeVisible();
+	await expect(page.getByText("Loading the diff…")).toHaveCount(0);
+	return page.evaluate(() => {
+		const [scope, view, path, pattern] = [
+			".crumbs [aria-current]",
+			'.navigator-views [aria-pressed="true"]',
+			".nav-section[aria-current] > h3",
+			'[data-pattern] [aria-expanded="true"] .file-text',
+		].map((selector) => document.querySelector(selector)?.textContent?.trim() ?? null);
+		return {
+			scope,
+			view,
+			path,
+			pattern,
+			file: document.querySelector(".diff-path")?.getAttribute("title") ?? null,
+			line: document.querySelector("tr[data-cited]")?.getAttribute("data-line") ?? null,
+		};
+	});
+}
+
+/** Waits for the page to mark these as current. */
+async function expectSelected(
+	page: Page,
+	expected: Record<string, string | ReturnType<typeof expect.stringContaining> | null | undefined>,
+): Promise<void> {
+	await expect.poll(() => selected(page)).toMatchObject(expected);
 }
 
 /** The address's parameters, once the app has written its one form of it. */
@@ -35,7 +60,7 @@ async function parameters(page: Page): Promise<Record<string, string>> {
 	return Object.fromEntries(new URL(page.url()).searchParams);
 }
 
-/** What the browser tests reach of the running app, for what no control does yet. */
+/** What the browser tests reach of the running app, for what no control does. */
 interface RunningApp {
 	$router: { push(address: string): Promise<void> };
 	vueApp: {
@@ -55,22 +80,11 @@ declare global {
 	}
 }
 
-/** Selects through the store, until Review changes has a control to click. */
-async function select(page: Page, selection: Record<string, string>): Promise<void> {
-	await page.evaluate(async (change) => {
-		const store = window.useNuxtApp().vueApp.config.globalProperties.$pinia._s.get("selection");
-		if (store === undefined) {
-			throw new Error("The app has no selection store.");
-		}
-		await store.select(change);
-	}, selection);
-}
-
 test("a review address opened directly shows the review", async ({ page }) => {
 	const response = await page.goto(`${changes}?file=file_executor`);
 	expect(response?.status()).toBe(200);
 	await expect(page.getByRole("heading", { level: 1 })).toHaveText("pr-482");
-	expect(await selected(page)).toMatchObject({ File: "src/execution/executor.ts" });
+	await expectSelected(page, { file: "src/execution/executor.ts" });
 });
 
 test("pr-482 opens with no request to another origin", async ({ page, baseURL, context }) => {
@@ -120,63 +134,65 @@ for (const [review, count] of [
 	});
 }
 
-for (const { field, review, change, parameter, shown } of [
+const guides = `${patterns}/review-changes`;
+const question = expect.stringContaining("Do the new links point at the right guide?");
+for (const { field, address, act, parameter, shown } of [
 	{
 		field: "comparison",
-		review: patterns,
-		change: {},
+		address: guides,
+		act: async () => {},
 		parameter: { comparison: "cmp_patterns" },
 		shown: {},
 	},
 	{
 		field: "file",
-		review: patterns,
-		change: { fileId: "file_page_012" },
+		address: `${guides}?view=tree`,
+		act: (page: Page) => navigatorOn(page).getByRole("treeitem", { name: "page-012.md" }).click(),
 		parameter: { file: "file_page_012" },
-		shown: { File: "docs/reference/page-012.md" },
+		shown: { file: "docs/reference/page-012.md" },
 	},
 	{
 		field: "behavior scope",
-		review: patterns,
-		change: { fileId: "file_page_012", scope: "system" },
+		address: `${guides}?file=file_page_012`,
+		act: (page: Page) => scopesOn(page).getByRole("button", { name: "Documentation" }).click(),
 		parameter: { scope: "system" },
-		shown: { Scope: "system: Documentation" },
+		shown: { scope: "Documentation" },
 	},
 	{
 		field: "review path",
-		review: patterns,
-		change: { pathId: "path_guides" },
-		parameter: { path: "path_guides" },
-		shown: { "Review path": "Do the new links point at the right guide?" },
+		address: guides,
+		act: (page: Page) => navigatorOn(page).getByRole("button", { name: "page-001.md" }).click(),
+		parameter: { path: "path_guides", file: "file_page_001" },
+		shown: { path: question },
 	},
 	{
 		field: "pattern",
-		review: patterns,
-		change: { patternId: "cmp_patterns/add-guide-link", view: "patterns" },
+		address: `${guides}?view=patterns`,
+		act: (page: Page) => navigatorOn(page).getByRole("button", { name: "add-guide-link" }).click(),
 		parameter: { pattern: "cmp_patterns/add-guide-link" },
-		shown: { Pattern: "add-guide-link", View: "patterns" },
+		shown: { pattern: "add-guide-link", view: "Patterns" },
 	},
 	{
 		field: "evidence anchor",
-		review: "/reviews/pr-482",
-		change: { anchorId: "ev_cancel_check" },
+		address: `${changes}?file=file_executor`,
+		act: (page: Page) =>
+			page.getByRole("button", { name: "Evidence at executor.ts, line 89" }).click(),
 		parameter: { anchor: "ev_cancel_check", file: "file_executor" },
-		shown: { File: "src/execution/executor.ts", Line: "89, on the new side" },
+		shown: { file: "src/execution/executor.ts", line: "new-89" },
 	},
 ]) {
 	test(`the ${field} survives a round trip through the address`, async ({ page, browser }) => {
-		await page.goto(`${review}/review-changes`);
+		await page.goto(address);
 		await parameters(page);
-		await select(page, change);
-		const before = await selected(page);
-		expect(before).toMatchObject(shown);
-		// An anchor's file joins the address just after the anchor does.
+		await act(page);
+		await expectSelected(page, shown);
 		await expect.poll(() => parameters(page)).toMatchObject(parameter);
+		const before = await selected(page);
 
 		const other = await browser.newContext();
 		const opened = await other.newPage();
 		await opened.goto(page.url());
-		expect(await selected(opened)).toEqual(before);
+		await expectSelected(opened, before);
 		expect(opened.url()).toBe(page.url());
 		await other.close();
 	});
@@ -191,7 +207,7 @@ test("Back and Forward restore the tab and the selection after a tab change", as
 
 	await page.goBack();
 	await expect(currentTab(page)).toHaveText(/Review changes/);
-	expect(await selected(page)).toEqual(before);
+	await expectSelected(page, before);
 	await page.goForward();
 	await expect(currentTab(page)).toHaveText(/Findings/);
 });
@@ -221,7 +237,7 @@ for (const { part, unknown, message } of [
 
 		await page.goBack();
 		await expect(currentTab(page)).toHaveText(/Review changes/);
-		expect(await selected(page)).toEqual(before);
+		await expectSelected(page, before);
 		expect(page.url().endsWith(opened)).toBe(true);
 		await page.goForward();
 		await expect(page.getByRole("alert")).toHaveText(message);
@@ -238,20 +254,18 @@ test("leaving a review whose address the app rewrote", async ({ page }) => {
 });
 
 test("Back and Forward restore the selection after a file change", async ({ page }) => {
-	await page.goto(`${changes}?anchor=ev_cancel_check`);
-	const before = await selected(page);
-	expect(before).toMatchObject({ File: "src/execution/executor.ts" });
-	await select(page, { fileId: "file_database" });
-	const after = await selected(page);
-	expect(after).toMatchObject({ File: "src/storage/database.ts", Evidence: "None selected" });
+	await page.goto(`${changes}?anchor=ev_cancel_check&view=tree`);
+	const before = { file: "src/execution/executor.ts", line: "new-89" };
+	await expectSelected(page, before);
+	await navigatorOn(page).getByRole("treeitem", { name: "database.ts" }).click();
+	const after = { file: "src/storage/database.ts", line: null };
+	await expectSelected(page, after);
 	await expect(page.getByRole("alert")).toHaveCount(0);
 
 	await page.goBack();
-	await expect(page.locator("dl.selected")).toContainText("executor.ts");
-	expect(await selected(page)).toEqual(before);
+	await expectSelected(page, before);
 	await page.goForward();
-	await expect(page.locator("dl.selected")).toContainText("database.ts");
-	expect(await selected(page)).toEqual(after);
+	await expectSelected(page, after);
 });
 
 for (const old of ["review", "unified-review"]) {
@@ -266,12 +280,16 @@ for (const old of ["review", "unified-review"]) {
 		await expect(currentTab(page)).toHaveText(/Review changes/);
 		expect(await parameters(page)).toEqual({ comparison: "cmp_patterns", ...query });
 		expect(new URL(page.url()).pathname).toBe(`${patterns}/review-changes`);
-		expect(await selected(page)).toMatchObject({
-			File: "examples/case-001/expected.txt",
-			Scope: "subsystem: Examples",
-			View: "patterns",
-			"Review path": "Do the new links point at the right guide?",
-			Pattern: "add-guide-link",
+		await expectSelected(page, {
+			file: "examples/case-001/expected.txt",
+			scope: "Examples",
+			view: "Patterns",
+			pattern: "add-guide-link",
+		});
+		// The path shows in its own view.
+		await navigatorOn(page).getByRole("button", { name: "Plan" }).click();
+		await expectSelected(page, {
+			path: question,
 		});
 	});
 }
@@ -280,17 +298,17 @@ for (const { old, query, shown } of [
 	{
 		old: "files-changed",
 		query: "file=file_status_feed&anchor=ev_stale_estimate&scope=subsystem",
-		shown: { Scope: /^subsystem: \w/, Line: "23, on the new side" },
+		shown: { scope: "Status feed", line: "new-23" },
 	},
 	{
 		old: "behavior-review",
 		query: "file=file_route_planner&anchor=bc_order&scope=system",
-		shown: { Scope: /^system: \w/, Line: "147, on the new side" },
+		shown: { scope: "Dispatch", line: "new-147" },
 	},
 	{
 		old: "behavior-review",
 		query: "file=file_route_planner&anchor=bc_capacity",
-		shown: { Scope: /^file: \w/, Line: "76, on the new side" },
+		shown: { scope: "route-planner.ts", line: "new-76" },
 	},
 ]) {
 	test(`T41: a ${old} link with ${query} opens the same change in Tree`, async ({ page }) => {
@@ -301,12 +319,7 @@ for (const { old, query, shown } of [
 			view: "tree",
 			...Object.fromEntries(new URLSearchParams(query)),
 		});
-		expect(await selected(page)).toMatchObject({
-			File: expect.stringMatching(/\.ts$/),
-			View: "tree",
-			Scope: expect.stringMatching(shown.Scope),
-			Line: shown.Line,
-		});
+		await expectSelected(page, { file: expect.stringMatching(/\.ts$/), view: "Tree", ...shown });
 	});
 }
 
@@ -366,12 +379,12 @@ for (const { part, address, message, opens = true } of [
 		// The address stays as it was given, and names nothing the reader didn't ask for.
 		expect(page.url().endsWith(address)).toBe(true);
 		await expect(tabList(page)).toHaveCount(opens ? 1 : 0);
-		// What the page shows, without the connections the map keeps in a closed list.
-		await expect(page.locator("main")).not.toContainText(/\.ts\b/, { useInnerText: true });
+		await expect(codeOn(page)).toHaveCount(0);
 		if (opens) {
 			await tabList(page).getByRole("link", { name: "Review changes" }).click();
 			await expect(page.getByRole("alert")).toHaveCount(0);
-			expect(await selected(page)).toMatchObject({ File: "None selected", Line: "None selected" });
+			await expect(page.getByText("No file is open.")).toBeVisible();
+			await expect(codeOn(page)).toHaveCount(0);
 		}
 	});
 }
@@ -444,9 +457,9 @@ test("text and headings have the theme's sizes, whichever controls the app is bu
 	page,
 }) => {
 	await page.goto(changes);
-	await expect(page.getByRole("heading", { level: 3 })).toBeVisible();
+	await expect(page.getByRole("heading", { level: 3, name: "Impact map" })).toBeVisible();
 	const sizes = await page.evaluate(() =>
-		["html", "body", "h1", "h2", "h3", "dd"].map((name) => {
+		["html", "body", "h1", "h2", "h3"].map((name) => {
 			const element = document.querySelector(name);
 			return [name, element === null ? "" : getComputedStyle(element).fontSize];
 		}),
@@ -457,7 +470,6 @@ test("text and headings have the theme's sizes, whichever controls the app is bu
 		h1: "16px",
 		h2: "17px",
 		h3: "14px",
-		dd: "14px",
 	});
 });
 

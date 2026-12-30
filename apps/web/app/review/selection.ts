@@ -22,8 +22,6 @@ export interface Selected {
 	file?: SelectedFile;
 	line?: FileLine;
 	scope: Scope;
-	/** What the scope names for the file: its path, or its owners. Empty for a file with no owner. */
-	scopeNames: Array<string>;
 	view: View;
 	path?: ReviewPath;
 	pattern?: Pattern;
@@ -65,23 +63,36 @@ function lineProblem(
 		: undefined;
 }
 
-/** The names of a file at a scope. An owner the manifest doesn't define goes by its ID. */
-function namesAt(manifest: SnapshotManifest, file: SelectedFile, scope: Scope): Array<string> {
+/** What a file's behavior is read for at a scope: the file, or an owner of it. */
+export interface ScopeEntity {
+	kind: Scope;
+	id: string;
+	name: string;
+}
+
+/** The entities of a file at a scope. An owner the manifest doesn't define goes by its ID. */
+export function entitiesAt(
+	manifest: SnapshotManifest,
+	file: SelectedFile,
+	scope: Scope,
+): Array<ScopeEntity> {
 	if (scope === "file") {
-		return [file.path];
+		return [{ kind: scope, id: file.fileId, name: file.path }];
 	}
 	const owners = file.ownerIds.map(
 		(id) => manifest.subsystems.find((subsystem) => subsystem.id === id) ?? { id, name: id },
 	);
 	if (scope === "subsystem") {
-		return owners.map(({ name }) => name);
+		return owners.map(({ id, name }) => ({ kind: scope, id, name }));
 	}
 	const systemIds = new Set(
 		owners.map((owner) => ("systemId" in owner ? owner.systemId : owner.id)),
 	);
-	return [...systemIds].map(
-		(id) => manifest.systems.find((system) => system.id === id)?.name ?? id,
-	);
+	return [...systemIds].map((id) => ({
+		kind: scope,
+		id,
+		name: manifest.systems.find((system) => system.id === id)?.name ?? id,
+	}));
 }
 
 /** An evidence or a behavior change record by its ID. An ID in both kinds means the evidence. */
@@ -164,7 +175,6 @@ export function resolveSelection(
 			file,
 			line,
 			scope: selection.scope,
-			scopeNames: file === undefined ? [] : namesAt(manifest, file, selection.scope),
 			view: selection.view,
 			path,
 			pattern,

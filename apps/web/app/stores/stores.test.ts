@@ -38,7 +38,7 @@ test("the stores run on an in-memory provider", async () => {
 	expect(router.currentRoute.value.fullPath).toBe(
 		"/reviews/review/findings?comparison=cmp_1&file=file_a&scope=system&anchor=ev_two",
 	);
-	expect(selection.selected?.scopeNames).toEqual(["System A"]);
+	expect(selection.selected?.scope).toBe("system");
 });
 
 test("another file drops the anchor, unless the change gives one", async () => {

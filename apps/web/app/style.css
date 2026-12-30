@@ -123,12 +123,47 @@ a {
 	color: var(--ui--severity--error);
 }
 
-.selected {
+.alerts {
 	display: grid;
-	grid-template-columns: max-content 1fr;
-	gap: 0.5rem 1.5rem;
+	gap: var(--ui--spacing--xs);
 }
 
-.selected dt {
-	color: var(--ui--base--muted);
+/*
+ * The reader fills the window, and only its two columns scroll. A window too low for that, or a
+ * page zoomed in, scrolls as a whole.
+ */
+.app.is-fixed {
+	display: flex;
+	flex-direction: column;
+	block-size: 100dvh;
+	min-block-size: 42rem;
+}
+
+.app.is-fixed > :is(.top, .tabs) {
+	flex-shrink: 0;
+}
+
+.reading {
+	position: relative;
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-block-size: 0;
+}
+
+.reading > .alerts {
+	padding: var(--ui--spacing--sm) var(--inset);
+	border-bottom: 1px solid var(--ui--base--line);
+}
+
+.visually-hidden {
+	position: absolute;
+	inline-size: 1px;
+	block-size: 1px;
+	margin: -1px;
+	padding: 0;
+	border: 0;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	overflow: hidden;
 }

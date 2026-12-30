@@ -1,0 +1,258 @@
+import { layoutTerrain, pointsAt } from "@mergemap/terrain";
+import { expect, test } from "vitest";
+
+import { mapSelection } from "./map-selection";
+import {
+	contextOf,
+	filterFiles,
+	isTestPath,
+	nextUnreviewed,
+	noFilter,
+	orderOf,
+	pruneTree,
+	searchTexts,
+	treeOf,
+	treeRows,
+} from "./navigator";
+import type { Filter } from "./navigator";
+import { anchorAt, madeUpReview } from "./test-support";
+
+const digest = `sha256:${"0".repeat(64)}`;
+
+/** The made-up review, with one more file and one more owner of the behavior a search reads. */
+function review() {
+	const made = madeUpReview();
+	const [first] = made.manifest.files;
+	if (first === undefined) {
+		throw new Error("The made-up review has no file.");
+	}
+	const manifest = {
+		...made.manifest,
+		files: [
+			...made.manifest.files,
+			{ ...first, fileId: "file_test", newPath: "lib/b.test.ts", ownerIds: ["sub_3"] },
+		],
+	};
+	const [change] = made.behaviorChanges;
+	if (change === undefined) {
+		throw new Error("The made-up review has no behavior change.");
+	}
+	return {
+		...made,
+		manifest,
+		behaviorChanges: [
+			{ ...change, id: "bc_a", baseText: "Reads Slowly.", proposedText: "Reads quickly." },
+			{
+				...change,
+				id: "bc_b",
+				entity: { kind: "system" as const, id: "sys_b" },
+				baseText: null,
+				proposedText: "Keeps a journal.",
+			},
+		],
+	};
+}
+
+const everyFile = (manifest: ReturnType<typeof review>["manifest"]) =>
+	treeOf(manifest).flatMap(({ fileIds }) => fileIds);
+
+test("C11: Tree has each file once, and the ones with no single owner in groups of their own", () => {
+	const { manifest } = review();
+	expect(
+		treeOf(manifest).map(({ kind, name, fileIds, groups }) => [
+			kind,
+			name,
+			fileIds,
+			groups.map((group) => [group.name, group.fileIds]),
+		]),
+	).toEqual([
+		["system", "System A", ["file_a"], [["One", ["file_a"]]]],
+		["system", "System B", ["file_test"], [["Three", ["file_test"]]]],
+		["several", "Several owners", ["file_shared"], []],
+		["none", "No owner", ["file_free"], []],
+	]);
+});
+
+test("C11: with owners that contradict each other, every file is under No owner", () => {
+	const { manifest } = review();
+	const [subsystem, ...others] = manifest.subsystems;
+	if (subsystem === undefined) {
+		throw new Error("The made-up review has no subsystem.");
+	}
+	const broken = { ...manifest, subsystems: [{ ...subsystem, systemId: "sys_gone" }, ...others] };
+	expect(treeOf(broken).map(({ name, fileIds }) => [name, fileIds])).toEqual([
+		["No owner", manifest.files.map(({ fileId }) => fileId)],
+	]);
+});
+
+test("a closed group shows without what's inside it", () => {
+	const tree = treeOf(review().manifest);
+	const keys = (closed: Array<string>) =>
+		treeRows(tree, (key) => closed.includes(key)).map(({ key, level }) => `${level} ${key}`);
+	expect(keys([])).toEqual([
+		"1 system sys_a",
+		"2 subsystem sub_1",
+		"3 file file_a",
+		"1 system sys_b",
+		"2 subsystem sub_3",
+		"3 file file_test",
+		"1 several several",
+		"2 file file_shared",
+		"1 none none",
+		"2 file file_free",
+	]);
+	expect(keys(["system sys_a", "none none"])).toEqual([
+		"1 system sys_a",
+		"1 system sys_b",
+		"2 subsystem sub_3",
+		"3 file file_test",
+		"1 several several",
+		"2 file file_shared",
+		"1 none none",
+	]);
+});
+
+const kept = (filter: Partial<Filter>, marked: Array<string> = []) => {
+	const made = review();
+	const { files } = made.manifest;
+	return [...filterFiles(files, searchTexts(made), new Set(marked), { ...noFilter(), ...filter })];
+};
+
+test.each([
+	{ matches: "a path", text: " LIB/b ", files: ["file_test"] },
+	{ matches: "an old path", text: "gone", files: ["file_free"] },
+	{ matches: "a subsystem's name", text: "two", files: ["file_shared"] },
+	{ matches: "a system's name", text: "system b", files: ["file_shared", "file_test"] },
+	{ matches: "a text before", text: "reads slowly", files: ["file_a"] },
+	{ matches: "a text after", text: "quickly", files: ["file_a"] },
+	{ matches: "an owner's text", text: "journal", files: ["file_shared", "file_test"] },
+	{ matches: "nothing", text: "zebra", files: [] },
+	{ matches: "no two texts at once", text: "slowly. reads", files: [] },
+])("C12: a search matches $matches", ({ text, files }) => {
+	expect(kept({ text })).toEqual(files);
+});
+
+test("C12: a search keeps the filters that are on, and a match's parents", () => {
+	expect(kept({ text: "journal", tests: true })).toEqual(["file_test"]);
+	expect(kept({ text: "journal", unreviewed: true }, ["file_test"])).toEqual(["file_shared"]);
+	expect(kept({ text: "journal", unreviewed: true, tests: true }, ["file_test"])).toEqual([]);
+	const found = pruneTree(treeOf(review().manifest), (fileId) => fileId === "file_test");
+	expect(treeRows(found, () => false).map(({ key }) => key)).toEqual([
+		"system sys_b",
+		"subsystem sub_3",
+		"file file_test",
+	]);
+});
+
+test.each([
+	["src/execution/executor.test.ts", true],
+	["src/feed.spec.tsx", true],
+	["pkg/plan_test.go", true],
+	["tools/test_plan.py", true],
+	["tests/plan.ts", true],
+	["src/__tests__/plan.js", true],
+	["src/latest.ts", false],
+	["src/testing.ts", false],
+	["docs/specification.md", false],
+	["src/contest/plan.ts", false],
+])("a test's path says so: %s, %s", (path, expected) => {
+	expect(isTestPath(path)).toBe(expected);
+});
+
+const stop = (fileId: string) => ({ fileId, anchor: anchorAt(fileId), reason: "Why." });
+function listed() {
+	const made = review();
+	return {
+		...made,
+		paths: [
+			{
+				id: "path_1",
+				question: "?",
+				origin: "authored" as const,
+				edgeIds: [],
+				stops: [stop("file_free")],
+			},
+			{
+				id: "path_2",
+				question: "?",
+				origin: "authored" as const,
+				edgeIds: [],
+				stops: [stop("file_same"), stop("file_shared"), stop("file_free")],
+			},
+		],
+		patterns: [
+			{
+				id: "cmp_1/rule",
+				ruleId: "rule",
+				ruleVersion: "1",
+				comparisonId: "cmp_1",
+				manifestDigest: digest,
+				candidates: ["file_test", "file_shared"],
+				matches: [{ fileId: "file_test", occurrences: 1 }],
+				exceptions: [{ fileId: "file_shared", reason: "Why." }],
+			},
+		],
+	};
+}
+
+test("each view's order starts with what it lists, and reaches every changed file once", () => {
+	const made = listed();
+	expect(orderOf("plan", made)).toEqual(["file_free", "file_shared", "file_a", "file_test"]);
+	expect(orderOf("patterns", made)).toEqual(["file_test", "file_shared", "file_a", "file_free"]);
+	expect(orderOf("tree", made)).toEqual(everyFile(made.manifest));
+});
+
+test("C13: the next file is the next one with no mark, from the open file and around", () => {
+	const order = ["a", "b", "c", "d"];
+	expect(nextUnreviewed(order, new Set(), "a")).toBe("b");
+	expect(nextUnreviewed(order, new Set(["c"]), "b")).toBe("d");
+	expect(nextUnreviewed(order, new Set(["b"]), "d")).toBe("a");
+	expect(nextUnreviewed(order, new Set(["a", "c", "d"]), "b")).toBeUndefined();
+	expect(nextUnreviewed(order, new Set(["a"]), undefined)).toBe("b");
+	expect(nextUnreviewed(order, new Set(), "not here")).toBe("a");
+});
+
+test("the next file keeps its path open when that path has it, and otherwise opens one that does", () => {
+	const made = listed();
+	expect(contextOf("plan", made, "file_free", { pathId: "path_2" })).toEqual({ pathId: "path_2" });
+	expect(contextOf("plan", made, "file_shared", { pathId: "path_1" })).toEqual({
+		pathId: "path_2",
+	});
+	expect(contextOf("plan", made, "file_a", { pathId: "path_1" })).toEqual({ pathId: "path_1" });
+	expect(contextOf("patterns", made, "file_test", {})).toEqual({ patternId: "cmp_1/rule" });
+	expect(contextOf("tree", made, "file_a", { pathId: "path_1" })).toEqual({});
+});
+
+test("C19: a row of Tree and its point on the map open the same, in either comparison", () => {
+	const { manifest: before } = review();
+	const [first, shared, free, last] = before.files;
+	if (!first || !shared || !free || !last) {
+		throw new Error("The made-up review has too few files.");
+	}
+	// The next revision moves a file to another owner, and lists its files in another order.
+	const after = {
+		...madeUpReview("review", "cmp_2").manifest,
+		files: [last, free, { ...first, ownerIds: ["sub_3"] }, shared],
+	};
+	for (const manifest of [before, after]) {
+		const rows = treeRows(treeOf(manifest), () => false);
+		const layout = layoutTerrain(manifest);
+		for (const level of ["system", "subsystem", "file"] as const) {
+			const points = pointsAt(layout, level).filter(
+				({ kind, fileIds }) => kind === level && fileIds.length > 0,
+			);
+			expect(points.length).toBeGreaterThan(0);
+			for (const point of points) {
+				const row = rows.find(({ key }) => key === `${level} ${point.id}`);
+				expect(row).toBeDefined();
+				const target =
+					row !== undefined && "group" in row
+						? { kind: level, fileIds: row.group.fileIds }
+						: { kind: level, fileIds: [point.id] };
+				for (const open of [undefined, "file_a", "file_test"]) {
+					expect(mapSelection(manifest, target, open)).toEqual(mapSelection(manifest, point, open));
+				}
+			}
+		}
+	}
+});

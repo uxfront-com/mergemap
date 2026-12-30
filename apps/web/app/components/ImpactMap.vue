@@ -60,7 +60,11 @@ const { manifest, changedLines, selectedFileId, scope } = defineProps<{
 	selectedFileId?: string;
 	scope: Scope;
 }>();
-const emit = defineEmits<{ select: [point: TerrainPoint] }>();
+const emit = defineEmits<{
+	select: [point: TerrainPoint];
+	/** The map can't be drawn, and the reviewer asks for Tree instead. */
+	tree: [];
+}>();
 /** Where the camera is. Unset, it shows the whole map. */
 const view = defineModel<View>("view");
 
@@ -73,12 +77,7 @@ const failed = shallowRef(false);
 /** What a choice that opened nothing says. */
 const notice = shallowRef("");
 
-const status = computed(() => {
-	if (failed.value) {
-		return "The map can't be drawn here. Use Tree to reach every changed file.";
-	}
-	return layout.value === undefined ? "Drawing the map…" : notice.value;
-});
+const status = computed(() => (layout.value === undefined ? "Drawing the map…" : notice.value));
 
 function fail(error: unknown): void {
 	// oxlint-disable-next-line no-console -- the sentence on the page doesn't say why, and nothing else would.
@@ -401,13 +400,20 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 			/>
 			<!-- The status stays in the page while it is empty, or a screen reader would miss its text. -->
 			<div>
-				<p v-show="!status" :id="`${id}-help`">
+				<p v-show="!status && !failed" :id="`${id}-help`">
 					<span class="impact-map-mouse">
 						Drag to turn, scroll or pinch to zoom, Shift-drag or arrow keys to move.
 					</span>
 					<span class="impact-map-touch">Drag to turn, two fingers to move and zoom.</span>
 				</p>
-				<p role="status">{{ status }}</p>
+				<p role="status">
+					<template v-if="failed">
+						The map can't be drawn here. Use
+						<button type="button" class="impact-map-tree" @click="emit('tree')">Tree</button> to
+						reach every changed file.
+					</template>
+					<template v-else>{{ status }}</template>
+				</p>
 			</div>
 		</footer>
 	</section>
@@ -548,6 +554,18 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 
 .impact-map-foot > div {
 	padding-block: var(--ui--spacing--xs);
+}
+
+.impact-map-tree {
+	min-inline-size: 1.5rem;
+	min-block-size: 1.5rem;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--ui--focus--ring);
+	font: inherit;
+	text-decoration: underline;
+	cursor: pointer;
 }
 
 .impact-map-touch {

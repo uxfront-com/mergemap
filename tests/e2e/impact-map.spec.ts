@@ -256,7 +256,7 @@ test("C20: the canvas gets no call at rest, and one drawing for each change", as
 			.vueApp.config.globalProperties.$pinia._s.get("selection")
 			?.select({ fileId: "file_notify" }),
 	);
-	await expect(page.locator("dl.selected")).toContainText("notify");
+	await expect(page.getByRole("region", { name: "Code diff" })).toContainText("notify.ts");
 	expect(await drawsOn(page)).toBe(5);
 });
 
@@ -566,7 +566,7 @@ test.describe("on a phone", () => {
 		await page.goto(changes);
 		await expect(mapOn(page).getByRole("status")).toHaveText("Drawing the map…");
 		await expect(mapOn(page).locator("summary")).toBeHidden();
-		const below = page.locator("dl.selected");
+		const below = page.locator(".review-columns");
 		const before = await below.boundingBox();
 		expect(held).toHaveLength(1);
 		await held[0]?.continue();
@@ -818,8 +818,12 @@ for (const { name, spoil } of [
 			"The map can't be drawn here. Use Tree to reach every changed file.",
 		);
 		await expect(mapOn(page).locator("canvas")).toHaveCount(0);
-		await expect(mapOn(page).getByRole("button")).toHaveCount(0);
-		await expect(page.locator("dl.selected")).toContainText("scheduler.ts");
+		await expect(page.getByRole("region", { name: "Code diff" })).toContainText("scheduler.ts");
+		const navigator = page.getByRole("navigation", { name: "Review navigator" });
+		await expect(navigator.getByRole("tree")).toHaveCount(0);
+		await mapOn(page).getByRole("button").click();
+		await expect(navigator.getByRole("tree")).toBeVisible();
+		await expect(navigator.getByRole("button", { name: "Tree" })).toBeFocused();
 		await page.getByRole("link", { name: "Findings" }).click();
 		await expect(page.getByRole("heading", { level: 2 })).toHaveText("Findings");
 		expect(errors).toEqual([]);

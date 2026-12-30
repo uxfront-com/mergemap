@@ -45,9 +45,9 @@ function onCancel(event: Event): void {
 	}
 }
 
-/** The browser closed it, and not the caller. */
+/** The browser closed it, and not the caller. It says so late, when the dialog may be open again. */
 function onClose(): void {
-	if (props.open) {
+	if (props.open && dialog.value?.open === false) {
 		emit("close", "closed");
 	}
 }
