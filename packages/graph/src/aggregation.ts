@@ -3,7 +3,7 @@ import type { DependencyEdge } from "@mergemap/contracts";
 import { byCodePoint } from "./order";
 import type { FileOwnership, Ownership } from "./ownership";
 
-/** What a reviewer sees an edge end at: a system, a subsystem, or a file with no single owner. */
+/** What a reviewer sees an edge end at: a system, a subsystem or a file. */
 export interface Endpoint {
 	kind: "system" | "subsystem" | "file";
 	id: string;
@@ -24,15 +24,18 @@ export interface Aggregation {
 	unresolved: Array<DependencyEdge>;
 }
 
+/** How closely a reviewer looks: at whole systems, at their subsystems or at single files. */
+export type Level = "system" | "subsystem" | "file";
+
 /**
- * A file's endpoint at a level: its one owner there. A file with no single owner at that level,
- * or one the ownership doesn't have, is its own endpoint, so nothing is guessed.
+ * A file's endpoint at a level: its one owner there, or itself at file level. A file with no
+ * single owner at that level, or one the ownership doesn't have, is its own endpoint too, so
+ * nothing is guessed.
  */
-function endpointOf(
-	fileId: string,
-	owners: FileOwnership | undefined,
-	level: "subsystem" | "system",
-): Endpoint {
+function endpointOf(fileId: string, owners: FileOwnership | undefined, level: Level): Endpoint {
+	if (level === "file") {
+		return { kind: "file", id: fileId };
+	}
 	const [owner, ...others] =
 		(level === "subsystem" ? owners?.subsystemIds : owners?.systemIds) ?? [];
 	return owner !== undefined && others.length === 0
@@ -65,8 +68,8 @@ function byGroup(a: AggregateEdge, b: AggregateEdge): number {
  */
 export function aggregateEdges(
 	edges: Array<DependencyEdge>,
-	ownership: Ownership,
-	level: "subsystem" | "system",
+	ownership: Pick<Ownership, "files">,
+	level: Level,
 ): Aggregation {
 	const owners = new Map(ownership.files.map((file) => [file.fileId, file]));
 	const groups = new Map<string, AggregateEdge>();
