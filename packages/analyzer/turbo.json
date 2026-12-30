@@ -1,0 +1,27 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"extends": ["//"],
+	"tasks": {
+		"build": {
+			// Cargo reads no TypeScript package, so a change in one doesn't rebuild the engine.
+			"dependsOn": [],
+			"inputs": [
+				"scripts/**",
+				"src/platforms.ts",
+				"$TURBO_ROOT$/crates/**",
+				"$TURBO_ROOT$/Cargo.toml",
+				"$TURBO_ROOT$/Cargo.lock",
+				"$TURBO_ROOT$/rust-toolchain.toml",
+				"$TURBO_ROOT$/.cargo/**"
+			],
+			// The build's default target is the machine it runs on, which Turborepo leaves out of its
+			// hash. pnpm ends `npm_config_user_agent` with the platform and the architecture, so two
+			// machines that share a cache never get each other's engine.
+			"env": ["MERGEMAP_ENGINE_TARGET", "MERGEMAP_ENGINE_PROFILE", "npm_config_user_agent"],
+			"passThroughEnv": ["CARGO_HOME", "RUSTUP_HOME"]
+		},
+		"test": {
+			"dependsOn": ["^test"]
+		}
+	}
+}

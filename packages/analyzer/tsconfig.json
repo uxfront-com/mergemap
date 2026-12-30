@@ -1,0 +1,9 @@
+{
+	"extends": "@uxfront/typescript-config/tsconfig.json",
+	"compilerOptions": {
+		"types": ["node"],
+		// Node runs the build script as it is, and asks for the extension in its imports.
+		"allowImportingTsExtensions": true
+	},
+	"include": ["src", "scripts", "*.config.ts"]
+}
