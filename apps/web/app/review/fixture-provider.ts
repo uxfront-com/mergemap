@@ -1,15 +1,13 @@
-import type { Anchor } from "@mergemap/contracts";
 import { fixtureNames, openFixture } from "@mergemap/replay";
 import type { FixtureName, FixtureProvider } from "@mergemap/replay";
-import { contextDigest, filePatch, splitLines } from "@mergemap/review";
-import type { MarkScope, SourceProvider } from "@mergemap/review";
+import { anchorAt, filePatch } from "@mergemap/review";
+import type { FileLine, MarkScope } from "@mergemap/review";
 
 import { lineName, missing } from "./address";
-import type { FileLine } from "./address";
 import { browserStore } from "./browser-store";
 import type { Lock } from "./browser-store";
 import { NotFoundError } from "./provider";
-import type { Review, ReviewProvider } from "./provider";
+import type { ReviewProvider } from "./provider";
 
 /** Who reviews a fixture that records no mark. */
 const localReviewer = "local";
@@ -21,29 +19,14 @@ function scopeOf(name: FixtureName, { review }: FixtureProvider): MarkScope {
 	return { reviewId, reviewerId, comparisonId };
 }
 
-/** A file's blob on each side. A file the review leaves as it is has the same one on both. */
-function blobsOf({ manifest }: Review, fileId: string) {
-	const changed = manifest.files.find((file) => file.fileId === fileId);
-	if (changed !== undefined) {
-		return { old: changed.oldBlob, new: changed.newBlob };
+/** What to say about a part of a file that the review doesn't have. */
+function missingAt(part: "file" | "side" | "line", fileId: string, line?: FileLine): string {
+	if (part === "side") {
+		return `The file “${fileId}” has no text on that side.`;
 	}
-	const blob = manifest.unchangedFiles.find((file) => file.fileId === fileId)?.blob;
-	return blob === undefined ? undefined : { old: blob, new: blob };
-}
-
-/** A line as an anchor's target, with the digest of the text around it. */
-async function targetAt(
-	sources: SourceProvider,
-	blob: string,
-	line: FileLine,
-): Promise<Anchor["target"]> {
-	const { side, number } = line;
-	const lines = splitLines((await sources.text(blob)) ?? "");
-	if (number > lines.length) {
-		throw new NotFoundError(missing("line", lineName(line)));
-	}
-	const digest = await contextDigest(lines, number, number);
-	return { kind: "lines", side, startLine: number, endLine: number, contextDigest: digest };
+	return line !== undefined && part === "line"
+		? missing("line", lineName(line))
+		: missing("file", fileId);
 }
 
 /**
@@ -104,21 +87,11 @@ export function fixtureReviews(
 		},
 		async anchor(review, fileId, line) {
 			const [, fixture] = await fixtureOf(review.id);
-			const blobs = blobsOf(review, fileId);
-			if (blobs === undefined) {
-				throw new NotFoundError(missing("file", fileId));
+			const result = await anchorAt(review.manifest, fixture, fileId, line);
+			if (!result.ok) {
+				throw new NotFoundError(missingAt(result.missing, fileId, line));
 			}
-			const blob = line === undefined ? (blobs.new ?? blobs.old) : blobs[line.side];
-			if (blob === null) {
-				throw new NotFoundError(`The file “${fileId}” has no text on that side.`);
-			}
-			return {
-				comparisonId: review.manifest.comparison.id,
-				fileId,
-				blob,
-				state: "current",
-				target: line === undefined ? { kind: "file" } : await targetAt(fixture, blob, line),
-			};
+			return result.anchor;
 		},
 		...browserStore(storage, lock, (scope) =>
 			[...opened.values()]
