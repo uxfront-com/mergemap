@@ -2,9 +2,14 @@
 	"$schema": "https://turbo.build/schema.json",
 	"tasks": {
 		"build": {
+			"env": ["MERGEMAP_UI"],
 			"outputs": ["dist/**"]
 		},
-		"typecheck": {},
-		"test": {}
+		"typecheck": {
+			"env": ["MERGEMAP_UI"]
+		},
+		"test": {
+			"env": ["MERGEMAP_UI"]
+		}
 	}
 }

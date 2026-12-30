@@ -4,16 +4,19 @@ import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 
 import { generate } from "../packages/contracts/scripts/generate";
+import { generateTokens } from "../packages/ui/scripts/tokens";
 import { generateFixtures } from "./fixtures/generate";
 
 const root = join(import.meta.dirname, "..");
-const file = "packages/contracts/src/generated.ts";
-const path = join(root, file);
 const update = process.env.UPDATE_GENERATED !== undefined;
 
-// `pnpm run generate` sets UPDATE_GENERATED, which rewrites the file before the comparison.
-test(`${file} matches the schemas`, async () => {
-	const fresh = await generate();
+// `pnpm run generate` sets UPDATE_GENERATED, which rewrites each file before the comparison.
+test.each([
+	["packages/contracts/src/generated.ts", "the schemas", generate],
+	["packages/ui/src/tokens.css", "the tokens", generateTokens],
+])("%s matches %s", async (file, _source, write) => {
+	const path = join(root, file);
+	const fresh = await write();
 	if (update) {
 		writeFileSync(path, fresh);
 	}
