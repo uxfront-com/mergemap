@@ -40,7 +40,7 @@ This repository is public, so the boundary test fails whatever it can't show to 
 
 - **Imports:** a source file under `apps/`, `packages/` or `crates/` imports only a path inside the repository, a Node built-in, its own package, a `#` import with an entry in its `package.json`, or a dependency that `pnpm-lock.yaml` resolves to a public place. A crate's dependencies come from crates.io or a path inside the repository.
 - **Lockfiles and settings:** every entry in `pnpm-lock.yaml` and `Cargo.lock` resolves from a public registry, and no committed `.npmrc`, `pnpm-workspace.yaml` or `.cargo/config.toml` sets a registry or a credential.
-- **Source maps:** every `*.map` file the build wrote names only sources inside the repository. The gate builds before it tests, so the test reads the build's output.
+- **Source maps:** every source map the build wrote, as a `*.map` file or inline at the end of a `.js` or `.css` file, names only sources inside the repository. The gate builds before it tests, so the test reads the build's output.
 - **Workflows:** no file in `.github/workflows/` holds a credential or refers to a stored secret, except `secrets.GITHUB_TOKEN`.
 
 The test reads the files in your checkout and never your own npm settings. CI checks those on its runner, in the step before the gate.

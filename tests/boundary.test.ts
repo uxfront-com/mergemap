@@ -94,6 +94,12 @@ const cargoPackage = (name: string, source?: string): string =>
 
 const map = (fields: SourceMapFields): string => JSON.stringify({ version: 3, ...fields });
 
+/** A source map as the `sourceMappingURL` a build writes at the end of a file. */
+const inlineMap = (fields: SourceMapFields, encoding: "base64" | "uri"): string =>
+	encoding === "base64"
+		? `sourceMappingURL=data:application/json;charset=utf-8;base64,${Buffer.from(map(fields)).toString("base64")}`
+		: `sourceMappingURL=data:application/json,${encodeURIComponent(map(fields))}`;
+
 const imported = (file: string, detail: string): Violation => ({ rule: "import", file, detail });
 const locked = (file: string, detail: string): Violation => ({ rule: "lockfile", file, detail });
 const mapped = (file: string, detail: string): Violation => ({
@@ -130,12 +136,26 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				'const c = await import("@planted/c");',
 				"const d = require('planted-d');",
 				"const e = await import(`planted-e`);",
+				'const f = await import("@planted/f", { with: { type: "json" } });',
+				'const g = await import(/* lazy */ "@planted/g");',
+				'const h = require(\n\t// lazy\n\t"planted-h",\n);',
+				'import i from /* lazy */ "planted-i";',
+				'const j = await import /* lazy */ ("@planted/j");',
 				"",
 			].join("\n"),
 		},
-		expected: ["@planted/a/deep", "planted-b", "@planted/c", "planted-d", "planted-e"].map(
-			(specifier) => imported(planted, `${specifier} isn't a dependency in ${manifest}`),
-		),
+		expected: [
+			"@planted/a/deep",
+			"planted-b",
+			"@planted/c",
+			"planted-d",
+			"planted-e",
+			"@planted/f",
+			"@planted/g",
+			"planted-h",
+			"planted-i",
+			"@planted/j",
+		].map((specifier) => imported(planted, `${specifier} isn't a dependency in ${manifest}`)),
 	},
 	{
 		name: "import: a path that leaves the repository",
@@ -170,15 +190,20 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 	{
 		name: "import: a subpath import with no entry, with a target outside its package, and with another as its target",
 		changes: {
-			[planted]: 'import "#none";\nimport "#out/x.js";\nimport "#again";\n',
+			[planted]: 'import "#none";\nimport "#out/x.js";\nimport "#again";\nimport "#second";\n',
 			[manifest]: withManifest({
-				imports: { "#out/*": { default: `./${outside}/*` }, "#again": "#none" },
+				imports: {
+					"#out/*": { default: `./${outside}/*` },
+					"#again": "#none",
+					"#second": { types: "./src/index.ts", default: "@planted/x" },
+				},
 			}),
 		},
 		expected: [
 			imported(planted, `#none has no entry in the imports of ${manifest}`),
 			imported(planted, `#out/x.js points at ./${outside}/x.js, outside its package`),
 			imported(planted, "#again points at #none, another subpath import"),
+			imported(planted, `#second points at @planted/x, which isn't a dependency in ${manifest}`),
 		],
 	},
 	{
@@ -383,8 +408,12 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 			[`${contracts}/dist/z.js.map`]: map({
 				sections: [{ map: { sources: ["/elsewhere/e.ts"] } }],
 			}),
+			[`${contracts}/dist/x.js`]: `export {};\n//# ${inlineMap({ sources: [`../${outside}/src/f.ts`] }, "base64")}\n`,
+			[`${contracts}/dist/x.css`]: `a {}\n/*# ${inlineMap({ sources: ["/elsewhere/g.css"] }, "uri")} */\n`,
 		},
 		expected: [
+			mapped(`${contracts}/dist/x.css`, "names /elsewhere/g.css, outside the repository"),
+			mapped(`${contracts}/dist/x.js`, `names ../${outside}/src/f.ts, outside the repository`),
 			mapped(sourceMap, `names ../${outside}/src/a.ts, outside the repository`),
 			mapped(`${contracts}/dist/y.js.map`, `names ../${outside}/b.ts, outside the repository`),
 			mapped(`${contracts}/dist/y.js.map`, "names /elsewhere/c.ts, outside the repository"),
@@ -394,14 +423,22 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 	},
 	{
 		name: "source map: a map that can't be read",
-		changes: { [sourceMap]: "{" },
-		expected: [mapped(sourceMap, expect.stringMatching(/^can't be read: /))],
+		changes: {
+			[sourceMap]: "{",
+			[`${contracts}/dist/x.js`]: "//# sourceMappingURL=data:application/json;base64,e30x\n",
+		},
+		expected: [
+			mapped(`${contracts}/dist/x.js`, expect.stringMatching(/^can't be read: /)),
+			mapped(sourceMap, expect.stringMatching(/^can't be read: /)),
+		],
 	},
 	{
 		name: "source map: what is inside the repository passes",
 		changes: {
 			[sourceMap]: map({ sourceRoot: "..", sources: ["src/index.ts", null] }),
 			[`${contracts}/node_modules/x/x.js.map`]: map({ sources: ["/elsewhere/a.ts"] }),
+			[`${contracts}/dist/x.js`]: `export {};\n//# ${inlineMap({ sources: ["../src/index.ts"] }, "base64")}\n//# sourceMappingURL=x.js.map\n`,
+			[`${contracts}/dist/x.txt`]: `${inlineMap({ sources: ["/elsewhere/a.ts"] }, "base64")}\n`,
 		},
 		expected: [],
 	},
@@ -430,6 +467,18 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				"  b:",
 				"    uses: ./.github/workflows/ci.yml",
 				"    secrets: inherit",
+				"  c:",
+				"    runs-on: ubuntu-latest",
+				"    env: { PLANTED_TOKEN: abc123abc123abc123abc123, PLANTED: planted }",
+				"    steps:",
+				"      - run: echo",
+				"        env:",
+				"          PLANTED_SECRET:",
+				"            abc123abc123abc123abc123",
+				'          "PLANTED_PASSWORD": abc123abc123abc123abc123',
+				"          PLANTED_KEY: |",
+				"            abc123abc123abc123abc123",
+				`          PLANTED_TOKEN: ${plantedToken}`,
 				"",
 			].join("\n"),
 		},
@@ -444,6 +493,11 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 			inWorkflow(17, "gives PLANTED_KEY a literal value"),
 			inWorkflow(18, "refers to a stored secret"),
 			inWorkflow(21, "refers to a stored secret"),
+			inWorkflow(24, "gives PLANTED_TOKEN a literal value"),
+			inWorkflow(28, "gives PLANTED_SECRET a literal value"),
+			inWorkflow(30, "gives PLANTED_PASSWORD a literal value"),
+			inWorkflow(31, "gives PLANTED_KEY a literal value"),
+			inWorkflow(33, "holds a credential"),
 		],
 	},
 	{
@@ -463,11 +517,20 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				"        with:",
 				"          key: planted-v1",
 				"          token: ${{ secrets.github_token }}",
+				"          PLANTED_TOKEN:",
+				"          PLANTED_SECRET: { planted: planted }",
 				"",
 			].join("\n"),
 			".github/planted.yml": "env:\n  PLANTED_TOKEN: planted\n",
 		},
 		expected: [],
+	},
+	{
+		name: "workflow: a workflow that can't be read",
+		changes: { [workflow]: "jobs: {\n" },
+		expected: [
+			{ rule: "workflow", file: workflow, detail: expect.stringMatching(/^can't be read: /) },
+		],
 	},
 ])("$name", ({ changes, expected }) => {
 	expect(violationsWith(changes)).toEqual(expected);

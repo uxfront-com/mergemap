@@ -3,7 +3,7 @@ import { isBuiltin } from "node:module";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { parse as parseToml } from "smol-toml";
-import { parseAllDocuments } from "yaml";
+import { isScalar, LineCounter, parseAllDocuments, visit } from "yaml";
 
 // The boundary is an allow-list of what is public, so no private name, host or path is written here.
 // Whatever a rule can't show to be public is a violation.
@@ -56,9 +56,21 @@ const cargoPrivateKeys = ["git", "registry", "registry-index"];
 const cargoConfigTables = ["registries", "registry", "source"];
 const cargoConfigNames = new Set(["config", "config.toml"]);
 
-/** A static specifier: after `from` or a bare `import`, or the one string in `import()` or `require()`. */
-const specifierPattern =
-	/\b(?:from|import)\s*["'](?<static>[^"'\n]+)["']|\b(?:import|require)\s*\(\s*(?:"(?<double>[^"\n]+)"|'(?<single>[^'\n]+)'|`(?<template>[^`$\n]+)`)\s*\)/g;
+/** What may sit between two tokens: white space and comments. */
+const gap = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\n]*\n)*`;
+
+/** A static specifier: after `from` or a bare `import`, or the string that opens `import()` or `require()`. */
+const specifierPattern = new RegExp(
+	[
+		String.raw`\b(?:from|import)${gap}["'](?<static>[^"'\n]+)["']`,
+		String.raw`\b(?:import|require)${gap}\(${gap}(?:"(?<double>[^"\n]+)"|'(?<single>[^'\n]+)'|\x60(?<template>[^\x60$\n]+)\x60)`,
+	].join("|"),
+	"g",
+);
+
+/** The files a build may end with a source map of its own, after `sourceMappingURL=`. */
+const mapBearingExtensions = new Set([".js", ".mjs", ".cjs", ".css"]);
+const inlineMap = /sourceMappingURL=data:application\/json(?<encoding>[^,]*),(?<data>[^\s'"*]+)/g;
 
 /** An `.npmrc` key that names a registry or holds a credential for one. */
 const npmrcPrivateKey = /registry|auth|token|password/i;
@@ -78,8 +90,7 @@ const credentialShapes = [
 
 /** A workflow key that holds a credential: an upper-case name with one of these endings, or one of these inputs. */
 const credentialKey = /^[A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|KEY)$|^(?:token|password|secret)$/;
-const workflowEntry = /^\s*(?:-\s+)?(?<key>[A-Za-z_][\w-]*)\s*:\s*(?<value>\S.*)$/;
-const wholeExpression = /^(?<quote>["']?)\$\{\{[^}]*\}\}\k<quote>$/;
+const wholeExpression = /^\$\{\{[^}]*\}\}$/;
 const secretsReference = /\bsecrets\b(?:\.(?<name>\w+))?/gi;
 const urlScheme = /^[a-z][a-z0-9+.-]*:/i;
 
@@ -492,15 +503,30 @@ function mapSources(map: Value): Array<string> {
 	];
 }
 
+/** The source maps a file holds: itself when it is one, and each one written inline in it. */
+function mapsIn(file: string, text: string): Array<Value> {
+	if (extname(file) === ".map") {
+		return [readJson(text)];
+	}
+	return [...text.matchAll(inlineMap)].map((match) => {
+		const { encoding = "", data = "" } = match.groups ?? {};
+		return readJson(
+			encoding.endsWith(";base64")
+				? Buffer.from(data, "base64").toString("utf8")
+				: decodeURIComponent(data),
+		);
+	});
+}
+
 function sourceMapViolations(tree: Tree): Array<Violation> {
 	return tree.files
-		.filter((file) => extname(file) === ".map")
+		.filter((file) => extname(file) === ".map" || mapBearingExtensions.has(extname(file)))
 		.flatMap((file) =>
 			checked(
 				tree,
 				"source map",
 				file,
-				(text) => mapSources(readJson(text)),
+				(text) => mapsIn(file, text).flatMap(mapSources),
 				(sources) =>
 					sources.flatMap((source): Array<Violation> => {
 						const inside =
@@ -522,14 +548,44 @@ function sourceMapViolations(tree: Tree): Array<Violation> {
 
 // Rule 4: workflows.
 
+/** A workflow's lines, and the credential key on each line that gives one a literal value. */
+interface Workflow {
+	lines: Array<string>;
+	literalKeys: Map<number, string>;
+}
+
+// The keys come from the parsed file, so a flow mapping, a quoted key and a value on the next
+// line read the same as `KEY: value`.
+function readWorkflow(text: string): Workflow {
+	const lineCounter = new LineCounter();
+	const literalKeys = new Map<number, string>();
+	for (const document of parseAllDocuments(text, { lineCounter })) {
+		const [error] = document.errors;
+		if (error !== undefined) {
+			throw error;
+		}
+		visit(document, {
+			Pair(_, { key, value }) {
+				if (!isScalar(key) || !isScalar(value) || !key.range || value.value === null) {
+					return;
+				}
+				const name = String(key.value);
+				if (credentialKey.test(name) && !wholeExpression.test(String(value.value).trim())) {
+					literalKeys.set(lineCounter.linePos(key.range[0]).line, name);
+				}
+			},
+		});
+	}
+	return { lines: text.split("\n"), literalKeys };
+}
+
 /** What a workflow line holds that it may not, without the value. */
-function workflowLineProblems(line: string): Array<string> {
+function workflowLineProblems(line: string, literalKey: string | undefined): Array<string> {
 	const problems: Array<string> = [];
-	const { key = "", value = "" } = workflowEntry.exec(line)?.groups ?? {};
 	if (credentialShapes.some((shape) => shape.test(line))) {
 		problems.push("holds a credential");
-	} else if (credentialKey.test(key) && !wholeExpression.test(value.trim())) {
-		problems.push(`gives ${key} a literal value`);
+	} else if (literalKey !== undefined) {
+		problems.push(`gives ${literalKey} a literal value`);
 	}
 	const names = [...line.matchAll(secretsReference)].map((reference) => reference.groups?.name);
 	if (names.some((name) => !allowedSecrets.has(name?.toUpperCase() ?? ""))) {
@@ -542,15 +598,15 @@ function workflowViolations(tree: Tree): Array<Violation> {
 	return tree.files
 		.filter((file) => dirname(file) === join(".github", "workflows"))
 		.flatMap((file) =>
-			read(tree, file)
-				.split("\n")
-				.flatMap((line, index) =>
-					workflowLineProblems(line).map((detail): Violation => ({
+			checked(tree, "workflow", file, readWorkflow, ({ lines, literalKeys }) =>
+				lines.flatMap((line, index) =>
+					workflowLineProblems(line, literalKeys.get(index + 1)).map((detail) => ({
 						rule: "workflow",
 						file: `${file}:${index + 1}`,
 						detail,
 					})),
 				),
+			),
 		);
 }
 
