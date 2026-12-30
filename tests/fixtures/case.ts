@@ -1,10 +1,13 @@
 import type {
 	BehaviorChange,
+	CheckRun,
+	Commit,
 	DependencyEdge,
 	Evidence,
 	PatternException,
 	PatternMatch,
 	Producer,
+	PullRequest,
 	ReviewPath,
 	Subsystem,
 	System,
@@ -28,6 +31,16 @@ export interface CaseLine {
 	line: number;
 }
 
+/** A commit of a case, with the changed files it touches. */
+export interface CaseCommit extends Omit<Commit, "id"> {
+	fileIds: Array<string>;
+}
+
+/** A finished check. It tested the head, or the head of the commit it names by its comparison. */
+export interface CaseCheck extends Omit<CheckRun, "revision"> {
+	testedComparisonId?: string;
+}
+
 /**
  * What one fixture holds, written by hand. The generator adds what follows from it: each blob,
  * digest, anchor and version.
@@ -37,6 +50,10 @@ export interface Case {
 	folder: string;
 	snapshotId: string;
 	comparisonId: string;
+	pullRequest: PullRequest;
+	/** From the base to the head, or null when the provider gave only the combined patch. */
+	commits: Array<CaseCommit> | null;
+	checks: Array<CaseCheck>;
 	repositoryId: string;
 	analyzer: Producer;
 	systems: Array<System>;

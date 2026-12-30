@@ -1,0 +1,295 @@
+{
+	"schemaVersion": "3.3.0",
+	"snapshotId": "snap_482_4",
+	"comparison": {
+		"id": "cmp_482_4",
+		"repositoryId": "repo_flowkit",
+		"targetTip": "3a01d4d8178035d9825b06f22bf189560ba7cdba",
+		"base": "3a01d4d8178035d9825b06f22bf189560ba7cdba",
+		"head": "53e7763da580ce31b64b78dec252977f2e983728",
+		"method": "explicit",
+		"permissions": {
+			"base": "full",
+			"head": "full"
+		},
+		"engineVersion": "0.1.0",
+		"configurationVersion": "1",
+		"schemaVersion": "3.3.0"
+	},
+	"analyzers": [
+		{
+			"id": "typescript",
+			"version": "0.1.0"
+		}
+	],
+	"systems": [
+		{
+			"id": "sys_core",
+			"name": "Core Engine"
+		},
+		{
+			"id": "sys_data",
+			"name": "Data Layer"
+		},
+		{
+			"id": "sys_api",
+			"name": "API Gateway"
+		},
+		{
+			"id": "sys_frontend",
+			"name": "Frontend"
+		},
+		{
+			"id": "sys_infrastructure",
+			"name": "Infrastructure"
+		},
+		{
+			"id": "sys_integrations",
+			"name": "Integrations"
+		}
+	],
+	"subsystems": [
+		{
+			"id": "sub_execution",
+			"name": "Execution",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_expressions",
+			"name": "Expressions",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_triggers",
+			"name": "Triggers",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_validation",
+			"name": "Validation",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_storage",
+			"name": "Storage",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_queries",
+			"name": "Queries",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_cache",
+			"name": "Cache",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_routing",
+			"name": "Routing",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_auth",
+			"name": "Auth",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_rate_limits",
+			"name": "Rate limits",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_editor",
+			"name": "Editor",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_workspace",
+			"name": "Workspace",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_design_system",
+			"name": "Design system",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_onboarding",
+			"name": "Onboarding",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_observability",
+			"name": "Observability",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_deployments",
+			"name": "Deployments",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_secrets",
+			"name": "Secrets",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_queues",
+			"name": "Queues",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_webhooks",
+			"name": "Webhooks",
+			"systemId": "sys_integrations"
+		},
+		{
+			"id": "sub_connectors",
+			"name": "Connectors",
+			"systemId": "sys_integrations"
+		},
+		{
+			"id": "sub_oauth",
+			"name": "OAuth",
+			"systemId": "sys_integrations"
+		}
+	],
+	"files": [
+		{
+			"fileId": "file_workflows",
+			"oldPath": "src/api/workflows.ts",
+			"newPath": "src/api/workflows.ts",
+			"oldBlob": "418e786f0b6278f8fc14095067324356923eed9c",
+			"newBlob": "6e58a3af343395d3ce4d9de15f2d8264df4c7fa5",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:3af9e4811336835aebe47d9d19fb725f3e50ad439cdf3f897c46be8b6b7a3201",
+			"ownerIds": ["sub_routing"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 14,
+				"removed": 5
+			}
+		},
+		{
+			"fileId": "file_schema",
+			"oldPath": "src/api/schema.ts",
+			"newPath": "src/api/schema.ts",
+			"oldBlob": "3f526cc0caa8f64614c0178595fd6a70835291b0",
+			"newBlob": "4c8910ecbb9741ca4e4a76bec90b90627cd652e3",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:2173ca9d711606c30dbe88e395d05e50d739f7c44232cc18bcfe70a3cc967772",
+			"ownerIds": ["sub_routing"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 7,
+				"removed": 1
+			}
+		},
+		{
+			"fileId": "file_response",
+			"oldPath": "src/api/response.ts",
+			"newPath": "src/api/response.ts",
+			"oldBlob": "2cf82f9b091caebdc1f0682da4032b7a607ec194",
+			"newBlob": "c93eb8d625fed5c1f4b453c9194fb831d99e6ef8",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:647e99ab2f721e19f6041dc830c5759bf0730746b67e3635030f2cafdec9f2c6",
+			"ownerIds": ["sub_routing"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 6,
+				"removed": 0
+			}
+		}
+	],
+	"unchangedFiles": [
+		{
+			"fileId": "file_executor",
+			"path": "src/execution/executor.ts",
+			"blob": "d9ef40390554a3915fba9cde081ef90c58f0f78e",
+			"ownerIds": ["sub_execution"]
+		}
+	],
+	"edges": [
+		{
+			"id": "edge_workflows_executor",
+			"kind": "imports",
+			"sourceFileId": "file_workflows",
+			"target": {
+				"kind": "file",
+				"fileId": "file_executor"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_workflows_schema",
+			"kind": "imports",
+			"sourceFileId": "file_workflows",
+			"target": {
+				"kind": "file",
+				"fileId": "file_schema"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_workflows_response",
+			"kind": "imports",
+			"sourceFileId": "file_workflows",
+			"target": {
+				"kind": "file",
+				"fileId": "file_response"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		}
+	],
+	"coverage": [
+		{
+			"scope": {
+				"kind": "root",
+				"path": ""
+			},
+			"capabilities": {
+				"repository": {
+					"status": "available"
+				},
+				"syntax": {
+					"status": "available"
+				},
+				"semantics": {
+					"status": "available"
+				},
+				"framework": {
+					"status": "available"
+				},
+				"verification": {
+					"status": "available"
+				}
+			}
+		}
+	],
+	"evidenceIds": []
+}

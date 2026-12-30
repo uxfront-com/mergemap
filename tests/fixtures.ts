@@ -6,6 +6,8 @@ import { readSnapshotManifest, validate } from "../packages/contracts/src/index"
 import type {
 	Anchor,
 	BehaviorChange,
+	CheckRun,
+	Commit,
 	Evidence,
 	FileChange,
 	FilePatch,
@@ -26,6 +28,8 @@ import {
 } from "../packages/review/src/digest";
 import { changedLinesOf, filePatch } from "../packages/review/src/patch";
 import { credentialShapes } from "./boundary";
+import { commitProblems } from "./commits";
+import type { CommitChange } from "./commits";
 import { gitBlobId, patternId } from "./fixtures/digest";
 import { project } from "./fixtures/project";
 
@@ -35,17 +39,21 @@ export interface Problem {
 	detail: string;
 }
 
-/** The public pull requests the two scale cases stand for: the only addresses a fixture names. */
+/** The public pull requests the two scale cases stand for: the only ones the guide names. */
 const publicPullRequests = new Set([
 	"https://github.com/n8n-io/n8n/pull/46420",
 	"https://github.com/uxfront-com/unframework/pull/415",
 ]);
+/** The host reserved for examples, which is the only one a document may name. */
+const exampleHost = "https://example.com/";
 const readme = "fixtures/README.md";
 const manifestName = "snapshot-manifest.json";
 const expectedName = "expected.json";
 /** Where a fixture holds a file's text on each side. */
 const sourceFolders = { base: "source/base/", head: "source/head/" } as const;
 type SourceSide = keyof typeof sourceFolders;
+/** Where it holds a text that only a commit in between has, by that commit's comparison. */
+const commitSources = /^source\/commit\/([^/]+)\/(.+)$/;
 
 const url = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
 const emailAddress = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
@@ -64,8 +72,12 @@ function filesIn(root: string, folder: string): Array<string> {
 function textProblems(file: string, text: string): Array<Problem> {
 	const details = credentialShapes.some((shape) => shape.test(text)) ? ["holds a credential"] : [];
 	for (const [address] of text.matchAll(url)) {
-		if (file !== readme || !publicPullRequests.has(address)) {
-			details.push(`names ${address}, and a fixture names only the two public pull requests`);
+		const isAllowed =
+			file === readme ? publicPullRequests.has(address) : address.startsWith(exampleHost);
+		if (!isAllowed) {
+			details.push(
+				`names ${address}, and a fixture names only the two public pull requests and example.com`,
+			);
 		}
 	}
 	if (emailAddress.test(text)) {
@@ -80,6 +92,7 @@ interface CaseFiles {
 	documents: Array<{ file: string; record: RecordName }>;
 	expected: string | undefined;
 	sources: Array<{ file: string; side: SourceSide; path: string }>;
+	commitSources: Array<{ file: string; comparisonId: string; path: string }>;
 }
 
 /** Sorts each file into its fixture by the layout rule, and reports the ones the rule has no place for. */
@@ -88,7 +101,13 @@ function layout(files: Array<string>) {
 	for (const file of files) {
 		if (file.endsWith(`/${manifestName}`)) {
 			const folder = file.slice(0, -manifestName.length);
-			cases.set(folder, { folder, documents: [], expected: undefined, sources: [] });
+			cases.set(folder, {
+				folder,
+				documents: [],
+				expected: undefined,
+				sources: [],
+				commitSources: [],
+			});
 		}
 	}
 	const problems: Array<Problem> = [];
@@ -108,7 +127,13 @@ function layout(files: Array<string>) {
 		const parts = path.split("/");
 		const record = parts.length === 1 ? path.slice(0, -".json".length) : (parts[0] ?? "");
 		const side = (["base", "head"] as const).find((at) => path.startsWith(sourceFolders[at]));
-		if (side !== undefined) {
+		const [, comparisonId, commitPath] = commitSources.exec(path) ?? [];
+		if (path === manifestName) {
+			continue;
+		}
+		if (comparisonId !== undefined && commitPath !== undefined) {
+			fixture.commitSources.push({ file, comparisonId, path: commitPath });
+		} else if (side !== undefined) {
 			fixture.sources.push({ file, side, path: path.slice(sourceFolders[side].length) });
 		} else if (!path.endsWith(".json")) {
 			problems.push({ file, detail: "is a kind of file no fixture has" });
@@ -135,6 +160,9 @@ interface Read {
 	patterns: Array<[file: string, document: Pattern]>;
 	paths: Array<[file: string, document: ReviewPath]>;
 	marks: Array<[file: string, document: ReviewMark]>;
+	commits: Array<[file: string, document: Commit]>;
+	commitManifests: Array<[file: string, document: SnapshotManifest]>;
+	checks: Array<[file: string, document: CheckRun]>;
 }
 
 /** A file's JSON, or nothing when it isn't JSON, which no schema accepts. */
@@ -170,9 +198,7 @@ function readRecord<N extends RecordName>(root: string, fixture: CaseFiles, reco
 function read(root: string, fixture: CaseFiles): Read | Array<Problem> {
 	const manifestFile = `${fixture.folder}${manifestName}`;
 	const records = Object.keys(references).filter(isRecord);
-	const problems = records.flatMap((record) =>
-		record === "snapshot-manifest" ? [] : readRecord(root, fixture, record).problems,
-	);
+	const problems = records.flatMap((record) => readRecord(root, fixture, record).problems);
 	let manifest: SnapshotManifest;
 	try {
 		manifest = readSnapshotManifest(readJson(root, manifestFile));
@@ -191,6 +217,9 @@ function read(root: string, fixture: CaseFiles): Read | Array<Problem> {
 		patterns: readRecord(root, fixture, "pattern").documents,
 		paths: readRecord(root, fixture, "review-path").documents,
 		marks: readRecord(root, fixture, "review-mark").documents,
+		commits: readRecord(root, fixture, "commit").documents,
+		commitManifests: readRecord(root, fixture, "snapshot-manifest").documents,
+		checks: readRecord(root, fixture, "check-run").documents,
 	};
 }
 
@@ -428,6 +457,75 @@ function markProblems(
 	return details;
 }
 
+/** What is wrong with a fixture's commits: their manifests, their texts and how they join up. */
+async function commitsProblems(
+	root: string,
+	fixture: CaseFiles,
+	{ manifest, manifestFile, commits, commitManifests }: Read,
+	{ lines }: FileIndex,
+): Promise<Array<Problem>> {
+	const problems: Array<Problem> = [];
+	const report = (file: string, details: Array<string>): void => {
+		problems.push(...details.map((detail) => ({ file, detail })));
+	};
+	const manifests = new Map(commitManifests.map(([, own]) => [own.comparison.id, own]));
+	// Every text first, since a commit starts from a text that only the one before it has.
+	const allLines = new Map(lines);
+	for (const { file, comparisonId, path } of fixture.commitSources) {
+		const bytes = readFileSync(join(root, file));
+		const blob = gitBlobId(bytes);
+		const changed = manifests.get(comparisonId)?.files.find(({ newPath }) => newPath === path);
+		if (changed?.newBlob !== blob) {
+			report(file, [`isn't the text ${comparisonId} leaves ${path} at`]);
+		}
+		allLines.set(blob, splitLines(bytes.toString("utf8")));
+	}
+	const changes: Array<[at: string, change: CommitChange]> = [];
+	for (const [file, own] of commitManifests) {
+		const { id } = own.comparison;
+		const commit = commits.find(([, { comparisonId }]) => comparisonId === id)?.[1];
+		if (commit?.id !== own.comparison.head) {
+			report(file, ["is the manifest of no commit that ends at its head"]);
+		}
+		const index: FileIndex = {
+			blobs: new Map([
+				...own.files.map((changed): [string, { old: string | null; new: string | null }] => [
+					changed.fileId,
+					{ old: changed.oldBlob, new: changed.newBlob },
+				]),
+				...own.unchangedFiles.map(({ fileId, blob }): [string, { old: string; new: string }] => [
+					fileId,
+					{ old: blob, new: blob },
+				]),
+			]),
+			lines: allLines,
+		};
+		report(file, manifestProblems(own, index, new Set()));
+		const patches: Array<FilePatch> = [];
+		for (const changed of own.files) {
+			const text = async (blob: string) => allLines.get(blob)?.join("");
+			const patch = await filePatch(changed, id, { text });
+			patches.push(patch);
+			report(file, await changeProblems(changed, patch));
+		}
+		for (const anchor of own.edges.flatMap(({ anchors }) => anchors)) {
+			const detail = await anchorProblem(anchor, id, index);
+			report(file, detail === undefined ? [] : [detail]);
+		}
+		if (commit !== undefined) {
+			changes.push([commit.committedAt, { manifest: own, patches }]);
+		}
+	}
+	for (const [file, { comparisonId }] of commits) {
+		if (!manifests.has(comparisonId)) {
+			report(file, [`is on comparison ${comparisonId}, and no manifest gives it`]);
+		}
+	}
+	const inOrder = changes.sort(([a], [b]) => (a < b ? -1 : 1)).map(([, change]) => change);
+	report(manifestFile, commitProblems(manifest, inOrder));
+	return problems;
+}
+
 /** What is wrong inside one fixture whose documents the contract accepts. */
 async function caseProblems(
 	root: string,
@@ -439,6 +537,7 @@ async function caseProblems(
 	const report = (file: string, details: Array<string>): void => {
 		problems.push(...details.map((detail) => ({ file, detail })));
 	};
+	problems.push(...(await commitsProblems(root, fixture, documents, index)));
 	const comparisonId = manifest.comparison.id;
 	const patchDigests = new Map(manifest.files.map((file) => [file.fileId, file.patchDigest]));
 	const patches = new Map<string, FilePatch>();
@@ -508,6 +607,19 @@ async function caseProblems(
 	}
 	for (const [file, mark] of marks) {
 		report(file, markProblems(mark, comparisonId, patchDigests));
+	}
+
+	const revisions = new Set([
+		manifest.comparison.head,
+		...documents.commits.map(([, commit]) => commit.id),
+	]);
+	for (const [file, { revision, evidenceIds: cited }] of documents.checks) {
+		if (!revisions.has(revision)) {
+			problems.push({ file, detail: `tested ${revision}, which is no revision of the review` });
+		}
+		for (const id of cited.filter((supported) => !evidenceIds.has(supported))) {
+			problems.push({ file, detail: `supports the evidence ${id}, and no document gives it` });
+		}
 	}
 
 	const expected = project({

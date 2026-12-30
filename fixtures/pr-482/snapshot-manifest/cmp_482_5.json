@@ -1,0 +1,322 @@
+{
+	"schemaVersion": "3.3.0",
+	"snapshotId": "snap_482_5",
+	"comparison": {
+		"id": "cmp_482_5",
+		"repositoryId": "repo_flowkit",
+		"targetTip": "53e7763da580ce31b64b78dec252977f2e983728",
+		"base": "53e7763da580ce31b64b78dec252977f2e983728",
+		"head": "da667498dd16ae9bda3120b157a1dfa74d48e013",
+		"method": "explicit",
+		"permissions": {
+			"base": "full",
+			"head": "full"
+		},
+		"engineVersion": "0.1.0",
+		"configurationVersion": "1",
+		"schemaVersion": "3.3.0"
+	},
+	"analyzers": [
+		{
+			"id": "typescript",
+			"version": "0.1.0"
+		}
+	],
+	"systems": [
+		{
+			"id": "sys_core",
+			"name": "Core Engine"
+		},
+		{
+			"id": "sys_data",
+			"name": "Data Layer"
+		},
+		{
+			"id": "sys_api",
+			"name": "API Gateway"
+		},
+		{
+			"id": "sys_frontend",
+			"name": "Frontend"
+		},
+		{
+			"id": "sys_infrastructure",
+			"name": "Infrastructure"
+		},
+		{
+			"id": "sys_integrations",
+			"name": "Integrations"
+		}
+	],
+	"subsystems": [
+		{
+			"id": "sub_execution",
+			"name": "Execution",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_expressions",
+			"name": "Expressions",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_triggers",
+			"name": "Triggers",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_validation",
+			"name": "Validation",
+			"systemId": "sys_core"
+		},
+		{
+			"id": "sub_storage",
+			"name": "Storage",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_queries",
+			"name": "Queries",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_cache",
+			"name": "Cache",
+			"systemId": "sys_data"
+		},
+		{
+			"id": "sub_routing",
+			"name": "Routing",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_auth",
+			"name": "Auth",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_rate_limits",
+			"name": "Rate limits",
+			"systemId": "sys_api"
+		},
+		{
+			"id": "sub_editor",
+			"name": "Editor",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_workspace",
+			"name": "Workspace",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_design_system",
+			"name": "Design system",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_onboarding",
+			"name": "Onboarding",
+			"systemId": "sys_frontend"
+		},
+		{
+			"id": "sub_observability",
+			"name": "Observability",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_deployments",
+			"name": "Deployments",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_secrets",
+			"name": "Secrets",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_queues",
+			"name": "Queues",
+			"systemId": "sys_infrastructure"
+		},
+		{
+			"id": "sub_webhooks",
+			"name": "Webhooks",
+			"systemId": "sys_integrations"
+		},
+		{
+			"id": "sub_connectors",
+			"name": "Connectors",
+			"systemId": "sys_integrations"
+		},
+		{
+			"id": "sub_oauth",
+			"name": "OAuth",
+			"systemId": "sys_integrations"
+		}
+	],
+	"files": [
+		{
+			"fileId": "file_retry_settings",
+			"oldPath": "ui/editor/RetrySettings.vue",
+			"newPath": "ui/editor/RetrySettings.vue",
+			"oldBlob": "a4d076b284c533b7f3656b7ba35b203117e90108",
+			"newBlob": "60a8cdfcc2db7be392dfb2445bf6ca22e9a5e942",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:b281c6bec936470db5549aa0493e02fea7911844fab9a031fd736e65cce95677",
+			"ownerIds": ["sub_editor"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 13,
+				"removed": 5
+			}
+		},
+		{
+			"fileId": "file_attempt_badge",
+			"oldPath": null,
+			"newPath": "ui/editor/AttemptBadge.vue",
+			"oldBlob": null,
+			"newBlob": "b44c4256b421a586f3a23e3f97c37a69a21f61b6",
+			"oldMode": null,
+			"newMode": "100644",
+			"status": "added",
+			"patch": "complete",
+			"patchDigest": "sha256:fa09debda8e9f6b41717782f22d67b33445ec043cfc3b6a2d6141deab6654c0d",
+			"ownerIds": ["sub_editor"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 20,
+				"removed": 0
+			}
+		},
+		{
+			"fileId": "file_history",
+			"oldPath": "ui/workspace/history.ts",
+			"newPath": "ui/workspace/history.ts",
+			"oldBlob": "97ac5c442ab337e8f11c9f1d5281ae8a00ca9c7b",
+			"newBlob": "6f13670db114eac0f13ab3bb995560106160df1e",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:6bc9665e127b4f77b80d5f9e2f48614f1dad701e58b1b6da52ab7d59383a5143",
+			"ownerIds": ["sub_workspace"],
+			"coverage": "complete",
+			"changedLines": {
+				"added": 12,
+				"removed": 2
+			}
+		}
+	],
+	"unchangedFiles": [
+		{
+			"fileId": "file_database",
+			"path": "src/storage/database.ts",
+			"blob": "aef391e1a941350450b5b99931d203fc703a19e0",
+			"ownerIds": ["sub_storage"]
+		},
+		{
+			"fileId": "file_workflows",
+			"path": "src/api/workflows.ts",
+			"blob": "6e58a3af343395d3ce4d9de15f2d8264df4c7fa5",
+			"ownerIds": ["sub_routing"]
+		},
+		{
+			"fileId": "file_response",
+			"path": "src/api/response.ts",
+			"blob": "c93eb8d625fed5c1f4b453c9194fb831d99e6ef8",
+			"ownerIds": ["sub_routing"]
+		}
+	],
+	"edges": [
+		{
+			"id": "edge_retry_settings_database",
+			"kind": "imports",
+			"sourceFileId": "file_retry_settings",
+			"target": {
+				"kind": "file",
+				"fileId": "file_database"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_retry_settings_workflows",
+			"kind": "imports",
+			"sourceFileId": "file_retry_settings",
+			"target": {
+				"kind": "file",
+				"fileId": "file_workflows"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_attempt_badge_retry_settings",
+			"kind": "imports",
+			"sourceFileId": "file_attempt_badge",
+			"target": {
+				"kind": "file",
+				"fileId": "file_retry_settings"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_history_response",
+			"kind": "imports",
+			"sourceFileId": "file_history",
+			"target": {
+				"kind": "file",
+				"fileId": "file_response"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		}
+	],
+	"coverage": [
+		{
+			"scope": {
+				"kind": "root",
+				"path": ""
+			},
+			"capabilities": {
+				"repository": {
+					"status": "available"
+				},
+				"syntax": {
+					"status": "available"
+				},
+				"semantics": {
+					"status": "available"
+				},
+				"framework": {
+					"status": "available"
+				},
+				"verification": {
+					"status": "available"
+				}
+			}
+		}
+	],
+	"evidenceIds": []
+}

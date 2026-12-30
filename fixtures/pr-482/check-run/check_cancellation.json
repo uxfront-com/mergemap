@@ -1,0 +1,9 @@
+{
+	"id": "check_cancellation",
+	"name": "Cancellation",
+	"result": "failed",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"output": "executor.test.ts: a step cancelled while it waits isn't booked\n  expected no call of bookNextRun, and saw 1",
+	"completedAt": "2026-01-05T09:26:00Z",
+	"evidenceIds": ["ev_cancel_check"]
+}

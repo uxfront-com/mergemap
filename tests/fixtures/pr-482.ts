@@ -1,4 +1,4 @@
-import type { Case } from "./case";
+import type { Case, CaseCommit } from "./case";
 
 /** One subsystem's changed files, as a file ID's suffix and a path. */
 const filesOf = (
@@ -20,11 +20,109 @@ const imports = (source: string, target: string): Case["edges"][number] => ({
 	targetFileId: `file_${target}`,
 });
 
+/** One of the pull request's commits, by its place among them. */
+const commit = (
+	place: number,
+	title: string,
+	committedAt: string,
+	files: Array<string>,
+): CaseCommit => ({
+	comparisonId: `cmp_482_${place}`,
+	title,
+	author: "mira",
+	committedAt,
+	fileIds: files.map((suffix) => `file_${suffix}`),
+});
+
 /** Flowkit #482, a fictional pull request that adds retries with backoff to a workflow engine. */
 export const pr482: Case = {
 	folder: "pr-482",
 	snapshotId: "snap_482",
 	comparisonId: "cmp_482",
+	pullRequest: {
+		id: "pr_482",
+		number: 482,
+		title: "Retry failed workflow steps with backoff",
+		intent:
+			"A step that fails for a moment shouldn't end its workflow. The engine now runs it again, up to 4 times, and waits longer before each run.",
+		author: "mira",
+		openedAt: "2026-01-02T09:00:00Z",
+	},
+	commits: [
+		commit(1, "Book runs with their failures", "2026-01-02T10:05:00Z", ["database", "migration"]),
+		commit(2, "Add the retry policy and its backoff", "2026-01-02T13:40:00Z", [
+			"retry_policy",
+			"backoff",
+			"job",
+		]),
+		commit(3, "Run a failed step again", "2026-01-03T09:15:00Z", [
+			"executor",
+			"scheduler",
+			"pending",
+		]),
+		commit(4, "Answer when a step runs again", "2026-01-03T11:30:00Z", [
+			"workflows",
+			"schema",
+			"response",
+		]),
+		commit(5, "Show retries in the editor", "2026-01-03T15:20:00Z", [
+			"retry_settings",
+			"attempt_badge",
+			"history",
+		]),
+		// It changes the executor a second time.
+		commit(6, "Measure each backoff", "2026-01-04T10:45:00Z", [
+			"executor",
+			"executor_test",
+			"metrics",
+			"tracing",
+		]),
+		commit(7, "Send no webhook for a step that runs again", "2026-01-05T09:10:00Z", ["notify"]),
+	],
+	checks: [
+		{
+			id: "check_types",
+			name: "Types",
+			result: "passed",
+			output: "No type error in 18 files.",
+			completedAt: "2026-01-05T09:21:00Z",
+			evidenceIds: [],
+		},
+		{
+			id: "check_unit",
+			name: "Unit tests",
+			result: "passed",
+			output: "Ran 214 tests, and all of them passed.",
+			completedAt: "2026-01-05T09:24:00Z",
+			evidenceIds: [],
+		},
+		{
+			id: "check_cancellation",
+			name: "Cancellation",
+			result: "failed",
+			output:
+				"executor.test.ts: a step cancelled while it waits isn't booked\n  expected no call of bookNextRun, and saw 1",
+			completedAt: "2026-01-05T09:26:00Z",
+			evidenceIds: ["ev_cancel_check"],
+		},
+		{
+			id: "check_boundaries",
+			name: "Import boundaries",
+			result: "warning",
+			output: "RetrySettings.vue imports from src/storage, which the interface may not.",
+			completedAt: "2026-01-05T09:22:00Z",
+			evidenceIds: ["ev_boundary"],
+		},
+		{
+			id: "check_load",
+			name: "Load test",
+			result: "passed",
+			output: "Booked 10,000 runs in 41 seconds.",
+			completedAt: "2026-01-04T11:30:00Z",
+			evidenceIds: [],
+			testedComparisonId: "cmp_482_6",
+		},
+	],
 	repositoryId: "repo_flowkit",
 	analyzer: { id: "typescript", version: "0.1.0" },
 	systems: [

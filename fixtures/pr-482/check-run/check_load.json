@@ -1,0 +1,9 @@
+{
+	"id": "check_load",
+	"name": "Load test",
+	"result": "passed",
+	"revision": "0e9a82aa9f8d0df096551d0c27c2fdf13f4a67b2",
+	"output": "Booked 10,000 runs in 41 seconds.",
+	"completedAt": "2026-01-04T11:30:00Z",
+	"evidenceIds": []
+}
