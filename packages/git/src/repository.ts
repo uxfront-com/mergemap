@@ -4,6 +4,14 @@ import { readTexts } from "./blobs";
 import { listChanges } from "./changes";
 import { openGit } from "./process";
 import type { Git } from "./process";
+import {
+	findCommonFolder,
+	findDefaultBranch,
+	findRefName,
+	findRemoteAddress,
+	isOnRemote,
+	listRemotes,
+} from "./references";
 import type { TreeFile } from "./renames";
 import { checkObjectId, objectIdPattern, pinComparison, resolveRevision } from "./revisions";
 import type { AmbiguousComparison, ComparisonRequest, PinnedComparison } from "./revisions";
@@ -16,6 +24,24 @@ import { listFiles } from "./tree";
 export interface GitRepository extends Pick<ChangeProvider, "changes">, SourceProvider {
 	/** The commit ID a revision names. */
 	resolve(revision: string): Promise<string>;
+	/**
+	 * The full name of the ref a revision is, like `refs/heads/main`, or nothing for a commit that
+	 * goes by no name. `HEAD` gives the branch that is checked out.
+	 */
+	refName(revision: string): Promise<string | undefined>;
+	/** The names of the remotes. */
+	remotes(): Promise<Array<string>>;
+	/**
+	 * The full name of the remote-tracking branch of a remote's default branch. Where Git has no
+	 * record of it, that is `main` or `master` if exactly one is there, and nothing otherwise.
+	 */
+	defaultBranch(remote: string): Promise<string | undefined>;
+	/** A remote's address, as the repository's own configuration has it, or nothing. */
+	remoteAddress(remote: string): Promise<string | undefined>;
+	/** The real path of the Git folder that every worktree of the repository shares. */
+	commonFolder(): Promise<string>;
+	/** Whether a remote-tracking branch contains a commit, as of the last fetch or push. */
+	isPushed(commit: string): Promise<boolean>;
 	/** Pins the revisions to commits. With `base`, that commit is the base, unchanged. */
 	compare(request: ComparisonRequest): Promise<PinnedComparison | AmbiguousComparison>;
 	/** The blob of a file at a path of a commit, or nothing when the path has no file there. */
@@ -73,6 +99,12 @@ export async function openRepository(directory: string): Promise<GitRepository> 
 	};
 	return {
 		resolve: (revision) => resolveRevision(git, revision),
+		refName: (revision) => findRefName(git, revision),
+		remotes: () => listRemotes(git),
+		defaultBranch: (remote) => findDefaultBranch(git, remote),
+		remoteAddress: (remote) => findRemoteAddress(git, remote),
+		commonFolder: () => findCommonFolder(git),
+		isPushed: (commit) => isOnRemote(git, commit),
 		compare: (request) => pinComparison(git, request),
 		changes: (comparison) => listChanges(git, comparison),
 		async text(blob) {

@@ -59,7 +59,7 @@ async function isProgram(path: string): Promise<boolean> {
 		await access(path, constants.X_OK);
 		return (await stat(path)).isFile();
 	} catch {
-		// A folder on `PATH` that has no `git`, or isn't there, is an ordinary one to pass over.
+		// A folder on `PATH` that has no such program, or isn't there, is an ordinary one to pass over.
 		return false;
 	}
 }
@@ -67,18 +67,21 @@ async function isProgram(path: string): Promise<boolean> {
 /** Where a package manager puts the programs of a project's dependencies, first on `PATH`. */
 const dependencyPrograms = sep + join("node_modules", ".bin");
 
-/** The first `git` on `PATH` that isn't in a folder the checkout could supply. */
-async function findGit(): Promise<string> {
+/**
+ * Where a program is: the first with its name on `PATH` that isn't in a folder the checkout could
+ * supply, like `node_modules/.bin`. Nothing when there is none.
+ */
+export async function findProgram(name: string): Promise<string | undefined> {
 	for (const folder of (process.env.PATH ?? "").split(delimiter)) {
 		if (!isAbsolute(folder) || resolve(folder).endsWith(dependencyPrograms)) {
 			continue;
 		}
-		const program = join(folder, "git");
+		const program = join(folder, name);
 		if (await isProgram(program)) {
 			return program;
 		}
 	}
-	throw new GitError("git-missing", "Git isn't installed, or its folder isn't on PATH.");
+	return undefined;
 }
 
 const cannotStart = (error: unknown): GitError =>
@@ -165,7 +168,10 @@ export function checkVersion(printed: string, isPartialClone: boolean): void {
  * @throws GitError `git-missing`, `git-too-old` or `not-a-repository`.
  */
 export async function openGit(directory: string): Promise<Git> {
-	const program = await findGit();
+	const program = await findProgram("git");
+	if (program === undefined) {
+		throw new GitError("git-missing", "Git isn't installed, or its folder isn't on PATH.");
+	}
 	const env = environment();
 	const folder = resolve(directory);
 	const run = (args: Array<string>, input: string, receive: (chunk: Buffer) => void) =>

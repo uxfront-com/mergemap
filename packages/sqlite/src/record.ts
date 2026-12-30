@@ -1,5 +1,5 @@
 import { InvalidDocumentError, validate } from "@mergemap/contracts";
-import type { ReviewMark } from "@mergemap/contracts";
+import type { RecordName, Records } from "@mergemap/contracts";
 
 import { StoreError } from "./error";
 
@@ -23,10 +23,10 @@ export function readRecord<T>(name: string, read: () => T): T {
 }
 
 /** @throws InvalidDocumentError for a document the contract refuses. */
-export function readMark(document: unknown): ReviewMark {
-	const result = validate("review-mark", document);
+export function readDocument<N extends RecordName>(record: N, document: unknown): Records[N] {
+	const result = validate(record, document);
 	if (!result.ok) {
-		throw new InvalidDocumentError("review-mark", result.issues);
+		throw new InvalidDocumentError(record, result.issues);
 	}
 	return result.value;
 }

@@ -5,6 +5,7 @@ import type {
 	Coverage,
 	CoverageMessage,
 	DiagnosticMessage,
+	FileChange,
 	SnapshotManifest,
 	UnchangedFile,
 } from "@mergemap/contracts";
@@ -36,6 +37,8 @@ export interface DraftRequest {
 export interface DraftFile extends SideFile {
 	side: Side;
 	changed: boolean;
+	/** Whether a changed file's text is all here, or why it isn't. Nothing for an unchanged file. */
+	patch?: FileChange["patch"];
 }
 
 /** A comparison that is read and waits for its analysis. */
@@ -118,17 +121,19 @@ export async function openDraft(
 
 	const changedPaths = new Set(changes.map((change) => change.newPath));
 	const files: Array<DraftFile> = [
-		...changes.flatMap(({ fileId, oldPath, oldBlob, newPath, newBlob }): Array<DraftFile> => {
-			const shared = { fileId, changed: true };
-			return [
-				...(oldPath !== null && oldBlob !== null
-					? [{ ...shared, side: "old" as const, path: oldPath, blob: oldBlob }]
-					: []),
-				...(newPath !== null && newBlob !== null
-					? [{ ...shared, side: "new" as const, path: newPath, blob: newBlob }]
-					: []),
-			];
-		}),
+		...changes.flatMap(
+			({ fileId, oldPath, oldBlob, newPath, newBlob, patch }): Array<DraftFile> => {
+				const shared = { fileId, changed: true, patch };
+				return [
+					...(oldPath !== null && oldBlob !== null
+						? [{ ...shared, side: "old" as const, path: oldPath, blob: oldBlob }]
+						: []),
+					...(newPath !== null && newBlob !== null
+						? [{ ...shared, side: "new" as const, path: newPath, blob: newBlob }]
+						: []),
+				];
+			},
+		),
 		// A file of the head that didn't change is the same file on the base.
 		...headTree
 			.filter(({ path, mode }) => mode !== SUBMODULE_MODE && !changedPaths.has(path))

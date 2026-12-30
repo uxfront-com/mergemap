@@ -1,0 +1,32 @@
+{
+	"name": "@mergemap/cli",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"bin": {
+		"mergemap": "./dist/main.mjs"
+	},
+	"type": "module",
+	"scripts": {
+		"build": "node scripts/build.ts",
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@hono/node-server": "^2.2.0",
+		"@mergemap/analyzer": "workspace:*",
+		"@mergemap/api": "workspace:*",
+		"@mergemap/contracts": "workspace:*",
+		"@mergemap/git": "workspace:*",
+		"@mergemap/snapshot": "workspace:*",
+		"@mergemap/sqlite": "workspace:*",
+		"@mergemap/web": "workspace:*",
+		"hono": "^5.0.6"
+	},
+	"devDependencies": {
+		"@types/node": "catalog:",
+		"@uxfront/typescript-config": "catalog:",
+		"typescript": "catalog:",
+		"vite": "^8.4.6",
+		"vitest": "catalog:"
+	}
+}

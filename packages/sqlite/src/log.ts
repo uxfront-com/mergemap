@@ -1,11 +1,11 @@
 import { isDeepStrictEqual } from "node:util";
 
-import type { ReviewMark } from "@mergemap/contracts";
+import type { ReviewEvent, ReviewMark } from "@mergemap/contracts";
 import type { MarkScope, MarkStore, MarkTransaction } from "@mergemap/review";
 
 import type { Database, DatabaseFile } from "./database";
 import { StoreError } from "./error";
-import { readMark, readRecord } from "./record";
+import { readDocument, readRecord } from "./record";
 
 /** What names one thing a reviewer did. */
 export interface Operation {
@@ -13,11 +13,20 @@ export interface Operation {
 	operationId: string;
 }
 
-/** Something a reviewer did that hasn't been sent: the marks one operation wrote. */
-export interface PendingAction extends Operation {
+/** The marks one operation wrote, which haven't been sent. */
+export interface PendingMarks extends Operation {
 	kind: "marks";
 	marks: Array<ReviewMark>;
 }
+
+/** A review event that hasn't been sent. It stands for any marks it wrote. */
+export interface PendingEvent extends Operation {
+	kind: "event";
+	event: ReviewEvent;
+}
+
+/** Something a reviewer did that hasn't been sent. */
+export type PendingAction = PendingMarks | PendingEvent;
 
 /** The actions of one workspace that haven't been sent. */
 export interface PendingLog {
@@ -32,9 +41,15 @@ function readMarks(name: string, text: unknown): Array<ReviewMark> {
 	return readRecord(name, () => {
 		const documents: unknown = JSON.parse(String(text));
 		// A value that isn't a list is read as one mark, which the contract refuses.
-		return (Array.isArray(documents) ? documents : [documents]).map(readMark);
+		return (Array.isArray(documents) ? documents : [documents]).map((mark) =>
+			readDocument("review-mark", mark),
+		);
 	});
 }
+
+/** An event as it was saved, checked. */
+export const readEvent = (name: string, text: unknown): ReviewEvent =>
+	readRecord(name, () => readDocument("review-event", JSON.parse(String(text))));
 
 /** A mark, and the operation that wrote it. */
 interface WrittenMark extends Operation {
@@ -44,7 +59,7 @@ interface WrittenMark extends Operation {
 /** Refuses a mark that isn't valid, isn't the scope's or doesn't say which operation wrote it. */
 function checkMark(mark: ReviewMark, scope: MarkScope): WrittenMark {
 	const name = `The mark on ${mark.fileId}`;
-	readRecord(name, () => readMark(mark));
+	readRecord(name, () => readDocument("review-mark", mark));
 	if (
 		mark.reviewId !== scope.reviewId ||
 		mark.reviewerId !== scope.reviewerId ||
@@ -60,7 +75,7 @@ function checkMark(mark: ReviewMark, scope: MarkScope): WrittenMark {
 }
 
 /** One action for each operation, with the last mark it wrote for each file. */
-function actionsOf(written: Array<WrittenMark>): Array<PendingAction> {
+function actionsOf(written: Array<WrittenMark>): Array<PendingMarks> {
 	const actions = new Map<string, Operation & { marks: Map<string, ReviewMark> }>();
 	for (const { actorId, operationId, mark } of written) {
 		const key = JSON.stringify([actorId, operationId]);
@@ -79,7 +94,7 @@ const entryName = ({ actorId, operationId }: Operation, path: string): string =>
 	`The unsent action ${operationId} of ${actorId} in ${path}`;
 
 /** Adds an action to the log, unless the same one is already pending. */
-function record(database: Database, action: PendingAction, path: string): void {
+function record(database: Database, action: PendingMarks, path: string): void {
 	const { actorId, operationId } = action;
 	const text = JSON.stringify(action.marks);
 	const row = database
@@ -101,60 +116,76 @@ function record(database: Database, action: PendingAction, path: string): void {
 	}
 }
 
-/** The marks kept in an open `log.sqlite`. Writing one records the action that has to be sent. */
-export function markStore(file: DatabaseFile): MarkStore {
+/** Refuses to go on once a transaction has ended, when a write would land outside it. */
+export function transactionGuard(what: string) {
+	let ended = false;
 	return {
-		transaction: (scope, work) =>
-			file.transaction(async (database) => {
-				const { reviewId, reviewerId, comparisonId } = scope;
-				const written: Array<WrittenMark> = [];
-				let ended = false;
-				const checkOpen = () => {
-					if (ended) {
-						throw new Error("This transaction has ended. Its marks can't be read or written.");
-					}
-				};
-				const marks: MarkTransaction = {
-					async list() {
-						checkOpen();
-						return database
-							.prepare(
-								`SELECT file_id, record FROM marks
-								WHERE review_id = ? AND reviewer_id = ? AND comparison_id = ? ORDER BY position`,
-							)
-							.all(reviewId, reviewerId, comparisonId)
-							.map((row) =>
-								readRecord(`The mark on ${row.file_id} in ${file.path}`, () =>
-									readMark(JSON.parse(String(row.record))),
-								),
-							);
-					},
-					async put(given) {
-						checkOpen();
-						const checked = given.map((mark) => checkMark(mark, scope));
-						const upsert = database.prepare(
-							`INSERT INTO marks (review_id, reviewer_id, comparison_id, file_id, record)
-							VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET record = excluded.record`,
-						);
-						for (const entry of checked) {
-							const { mark } = entry;
-							upsert.run(reviewId, reviewerId, comparisonId, mark.fileId, JSON.stringify(mark));
-							written.push(entry);
-						}
-					},
-				};
-				try {
-					const result = await work(marks);
-					for (const action of actionsOf(written)) {
-						record(database, action, file.path);
-					}
-					return result;
-				} finally {
-					ended = true;
-				}
-			}),
+		check(): void {
+			if (ended) {
+				throw new Error(`This transaction has ended. Its ${what} can't be read or written.`);
+			}
+		},
+		end(): void {
+			ended = true;
+		},
 	};
 }
+
+/**
+ * The marks as a part of a transaction that is already open on `log.sqlite`, so they land with the
+ * rest of it. Writing one records the action that has to be sent.
+ */
+export const marksWithin = (database: Database, path: string): MarkStore => ({
+	async transaction(scope, work) {
+		const { reviewId, reviewerId, comparisonId } = scope;
+		const written: Array<WrittenMark> = [];
+		const guard = transactionGuard("marks");
+		const marks: MarkTransaction = {
+			async list() {
+				guard.check();
+				return database
+					.prepare(
+						`SELECT file_id, record FROM marks
+						WHERE review_id = ? AND reviewer_id = ? AND comparison_id = ? ORDER BY position`,
+					)
+					.all(reviewId, reviewerId, comparisonId)
+					.map((row) =>
+						readRecord(`The mark on ${row.file_id} in ${path}`, () =>
+							readDocument("review-mark", JSON.parse(String(row.record))),
+						),
+					);
+			},
+			async put(given) {
+				guard.check();
+				const checked = given.map((mark) => checkMark(mark, scope));
+				const upsert = database.prepare(
+					`INSERT INTO marks (review_id, reviewer_id, comparison_id, file_id, record)
+					VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET record = excluded.record`,
+				);
+				for (const entry of checked) {
+					const { mark } = entry;
+					upsert.run(reviewId, reviewerId, comparisonId, mark.fileId, JSON.stringify(mark));
+					written.push(entry);
+				}
+			},
+		};
+		try {
+			const result = await work(marks);
+			for (const action of actionsOf(written)) {
+				record(database, action, path);
+			}
+			return result;
+		} finally {
+			guard.end();
+		}
+	},
+});
+
+/** The marks kept in an open `log.sqlite`, each transaction one of the file's own. */
+export const markStore = (file: DatabaseFile): MarkStore => ({
+	transaction: (scope, work) =>
+		file.transaction((database) => marksWithin(database, file.path).transaction(scope, work)),
+});
 
 /** The unsent actions kept in an open `log.sqlite`. */
 export function pendingLog(file: DatabaseFile): PendingLog {
@@ -162,7 +193,10 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 		async list() {
 			const rows = await file.run((database) =>
 				database
-					.prepare("SELECT actor_id, operation_id, marks FROM operations ORDER BY sequence")
+					.prepare(
+						`SELECT operations.actor_id, operations.operation_id, marks, record FROM operations
+						LEFT JOIN events USING (actor_id, operation_id) ORDER BY operations.sequence`,
+					)
 					.all(),
 			);
 			const actions: Array<PendingAction> = [];
@@ -173,8 +207,12 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 					operationId: String(row.operation_id),
 				};
 				try {
-					const marks = readMarks(entryName(operation, file.path), row.marks);
-					actions.push({ kind: "marks", ...operation, marks });
+					const name = entryName(operation, file.path);
+					actions.push(
+						row.record === null
+							? { kind: "marks", ...operation, marks: readMarks(name, row.marks) }
+							: { kind: "event", ...operation, event: readEvent(name, row.record) },
+					);
 				} catch (error) {
 					if (!(error instanceof StoreError)) {
 						throw error;
@@ -195,7 +233,7 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 }
 
 /**
- * Removes every mark and action. Their text stays on the disk until the file is scrubbed.
+ * Removes every mark, event, draft and action, and which snapshot each review is at. Their text stays on the disk until the file is scrubbed.
  *
  * @throws StoreError `unsent-actions` when there are some and `discardUnsent` is false.
  */
@@ -210,6 +248,8 @@ export async function eraseLog(file: DatabaseFile, discardUnsent: boolean): Prom
 				`${file.path} has unsent actions (${unsent}), so nothing was erased.`,
 			);
 		}
-		database.exec("DELETE FROM operations; DELETE FROM marks;");
+		database.exec(
+			"DELETE FROM operations; DELETE FROM marks; DELETE FROM events; DELETE FROM drafts; DELETE FROM reviews;",
+		);
 	});
 }

@@ -95,6 +95,27 @@ test("the draft has each file of both sides, changed ones first, and one ID for 
 	expect(fileAt(draft, "new", "same.txt").fileId).toMatch(/^file_[0-9a-f]{32}$/);
 });
 
+test("C2: each changed file of the draft has the patch of its change, and an unchanged one none", async () => {
+	const { repository, base, head } = everyKindOfChange();
+	const draft = await draftOf(repository, base, head);
+	const changes = await (await openRepository(repository.folder)).changes({ base, head });
+	const patchAt = new Map(
+		changes.flatMap(({ oldPath, newPath, patch }) => [
+			[`old ${oldPath}`, patch],
+			[`new ${newPath}`, patch],
+		]),
+	);
+
+	for (const file of draft.files) {
+		expect(file.patch, file.path).toBe(patchAt.get(`${file.side} ${file.path}`));
+		expect("patch" in file).toBe(file.changed);
+	}
+	expect(fileAt(draft, "new", "modified.txt").patch).toBe("complete");
+	expect(fileAt(draft, "old", "image.bin").patch).toBe("binary");
+	expect(fileAt(draft, "new", "module").patch).toBe("inaccessible");
+	expect(fileAt(draft, "new", "same.txt").changed).toBe(false);
+});
+
 test("an unchanged submodule isn't a file to analyze", async () => {
 	const repository = createRepository();
 	const module = { mode: "160000", id: "1".repeat(40) };

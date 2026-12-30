@@ -253,6 +253,52 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
 
+  apps/cli:
+    dependencies:
+      '@hono/node-server':
+        specifier: ^2.2.0
+        version: 2.2.0(hono@5.0.6)
+      '@mergemap/analyzer':
+        specifier: workspace:*
+        version: link:../../packages/analyzer
+      '@mergemap/api':
+        specifier: workspace:*
+        version: link:../../packages/api
+      '@mergemap/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@mergemap/git':
+        specifier: workspace:*
+        version: link:../../packages/git
+      '@mergemap/snapshot':
+        specifier: workspace:*
+        version: link:../../packages/snapshot
+      '@mergemap/sqlite':
+        specifier: workspace:*
+        version: link:../../packages/sqlite
+      '@mergemap/web':
+        specifier: workspace:*
+        version: link:../web
+      hono:
+        specifier: ^5.0.6
+        version: 5.0.6
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.12
+      '@uxfront/typescript-config':
+        specifier: 'catalog:'
+        version: 0.2.2
+      typescript:
+        specifier: 'catalog:'
+        version: 7.1.2
+      vite:
+        specifier: ^8.4.6
+        version: 8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4)(yaml@2.9.1))
+
   apps/web:
     dependencies:
       '@lucide/vue':
@@ -929,6 +975,12 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@hono/node-server@2.2.0':
+    resolution: {integrity: sha512-eRiJ2DMgLE5RPSUmU/MApJpXf5TqK3RnGdqXldPExzX/90FdXN4o92r4TDSXowMSEJ6HSNJB6XfBiuiGsqdP4g==}
+    engines: {node: '>=22.12.0'}
+    peerDependencies:
+      hono: ^4 || ^5.0.0-0
 
   '@isaacs/fs-minipass@4.0.1':
     resolution: {integrity: sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==}
@@ -4710,6 +4762,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@hono/node-server@2.2.0(hono@5.0.6)':
+    dependencies:
+      hono: 5.0.6
 
   '@isaacs/fs-minipass@4.0.1':
     dependencies:

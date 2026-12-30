@@ -134,6 +134,10 @@ test("gives every call the rules that keep the repository's code from running", 
 	await opened.compare({ target: base, head });
 	await opened.changes(comparisonOf(base, head));
 	await opened.text((await opened.blobAt(head, "a.txt")) ?? "");
+	await opened.refName(head);
+	await opened.remotes();
+	await opened.defaultBranch("origin");
+	await opened.isPushed(head);
 
 	const recorded = calls.take();
 	const commands = [
@@ -144,6 +148,9 @@ test("gives every call the rules that keep the repository's code from running", 
 		"diff-tree",
 		"cat-file",
 		"ls-tree",
+		"remote",
+		"symbolic-ref",
+		"for-each-ref",
 	];
 	for (const command of commands) {
 		expect(recorded.some((call) => call.includes(` ${command}`))).toBe(true);
