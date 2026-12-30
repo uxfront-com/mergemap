@@ -84,10 +84,7 @@ function layout(files: Array<string>) {
 		if (file === readme) {
 			continue;
 		}
-		// The longest folder wins, so a fixture inside another's folder keeps its own files.
-		const fixture = [...cases.values()]
-			.filter(({ folder }) => file.startsWith(folder))
-			.sort((a, b) => b.folder.length - a.folder.length)[0];
+		const fixture = [...cases.values()].find(({ folder }) => file.startsWith(folder));
 		if (fixture === undefined) {
 			problems.push({
 				file,
@@ -257,50 +254,111 @@ function anchorProblem(anchor: Anchor, comparisonId: string, index: FileIndex): 
 		: `has an anchor at ${range} whose context digest isn't the one its blob gives for those lines`;
 }
 
-/** What is wrong inside one fixture whose documents the contract accepts. */
-function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<Problem> {
-	const { manifest, manifestFile, evidence, behaviorChanges, patterns, marks } = documents;
-	const { index, problems } = indexFiles(root, fixture, manifest);
-	const inManifest = (detail: string): void => {
-		problems.push({ file: manifestFile, detail });
-	};
-	const comparisonId = manifest.comparison.id;
+/** The IDs and paths of a manifest that repeat, or that lead nowhere. */
+function manifestProblems(
+	manifest: SnapshotManifest,
+	index: FileIndex,
+	evidenceIds: Set<string>,
+): Array<string> {
+	const details: Array<string> = [];
 	const systemIds = new Set(manifest.systems.map(({ id }) => id));
 	const subsystemIds = new Set(manifest.subsystems.map(({ id }) => id));
 	const files = [
 		...manifest.files.map((file) => ({ ...file, path: file.newPath ?? file.oldPath ?? "" })),
 		...manifest.unchangedFiles,
 	];
-	const patchDigests = new Map(manifest.files.map((file) => [file.fileId, file.patchDigest]));
-	const evidenceIds = new Set(evidence.map(([, { id }]) => id));
-	const entityIds = { system: systemIds, subsystem: subsystemIds, file: index.blobs };
-
 	for (const fileId of repeated(files.map((file) => file.fileId))) {
-		inManifest(`has the file ID ${fileId} more than once`);
+		details.push(`has the file ID ${fileId} more than once`);
 	}
 	for (const path of repeated(files.map((file) => file.path))) {
-		inManifest(`has the path ${path} more than once`);
+		details.push(`has the path ${path} more than once`);
 	}
 	for (const { id, systemId } of manifest.subsystems) {
 		if (!systemIds.has(systemId)) {
-			inManifest(`puts ${id} in ${systemId}, which is no system`);
+			details.push(`puts ${id} in ${systemId}, which is no system`);
 		}
 	}
 	for (const { fileId, ownerIds } of files) {
 		for (const ownerId of ownerIds.filter((id) => !subsystemIds.has(id))) {
-			inManifest(`gives ${fileId} the owner ${ownerId}, which is no subsystem`);
+			details.push(`gives ${fileId} the owner ${ownerId}, which is no subsystem`);
 		}
 	}
 	for (const { id, sourceFileId, target } of manifest.edges) {
 		const ends = [sourceFileId, ...(target.kind === "file" ? [target.fileId] : [])];
 		for (const fileId of ends.filter((end) => !index.blobs.has(end))) {
-			inManifest(`has the edge ${id} on ${fileId}, which is no file of the manifest`);
+			details.push(`has the edge ${id} on ${fileId}, which is no file of the manifest`);
 		}
 	}
 	for (const id of manifest.evidenceIds.filter((listed) => !evidenceIds.has(listed))) {
-		inManifest(`lists the evidence ${id}, and no document gives it`);
+		details.push(`lists the evidence ${id}, and no document gives it`);
 	}
+	return details;
+}
 
+/** What is wrong with a pattern: its comparison, its candidates, its digest or its ID. */
+function patternProblems(
+	pattern: Pattern,
+	comparisonId: string,
+	patchDigests: Map<string, string>,
+): Array<string> {
+	const details: Array<string> = [];
+	const tried = [...pattern.matches, ...pattern.exceptions].map(({ fileId }) => fileId);
+	const candidates = pattern.candidates.flatMap((fileId) => {
+		const patchDigest = patchDigests.get(fileId);
+		return patchDigest === undefined ? [] : [{ fileId, patchDigest }];
+	});
+	if (pattern.comparisonId !== comparisonId) {
+		details.push(`is on comparison ${pattern.comparisonId}, and the fixture's is ${comparisonId}`);
+	}
+	if (candidates.length < pattern.candidates.length) {
+		details.push("has a candidate that is no changed file of the manifest");
+	} else if (pattern.manifestDigest !== manifestDigest(pattern, candidates)) {
+		details.push("has a manifest digest that isn't the one its candidates give");
+	}
+	if (!isDeepStrictEqual([...tried].sort(), [...pattern.candidates].sort())) {
+		details.push("has candidates that aren't its matches and its exceptions, each once");
+	}
+	if (pattern.id !== patternId(pattern.comparisonId, pattern.ruleId)) {
+		details.push(`has the ID ${pattern.id}, which isn't its comparison and its rule`);
+	}
+	return details;
+}
+
+/** What is wrong with a review mark: its comparison, its file or its patch digest. */
+function markProblems(
+	mark: ReviewMark,
+	comparisonId: string,
+	patchDigests: Map<string, string>,
+): Array<string> {
+	const details: Array<string> = [];
+	if (mark.comparisonId !== comparisonId) {
+		details.push(`is on comparison ${mark.comparisonId}, and the fixture's is ${comparisonId}`);
+	}
+	if (!patchDigests.has(mark.fileId)) {
+		details.push(`marks ${mark.fileId}, which is no changed file of the manifest`);
+	} else if (mark.patchDigest !== patchDigests.get(mark.fileId)) {
+		details.push("has a patch digest that isn't its file's");
+	}
+	return details;
+}
+
+/** What is wrong inside one fixture whose documents the contract accepts. */
+function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<Problem> {
+	const { manifest, manifestFile, evidence, behaviorChanges, patterns, marks } = documents;
+	const { index, problems } = indexFiles(root, fixture, manifest);
+	const report = (file: string, details: Array<string>): void => {
+		problems.push(...details.map((detail) => ({ file, detail })));
+	};
+	const comparisonId = manifest.comparison.id;
+	const patchDigests = new Map(manifest.files.map((file) => [file.fileId, file.patchDigest]));
+	const evidenceIds = new Set(evidence.map(([, { id }]) => id));
+	const entityIds = {
+		system: new Set(manifest.systems.map(({ id }) => id)),
+		subsystem: new Set(manifest.subsystems.map(({ id }) => id)),
+		file: index.blobs,
+	};
+
+	report(manifestFile, manifestProblems(manifest, index, evidenceIds));
 	const anchored: Array<[file: string, anchors: Array<Anchor>]> = [
 		...manifest.edges.map(({ anchors }): [string, Array<Anchor>] => [manifestFile, anchors]),
 		...evidence.map(([file, { anchors }]): [string, Array<Anchor>] => [file, anchors]),
@@ -338,53 +396,10 @@ function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<
 		}
 	}
 	for (const [file, pattern] of patterns) {
-		const tried = [...pattern.matches, ...pattern.exceptions].map(({ fileId }) => fileId);
-		const candidates = pattern.candidates.flatMap((fileId) => {
-			const patchDigest = patchDigests.get(fileId);
-			return patchDigest === undefined ? [] : [{ fileId, patchDigest }];
-		});
-		if (pattern.comparisonId !== comparisonId) {
-			problems.push({
-				file,
-				detail: `is on comparison ${pattern.comparisonId}, and the fixture's is ${comparisonId}`,
-			});
-		}
-		if (candidates.length < pattern.candidates.length) {
-			problems.push({ file, detail: "has a candidate that is no changed file of the manifest" });
-		} else if (pattern.manifestDigest !== manifestDigest(pattern, candidates)) {
-			problems.push({
-				file,
-				detail: "has a manifest digest that isn't the one its candidates give",
-			});
-		}
-		if (!isDeepStrictEqual([...tried].sort(), [...pattern.candidates].sort())) {
-			problems.push({
-				file,
-				detail: "has candidates that aren't its matches and its exceptions, each once",
-			});
-		}
-		if (pattern.id !== patternId(pattern.comparisonId, pattern.ruleId)) {
-			problems.push({
-				file,
-				detail: `has the ID ${pattern.id}, which isn't its comparison and its rule`,
-			});
-		}
+		report(file, patternProblems(pattern, comparisonId, patchDigests));
 	}
 	for (const [file, mark] of marks) {
-		if (mark.comparisonId !== comparisonId) {
-			problems.push({
-				file,
-				detail: `is on comparison ${mark.comparisonId}, and the fixture's is ${comparisonId}`,
-			});
-		}
-		if (!patchDigests.has(mark.fileId)) {
-			problems.push({
-				file,
-				detail: `marks ${mark.fileId}, which is no changed file of the manifest`,
-			});
-		} else if (mark.patchDigest !== patchDigests.get(mark.fileId)) {
-			problems.push({ file, detail: "has a patch digest that isn't its file's" });
-		}
+		report(file, markProblems(mark, comparisonId, patchDigests));
 	}
 
 	const expected = project({
@@ -395,7 +410,7 @@ function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<
 		marks: marks.map(([, document]) => document),
 	});
 	if (fixture.expected === undefined) {
-		inManifest(`has no ${expectedName} beside it`);
+		report(manifestFile, [`has no ${expectedName} beside it`]);
 	} else if (!isDeepStrictEqual(readJson(root, fixture.expected), expected)) {
 		problems.push({
 			file: fixture.expected,

@@ -15,7 +15,9 @@ import type {
 import type { Json } from "../packages/contracts/src/test-support";
 import { problems } from "./fixtures";
 import type { Problem } from "./fixtures";
-import type { Expected, ExpectedEdge } from "./fixtures/project";
+import { generateFixtures } from "./fixtures/generate";
+import { project } from "./fixtures/project";
+import type { Documents, Expected, ExpectedEdge } from "./fixtures/project";
 
 const root = join(import.meta.dirname, "..");
 
@@ -208,6 +210,88 @@ test("every line anchor in the fixtures carries a blob and a context digest", ()
 	}
 });
 
+/** A fixture's manifest with no other document beside it. */
+const alone = (manifest: SnapshotManifest): Documents => ({
+	manifest,
+	evidence: [],
+	behaviorChanges: [],
+	patterns: [],
+	marks: [],
+});
+
+test("an edge projects to no row without a resolved target, and to one row for each kind and status", () => {
+	const manifest = manifestOf(flowkit);
+	const [edge] = manifest.edges.filter(({ id }) => id === "edge_scheduler_database");
+	if (edge === undefined) {
+		throw new Error("The fixture has no edge from scheduler.ts to database.ts.");
+	}
+	manifest.edges = [
+		{ ...edge, id: "edge_b" },
+		{ ...edge, id: "edge_a" },
+		{ ...edge, id: "edge_calls", kind: "calls" },
+		{ ...edge, id: "edge_candidate", status: "candidate" },
+		{ ...edge, id: "edge_lost", target: { kind: "unresolved", reference: "./missing" } },
+	];
+	const ends = { sourceId: "sys_core", targetId: "sys_data" };
+	expect(project(alone(manifest)).edges.system).toEqual([
+		{ ...ends, kind: "calls", status: "resolved", fileEdgeIds: ["edge_calls"] },
+		{ ...ends, kind: "imports", status: "candidate", fileEdgeIds: ["edge_candidate"] },
+		{ ...ends, kind: "imports", status: "resolved", fileEdgeIds: ["edge_a", "edge_b"] },
+	]);
+});
+
+test("a batch counts a mark by its last event, and only one made by hand starts it", () => {
+	const pattern = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`);
+	const byHand = json<ReviewMark>(`${patternsCase}/review-mark/file_output_042.json`);
+	const [event] = byHand.history;
+	if (event === undefined) {
+		throw new Error("The fixture's mark has no event.");
+	}
+	const inBatch: ReviewMark = {
+		...byHand,
+		fileId: "file_output_007",
+		history: [{ ...event, batchId: "batch_1" }],
+	};
+	const undone: ReviewMark = {
+		...byHand,
+		fileId: "file_output_008",
+		history: [event, { ...event, kind: "unmarked" }],
+	};
+	const batchWith = (marks: Array<ReviewMark>) =>
+		project({ ...alone(manifestOf(patternsCase)), patterns: [pattern], marks }).batch;
+
+	const batch = batchWith([byHand, inBatch, undone]);
+	expect(batch).toMatchObject({
+		manualMarkFileIds: ["file_output_042"],
+		activeAfterBatch: 131,
+		activeAfterUndoFileIds: ["file_output_007", "file_output_042"],
+	});
+	expect(batch?.insertedFileIds).toHaveLength(129);
+	expect(batch?.insertedFileIds).toContain("file_output_008");
+	expect(batchWith([inBatch, undone])).toBeNull();
+});
+
+/** A temporary copy of `fixtures/`, as a root of its own. */
+function copyOfFixtures(): string {
+	const copy = mkdtempSync(join(tmpdir(), "mergemap-fixtures-"));
+	onTestFinished(() => rmSync(copy, { recursive: true }));
+	cpSync(join(root, "fixtures"), join(copy, "fixtures"), { recursive: true });
+	return copy;
+}
+
+test("the generator refuses an anchor in a file with no text, or past the text's last line", async () => {
+	const copy = copyOfFixtures();
+	const scheduler = join(copy, flowkit, "source/head/src/execution/scheduler.ts");
+	writeFileSync(scheduler, "import a;\nimport b;\n");
+	await expect(generateFixtures(copy)).rejects.toThrow(
+		`${flowkit}/source/head/src/execution/scheduler.ts has 2 lines, and an anchor is at line 3.`,
+	);
+	rmSync(scheduler);
+	await expect(generateFixtures(copy)).rejects.toThrow(
+		`${flowkit}/source/head/src/execution/scheduler.ts isn't there.`,
+	);
+});
+
 /** How a file's content changes. */
 type Edit = (content: string) => string;
 
@@ -216,9 +300,7 @@ type Change = string | Edit | null;
 
 /** The problems in a temporary copy of `fixtures/` with the changes planted in it. */
 function problemsWith(changes: Record<string, Change>): Array<Problem> {
-	const copy = mkdtempSync(join(tmpdir(), "mergemap-fixtures-"));
-	onTestFinished(() => rmSync(copy, { recursive: true }));
-	cpSync(join(root, "fixtures"), join(copy, "fixtures"), { recursive: true });
+	const copy = copyOfFixtures();
 	for (const [file, change] of Object.entries(changes)) {
 		const path = join(copy, file);
 		if (change === null) {
@@ -283,12 +365,12 @@ const oldDatabaseBlob = manifestOf(flowkit).files.find(
 )?.oldBlob;
 const lastModule = manifestOf(patternsCase).files.at(-1);
 
-test.each<{
+const plantedProblems: Array<{
 	name: string;
 	changes: Record<string, Change>;
 	/** Each problem's file, and a part of its detail. */
 	expected: Array<[file: string, detail: string]>;
-}>([
+}> = [
 	{
 		name: "a document that matches no record",
 		changes: { [`${flowkit}/widget/x.json`]: "{}", [`${flowkit}/widget.json`]: "{}" },
@@ -567,8 +649,14 @@ test.each<{
 		changes: { "fixtures/README.md": (text) => `${text}\nWrite to reviewer@example.invalid.\n` },
 		expected: [["fixtures/README.md", "holds an e-mail address"]],
 	},
-])("a fixture problem is found: $name", ({ changes, expected }) => {
-	expect(problemsWith(changes)).toEqual(
-		expected.map(([file, detail]) => ({ file, detail: expect.stringContaining(detail) })),
-	);
-});
+];
+
+// `%s` prints a name whole, where `$name` cuts it at 40 characters.
+test.each(plantedProblems.map(({ name, changes, expected }) => [name, changes, expected] as const))(
+	"a fixture problem is found: %s",
+	(_, changes, expected) => {
+		expect(problemsWith(changes)).toEqual(
+			expected.map(([file, detail]) => ({ file, detail: expect.stringContaining(detail) })),
+		);
+	},
+);

@@ -62,7 +62,7 @@ function majorOf(version: unknown): string | undefined {
 
 /**
  * Whether one major version, as its digits, is later than another. Exported for its test only,
- * since no snapshot reaches a major version of two digits while the contract is at 1.
+ * since no snapshot reaches a major version of two digits while the contract's own has one.
  */
 export function isLater(major: string, other: string): boolean {
 	return major.length === other.length ? major > other : major.length > other.length;
