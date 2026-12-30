@@ -13,7 +13,7 @@
 		"generate": "UPDATE_GENERATED=1 vitest run tests/generated.test.ts && UPDATE_GENERATED=1 cargo test --locked -p mergemap-contracts --test generated"
 	},
 	"devDependencies": {
-		"@types/node": "^26.0.0",
+		"@types/node": "catalog:",
 		"@uxfront/oxfmt-config": "^0.2.1",
 		"@uxfront/oxlint-config": "^0.2.0",
 		"@uxfront/typescript-config": "catalog:",
