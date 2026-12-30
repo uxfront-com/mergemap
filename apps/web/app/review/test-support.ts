@@ -40,7 +40,7 @@ export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 	return {
 		id,
 		manifest: {
-			schemaVersion: "2.0.0",
+			schemaVersion: "3.0.0",
 			snapshotId: "snap_1",
 			comparison: {
 				id: comparisonId,
@@ -52,7 +52,7 @@ export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 				permissions: { base: "full", head: "full" },
 				engineVersion: "1",
 				configurationVersion: "1",
-				schemaVersion: "2.0.0",
+				schemaVersion: "3.0.0",
 			},
 			analyzers: [],
 			systems: [

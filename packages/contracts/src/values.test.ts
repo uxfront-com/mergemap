@@ -95,7 +95,8 @@ const cases: Array<Case> = [
 	["snapshot-manifest", "coverage", [{}]],
 	["snapshot-manifest", "evidenceIds", [""]],
 	["analyzer-message", "type", "hello"],
-	["analyzer-message", "path", ""],
+	["analyzer-message", "fileId", ""],
+	["analyzer-message", "side", "both"],
 	["analyzer-message", "index", -1],
 	["analyzer-message", "index", 0.5],
 	["analyzer-message", "index", tooLarge],
@@ -121,18 +122,41 @@ const evidence = {
 	summary: "Two workers may cancel the same job.",
 	anchors: [],
 };
+const span = { start: 0, end: 12 };
 const diagnostic = {
 	type: "diagnostic",
 	requestId: "req_1",
 	severity: "error",
 	message: "No grammar reads this file.",
-	path: "src/execution/scheduler.ts",
-	span: { start: 0, end: 12 },
+	file: { fileId: "file_scheduler", side: "new" },
+	span,
 };
 
 /** The same, for a document no record's example holds. */
 const request = { requestId: "req_1" };
 const analyze = { type: "analyze", ...request, protocolVersion: 1, base: commit, head: commit };
+const file = {
+	type: "file",
+	...request,
+	fileId: "file_scheduler",
+	side: "old",
+	path: "src/execution/scheduler.ts",
+	blob: commit,
+	content: "text",
+};
+const end = { type: "end", ...request, files: 1 };
+const producer = { id: "typescript", version: "1.0.0" };
+const facts = {
+	type: "facts",
+	...request,
+	fileId: "file_scheduler",
+	side: "new",
+	producer,
+	declarations: [{ name: "schedule", kind: "function", span }],
+	references: [{ name: "./executor", kind: "import", span }],
+	edges: [{ edge, spans: [span] }],
+};
+const complete = { type: "complete", ...request, analyzers: [producer] };
 const incompatible = {
 	code: "incompatible_schema_version",
 	message: "This snapshot is from another version.",
@@ -157,24 +181,31 @@ const otherCases: Array<
 	["analyze message", "analyzer-message", analyze, "protocolVersion", 0],
 	["analyze message", "analyzer-message", analyze, "protocolVersion", tooLarge],
 	["analyze message", "analyzer-message", analyze, "requestId", ""],
-	[
-		"facts message",
-		"analyzer-message",
-		{ type: "facts", ...request, edges: [edge] },
-		"type",
-		"hello",
-	],
-	[
-		"facts message",
-		"analyzer-message",
-		{ type: "facts", ...request, edges: [edge] },
-		"edges",
-		[{}],
-	],
+	["file message", "analyzer-message", file, "type", "hello"],
+	["file message", "analyzer-message", file, "fileId", ""],
+	["file message", "analyzer-message", file, "side", "both"],
+	["file message", "analyzer-message", file, "path", ""],
+	["file message", "analyzer-message", file, "blob", "none"],
+	["file message", "analyzer-message", file, "content", "empty"],
+	["end message", "analyzer-message", end, "files", -1],
+	["end message", "analyzer-message", end, "files", 0.5],
+	["end message", "analyzer-message", end, "files", tooLarge],
+	["facts message", "analyzer-message", facts, "type", "hello"],
+	["facts message", "analyzer-message", facts, "side", "both"],
+	["facts message", "analyzer-message", facts, "producer", "typescript"],
+	["facts message", "analyzer-message", facts, "declarations.0.name", ""],
+	["facts message", "analyzer-message", facts, "declarations.0.kind", "import"],
+	["facts message", "analyzer-message", facts, "references.0.name", ""],
+	["facts message", "analyzer-message", facts, "references.0.kind", "function"],
+	["facts message", "analyzer-message", facts, "edges", [{}]],
+	["facts message", "analyzer-message", facts, "edges", [edge ?? null]],
+	["facts message", "analyzer-message", facts, "edges.0.spans.0.start", -1],
+	["complete message", "analyzer-message", complete, "analyzers", [{}]],
 	["diagnostic message", "analyzer-message", diagnostic, "type", "hello"],
 	["diagnostic message", "analyzer-message", diagnostic, "severity", "fatal"],
 	["diagnostic message", "analyzer-message", diagnostic, "message", ""],
-	["diagnostic message", "analyzer-message", diagnostic, "path", ""],
+	["diagnostic message", "analyzer-message", diagnostic, "file", "src/a.ts"],
+	["diagnostic message", "analyzer-message", diagnostic, "file.side", "both"],
 	["diagnostic message", "analyzer-message", diagnostic, "span.start", -1],
 	["diagnostic message", "analyzer-message", diagnostic, "span.end", -1],
 	["diagnostic message", "analyzer-message", diagnostic, "span.start", tooLarge],
@@ -182,9 +213,9 @@ const otherCases: Array<
 	[
 		"coverage message",
 		"analyzer-message",
-		{ type: "coverage", ...request, coverage: root },
-		"type",
-		"hello",
+		{ type: "coverage", ...request, side: "new", coverage: root },
+		"side",
+		"both",
 	],
 	[
 		"failed message",
@@ -335,6 +366,22 @@ const allowed: Array<
 		"source",
 		["personal-runner", "dedicated-runner", "managed-job", "independent-check"],
 	],
+	["file message", "analyzer-message", file, "side", ["old", "new"]],
+	[
+		"file message",
+		"analyzer-message",
+		file,
+		"content",
+		["text", "binary", "truncated", "inaccessible"],
+	],
+	[
+		"facts message",
+		"analyzer-message",
+		facts,
+		"declarations.0.kind",
+		["function", "class", "type", "value", "module"],
+	],
+	["facts message", "analyzer-message", facts, "references.0.kind", ["import", "call"]],
 	["diagnostic message", "analyzer-message", diagnostic, "severity", ["error", "warning", "info"]],
 	[
 		"api-error",

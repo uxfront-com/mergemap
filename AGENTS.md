@@ -1,6 +1,6 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, read-only Git access in `packages/git`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the review app in `apps/web`, and one placeholder that later work fills: `crates/engine`.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, read-only Git access in `packages/git`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, the reader's theme and controls in `packages/ui`, the review app in `apps/web`, and the analysis engine in `crates/engine`, `crates/cli` and `crates/languages/core`, with no language adapter yet.
 
 ## Layout
 
@@ -10,6 +10,9 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                                                                                                                                                                  |
 | `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`                                                                                                                                                   |
 | `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                                                                                                         |
+| `crates/languages/core`   | What a language adapter implements: the `LanguageAnalyzer` trait and the types that cross it                                                                                                                                                                                      |
+| `crates/engine`           | The analysis engine: reads one request, runs the adapters and answers for every file. `src/request.rs` holds the request's limits                                                                                                                                                 |
+| `crates/cli`              | The `mergemap-engine` executable: standard streams, the exit code and the list of adapters                                                                                                                                                                                        |
 | `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                                                                                                     |
 | `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                                                                                                   |
 | `packages/git`            | A local repository, read through the installed Git: the pinned comparison, every changed path and the text of a blob. It writes nothing, fetches nothing and runs none of the repository's code                                                                                   |
@@ -47,7 +50,8 @@ CI's `Inkline` job runs that suite on Inkline 5, outside the gate.
 The narrower loops:
 
 - **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review`, `@mergemap/graph`, `@mergemap/git` and `@mergemap/terrain`. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
-- **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`.
+- **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`, `-p mergemap-language-core` or `-p mergemap-cli`. Run the last one without `--test`, which skips building the example its tests start.
+- **The engine through the contract:** `pnpm exec vitest run tests/engine.test.ts`, which builds the executable and checks its output with `validate`.
 - **The controls:** `pnpm --filter @mergemap/ui run test` on native Vue. For Inkline 5, run `pnpm --filter @mergemap/ui run inkline` once, which builds it from its public source into `packages/ui/.inkline/`, then `test:inkline` and `typecheck:inkline`. Never set `MERGEMAP_UI=inkline` for a `build` before the gate: `dist/` would hold Inkline.
 - **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript, the tokens and the fixtures, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
 - **The licence test:** `pnpm exec vitest run tests/licences.test.ts`.
@@ -72,8 +76,11 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 
 ## Things that change together
 
-- **A new package or crate:** its manifest's `license` field and a `LICENSE` copy of that licence's text from `LICENSES/`. A path with a licence other than the default also gets a row in `LICENSE.md`. The licence test fails without them.
+- **A new package or crate:** its manifest's `license` field and a `LICENSE` copy of that licence's text from `LICENSES/`. A path with a licence other than the default also gets a row in `LICENSE.md`. The licence test fails without them. A crate outside `crates/languages/` also gets its name in the `members` of `Cargo.toml`, and every crate takes the workspace's lints.
 - **A schema in `packages/contracts/schemas`:** its example in `examples/`, the tests that name its fields, and both generated files and the fixtures, which `pnpm run generate` rewrites. A new record also gets its line in `src/schemas.ts`, in `src/test-support.ts` and in `crates/contracts/tests/contract.rs`. A new required field, a removed field, a new enum value and a field that newly takes `null` each raise the major version in `schemas/version.json`. An optional field doesn't. An integer carries `minimum`, `maximum` and `format: uint32`, so TypeScript and Rust take the same range.
+- **The engine's protocol:** `protocol` in `schemas/version.json`, when an engine and a runner of two versions could no longer talk. It is apart from the contract's `version`, and generated as `PROTOCOL_VERSION`.
+- **A limit of a request:** `Limits` in `crates/engine/src/request.rs`, and the description that quotes it in `analyzer-message.schema.json`.
+- **A language adapter:** its crate under `crates/languages/`, and its entry in `crates/cli/src/main.rs`.
 - **A fixture:** its description in `tests/fixtures/`, or its text under `source/`, then `pnpm run generate`. Never edit a `.json` file under `fixtures/`, or the text of `scale/patterns`, by hand. A new fixture also gets its module in `packages/replay/src/recorded/`, and its name in `packages/replay/src/index.ts`.
 - **A control in `packages/ui`:** its contract in `src/contracts.ts`, then `src/native/` and `src/inkline/`, which both take their props and events from it. A test goes in `tests/controls.test.ts` and names neither implementation, since it runs on both.
 - **A token:** `packages/ui/src/tokens.ts`, then `pnpm run generate`. A color that text or an edge uses also gets its pair in `packages/ui/tests/contrast.test.ts`, and one Inkline should follow gets its line in `src/inkline/theme.css`.
@@ -97,6 +104,7 @@ Nothing here is published yet. Every package is `"private": true` and every crat
 - `LICENSE.md`, before you add a package or a crate.
 - `.github/workflows/ci.yml`, for what CI does around the gate line.
 - `packages/contracts/schemas/`, before you read or write a review record. `common.schema.json` holds what the records share.
+- `crates/languages/core/src/lib.rs`, before you write a language adapter.
 - `packages/review/src/digest.ts`, before you compute an anchor's `contextDigest`, a change's `patchDigest` or a pattern's `manifestDigest`. It holds the one definition of each.
 - `packages/git/src/process.ts`, before you run `git`. Every call goes through it, with the rules that keep a repository's code from running.
 - `fixtures/README.md`, before you read or change a fixture.

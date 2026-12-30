@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "analyzer-message.schema.json",
 	"title": "AnalyzerMessage",
-	"description": "One line of the newline-delimited exchange between the runner and the engine.",
+	"description": "One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes).",
 	"oneOf": [
 		{
 			"title": "AnalyzeMessage",
@@ -27,12 +27,45 @@
 				"head": {
 					"$ref": "common.schema.json#/$defs/ObjectId"
 				}
+			},
+			"description": "Opens a request. Its files follow, then `end`."
+		},
+		{
+			"title": "FileMessage",
+			"description": "One file on one side: `old` is the base and `new` is the head. A request has at most 200000, both sides together.",
+			"type": "object",
+			"required": ["type", "requestId", "fileId", "side", "path", "blob", "content"],
+			"properties": {
+				"type": {
+					"const": "file"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"fileId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"side": {
+					"$ref": "common.schema.json#/$defs/Side"
+				},
+				"path": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"blob": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				"content": {
+					"description": "What the request carries of the file. Only `text` has `source` messages after it. A file whose text is over 10 MiB (10485760 bytes) is sent as `truncated`.",
+					"type": "string",
+					"enum": ["text", "binary", "truncated", "inaccessible"]
+				}
 			}
 		},
 		{
 			"title": "SourceMessage",
+			"description": "One chunk of the `text` file announced just before it.",
 			"type": "object",
-			"required": ["type", "requestId", "revision", "path", "blob", "index", "last", "data"],
+			"required": ["type", "requestId", "fileId", "side", "index", "last", "data"],
 			"properties": {
 				"type": {
 					"const": "source"
@@ -40,14 +73,11 @@
 				"requestId": {
 					"$ref": "common.schema.json#/$defs/Id"
 				},
-				"revision": {
-					"$ref": "common.schema.json#/$defs/ObjectId"
+				"fileId": {
+					"$ref": "common.schema.json#/$defs/Id"
 				},
-				"path": {
-					"$ref": "common.schema.json#/$defs/Text"
-				},
-				"blob": {
-					"$ref": "common.schema.json#/$defs/ObjectId"
+				"side": {
+					"$ref": "common.schema.json#/$defs/Side"
 				},
 				"index": {
 					"description": "The chunk's place in its file, from 0.",
@@ -60,7 +90,29 @@
 					"type": "boolean"
 				},
 				"data": {
+					"description": "At most 128 KiB (131072 bytes) of the text as UTF-8, split between characters. Empty for an empty file.",
 					"type": "string"
+				}
+			}
+		},
+		{
+			"title": "EndMessage",
+			"description": "Closes a request, so the engine can tell a whole one from a cut one.",
+			"type": "object",
+			"required": ["type", "requestId", "files"],
+			"properties": {
+				"type": {
+					"const": "end"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"files": {
+					"description": "How many `file` messages came before it.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
 				}
 			}
 		},
@@ -79,8 +131,18 @@
 		},
 		{
 			"title": "FactsMessage",
+			"description": "What one adapter found in one file.",
 			"type": "object",
-			"required": ["type", "requestId", "edges"],
+			"required": [
+				"type",
+				"requestId",
+				"fileId",
+				"side",
+				"producer",
+				"declarations",
+				"references",
+				"edges"
+			],
 			"properties": {
 				"type": {
 					"const": "facts"
@@ -88,10 +150,31 @@
 				"requestId": {
 					"$ref": "common.schema.json#/$defs/Id"
 				},
+				"fileId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"side": {
+					"$ref": "common.schema.json#/$defs/Side"
+				},
+				"producer": {
+					"$ref": "common.schema.json#/$defs/Producer"
+				},
+				"declarations": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Declaration"
+					}
+				},
+				"references": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/Reference"
+					}
+				},
 				"edges": {
 					"type": "array",
 					"items": {
-						"$ref": "common.schema.json#/$defs/DependencyEdge"
+						"$ref": "#/$defs/SpannedEdge"
 					}
 				}
 			}
@@ -114,41 +197,30 @@
 				"message": {
 					"$ref": "common.schema.json#/$defs/Text"
 				},
-				"path": {
-					"$ref": "common.schema.json#/$defs/Text"
+				"file": {
+					"$ref": "#/$defs/FileSide"
 				},
 				"span": {
-					"title": "ByteSpan",
-					"description": "A byte range in the original blob.",
-					"type": "object",
-					"required": ["start", "end"],
-					"properties": {
-						"start": {
-							"type": "integer",
-							"minimum": 0,
-							"maximum": 4294967295,
-							"format": "uint32"
-						},
-						"end": {
-							"type": "integer",
-							"minimum": 0,
-							"maximum": 4294967295,
-							"format": "uint32"
-						}
-					}
+					"$ref": "#/$defs/ByteSpan"
+				},
+				"producer": {
+					"$ref": "common.schema.json#/$defs/Producer"
 				}
 			}
 		},
 		{
 			"title": "CoverageMessage",
 			"type": "object",
-			"required": ["type", "requestId", "coverage"],
+			"required": ["type", "requestId", "side", "coverage"],
 			"properties": {
 				"type": {
 					"const": "coverage"
 				},
 				"requestId": {
 					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"side": {
+					"$ref": "common.schema.json#/$defs/Side"
 				},
 				"coverage": {
 					"$ref": "coverage.schema.json"
@@ -157,14 +229,22 @@
 		},
 		{
 			"title": "CompleteMessage",
+			"description": "The last message of an answered request. A result counts only with it.",
 			"type": "object",
-			"required": ["type", "requestId"],
+			"required": ["type", "requestId", "analyzers"],
 			"properties": {
 				"type": {
 					"const": "complete"
 				},
 				"requestId": {
 					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"analyzers": {
+					"description": "The engine first, then each adapter it ran with.",
+					"type": "array",
+					"items": {
+						"$ref": "common.schema.json#/$defs/Producer"
+					}
 				}
 			}
 		},
@@ -184,5 +264,94 @@
 				}
 			}
 		}
-	]
+	],
+	"$defs": {
+		"ByteSpan": {
+			"title": "ByteSpan",
+			"description": "A byte range in the original blob.",
+			"type": "object",
+			"required": ["start", "end"],
+			"properties": {
+				"start": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"end": {
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
+				}
+			}
+		},
+		"FileSide": {
+			"title": "FileSide",
+			"description": "A file on one side of the comparison.",
+			"type": "object",
+			"required": ["fileId", "side"],
+			"properties": {
+				"fileId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"side": {
+					"$ref": "common.schema.json#/$defs/Side"
+				}
+			}
+		},
+		"Declaration": {
+			"title": "Declaration",
+			"description": "A name a file declares.",
+			"type": "object",
+			"required": ["name", "kind", "span"],
+			"properties": {
+				"name": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"kind": {
+					"type": "string",
+					"enum": ["function", "class", "type", "value", "module"]
+				},
+				"span": {
+					"$ref": "#/$defs/ByteSpan"
+				}
+			}
+		},
+		"Reference": {
+			"title": "Reference",
+			"description": "A name a file uses from elsewhere, as the file writes it.",
+			"type": "object",
+			"required": ["name", "kind", "span"],
+			"properties": {
+				"name": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"kind": {
+					"type": "string",
+					"enum": ["import", "call"]
+				},
+				"span": {
+					"$ref": "#/$defs/ByteSpan"
+				}
+			}
+		},
+		"SpannedEdge": {
+			"title": "SpannedEdge",
+			"description": "An edge, and where in its source file it comes from. The edge's `anchors` is empty: whoever assembles the snapshot builds the anchors from the spans.",
+			"type": "object",
+			"required": ["edge", "spans"],
+			"properties": {
+				"edge": {
+					"$ref": "common.schema.json#/$defs/DependencyEdge"
+				},
+				"spans": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ByteSpan"
+					}
+				}
+			}
+		}
+	}
 }

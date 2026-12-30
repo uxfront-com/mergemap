@@ -107,6 +107,9 @@ test.each(tableCases)("$record rejects a document without $path", ({ record, pat
 });
 
 const request = { requestId: "req_1" };
+const file = { fileId: "file_scheduler", side: "new" };
+const span = { start: 0, end: 12 };
+const producer = { id: "typescript", version: "1.0.0" };
 const commit = "c".repeat(40);
 const manifest = examples["snapshot-manifest"];
 const [edge] = manifest.edges;
@@ -237,9 +240,28 @@ const otherCases: Array<{
 	},
 	{
 		record: "analyzer-message",
+		of: "file message",
+		document: {
+			type: "file",
+			...request,
+			...file,
+			path: "src/execution/scheduler.ts",
+			blob: "d".repeat(40),
+			content: "text",
+		},
+		paths: ["type", "requestId", "fileId", "side", "path", "blob", "content"],
+	},
+	{
+		record: "analyzer-message",
 		of: "source message",
 		document: examples["analyzer-message"],
-		paths: ["type", "requestId", "revision", "path", "blob", "index", "last", "data"],
+		paths: ["type", "requestId", "fileId", "side", "index", "last", "data"],
+	},
+	{
+		record: "analyzer-message",
+		of: "end message",
+		document: { type: "end", ...request, files: 1 },
+		paths: ["type", "requestId", "files"],
 	},
 	{
 		record: "analyzer-message",
@@ -250,8 +272,37 @@ const otherCases: Array<{
 	{
 		record: "analyzer-message",
 		of: "facts message",
-		document: { type: "facts", ...request, edges: [edge] },
-		paths: ["type", "requestId", "edges"],
+		document: {
+			type: "facts",
+			...request,
+			...file,
+			producer,
+			declarations: [{ name: "schedule", kind: "function", span }],
+			references: [{ name: "./executor", kind: "import", span }],
+			edges: [{ edge, spans: [span] }],
+		},
+		paths: [
+			"type",
+			"requestId",
+			"fileId",
+			"side",
+			"producer",
+			"producer.id",
+			"producer.version",
+			"declarations",
+			"declarations.0.name",
+			"declarations.0.kind",
+			"declarations.0.span",
+			"references",
+			"references.0.name",
+			"references.0.kind",
+			"references.0.span",
+			"edges",
+			"edges.0.edge",
+			"edges.0.spans",
+			"edges.0.spans.0.start",
+			"edges.0.spans.0.end",
+		],
 	},
 	{
 		record: "analyzer-message",
@@ -261,22 +312,33 @@ const otherCases: Array<{
 			...request,
 			severity: "warning",
 			message: "The index is for another revision.",
-			path: "src/execution/scheduler.ts",
-			span: { start: 0, end: 12 },
+			file,
+			span,
+			producer,
 		},
-		paths: ["type", "requestId", "severity", "message", "span.start", "span.end"],
+		paths: [
+			"type",
+			"requestId",
+			"severity",
+			"message",
+			"file.fileId",
+			"file.side",
+			"span.start",
+			"span.end",
+			"producer.id",
+		],
 	},
 	{
 		record: "analyzer-message",
 		of: "coverage message",
-		document: { type: "coverage", ...request, coverage: examples.coverage },
-		paths: ["type", "requestId", "coverage"],
+		document: { type: "coverage", ...request, side: "new", coverage: examples.coverage },
+		paths: ["type", "requestId", "side", "coverage"],
 	},
 	{
 		record: "analyzer-message",
 		of: "complete message",
-		document: { type: "complete", ...request },
-		paths: ["type", "requestId"],
+		document: { type: "complete", ...request, analyzers: [producer] },
+		paths: ["type", "requestId", "analyzers", "analyzers.0.id", "analyzers.0.version"],
 	},
 	{
 		record: "analyzer-message",
@@ -310,4 +372,9 @@ test("a review mark and its events take a batch ID, and need none", () => {
 	const mark = examples["review-mark"];
 	expect(validate("review-mark", { ...mark, batchId: "batch_1" }).ok).toBe(true);
 	expect(validate("review-mark", without(mark, "history.0.batchId")).ok).toBe(true);
+});
+
+test("a diagnostic message needs no file, span or producer", () => {
+	const document = { type: "diagnostic", ...request, severity: "info", message: "It ran." };
+	expect(validate("analyzer-message", document).ok).toBe(true);
 });
