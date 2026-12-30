@@ -76,6 +76,30 @@
 				}
 			}
 		},
+		"UnchangedFile": {
+			"title": "UnchangedFile",
+			"description": "A file the comparison leaves as it is, at the one blob both revisions have.",
+			"type": "object",
+			"required": ["fileId", "path", "blob", "ownerIds"],
+			"properties": {
+				"fileId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"path": {
+					"$ref": "#/$defs/Text"
+				},
+				"blob": {
+					"$ref": "common.schema.json#/$defs/ObjectId"
+				},
+				"ownerIds": {
+					"description": "Subsystem IDs: none for an unmapped file, two or more for ambiguous ownership.",
+					"type": "array",
+					"items": {
+						"$ref": "common.schema.json#/$defs/Id"
+					}
+				}
+			}
+		},
 		"DependencyEdge": {
 			"title": "DependencyEdge",
 			"description": "One directed relationship from a file, kept apart from any review path's narrative steps.",

@@ -44,7 +44,7 @@ export function edge(
  * in one system, one has two owners in two systems, and one has none.
  */
 export const manifest: SnapshotManifest = {
-	schemaVersion: "1.0.0",
+	schemaVersion: "2.0.0",
 	snapshotId: "snap_1",
 	comparison: {
 		id: "cmp_1",
@@ -56,7 +56,7 @@ export const manifest: SnapshotManifest = {
 		permissions: { base: "full", head: "full" },
 		engineVersion: "0.1.0",
 		configurationVersion: "1",
-		schemaVersion: "1.0.0",
+		schemaVersion: "2.0.0",
 	},
 	analyzers: [{ id: "typescript", version: "0.1.0" }],
 	systems: [
@@ -76,6 +76,7 @@ export const manifest: SnapshotManifest = {
 		fileChange("file_types", "src/shared/types.ts", ["sub_storage", "sub_execution"]),
 		fileChange("file_notes", "notes.txt", []),
 	],
+	unchangedFiles: [],
 	edges: [edge("edge_scheduler_database", "file_scheduler", "file_database")],
 	coverage: [],
 	evidenceIds: [],

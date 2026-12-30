@@ -1,0 +1,23 @@
+{
+	"id": "ev_race",
+	"kind": "hypothesis",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"source": "personal-runner",
+	"recordedAt": "2026-01-05T10:00:00Z",
+	"summary": "Two processes may find the same run free before either reserves it, and no check reserves one run from two at once.",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_database",
+			"blob": "aef391e1a941350450b5b99931d203fc703a19e0",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 58,
+				"endLine": 58,
+				"contextDigest": "sha256:317566fc14ecebff5e94f29122f6fb4507b07a4048256fe4c3846e0dce4b5f73"
+			}
+		}
+	]
+}

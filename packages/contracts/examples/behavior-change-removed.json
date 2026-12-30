@@ -1,0 +1,14 @@
+{
+	"id": "bc_single_result",
+	"entity": {
+		"kind": "subsystem",
+		"id": "sub_storage"
+	},
+	"sectionId": "single-result",
+	"baseText": "Stores a single result for each job.",
+	"proposedText": null,
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": []
+}

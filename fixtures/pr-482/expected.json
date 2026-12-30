@@ -1,0 +1,260 @@
+{
+	"counts": {
+		"systems": 6,
+		"subsystems": 21,
+		"touchedSubsystems": 8,
+		"files": 18,
+		"unchangedFiles": 0,
+		"findings": 3
+	},
+	"findings": [
+		{
+			"evidenceId": "ev_boundary",
+			"kind": "rule"
+		},
+		{
+			"evidenceId": "ev_cancel_check",
+			"kind": "check"
+		},
+		{
+			"evidenceId": "ev_race",
+			"kind": "hypothesis"
+		}
+	],
+	"edges": {
+		"subsystem": [
+			{
+				"sourceId": "sub_editor",
+				"targetId": "sub_editor",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_attempt_badge_retry_settings"]
+			},
+			{
+				"sourceId": "sub_editor",
+				"targetId": "sub_routing",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_retry_settings_workflows"]
+			},
+			{
+				"sourceId": "sub_editor",
+				"targetId": "sub_storage",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_retry_settings_database"]
+			},
+			{
+				"sourceId": "sub_execution",
+				"targetId": "sub_execution",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": [
+					"edge_executor_backoff",
+					"edge_executor_retry_policy",
+					"edge_executor_scheduler",
+					"edge_executor_test_executor",
+					"edge_retry_policy_job"
+				]
+			},
+			{
+				"sourceId": "sub_execution",
+				"targetId": "sub_observability",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_executor_metrics"]
+			},
+			{
+				"sourceId": "sub_execution",
+				"targetId": "sub_queries",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_scheduler_pending"]
+			},
+			{
+				"sourceId": "sub_execution",
+				"targetId": "sub_storage",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_scheduler_database"]
+			},
+			{
+				"sourceId": "sub_observability",
+				"targetId": "sub_observability",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_tracing_metrics"]
+			},
+			{
+				"sourceId": "sub_queries",
+				"targetId": "sub_storage",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_pending_database"]
+			},
+			{
+				"sourceId": "sub_routing",
+				"targetId": "sub_execution",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_workflows_executor"]
+			},
+			{
+				"sourceId": "sub_routing",
+				"targetId": "sub_routing",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_workflows_response", "edge_workflows_schema"]
+			},
+			{
+				"sourceId": "sub_storage",
+				"targetId": "sub_storage",
+				"kind": "reads",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_database_migration"]
+			},
+			{
+				"sourceId": "sub_webhooks",
+				"targetId": "sub_execution",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_notify_executor"]
+			},
+			{
+				"sourceId": "sub_workspace",
+				"targetId": "sub_routing",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_history_response"]
+			}
+		],
+		"system": [
+			{
+				"sourceId": "sys_api",
+				"targetId": "sys_api",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_workflows_response", "edge_workflows_schema"]
+			},
+			{
+				"sourceId": "sys_api",
+				"targetId": "sys_core",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_workflows_executor"]
+			},
+			{
+				"sourceId": "sys_core",
+				"targetId": "sys_core",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": [
+					"edge_executor_backoff",
+					"edge_executor_retry_policy",
+					"edge_executor_scheduler",
+					"edge_executor_test_executor",
+					"edge_retry_policy_job"
+				]
+			},
+			{
+				"sourceId": "sys_core",
+				"targetId": "sys_data",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_scheduler_database", "edge_scheduler_pending"]
+			},
+			{
+				"sourceId": "sys_core",
+				"targetId": "sys_infrastructure",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_executor_metrics"]
+			},
+			{
+				"sourceId": "sys_data",
+				"targetId": "sys_data",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_pending_database"]
+			},
+			{
+				"sourceId": "sys_data",
+				"targetId": "sys_data",
+				"kind": "reads",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_database_migration"]
+			},
+			{
+				"sourceId": "sys_frontend",
+				"targetId": "sys_api",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_history_response", "edge_retry_settings_workflows"]
+			},
+			{
+				"sourceId": "sys_frontend",
+				"targetId": "sys_data",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_retry_settings_database"]
+			},
+			{
+				"sourceId": "sys_frontend",
+				"targetId": "sys_frontend",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_attempt_badge_retry_settings"]
+			},
+			{
+				"sourceId": "sys_infrastructure",
+				"targetId": "sys_infrastructure",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_tracing_metrics"]
+			},
+			{
+				"sourceId": "sys_integrations",
+				"targetId": "sys_core",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_notify_executor"]
+			}
+		]
+	},
+	"anchors": [
+		{
+			"record": "edge",
+			"id": "edge_scheduler_database",
+			"fileId": "file_scheduler",
+			"side": "new",
+			"startLine": 3,
+			"endLine": 3
+		},
+		{
+			"record": "evidence",
+			"id": "ev_boundary",
+			"fileId": "file_retry_settings",
+			"side": "new",
+			"startLine": 2,
+			"endLine": 2
+		},
+		{
+			"record": "evidence",
+			"id": "ev_cancel_check",
+			"fileId": "file_executor",
+			"side": "new",
+			"startLine": 89,
+			"endLine": 89
+		},
+		{
+			"record": "evidence",
+			"id": "ev_race",
+			"fileId": "file_database",
+			"side": "new",
+			"startLine": 58,
+			"endLine": 58
+		}
+	],
+	"patterns": [],
+	"batch": null
+}

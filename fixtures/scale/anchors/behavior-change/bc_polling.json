@@ -1,0 +1,14 @@
+{
+	"id": "bc_polling",
+	"entity": {
+		"kind": "subsystem",
+		"id": "sub_feed"
+	},
+	"sectionId": "polling",
+	"baseText": "A client asks for a parcel's status once a minute.",
+	"proposedText": null,
+	"origin": "authored",
+	"evidenceIds": ["ev_stale_estimate"],
+	"verification": "unverified",
+	"anchors": []
+}

@@ -1,0 +1,28 @@
+{
+	"id": "bc_order",
+	"entity": {
+		"kind": "file",
+		"id": "file_route_planner"
+	},
+	"sectionId": "order",
+	"baseText": "Parcels are planned in the order they were booked.",
+	"proposedText": "Heavy parcels are planned first.",
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_anchors",
+			"fileId": "file_route_planner",
+			"blob": "b21fc8b142f1fa3d6388ad21b4ec195de6fea335",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 147,
+				"endLine": 147,
+				"contextDigest": "sha256:c398a382c621b98444a144c701f2d4cc2aa6e8d77f949468e6c2caa60aa3e959"
+			}
+		}
+	]
+}

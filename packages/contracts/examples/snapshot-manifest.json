@@ -1,5 +1,5 @@
 {
-	"schemaVersion": "1.0.0",
+	"schemaVersion": "2.0.0",
 	"snapshotId": "snap_482",
 	"comparison": {
 		"id": "cmp_482",
@@ -14,7 +14,7 @@
 		},
 		"engineVersion": "0.1.0",
 		"configurationVersion": "1",
-		"schemaVersion": "1.0.0"
+		"schemaVersion": "2.0.0"
 	},
 	"analyzers": [
 		{
@@ -72,6 +72,14 @@
 			"patchDigest": "sha256:6666666666666666666666666666666666666666666666666666666666666666",
 			"ownerIds": ["sub_storage"],
 			"coverage": "complete"
+		}
+	],
+	"unchangedFiles": [
+		{
+			"fileId": "file_queue",
+			"path": "src/execution/queue.ts",
+			"blob": "9999999999999999999999999999999999999999",
+			"ownerIds": ["sub_execution"]
 		}
 	],
 	"edges": [

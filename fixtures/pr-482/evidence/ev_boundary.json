@@ -1,0 +1,23 @@
+{
+	"id": "ev_boundary",
+	"kind": "rule",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"source": "personal-runner",
+	"recordedAt": "2026-01-05T10:00:00Z",
+	"summary": "The editor imports a default from server storage, and the boundary rule lets the interface import shared contracts only.",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_retry_settings",
+			"blob": "60a8cdfcc2db7be392dfb2445bf6ca22e9a5e942",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 2,
+				"endLine": 2,
+				"contextDigest": "sha256:6fb33e93492ede96095dac7f239e5247779ba591dadda2ea9a82b1fb79fc0464"
+			}
+		}
+	]
+}

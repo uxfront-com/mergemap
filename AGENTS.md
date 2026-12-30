@@ -1,6 +1,6 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, and one placeholder that later work fills: `crates/engine`.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, three recorded reviews in `fixtures/`, and one placeholder that later work fills: `crates/engine`.
 
 ## Layout
 
@@ -12,7 +12,8 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                        |
 | `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo    |
 | `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                  |
-| `tests/`                  | Checks on the repository itself: the licence test, the boundary test and the stale check on the generated TypeScript             |
+| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                    |
+| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. `tests/fixtures/` writes the fixtures    |
 | `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                           |
 
 ## Commands
@@ -31,14 +32,15 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 
 `pnpm run lint` runs oxlint and then `cargo clippy`, and `pnpm run format:check` runs oxfmt and then `cargo fmt`, so one script covers both languages. `pnpm run format` fixes what the format check reports.
 
-`pnpm run generate` rewrites the two generated files, `packages/contracts/src/generated.ts` and `crates/contracts/src/generated.rs`, from the schemas. The gate fails when either one is stale. The Rust generator is a test of its crate, so the crate has to compile first: when a stale `generated.rs` stops it, restore the file from the last commit, then generate.
+`pnpm run generate` rewrites the two generated files, `packages/contracts/src/generated.ts` and `crates/contracts/src/generated.rs`, from the schemas, and every `.json` file under `fixtures/` from `tests/fixtures/`. The gate fails when any of them is stale. The Rust generator is a test of its crate, so the crate has to compile first: when a stale `generated.rs` stops it, restore the file from the last commit, then generate.
 
 The narrower loops:
 
 - **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review` and `@mergemap/graph`.
 - **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`.
-- **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
+- **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript and the fixtures, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
 - **The licence test:** `pnpm exec vitest run tests/licences.test.ts`.
+- **The fixture test:** `pnpm exec vitest run tests/fixtures.test.ts`.
 - **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
 
 ## The boundary
@@ -55,7 +57,8 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 ## Things that change together
 
 - **A new package or crate:** its manifest's `license` field and a `LICENSE` copy of that licence's text from `LICENSES/`. A path with a licence other than the default also gets a row in `LICENSE.md`. The licence test fails without them.
-- **A schema in `packages/contracts/schemas`:** its example in `examples/`, the tests that name its fields, and both generated files, which `pnpm run generate` rewrites. A new record also gets its line in `src/schemas.ts`, in `src/test-support.ts` and in `crates/contracts/tests/contract.rs`. A new required field, a removed field and a new enum value each raise the major version in `schemas/version.json`. An optional field doesn't. An integer carries `minimum`, `maximum` and `format: uint32`, so TypeScript and Rust take the same range.
+- **A schema in `packages/contracts/schemas`:** its example in `examples/`, the tests that name its fields, and both generated files and the fixtures, which `pnpm run generate` rewrites. A new record also gets its line in `src/schemas.ts`, in `src/test-support.ts` and in `crates/contracts/tests/contract.rs`. A new required field, a removed field, a new enum value and a field that newly takes `null` each raise the major version in `schemas/version.json`. An optional field doesn't. An integer carries `minimum`, `maximum` and `format: uint32`, so TypeScript and Rust take the same range.
+- **A fixture:** its description in `tests/fixtures/`, or its text under `source/`, then `pnpm run generate`. Never edit a `.json` file under `fixtures/` by hand.
 - **The wording of the version diagnostic:** `packages/contracts/examples/incompatible-version.json`, then `src/validate.ts` and `crates/contracts/src/lib.rs`, which both have to give its messages.
 - **A package that builds:** a `build` script, and its output folder under `outputs` of the `build` task in `turbo.json`, so a cached build still restores the source maps the boundary test reads.
 - **A new import alias, public host or stored secret a workflow needs:** its list in `tests/boundary.ts`. An alias is one a bundler resolves with no `imports` entry in `package.json`.
@@ -74,3 +77,4 @@ Nothing here is published yet. Every package is `"private": true` and every crat
 - `.github/workflows/ci.yml`, for what CI does around the gate line.
 - `packages/contracts/schemas/`, before you read or write a review record. `common.schema.json` holds what the records share.
 - `packages/review/src/digest.ts`, before you compute an anchor's `contextDigest` or a pattern's `manifestDigest`. It holds the one definition of each.
+- `fixtures/README.md`, before you read or change a fixture.

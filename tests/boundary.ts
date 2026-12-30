@@ -78,8 +78,8 @@ const npmrcPrivateKey = /registry|auth|token|password/i;
 /** A `pnpm-workspace.yaml` setting that names a registry. */
 const workspaceRegistryKey = /registr/i;
 
-/** The shapes of a credential written out in a workflow. */
-const credentialShapes = [
+/** The shapes of a credential written out in a file. */
+export const credentialShapes = [
 	/\bgh[pousr]_[A-Za-z0-9]{36,}/,
 	/\bgithub_pat_\w{22,}/,
 	/\bnpm_[A-Za-z0-9]{36}\b/,

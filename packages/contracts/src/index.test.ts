@@ -11,7 +11,7 @@ import {
 } from "./index";
 
 test("the package exports the version, the validator and its two errors", () => {
-	expect(SCHEMA_VERSION).toBe("1.0.0");
+	expect(SCHEMA_VERSION).toBe("2.0.0");
 	expect(validate("anchor", {}).ok).toBe(false);
 	expect(() => readSnapshotManifest({})).toThrow(InvalidDocumentError);
 	expect(() => readSnapshotManifest(examples.newer)).toThrow(IncompatibleSchemaVersionError);
