@@ -66,7 +66,7 @@ const whereOf = (anchor: Anchor): string => lineText(anchor) ?? "this file";
 
 const evidenceNotes = computed(() =>
 	review.evidence.flatMap((evidence) => {
-		const places = citedPlaces(evidence, names);
+		const places = citedPlaces(evidence, names, review.manifest.files);
 		return places
 			.filter(({ anchor }) => onFile(anchor))
 			.map(({ anchor }, index) => ({
@@ -168,27 +168,34 @@ watch(
 		if (line === undefined || lines.value.length === 0) {
 			return;
 		}
-		try {
-			const anchor = await anchorOf(line);
-			if (selected.line === line) {
-				lineAnchor.value = anchor;
-			}
-		} catch (error) {
-			if (selected.line === line) {
-				lineError.value = error instanceof Error ? error.message : String(error);
-			}
+		const found = await anchorOf(line).then(
+			(anchor) => ({ anchor, message: undefined }),
+			(error) => ({
+				anchor: undefined,
+				message: error instanceof Error ? error.message : String(error),
+			}),
+		);
+		if (selected.line === line) {
+			lineAnchor.value = found.anchor;
+			lineError.value = found.message;
 		}
 	},
 	{ immediate: true },
 );
 
+/** The place a link last led to. The address holds the first line of it alone. */
+const followed = shallowRef<Anchor>();
 /** What the address selects in this file: a line, the evidence's or a statement's. */
 const cited = computed(() => {
+	if (lineAnchor.value !== undefined) {
+		const isFollowed = followed.value && isSamePlace(followed.value, lineAnchor.value);
+		return isFollowed ? followed.value : lineAnchor.value;
+	}
 	const id = selected.anchor?.id;
 	const record =
 		review.evidence.find((evidence) => evidence.id === id) ??
 		review.behaviorChanges.find((behavior) => behavior.id === id);
-	return lineAnchor.value ?? record?.anchors.find(onFile);
+	return record?.anchors.find(onFile);
 });
 const citedLines = computed(() =>
 	cited.value === undefined || ready.value === undefined || change.value === undefined
@@ -224,6 +231,13 @@ let takesFocus = false;
 /** Brings what the address selects into view. A place with no line shows from the top. */
 async function reveal(): Promise<void> {
 	await nextTick();
+	if (selected.line === undefined && selected.anchor === undefined) {
+		// What's on no line of the diff is above its first one.
+		section.value?.scrollIntoView({ block: "start" });
+		section.value?.focus({ preventScroll: true });
+		takesFocus = false;
+		return;
+	}
 	const target =
 		section.value?.querySelector<HTMLElement>("tr[data-cited]") ??
 		section.value?.querySelector<HTMLElement>(".evidence-note[aria-current], .cited-message");
@@ -248,10 +262,12 @@ watch(
 	{ immediate: true },
 );
 defineExpose({
-	/** Goes to what the address selects, with the focus. */
-	land(): void {
+	/** Goes to the place a link leads to, once the address selects it, with the focus. */
+	land(anchor: Anchor): void {
+		followed.value = anchor;
 		takesFocus = true;
-		if (citedLines.value !== undefined) {
+		const isAnywhere = selected.line === undefined && selected.anchor === undefined;
+		if (citedLines.value !== undefined || isAnywhere) {
 			void reveal();
 		}
 	},
@@ -259,7 +275,7 @@ defineExpose({
 </script>
 
 <template>
-	<section ref="section" class="diff" aria-labelledby="code-diff-title">
+	<section ref="section" class="diff" tabindex="-1" aria-labelledby="code-diff-title">
 		<header class="diff-head">
 			<h3 id="code-diff-title">Code diff</h3>
 			<p class="diff-path" :title="file.path">

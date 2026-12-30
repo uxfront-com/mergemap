@@ -106,10 +106,10 @@ async function openTree(): Promise<void> {
 	navigator.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
 }
 /** Follows a statement or a finding to its line, and takes the focus along. */
-async function follow({ change }: CitedPlace): Promise<void> {
+async function follow({ change, anchor }: CitedPlace): Promise<void> {
 	await selection.select(change);
 	await nextTick();
-	code.value?.land();
+	code.value?.land(anchor);
 }
 
 const anchorOf = (line?: FileLine) => provider.anchor(review, fileId.value ?? "", line);

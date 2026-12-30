@@ -120,12 +120,25 @@ test("C3: with no text, a note says nothing of its line, and still names another
 	]);
 });
 
-test("a cited place names its file, its side and its lines, and always selects its file", () => {
-	const anchors = [onLines("new", 4, 4), onLines("old", 2, 3)];
-	const places = citedPlaces({ id: "ev", anchors }, new Map([[file.fileId, "a.ts"]]));
-	expect(places.map(({ label }) => label)).toEqual(["a.ts, line 4", "a.ts, removed lines 2 to 3"]);
+test("a cited place names its file, its side and its lines, and a second one goes by its line", () => {
+	const anchors = [
+		onLines("new", 4, 4),
+		onLines("old", 2, 3),
+		onLines("new", 6, 6, "c".repeat(40)),
+		{ ...onLines("new", 9, 9), fileId: "file_b" },
+	];
+	const places = citedPlaces({ id: "ev", anchors }, new Map([[file.fileId, "a.ts"]]), [file]);
+	expect(places.map(({ label }) => label)).toEqual([
+		"a.ts, line 4",
+		"a.ts, removed lines 2 to 3",
+		"a.ts, line 6",
+		"file_b, line 9",
+	]);
 	expect(places.map(({ change }) => change)).toEqual([
 		{ fileId: "file_a", anchorId: "ev" },
-		{ fileId: "file_a", anchorId: "ev" },
+		{ fileId: "file_a", anchorId: undefined, line: { side: "old", number: 2 } },
+		// Its number means another line here, so it leads to the file.
+		{ fileId: "file_a", anchorId: undefined, line: undefined },
+		{ fileId: "file_b", anchorId: "ev" },
 	]);
 });
