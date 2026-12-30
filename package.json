@@ -17,6 +17,7 @@
 		"@uxfront/oxfmt-config": "^0.2.1",
 		"@uxfront/oxlint-config": "^0.2.0",
 		"@uxfront/typescript-config": "catalog:",
+		"@vitest/web-worker": "^5.1.2",
 		"oxfmt": "catalog:",
 		"oxlint": "^1.100.0",
 		"smol-toml": "^1.9.1",
