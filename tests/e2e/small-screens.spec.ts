@@ -40,7 +40,6 @@ const edges = (page: Page) =>
 		);
 		return { header: tabBar?.bottom ?? 0, text: (behavior ?? title)?.top ?? 0 };
 	});
-const scrollY = (page: Page) => page.evaluate(() => window.scrollY);
 /** Two frames, so what follows a scroll is done and drawn. */
 const settle = (page: Page) =>
 	page.evaluate(
@@ -49,6 +48,14 @@ const settle = (page: Page) =>
 				requestAnimationFrame(() => requestAnimationFrame(done));
 			}),
 	);
+/**
+ * How far the page is scrolled, once it's drawn. Safari scrolls to what gets the focus as it draws
+ * the next frame, after the focus event, so a read right after a key can be too early.
+ */
+async function scrollY(page: Page): Promise<number> {
+	await settle(page);
+	return page.evaluate(() => window.scrollY);
+}
 async function scroll(page: Page, by: number): Promise<void> {
 	await page.evaluate((top) => window.scrollBy({ top, behavior: "instant" }), by);
 	await settle(page);
@@ -384,6 +391,7 @@ test.describe("C7: the focus after something closes", () => {
 		await expect(page.locator(".diff-path")).toContainText("backoff.ts");
 		await expect(page.locator(".reader")).toBeFocused();
 		await expect(page.locator(".reader")).toHaveAccessibleName("backoff.ts");
+		await settle(page);
 		const top = await page.locator(".reader").evaluate((e) => e.getBoundingClientRect().top);
 		// A scroll position is a whole pixel, and the header's height can be a fraction.
 		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);
@@ -398,6 +406,7 @@ test.describe("C7: the focus after something closes", () => {
 		await expect(page.locator(".reader")).toBeFocused();
 		await expect(page.locator(".diff-path")).not.toContainText("executor.ts");
 		await expect(page.getByText("Loading the diff…")).toHaveCount(0);
+		await settle(page);
 		const top = await page.locator(".reader").evaluate((e) => e.getBoundingClientRect().top);
 		expect(Math.abs(top - (await edges(page)).header)).toBeLessThan(1);
 	});
@@ -411,9 +420,13 @@ test.describe("C7: the focus after something closes", () => {
 	});
 });
 
-/** What has the focus and can't be seen, with something over it or past the page's edge. */
-const covered = (page: Page) =>
-	page.evaluate(() => {
+/**
+ * What has the focus and can't be seen once the page is drawn, with something over it or past the
+ * page's edge.
+ */
+async function covered(page: Page): Promise<string | undefined> {
+	await settle(page);
+	return page.evaluate(() => {
 		const focused = document.activeElement as HTMLElement;
 		if (focused === document.body) {
 			return undefined;
@@ -429,6 +442,7 @@ const covered = (page: Page) =>
 			? undefined
 			: (focused.getAttribute("aria-label") ?? focused.textContent ?? focused.tagName);
 	});
+}
 
 for (const [size, viewport] of sizes) {
 	test(`C8: Tab and Shift+Tab never hide what has the focus, on a ${size}`, async ({ page }) => {
@@ -448,8 +462,6 @@ for (const [size, viewport] of sizes) {
 			for (const key of [tabKey(page), `Shift+${tabKey(page)}`]) {
 				for (let presses = 0; presses < count; presses += 1) {
 					await page.keyboard.press(key);
-					// Safari scrolls to what Tab reaches as it draws the next frame, after the focus event.
-					await settle(page);
 					const name = await covered(page);
 					if (name !== undefined) {
 						hidden.push(`${key} ${name}`);
