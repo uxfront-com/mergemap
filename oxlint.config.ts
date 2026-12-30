@@ -3,4 +3,7 @@ import { defineConfig } from "oxlint";
 
 export default defineConfig({
 	extends: [base],
+	// oxlint reads these two only from the root config, so they're restated here.
+	env: base.env,
+	ignorePatterns: [...base.ignorePatterns],
 });

@@ -35,7 +35,7 @@ function declaredLicence(manifest: string): string | undefined {
 const manifests = globSync(
 	["package.json", "{apps,packages}/*/package.json", "crates/**/Cargo.toml"],
 	{ cwd: root },
-).filter((manifest) => manifest !== "Cargo.toml" || /^\[package\]$/m.test(read(manifest)));
+);
 
 test.each(manifests)("%s declares the licence LICENSE.md gives its path", (manifest) => {
 	expect(declaredLicence(manifest)).toBe(licenceFor(dirname(manifest)));
