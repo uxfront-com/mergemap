@@ -1,0 +1,56 @@
+/* What a person types or picks in, and the mark of a required field. Both implementations use it. */
+.ui-control {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-block-size: 2.25rem;
+	margin: 0;
+	padding: var(--ui--spacing--sm) var(--ui--spacing--md);
+	border: 1px solid var(--ui--base--edge);
+	border-radius: var(--ui--base--radius);
+	background: var(--ui--base--page);
+	color: var(--ui--base--text);
+	font-family: var(--ui--typography--family);
+	font-size: var(--ui--typography--body);
+	line-height: 1.25;
+}
+
+.ui-control:is(textarea) {
+	min-block-size: 5rem;
+	line-height: 1.5;
+	resize: vertical;
+}
+
+/* A page's own reset can take the arrow away. */
+.ui-control:is(select) {
+	appearance: auto;
+}
+
+.ui-control[aria-invalid="true"] {
+	border-color: var(--ui--severity--error);
+}
+
+.ui-control:disabled {
+	border-style: dashed;
+	color: var(--ui--base--muted);
+	opacity: 1;
+	cursor: not-allowed;
+}
+
+.ui-control:focus-visible {
+	outline: var(--ui--focus--width) solid var(--ui--focus--ring);
+	outline-offset: var(--ui--focus--offset);
+}
+
+/* The control's own `required` says it to assistive technology, so the mark has no text there. */
+.ui-field:has(:required) label::after {
+	content: " *" / "";
+	color: var(--ui--severity--error);
+}
+
+/* A finger needs a larger target, and iOS zooms into a control with smaller text. */
+@media (pointer: coarse) {
+	.ui-control {
+		min-block-size: 2.75rem;
+		font-size: 1rem;
+	}
+}

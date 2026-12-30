@@ -1,0 +1,47 @@
+/* Gives Inkline's controls this package's tokens. The selector outranks Inkline's own dark theme. */
+:root[data-theme="dark"] {
+	--body--background: var(--ui--base--page);
+	--body--font-family: var(--ui--typography--family);
+	--font-size--sm: var(--ui--typography--body);
+	--font-size--lg: var(--ui--typography--title);
+	--border-radius--md: var(--ui--base--radius);
+	--border-radius--sm: calc(var(--ui--base--radius) - var(--ui--spacing--xs));
+
+	--color--background: var(--ui--base--page);
+	--color--text: var(--ui--base--text);
+	--color--text-weak: var(--ui--base--muted);
+	--color--focus: var(--ui--focus--ring);
+	--focus--outline-color: var(--ui--focus--ring);
+	--focus--outline-width: var(--ui--focus--width);
+	--focus--outline-offset: var(--ui--focus--offset);
+
+	/* A primary button writes in white on `primary`, and darkens as it's hovered and pressed. */
+	--color--primary: var(--ui--base--action);
+	--color--primary-tint-50: var(--ui--base--action);
+	--color--primary-shade-50: color-mix(in srgb, black 15%, var(--ui--base--action));
+	--color--primary-shade-100: color-mix(in srgb, black 30%, var(--ui--base--action));
+
+	/* A field's border reads the first, and its message the second. */
+	--color--error: var(--ui--severity--error);
+	--color--error-400: var(--ui--severity--error);
+
+	/* The dark theme's grays: a quiet button's text, then edges, hovered fills and surfaces. */
+	--color--gray-200: var(--ui--base--text);
+	--color--gray-450: var(--ui--base--edge);
+	--color--gray-500: var(--ui--base--edge);
+	--color--gray-700: var(--ui--base--line);
+	--color--gray-750: var(--ui--base--line);
+	--color--gray-800: var(--ui--base--raised);
+	--color--gray-900: var(--ui--base--panel);
+}
+
+/* Inkline marks a pressed button with a fill alone, which is hard to tell from one that isn't. */
+:root[data-theme="dark"] .button[aria-pressed="true"] {
+	border-color: var(--ui--focus--ring);
+	color: var(--ui--focus--ring);
+}
+
+:root[data-theme="dark"] .button[data-variant="solid"][data-color="primary"][aria-pressed="true"] {
+	border-color: var(--ui--base--onAction);
+	color: var(--ui--base--onAction);
+}
