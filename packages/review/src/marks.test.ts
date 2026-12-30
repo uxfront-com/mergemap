@@ -411,6 +411,18 @@ test("a transaction that throws leaves the marks a store started from", async ()
 	expect(store.marks(scope)).toEqual([mark]);
 });
 
+test("a transaction runs after one that threw", async () => {
+	const store = memoryMarkStore();
+	const failing = store.transaction(scope, async () => {
+		throw new Error("The disk is full.");
+	});
+	const next = applyBatch(batch("op_batch"), patternOf(filesOf(2)), store);
+
+	await expect(failing).rejects.toThrow("The disk is full.");
+	expect((await next).ok).toBe(true);
+	expect(store.marks(scope)).toHaveLength(2);
+});
+
 test("two batches at once mark each file once", async () => {
 	const store = memoryMarkStore();
 	const current = patternOf(filesOf(20));

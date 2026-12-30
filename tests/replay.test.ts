@@ -265,6 +265,31 @@ test("a provider refuses a comparison, a revision or a path it doesn't record", 
 	expect(await provider.text("0".repeat(40))).toBeUndefined();
 });
 
+test("a provider gives each changed path without saying which file it is", async () => {
+	// Only `identify` says that, as a live provider does, so a client can't skip the call here.
+	const provider = await openFixture("pr-482");
+	const { comparison, files } = provider.review.manifest;
+	const changes = await provider.changes(comparison);
+
+	expect(changes.map((change) => change.newPath)).toEqual(files.map((file) => file.newPath));
+	for (const change of changes) {
+		expect(change).not.toHaveProperty("fileId");
+		expect(change).not.toHaveProperty("ownerIds");
+	}
+});
+
+test("a provider gives the text of a file the comparison leaves as it is", async () => {
+	const files = recordedFiles("scale/anchors");
+	const [unchanged] = fixtureProvider(files).review.manifest.unchangedFiles;
+	if (unchanged === undefined) {
+		throw new Error("The fixture has no unchanged file.");
+	}
+	const text = "export const maxStops = 40;\n";
+	const provider = fixtureProvider({ ...files, [`source/head/${unchanged.path}`]: text });
+
+	expect(await provider.text(unchanged.blob)).toBe(text);
+});
+
 test("a provider finds a renamed file by its old path at the base and its new one at the head", async () => {
 	const recorded = await openFixture("scale/anchors");
 	const [file] = recorded.review.manifest.files;
