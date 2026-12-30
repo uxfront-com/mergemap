@@ -63,7 +63,7 @@ async function orUnreadable<T>(path: string, opening: Promise<T>): Promise<T> {
 		if (isDamage(error)) {
 			throw new StoreError(
 				"unreadable-log",
-				`${path} is damaged, and may hold marks that haven't been sent. Move it somewhere safe to start again without them.`,
+				`${path} or its -wal is damaged, and may hold marks that haven't been sent. Move the folder it is in somewhere safe to start again without them.`,
 				{ cause: error },
 			);
 		}
@@ -124,7 +124,12 @@ export async function openStore(location: StoreLocation): Promise<LocalStore> {
 		snapshots,
 		async erase({ discardUnsent } = { discardUnsent: false }) {
 			await eraseLog(log, discardUnsent);
-			await snapshots.clear();
+			// A file that stays in use doesn't keep the other one's text on the disk.
+			try {
+				await snapshots.clear();
+			} finally {
+				await log.scrub();
+			}
 		},
 		async close() {
 			await index.close();

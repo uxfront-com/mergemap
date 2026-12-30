@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync, readSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, openSync, readSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
@@ -12,8 +12,12 @@ const SQLITE_CANTOPEN = 14;
 const SQLITE_NOTADB = 26;
 const SQLITE_READONLY_RECOVERY = 264;
 
-/** How a `-wal` starts, in either byte order: https://sqlite.org/fileformat2.html#walformat. */
-const WAL_STARTS = new Set(["377f0682", "377f0683"]);
+// The header of a `-wal`: https://sqlite.org/fileformat2.html#walformat.
+const WAL_HEADER_BYTES = 32;
+/** What the header's checksum covers, and where the checksum is. */
+const WAL_CHECKED_BYTES = 24;
+/** How a `-wal` starts. The last bit says that its checksum reads big-endian words. */
+const WAL_MAGIC = 0x37_7f_06_82;
 
 /** How long a call waits for a file that another connection is using. */
 const PATIENCE_MS = 10_000;
@@ -112,26 +116,49 @@ function createPrivately(path: string): void {
 	}
 }
 
+/** Whether a `-wal` header has the start and the checksum that SQLite gives it. */
+function isWalHeader(header: Buffer): boolean {
+	const magic = header.readUInt32BE(0);
+	if (magic !== WAL_MAGIC && magic !== WAL_MAGIC + 1) {
+		return false;
+	}
+	const wordAt = (offset: number): number =>
+		magic === WAL_MAGIC ? header.readUInt32LE(offset) : header.readUInt32BE(offset);
+	let [first, second] = [0, 0];
+	for (let offset = 0; offset < WAL_CHECKED_BYTES; offset += 8) {
+		first = (first + wordAt(offset) + second) >>> 0;
+		second = (second + wordAt(offset + 4) + first) >>> 0;
+	}
+	return (
+		header.readUInt32BE(WAL_CHECKED_BYTES) === first &&
+		header.readUInt32BE(WAL_CHECKED_BYTES + 4) === second
+	);
+}
+
 /**
- * Whether a file has a `-wal` that may hold commits. A power cut can leave one that starts with
- * something else. It holds none, and a read-only connection waits 10 seconds on it and fails.
+ * What a file's `-wal` holds. SQLite flushes the header before it writes a commit after it, so a
+ * `-wal` that is no longer than its header has none. One with a damaged header may hold commits,
+ * and SQLite would skip them all without an error.
  */
-function hasCommitsInWal(path: string): boolean {
-	const start = Buffer.alloc(4);
+function readWal(path: string): "no commits" | "commits" | "damage" {
+	// One more byte than the header says whether anything follows it.
+	const start = Buffer.alloc(WAL_HEADER_BYTES + 1);
 	try {
 		const wal = openSync(`${path}-wal`, "r");
 		try {
-			readSync(wal, start);
+			if (readSync(wal, start) <= WAL_HEADER_BYTES) {
+				return "no commits";
+			}
 		} finally {
 			closeSync(wal);
 		}
 	} catch (error) {
 		if (hasCode(error, "ENOENT")) {
-			return false;
+			return "no commits";
 		}
 		throw error;
 	}
-	return WAL_STARTS.has(start.toString("hex"));
+	return isWalHeader(start) ? "commits" : "damage";
 }
 
 const versionOf = (database: Database): number =>
@@ -149,7 +176,7 @@ function refuseNewer(path: string, version: number, { migrations }: FileSetup): 
 /** Reads a file's version without changing a byte of the file, its `-wal` or its `-shm`. */
 function peekVersion(path: string): number {
 	const url = pathToFileURL(path);
-	if (hasCommitsInWal(path)) {
+	if (readWal(path) === "commits") {
 		// The version may be in the `-wal` only. `readonly_shm` keeps SQLite from rewriting the
 		// `-shm`, and needs one to be there.
 		createPrivately(`${path}-shm`);
@@ -175,6 +202,8 @@ export async function checkVersion(path: string, setup: FileSetup): Promise<void
 	if (!existsSync(path)) {
 		return;
 	}
+	// SQLite's own error names no file, and is one that `retry` waits on.
+	accessSync(path, constants.R_OK);
 	// Another process that closes the file takes its `-wal` and `-shm` away, perhaps just after
 	// `peekVersion` looked for them. The next attempt looks again.
 	const version = await retry(
@@ -202,6 +231,9 @@ export class DatabaseFile {
 	 * @throws An error that `isDamage` accepts, when the file is damaged.
 	 */
 	static async open(path: string, setup: FileSetup): Promise<DatabaseFile> {
+		if (readWal(path) === "damage") {
+			throw failure(SQLITE_CORRUPT, `${path}-wal has a damaged header.`);
+		}
 		createPrivately(path);
 		const file = new DatabaseFile(path);
 		try {

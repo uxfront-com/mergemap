@@ -79,3 +79,15 @@ test("undoes a failed migration", async () => {
 	await addMark(store.marks, "op_2");
 	await store.close();
 });
+
+test("migrates each file: one that became newer after its version was checked stays as it is", async () => {
+	const path = await storeWithAction();
+	const newer = [...logMigrations, ADD_NOTE];
+	await (await DatabaseFile.open(path, { settings: "", migrations: newer })).close();
+
+	await expect(
+		DatabaseFile.open(path, { settings: "", migrations: logMigrations }),
+	).rejects.toMatchObject({ code: "newer-store" });
+
+	expect(read(path, "PRAGMA user_version")).toEqual([{ user_version: newer.length }]);
+});

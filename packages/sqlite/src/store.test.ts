@@ -314,6 +314,46 @@ test("logs an operation once for each actor that one transaction writes for", as
 	]);
 });
 
+test("logs an operation once, and refuses a batch that changes one of its marks", async () => {
+	const { marks, pending } = await open();
+	const mark = await addMark(marks, "op_1");
+	const before = await pending.list();
+
+	// The first mark is already pending. The second would never be sent.
+	const mixed = [mark, { ...mark, fileId: "file_new" }];
+	await expect(marks.transaction(scope, (given) => given.put(mixed))).rejects.toMatchObject({
+		code: "operation-reused",
+	});
+
+	expect(await marksIn(marks)).toEqual([mark]);
+	expect(await pending.list()).toEqual(before);
+});
+
+test("lists marks in the order they were first added", async () => {
+	const { marks } = await open();
+	await addMark(marks, "op_1", { file: "z" });
+	await addMark(marks, "op_2", { file: "a" });
+	await addMark(marks, "op_3", { file: "m" });
+	await addMark(marks, "op_4", { file: "z" });
+
+	const files = (await marksIn(marks)).map(({ fileId }) => fileId);
+	expect(files).toEqual(["file_z", "file_a", "file_m"]);
+});
+
+test("puts more marks at once than a call takes arguments", async () => {
+	const { marks, pending } = await open();
+	const mark = await addMark(marks, "op_1");
+	const many = Array.from({ length: 150_000 }, (_, index) => ({
+		...mark,
+		fileId: `file_${index}`,
+		history: eventsOf("op_2"),
+	}));
+
+	await marks.transaction(scope, (given) => given.put(many));
+
+	expect((await pending.list()).actions[1]?.marks).toHaveLength(many.length);
+});
+
 test("acknowledges one action", async () => {
 	const store = await open();
 	for (const operationId of ["op_1", "op_2", "op_3"]) {
@@ -380,14 +420,14 @@ test("refuses to use a transaction's marks after it has ended", async () => {
 	expect(await marksIn(store.marks)).toEqual([mark]);
 });
 
-test("commits a mark with its action", async () => {
+test.each(["ABORT", "ROLLBACK"])("commits a mark with its action: %s", async (effect) => {
 	const store = await open();
 	await addMark(store.marks, "op_1");
 	const before = await marksIn(store.marks);
 	change(
 		"log.sqlite",
 		`CREATE TRIGGER full BEFORE INSERT ON operations
-		BEGIN SELECT RAISE(ABORT, 'The log is full.'); END;`,
+		BEGIN SELECT RAISE(${effect}, 'The log is full.'); END;`,
 	);
 
 	await expect(addMark(store.marks, "op_2")).rejects.toThrow("The log is full.");
@@ -551,18 +591,74 @@ test(
 	CHILD_TIMEOUT_MS,
 );
 
-test.each(["log.sqlite", "index.sqlite"])(
-	"opens a store that a power cut left with garbage for a -wal: %s",
-	async (name) => {
-		await closedStore();
-		writeFileSync(pathOf(`${name}-wal`), "garbage".repeat(1000));
+/** Leaves a store whose process was killed, with three actions, and changes a file's `-wal`. */
+async function damageWal(name: string, damage: (bytes: Buffer) => Buffer): Promise<void> {
+	expect(await runChild("writeAndDie", directory)).toMatchObject({ signal: "SIGKILL" });
+	const path = pathOf(`${name}-wal`);
+	writeFileSync(path, damage(readFileSync(path)));
+}
+
+/** Flips every bit of one byte. */
+const flip = (index: number) => (bytes: Buffer) =>
+	bytes.fill((bytes[index] ?? 0) ^ 0xff, index, index + 1);
+
+// The header's parts: how it starts, the page size, a salt and the checksum.
+const walDamage: Array<[string, (bytes: Buffer) => Buffer]> = [
+	["byte 0", flip(0)],
+	["byte 10", flip(10)],
+	["byte 16", flip(16)],
+	["byte 31", flip(31)],
+	["all text", (bytes) => bytes.fill("garbage")],
+];
+
+test.each(walDamage)(
+	"rebuilds a lost index: its -wal has a damaged header, %s",
+	async (_, damage) => {
+		await damageWal("index.sqlite", damage);
 
 		const store = await open();
 
-		expect(await operationsIn(store)).toEqual(["op_1"]);
-		expect(await store.snapshots.latest(scope.comparisonId)).toEqual(manifestOf("snap_1"));
+		expect(await operationsIn(store)).toEqual(["op_1", "op_2", "op_3"]);
+		expect(await store.snapshots.latest(scope.comparisonId)).toBeUndefined();
+		await store.snapshots.save(manifestOf("snap_2"), patches);
+		expect(await store.snapshots.latest(scope.comparisonId)).toEqual(manifestOf("snap_2"));
 	},
+	CHILD_TIMEOUT_MS,
 );
+
+test.each(walDamage)(
+	"refuses a damaged log and leaves it as it is: its -wal has a damaged header, %s",
+	async (_, damage) => {
+		await damageWal("log.sqlite", damage);
+		const before = filesIn(workspaceFolder(directory));
+
+		await expect(open()).rejects.toMatchObject({
+			code: "unreadable-log",
+			message: expect.stringContaining(pathOf("log.sqlite")),
+		});
+
+		expect(filesIn(workspaceFolder(directory))).toEqual(before);
+	},
+	CHILD_TIMEOUT_MS,
+);
+
+test("opens a store whose -wal was cut off before its first commit", async () => {
+	await closedStore();
+	writeFileSync(pathOf("log.sqlite-wal"), "garbage");
+	writeFileSync(pathOf("index.sqlite-wal"), "garbage");
+
+	const store = await open();
+
+	expect(await operationsIn(store)).toEqual(["op_1"]);
+	expect(await store.snapshots.latest(scope.comparisonId)).toEqual(manifestOf("snap_1"));
+});
+
+test("names a file it isn't allowed to read, without waiting", async () => {
+	await closedStore();
+	chmodSync(pathOf("log.sqlite"), 0);
+
+	await expect(open()).rejects.toThrow(pathOf("log.sqlite"));
+});
 
 test("closes the log when the index can't be opened", async () => {
 	await closedStore();
@@ -678,4 +774,21 @@ test("erase removes everything, and refuses while an action is unsent", async ()
 	await store.pending.acknowledge({ actorId: "user_1", operationId: "op_2" });
 	await store.erase();
 	expect(await marksIn(store.marks)).toEqual([]);
+});
+
+test("erase removes the snapshots while another connection still reads the log", async () => {
+	const store = await open();
+	await store.snapshots.save(manifestOf("snap_1"), patches);
+	await addMark(store.marks, "op_1");
+	const reader = new DatabaseSync(pathOf("log.sqlite"));
+	reader.exec("BEGIN; SELECT count(*) FROM marks;");
+
+	const erased = store.erase({ discardUnsent: true });
+	await setTimeout(200);
+	expect(holdsSecret()).toBe(false);
+	reader.close();
+
+	await erased;
+	const files = Object.values(filesIn(workspaceFolder(directory)));
+	expect(files.some((bytes) => bytes.includes("file_op_1"))).toBe(false);
 });

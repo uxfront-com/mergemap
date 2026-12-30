@@ -131,13 +131,15 @@ export function markStore(file: DatabaseFile): MarkStore {
 					},
 					async put(given) {
 						checkOpen();
-						written.push(...given.map((mark) => checkMark(mark, scope)));
+						const checked = given.map((mark) => checkMark(mark, scope));
 						const upsert = database.prepare(
 							`INSERT INTO marks (review_id, reviewer_id, comparison_id, file_id, record)
 							VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET record = excluded.record`,
 						);
-						for (const mark of given) {
+						for (const entry of checked) {
+							const { mark } = entry;
 							upsert.run(reviewId, reviewerId, comparisonId, mark.fileId, JSON.stringify(mark));
+							written.push(entry);
 						}
 					},
 				};
@@ -193,7 +195,7 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 }
 
 /**
- * Removes every mark and action, and their text from the disk.
+ * Removes every mark and action. Their text stays on the disk until the file is scrubbed.
  *
  * @throws StoreError `unsent-actions` when there are some and `discardUnsent` is false.
  */
@@ -210,5 +212,4 @@ export async function eraseLog(file: DatabaseFile, discardUnsent: boolean): Prom
 		}
 		database.exec("DELETE FROM operations; DELETE FROM marks;");
 	});
-	await file.scrub();
 }

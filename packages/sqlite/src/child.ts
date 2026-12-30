@@ -9,9 +9,10 @@ const killSelf = (): void => {
 
 /** What a test runs in another process, by name: `runChild("write", directory, "a")`. */
 export const tasks = {
-	/** Writes three actions, and is killed as soon as the last write returns. */
+	/** Saves a snapshot and writes three actions, and is killed as soon as the last write returns. */
 	async writeAndDie(directory: string) {
 		const store = await openStore(locationIn(directory));
+		await store.snapshots.save(manifestOf("snap_1"), []);
 		for (const operationId of ["op_1", "op_2", "op_3"]) {
 			await addMark(store.marks, operationId);
 		}
