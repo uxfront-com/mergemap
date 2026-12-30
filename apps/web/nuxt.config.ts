@@ -10,7 +10,12 @@ export default defineNuxtConfig({
 	imports: { autoImport: false },
 	components: false,
 	app: {
-		head: { title: "Mergemap", htmlAttrs: { lang: "en", "data-theme": "dark" } },
+		head: {
+			title: "Mergemap",
+			htmlAttrs: { lang: "en", "data-theme": "dark" },
+			// The command that serves a live review writes `local` here. See `app/plugins/provider.ts`.
+			meta: [{ name: "mergemap-provider", content: "recorded" }],
+		},
 	},
 	vite: { plugins: [mergemapUi()] },
 	// The boundary test reads the built source maps.

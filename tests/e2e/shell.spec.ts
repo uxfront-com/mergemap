@@ -428,7 +428,11 @@ for (const { name, message, answer } of [
 			}
 			changed += 1;
 			const answered = answer(body);
-			return answered === null ? route.abort() : route.fulfill({ response, body: answered });
+			// Kept under the real file's `etag`, this text would come back when the page asks again.
+			const headers = { ...response.headers(), "cache-control": "no-store" };
+			return answered === null
+				? route.abort()
+				: route.fulfill({ response, headers, body: answered });
 		});
 		let loads = 0;
 		page.on("load", () => (loads += 1));

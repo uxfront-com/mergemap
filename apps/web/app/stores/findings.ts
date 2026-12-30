@@ -1,15 +1,8 @@
-import type { MarkScope } from "@mergemap/review";
 import { defineStore } from "pinia";
 import { computed, shallowRef, watch } from "vue";
 
 import type { Notes, Review } from "../review/provider";
 import { useReviewProvider, useReviewStore } from "./review";
-
-/** Whose notes hold a review's findings: those on the whole pull request, whatever is open. */
-const scopeOf = ({ scope, full }: Review): MarkScope => ({
-	...scope,
-	comparisonId: full.comparison.id,
-});
 
 /** Which findings the reviewer resolved. A finding has one status, at every commit. */
 export const useFindingsStore = defineStore("findings", () => {
@@ -24,7 +17,7 @@ export const useFindingsStore = defineStore("findings", () => {
 		review,
 		async (opened) => {
 			if (opened !== undefined) {
-				const notes = await provider.notes.read(scopeOf(opened));
+				const { notes } = await provider.work.read(opened, opened.full.comparison.id);
 				if (review.value === opened) {
 					read.value = { review: opened, notes };
 				}
@@ -47,13 +40,7 @@ export const useFindingsStore = defineStore("findings", () => {
 		if (on === undefined) {
 			throw new Error("No review is open.");
 		}
-		const notes = await provider.notes.update(scopeOf(on), (saved) => {
-			const others = (saved.resolvedFindings ?? []).filter(
-				(finding) => finding.evidenceId !== evidenceId,
-			);
-			const added = isResolved ? [{ evidenceId, at: new Date().toISOString() }] : [];
-			return { ...saved, resolvedFindings: [...others, ...added] };
-		});
+		const notes = await provider.work.setResolved(on, evidenceId, isResolved);
 		if (review.value === on) {
 			read.value = { review: on, notes };
 		}

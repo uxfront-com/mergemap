@@ -3,6 +3,7 @@ import type { Evidence } from "@mergemap/contracts";
 import { UiButton, UiDialog, UiField } from "@mergemap/ui";
 import { ref, watch } from "vue";
 
+import type { ReviewProvider } from "../review/provider";
 import type { Decision } from "../stores/work";
 
 const { open, decision } = defineProps<{
@@ -14,6 +15,9 @@ const { open, decision } = defineProps<{
 	/** How many changed files have no mark. */
 	unreviewed: number;
 	isSaved: boolean;
+	savedWhere: ReviewProvider["savedWhere"];
+	/** Why the last try to save this decision failed. The page's own alerts are behind the dialog. */
+	problem?: string;
 }>();
 const emit = defineEmits<{ close: []; save: [kind: Decision["kind"], body: string] }>();
 
@@ -53,11 +57,12 @@ function save(): void {
 	<UiDialog
 		id="decision-dialog"
 		title="Finish review"
-		:description="`${isSaved ? 'Your decision is saved in this browser. ' : ''}Nothing is sent to GitHub.`"
+		:description="`${isSaved ? 'Your decision is saved ' + savedWhere + '. ' : ''}Nothing is sent to GitHub.`"
 		:open="open"
 		@close="emit('close')"
 	>
 		<div class="decision">
+			<p v-if="problem" role="alert">{{ problem }}</p>
 			<p>
 				<strong>{{ findings.length }}</strong> open
 				{{ findings.length === 1 ? "finding" : "findings" }},

@@ -2,16 +2,17 @@
 import { MessageSquarePlus, MessageSquareText, Square, SquareCheck } from "@lucide/vue";
 import type { Anchor, Evidence } from "@mergemap/contracts";
 import { UiButton } from "@mergemap/ui";
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from "vue";
 
 import { lineName } from "../review/address";
 import type { FileLine } from "../review/address";
 import { codeHunks, patchMessage } from "../review/code-lines";
 import type { CodeLine } from "../review/code-lines";
+import { unanalyzed } from "../review/coverage";
 import { linesAt, placeNotes } from "../review/placement";
 import { citedPlaces, lineText } from "../review/places";
 import type { CitedPlace } from "../review/places";
-import type { Review } from "../review/provider";
+import type { Place, Review, ReviewProvider, Spot } from "../review/provider";
 import type { Selected, SelectedFile } from "../review/selection";
 import type { PatchState } from "../stores/patch";
 import { isSamePlace } from "../stores/work";
@@ -22,7 +23,19 @@ import EvidenceNote from "./EvidenceNote.vue";
 import { stepTo } from "./step-focus";
 
 /** One file at a time, so the reader keys it by the file's ID. */
-const { review, file, selected, patch, names, comments, drafts, anchorOf } = defineProps<{
+const {
+	review,
+	file,
+	selected,
+	patch,
+	names,
+	comments,
+	drafts,
+	unsaved,
+	anchorOf,
+	keepDraft,
+	addComment,
+} = defineProps<{
 	review: Review;
 	file: SelectedFile;
 	selected: Selected;
@@ -31,8 +44,15 @@ const { review, file, selected, patch, names, comments, drafts, anchorOf } = def
 	names: Map<string, string>;
 	comments: Array<Comment>;
 	drafts: Array<{ anchor: Anchor; body: string }>;
+	/** The drafts whose last text wasn't saved, which is still what the reviewer wrote. */
+	unsaved: Array<Spot & { body: string }>;
 	isMarked: boolean;
 	isSaved: boolean;
+	savedWhere: ReviewProvider["savedWhere"];
+	/** Saves an unsent comment. */
+	keepDraft: (anchor: Place, body: string) => Promise<boolean>;
+	/** Adds a comment, and says whether that was saved. */
+	addComment: (anchor: Place, body: string) => Promise<boolean>;
 	/** Gives the anchor of a line, or of the whole file. It rejects a line the file doesn't have. */
 	anchorOf: (line?: FileLine) => Promise<Anchor>;
 }>();
@@ -40,10 +60,10 @@ const emit = defineEmits<{
 	retry: [];
 	toggle: [];
 	follow: [place: CitedPlace];
-	draft: [anchor: Anchor, body: string];
-	add: [anchor: Anchor, body: string];
 	remove: [comment: Comment];
 	restore: [comment: Comment];
+	/** The file's diff is on the page, or the sentence that takes its place. */
+	shown: [];
 }>();
 
 const change = computed(() => review.manifest.files.find(({ fileId }) => fileId === file.fileId));
@@ -53,6 +73,13 @@ const hunks = computed(() =>
 );
 const lines = computed(() => hunks.value.flatMap((hunk) => hunk.lines));
 const message = computed(() => ready.value && patchMessage(ready.value));
+const unanalyzedReason = computed(() => unanalyzed(review.manifest).get(file.fileId));
+
+watchPostEffect(() => {
+	if (ready.value !== undefined && change.value !== undefined) {
+		emit("shown");
+	}
+});
 
 /** The comment removed last, which keeps its place until the reader goes on. */
 const removed = shallowRef<Comment>();
@@ -110,27 +137,54 @@ const wholeFile = "file";
 const editing = ref<string>();
 const nameOf = ({ target }: Anchor): string =>
 	target.kind === "file" ? wholeFile : lineName({ side: target.side, number: target.startLine });
-const draftNames = computed(
+/** The saved text of each draft on this file, by its line's name. */
+const savedDrafts = computed(
 	() =>
 		new Map(drafts.filter(({ anchor }) => onFile(anchor)).map((d) => [nameOf(d.anchor), d.body])),
+);
+/** What was last written in each place that has something, saved or not. */
+const written = computed(
+	() =>
+		new Map(
+			[
+				...savedDrafts.value,
+				...unsaved
+					.filter(({ fileId }) => fileId === file.fileId)
+					.map(({ line, body }) => [line ? lineName(line) : wholeFile, body] as const),
+			].filter(([, body]) => body.trim() !== ""),
+		),
 );
 const placeName = ({ side, number }: FileLine): string =>
 	side === "old" ? `removed line ${number}` : `line ${number}`;
 const commentLabel = (name: string, where: string): string =>
-	`${draftNames.value.has(name) ? "Continue your draft" : "Comment"} on ${where}`;
+	`${written.value.has(name) ? "Continue your draft" : "Comment"} on ${where}`;
 
 const section = useTemplateRef("section");
 const opener = (name: string) =>
 	section.value?.querySelector<HTMLElement>(`[data-comment-on="${name}"]`);
 
-/** The anchor of the open editor's place, which every draft of it is saved with. */
-let editingAnchor: Promise<Anchor> | undefined;
+/** Gives the open editor's place, which every draft of it is saved with. */
+let editingPlace: (() => Place) | undefined;
+/** Asks for a place's anchor once, and again only after it couldn't be had. */
+function askOnce(line?: FileLine): () => Place {
+	const { fileId } = file;
+	let asked: Promise<Anchor> | undefined;
+	return () => {
+		if (asked === undefined) {
+			asked = anchorOf(line);
+			// Who writes with it hears of the failure. This only lets the next write ask again.
+			asked.catch(() => (asked = undefined));
+		}
+		return { fileId, line, anchor: asked };
+	};
+}
 function edit(name: string, line?: FileLine): void {
 	if (editing.value === name) {
 		close();
 		return;
 	}
-	editingAnchor = anchorOf(line);
+	editingPlace = askOnce(line);
+	editingPlace();
 	editing.value = name;
 }
 function close(): void {
@@ -140,16 +194,26 @@ function close(): void {
 		opener(name)?.focus();
 	}
 }
-async function write(event: "draft" | "add", body: string): Promise<void> {
-	const anchor = await editingAnchor;
-	if (anchor === undefined) {
+function draft(body: string): void {
+	if (editingPlace !== undefined) {
+		void keepDraft(editingPlace(), body);
+	}
+}
+/** Whether a comment is on its way, since a second press would add it twice. */
+let isAdding = false;
+/** Adds the comment. Its editor closes only once it's saved, so what was typed is never lost. */
+async function add(body: string): Promise<void> {
+	const name = editing.value;
+	if (editingPlace === undefined || isAdding) {
 		return;
 	}
-	if (event === "draft") {
-		emit("draft", anchor, body);
-	} else {
-		emit("add", anchor, body);
-		close();
+	isAdding = true;
+	try {
+		if ((await addComment(editingPlace(), body)) && editing.value === name) {
+			close();
+		}
+	} finally {
+		isAdding = false;
 	}
 }
 function remove(comment: Comment): void {
@@ -299,7 +363,7 @@ defineExpose({
 					@click="edit(wholeFile)"
 				>
 					<template #icon>
-						<MessageSquareText v-if="draftNames.has(wholeFile)" class="has-draft" :size="16" />
+						<MessageSquareText v-if="written.has(wholeFile)" class="has-draft" :size="16" />
 						<MessageSquarePlus v-else :size="16" />
 					</template>
 				</UiButton>
@@ -309,6 +373,7 @@ defineExpose({
 				</UiButton>
 			</div>
 		</header>
+		<p v-if="unanalyzedReason" class="diff-message">Not analyzed. {{ unanalyzedReason }}</p>
 
 		<div v-if="change === undefined" class="diff-message">
 			<p>This file isn't changed here.</p>
@@ -360,10 +425,12 @@ defineExpose({
 				<CommentEditor
 					v-if="editing === wholeFile"
 					where="this file"
-					:draft="draftNames.get(wholeFile) ?? ''"
+					:draft="written.get(wholeFile) ?? ''"
+					:saved="savedDrafts.get(wholeFile) ?? ''"
 					:is-saved="isSaved"
-					@input="write('draft', $event)"
-					@add="write('add', $event)"
+					:saved-where="savedWhere"
+					@input="draft"
+					@add="add"
 					@close="close"
 				/>
 			</div>
@@ -406,7 +473,7 @@ defineExpose({
 									@click="edit(lineName(line.at), line.at)"
 								>
 									<MessageSquareText
-										v-if="draftNames.has(lineName(line.at))"
+										v-if="written.has(lineName(line.at))"
 										class="has-draft"
 										:size="14"
 										aria-hidden="true"
@@ -445,10 +512,12 @@ defineExpose({
 							<td colspan="5">
 								<CommentEditor
 									:where="placeName(line.at)"
-									:draft="draftNames.get(lineName(line.at)) ?? ''"
+									:draft="written.get(lineName(line.at)) ?? ''"
+									:saved="savedDrafts.get(lineName(line.at)) ?? ''"
 									:is-saved="isSaved"
-									@input="write('draft', $event)"
-									@add="write('add', $event)"
+									:saved-where="savedWhere"
+									@input="draft"
+									@add="add"
 									@close="close"
 								/>
 							</td>

@@ -13,6 +13,7 @@ import type { Review } from "../review/provider";
 import type { Selected } from "../review/selection";
 import { counted, dateText, findingsText } from "../review/words";
 import { useFindingsStore } from "../stores/findings";
+import { useReviewProvider } from "../stores/review";
 import { useSelectionStore } from "../stores/selection";
 import { useWorkStore } from "../stores/work";
 import ImpactDetails from "./ImpactDetails.vue";
@@ -28,6 +29,7 @@ const { review, selected } = defineProps<{
 const emit = defineEmits<{ finish: [] }>();
 const mapView = defineModel<MapView>("mapView");
 
+const provider = useReviewProvider();
 const selection = useSelectionStore();
 const work = useWorkStore();
 const findings = useFindingsStore();
@@ -149,6 +151,7 @@ const nextFile = computed(() => {
 				:selected-area-id="selected.area?.id"
 				:marker-of="markerOf"
 				@select="openPoint"
+				@drawn="provider.reached('map')"
 			>
 				<template #fallback>Impact details lists everything on it.</template>
 			</ImpactMap>
