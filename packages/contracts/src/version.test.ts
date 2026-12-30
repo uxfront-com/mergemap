@@ -36,7 +36,7 @@ test("a snapshot manifest of this version is returned as it is", () => {
 });
 
 test("a later minor version with a field this version doesn't know is read", () => {
-	const later = { ...manifest, schemaVersion: "1.7.3", addedLater: [] };
+	const later = { ...manifest, schemaVersion: "2.7.3", addedLater: [] };
 	expect(readSnapshotManifest(later)).toBe(later);
 });
 
@@ -51,12 +51,12 @@ test.each(Object.entries(diagnostics))(
 
 test("the version check comes before validation", () => {
 	// Nothing but the version is valid here, and the diagnostic is still the version's.
-	expect(thrownBy({ schemaVersion: "2.0.0" })).toBeInstanceOf(IncompatibleSchemaVersionError);
+	expect(thrownBy({ schemaVersion: "3.0.0" })).toBeInstanceOf(IncompatibleSchemaVersionError);
 	expect(thrownBy({ schemaVersion: "12.0.0" })).toHaveProperty(
 		"message",
 		expect.stringContaining("Update Mergemap to open it."),
 	);
-	expect(thrownBy({ schemaVersion: "0.0.1" })).toHaveProperty(
+	expect(thrownBy({ schemaVersion: "1.0.0" })).toHaveProperty(
 		"message",
 		expect.stringContaining("Run the analysis again"),
 	);
@@ -100,10 +100,10 @@ test("an invalid manifest of this version says what is wrong and where", () => {
 });
 
 test("a version with leading zeros is read as its number", () => {
-	expect(thrownBy({ ...manifest, schemaVersion: "02.0.0" })).toBeInstanceOf(
+	expect(thrownBy({ ...manifest, schemaVersion: "03.0.0" })).toBeInstanceOf(
 		IncompatibleSchemaVersionError,
 	);
-	expect(readSnapshotManifest({ ...manifest, schemaVersion: "01.0.0" })).toBeDefined();
+	expect(readSnapshotManifest({ ...manifest, schemaVersion: "02.0.0" })).toBeDefined();
 });
 
 test("a major version is compared as a number, whatever its length", () => {

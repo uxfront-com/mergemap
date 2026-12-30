@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "1.0.0";
+pub const SCHEMA_VERSION: &str = "2.0.0";
 
 ///One line of the newline-delimited exchange between the runner and the engine.
 #[derive(
@@ -300,8 +300,12 @@ pub struct BehaviorChange {
     pub evidence_ids: ::std::vec::Vec<Id>,
     pub id: Id,
     pub origin: BehaviorChangeOrigin,
-    #[serde(rename = "proposedText")]
-    pub proposed_text: ::std::string::String,
+    ///Null when the head removes the section.
+    #[serde(
+        rename = "proposedText",
+        deserialize_with = "::std::option::Option::deserialize"
+    )]
+    pub proposed_text: ::std::option::Option<::std::string::String>,
     #[serde(rename = "sectionId")]
     pub section_id: Id,
     pub verification: BehaviorChangeVerification,
@@ -2117,6 +2121,9 @@ pub struct SnapshotManifest {
     pub snapshot_id: Id,
     pub subsystems: ::std::vec::Vec<Subsystem>,
     pub systems: ::std::vec::Vec<System>,
+    ///The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
+    #[serde(rename = "unchangedFiles")]
+    pub unchanged_files: ::std::vec::Vec<UnchangedFile>,
 }
 ///`Subsystem`
 #[derive(
@@ -2392,6 +2399,27 @@ impl ::std::str::FromStr for UnavailableApiErrorReason {
             _ => Err("invalid value".into()),
         }
     }
+}
+///A file the comparison leaves as it is, at the one blob both revisions have.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct UnchangedFile {
+    pub blob: ObjectId,
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    ///Subsystem IDs: none for an unmapped file, two or more for ambiguous ownership.
+    #[serde(rename = "ownerIds")]
+    pub owner_ids: ::std::vec::Vec<Id>,
+    pub path: Text,
 }
 /// Error types.
 pub mod error {

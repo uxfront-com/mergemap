@@ -1,6 +1,7 @@
 import analyzerMessage from "../examples/analyzer-message.json" with { type: "json" };
 import anchor from "../examples/anchor.json" with { type: "json" };
 import apiError from "../examples/api-error.json" with { type: "json" };
+import behaviorChangeRemoved from "../examples/behavior-change-removed.json" with { type: "json" };
 import behaviorChange from "../examples/behavior-change.json" with { type: "json" };
 import comparison from "../examples/comparison.json" with { type: "json" };
 import coverage from "../examples/coverage.json" with { type: "json" };
@@ -24,6 +25,9 @@ export const examples = {
 	"review-path": reviewPath,
 	"snapshot-manifest": snapshotManifest,
 };
+
+/** A second behavior change: one whose section the head removes. */
+export const removedSection = behaviorChangeRemoved;
 
 /** Any JSON value. */
 export type Json = null | boolean | number | string | Array<Json> | { [key: string]: Json };

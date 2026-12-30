@@ -39,6 +39,7 @@ example_deserializes! {
     anchor_example_deserializes: Anchor = "anchor";
     api_error_example_deserializes: ApiError = "api-error";
     behavior_change_example_deserializes: BehaviorChange = "behavior-change";
+    behavior_change_removed_example_deserializes: BehaviorChange = "behavior-change-removed";
     comparison_example_deserializes: Comparison = "comparison";
     coverage_example_deserializes: Coverage = "coverage";
     file_change_example_deserializes: FileChange = "file-change";
@@ -158,24 +159,24 @@ fn a_manifest_of_this_major_version_is_read() {
     assert_eq!(*manifest.schema_version, SCHEMA_VERSION);
 
     let mut later = self::manifest();
-    later["schemaVersion"] = json!("1.7.3");
+    later["schemaVersion"] = json!("2.7.3");
     later["addedLater"] = json!([]);
     read_snapshot_manifest(&later.to_string()).unwrap();
-    read_snapshot_manifest(&manifest_with_version(json!("01.0.0"))).unwrap();
+    read_snapshot_manifest(&manifest_with_version(json!("02.0.0"))).unwrap();
 }
 
 #[test]
 fn the_version_check_comes_before_deserialization() {
     // Nothing but the version is valid here, and the diagnostic is still the version's.
     for (version, advice) in [
-        ("2.0.0".to_owned(), "Update Mergemap to open it."),
+        ("3.0.0".to_owned(), "Update Mergemap to open it."),
         ("12.0.0".to_owned(), "Update Mergemap to open it."),
-        ("02.0.0".to_owned(), "Update Mergemap to open it."),
+        ("03.0.0".to_owned(), "Update Mergemap to open it."),
         (
             format!("{}.0.0", "9".repeat(400)),
             "Update Mergemap to open it.",
         ),
-        ("0.0.1".to_owned(), "Run the analysis again"),
+        ("1.0.0".to_owned(), "Run the analysis again"),
     ] {
         let error = read_snapshot_manifest(&json!({ "schemaVersion": version }).to_string())
             .unwrap_err()

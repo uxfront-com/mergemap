@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "1.0.0";
+export const SCHEMA_VERSION = "2.0.0";
 
 /**
  * One line of the newline-delimited exchange between the runner and the engine.
@@ -247,7 +247,10 @@ export interface BehaviorChange {
 	 * Null when the base has no authored text: Undocumented.
 	 */
 	baseText: string | null;
-	proposedText: string;
+	/**
+	 * Null when the head removes the section.
+	 */
+	proposedText: string | null;
 	origin: "authored" | "model";
 	evidenceIds: Array<string>;
 	verification: "verified" | "unverified" | "failed";
@@ -424,6 +427,10 @@ export interface SnapshotManifest {
 	systems: Array<System>;
 	subsystems: Array<Subsystem>;
 	files: Array<FileChange>;
+	/**
+	 * The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
+	 */
+	unchangedFiles: Array<UnchangedFile>;
 	edges: Array<DependencyEdge>;
 	coverage: Array<Coverage>;
 	evidenceIds: Array<string>;
@@ -436,4 +443,19 @@ export interface Subsystem {
 	id: string;
 	name: string;
 	systemId: string;
+}
+/**
+ * A file the comparison leaves as it is, at the one blob both revisions have.
+ */
+export interface UnchangedFile {
+	fileId: string;
+	/**
+	 * A string with something in it.
+	 */
+	path: string;
+	blob: string;
+	/**
+	 * Subsystem IDs: none for an unmapped file, two or more for ambiguous ownership.
+	 */
+	ownerIds: Array<string>;
 }

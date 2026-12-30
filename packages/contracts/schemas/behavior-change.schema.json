@@ -40,7 +40,8 @@
 			"type": ["string", "null"]
 		},
 		"proposedText": {
-			"type": "string"
+			"description": "Null when the head removes the section.",
+			"type": ["string", "null"]
 		},
 		"origin": {
 			"type": "string",

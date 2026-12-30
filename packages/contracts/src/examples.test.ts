@@ -1,16 +1,19 @@
 import { expect, test } from "vitest";
 
-import { examples } from "./test-support";
+import { examples, removedSection } from "./test-support";
 import { validate } from "./validate";
 import type { RecordName } from "./validate";
 
-const records = Object.entries(examples) as Array<[RecordName, unknown]>;
+const records = [
+	...Object.entries(examples),
+	["behavior-change", removedSection],
+] as Array<[RecordName, unknown]>;
 
 test.each(records)("%s example is valid", (record, example) => {
 	expect(validate(record, example)).toEqual({ ok: true, value: example });
 });
 
-// A reader on 1.0 accepts a document from 1.1, which may add an optional field.
+// A reader on 2.0 accepts a document from 2.1, which may add an optional field.
 test.each(records)("%s accepts a field this version doesn't know", (record, example) => {
 	expect(validate(record, { ...(example as object), addedLater: 1 }).ok).toBe(true);
 });
