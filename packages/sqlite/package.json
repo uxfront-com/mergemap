@@ -1,0 +1,22 @@
+{
+	"name": "@mergemap/sqlite",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"exports": "./src/index.ts",
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@mergemap/contracts": "workspace:*",
+		"@mergemap/review": "workspace:*"
+	},
+	"devDependencies": {
+		"@types/node": "^26.0.0",
+		"@uxfront/typescript-config": "catalog:",
+		"typescript": "catalog:",
+		"vite": "^8.4.6",
+		"vitest": "catalog:"
+	}
+}

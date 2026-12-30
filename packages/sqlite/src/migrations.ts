@@ -1,0 +1,39 @@
+// A file's version is the number of its migrations that have run, so a merged migration is never
+// edited, removed or moved. A change to a table is a new migration at the end of its list.
+
+/** The tables of `log.sqlite`: the marks, and the actions that haven't been sent. */
+export const logMigrations = [
+	`CREATE TABLE marks (
+		position INTEGER PRIMARY KEY,
+		review_id TEXT NOT NULL,
+		reviewer_id TEXT NOT NULL,
+		comparison_id TEXT NOT NULL,
+		file_id TEXT NOT NULL,
+		record TEXT NOT NULL,
+		UNIQUE (review_id, reviewer_id, comparison_id, file_id)
+	) STRICT;
+	CREATE TABLE operations (
+		sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+		actor_id TEXT NOT NULL,
+		operation_id TEXT NOT NULL,
+		marks TEXT NOT NULL,
+		UNIQUE (actor_id, operation_id)
+	) STRICT;`,
+];
+
+/** The tables of `index.sqlite`: the cached snapshots, and the patches of each. */
+export const indexMigrations = [
+	`CREATE TABLE snapshots (
+		sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+		snapshot_id TEXT NOT NULL UNIQUE,
+		comparison_id TEXT NOT NULL,
+		manifest TEXT NOT NULL
+	) STRICT;
+	CREATE INDEX snapshots_by_comparison ON snapshots (comparison_id, sequence);
+	CREATE TABLE patches (
+		snapshot_id TEXT NOT NULL,
+		file_id TEXT NOT NULL,
+		text TEXT NOT NULL,
+		PRIMARY KEY (snapshot_id, file_id)
+	) STRICT;`,
+];
