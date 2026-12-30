@@ -477,6 +477,7 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 
 .impact-map-tools {
 	display: flex;
+	flex-wrap: wrap;
 }
 
 .impact-map-stage {

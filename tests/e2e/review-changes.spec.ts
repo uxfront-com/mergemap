@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
 
 import type { BehaviorChange, Pattern, SnapshotManifest } from "../../packages/contracts/src/index";
+import { tabKey, tabTo } from "./keyboard";
 
 const changes = "/reviews/pr-482/review-changes";
 const patterns = "/reviews/scale%2Fpatterns/review-changes";
@@ -1190,57 +1191,71 @@ test("C22: a whole review by pointer", async ({ page }) => {
 	expect(await violations(page)).toEqual([]);
 });
 
-/** Presses Tab until something has the focus. A person who can't see how far would give up. */
-async function tabTo(page: Page, target: Locator, most = 40): Promise<void> {
-	for (let presses = 0; presses < most; presses += 1) {
-		if (await target.evaluate((element) => element === document.activeElement).catch(() => false)) {
-			return;
+for (const [size, viewport] of [
+	["desktop", { width: 1440, height: 900 }],
+	["phone", { width: 390, height: 844 }],
+] as const) {
+	test(`C22: a whole review by keyboard from Tree, with no canvas, on a ${size}`, async ({
+		page,
+	}) => {
+		await page.setViewportSize(viewport);
+		await page.addInitScript(() => {
+			HTMLCanvasElement.prototype.getContext = () => null;
+		});
+		await open(page, changes);
+		await tabTo(page, map(page).getByRole("button", { name: "Tree" }));
+		await page.keyboard.press("Enter");
+		await tabTo(page, rowOf(page, "Core Engine"));
+		await page.keyboard.press("Enter");
+		await expect.poll(() => parameter(page, "scope")).toBe("system");
+		await expect(scopes(page).locator("[aria-current]")).toHaveText("Core Engine");
+		if (size === "phone") {
+			// The system's first file took the navigator's place.
+			await expect(page.locator(".reader")).toBeFocused();
+			await tabTo(page, button(page, "Show the navigator"));
+			await page.keyboard.press("Enter");
+			await page.keyboard.press(`Shift+${tabKey(page)}`);
 		}
-		await page.keyboard.press("Tab");
-	}
-	await expect(target).toBeFocused();
-}
-
-test("C22: a whole review by keyboard, with no canvas", async ({ page }) => {
-	await page.addInitScript(() => {
-		HTMLCanvasElement.prototype.getContext = () => null;
+		await expect(navigator(page).locator("[role=treeitem]:focus")).toHaveCount(1);
+		await page.keyboard.press("Home");
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("ArrowDown");
+		await expect(rowOf(page, "executor.ts")).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect.poll(() => parameter(page, "file")).toBe("file_executor");
+		const statement = behavior(page).getByRole("button", { name: "executor.ts, line 78" });
+		await tabTo(page, statement);
+		await page.keyboard.press("Enter");
+		await expect(line(page, "new-78")).toBeFocused();
+		await page.keyboard.press(tabKey(page));
+		await expect(button(page, "Comment on line 78")).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(editor(page)).toBeFocused();
+		await page.keyboard.type("Does this hold for a cancelled step?");
+		expect(await violations(page)).toEqual([]);
+		await tabTo(page, button(page, "Add comment"));
+		await page.keyboard.press("Enter");
+		await expect(below(page, "new-78")).toContainText("Does this hold for a cancelled step?");
+		await tabTo(page, button(page, "Mark & next"));
+		await page.keyboard.press("Enter");
+		await expectProgress(page, 1, 18);
+		// On a phone the focus went on to the next file.
+		await (size === "phone"
+			? tabTo(page, button(page, "Finish review"))
+			: page.keyboard.press(`Shift+${tabKey(page)}`));
+		await expect(button(page, "Finish review")).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(dialog(page).getByRole("radio", { name: "Comment" })).toBeFocused();
+		// Safari doesn't go from the first choice to the last.
+		await page.keyboard.press("ArrowDown");
+		await page.keyboard.press("ArrowDown");
+		await expect(dialog(page).getByRole("radio", { name: "Request changes" })).toBeChecked();
+		await page.keyboard.press(tabKey(page));
+		await page.keyboard.type("See my comment.");
+		expect(await violations(page)).toEqual([]);
+		await tabTo(page, button(page, "Save decision"));
+		await page.keyboard.press("Enter");
+		await expect(page.locator(".review-decision")).toContainText("Changes requested at");
+		expect(await violations(page)).toEqual([]);
 	});
-	await open(page, changes);
-	await tabTo(page, map(page).getByRole("button", { name: "Tree" }));
-	await page.keyboard.press("Enter");
-	const first = navigator(page).getByRole("treeitem", { name: "Core Engine" });
-	await tabTo(page, first);
-	await page.keyboard.press("ArrowDown");
-	await page.keyboard.press("ArrowDown");
-	await page.keyboard.press("Enter");
-	await expect.poll(() => parameter(page, "file")).toBe("file_executor");
-	const statement = behavior(page).getByRole("button", { name: "executor.ts, line 78" });
-	await tabTo(page, statement);
-	await page.keyboard.press("Enter");
-	await expect(line(page, "new-78")).toBeFocused();
-	await page.keyboard.press("Tab");
-	await expect(button(page, "Comment on line 78")).toBeFocused();
-	await page.keyboard.press("Enter");
-	await expect(editor(page)).toBeFocused();
-	await page.keyboard.type("Does this hold for a cancelled step?");
-	expect(await violations(page)).toEqual([]);
-	await tabTo(page, button(page, "Add comment"));
-	await page.keyboard.press("Enter");
-	await expect(below(page, "new-78")).toContainText("Does this hold for a cancelled step?");
-	await tabTo(page, button(page, "Mark & next"));
-	await page.keyboard.press("Enter");
-	await expectProgress(page, 1, 18);
-	await page.keyboard.press("Shift+Tab");
-	await expect(button(page, "Finish review")).toBeFocused();
-	await page.keyboard.press("Enter");
-	await expect(dialog(page).getByRole("radio", { name: "Comment" })).toBeFocused();
-	await page.keyboard.press("ArrowUp");
-	await expect(dialog(page).getByRole("radio", { name: "Request changes" })).toBeChecked();
-	await page.keyboard.press("Tab");
-	await page.keyboard.type("See my comment.");
-	expect(await violations(page)).toEqual([]);
-	await tabTo(page, button(page, "Save decision"));
-	await page.keyboard.press("Enter");
-	await expect(page.locator(".review-decision")).toContainText("Changes requested at");
-	expect(await violations(page)).toEqual([]);
-});
+}

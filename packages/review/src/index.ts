@@ -5,7 +5,7 @@ export { behaviorDigest, contextDigest, patchDigest, splitLines } from "./digest
 export { applyBatch, isActive, isComplete, markFile, undoBatch, unmarkFile } from "./marks";
 export type { BatchRequest, BatchResult, MarkRequest } from "./marks";
 export { memoryMarkStore } from "./memory";
-export { changedLinesOf, filePatch, locate } from "./patch";
+export { changedLinesOf, filePatch, isOnOtherRevision, locate } from "./patch";
 export type { Location } from "./patch";
 export { exceptionReasons, matchPatterns } from "./patterns";
 export type { PatternRule, RuleEdit } from "./patterns";

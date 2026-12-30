@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MessageSquarePlus, MessageSquareText, Square, SquareCheck } from "@lucide/vue";
 import type { Anchor, Evidence } from "@mergemap/contracts";
+import { isOnOtherRevision } from "@mergemap/review";
 import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 
@@ -19,6 +20,7 @@ import type { Comment } from "../stores/work";
 import CommentEditor from "./CommentEditor.vue";
 import CommentNote from "./CommentNote.vue";
 import EvidenceNote from "./EvidenceNote.vue";
+import { useMeasuredHeight } from "./measured-height";
 import { stepTo } from "./step-focus";
 
 /** One file at a time, so the reader keys it by the file's ID. */
@@ -120,6 +122,7 @@ const commentLabel = (name: string, where: string): string =>
 	`${draftNames.value.has(name) ? "Continue your draft" : "Comment"} on ${where}`;
 
 const section = useTemplateRef("section");
+useMeasuredHeight(useTemplateRef("head"), "--diff-head");
 const opener = (name: string) =>
 	section.value?.querySelector<HTMLElement>(`[data-comment-on="${name}"]`);
 
@@ -183,9 +186,23 @@ watch(
 	{ immediate: true },
 );
 
+/**
+ * The open review step's place, when that's on another revision. The address then has no line and
+ * no anchor to say so. Only Plan opens a step: another view keeps its path and opens a file.
+ */
+const stepElsewhere = computed(() => {
+	const file = change.value;
+	const isStep = selected.view === "plan" && !selected.line && !selected.anchor;
+	return file && isStep
+		? selected.path?.stops.find(
+				({ fileId, anchor }) => fileId === file.fileId && isOnOtherRevision(file, anchor),
+			)?.anchor
+		: undefined;
+});
+
 /** The place a link last led to. The address holds the first line of it alone. */
 const followed = shallowRef<Anchor>();
-/** What the address selects in this file: a line, the evidence's or a statement's. */
+/** What the address selects in this file: a line, the evidence's, a statement's or a step's. */
 const cited = computed(() => {
 	if (lineAnchor.value !== undefined) {
 		const isFollowed = followed.value && isSamePlace(followed.value, lineAnchor.value);
@@ -195,7 +212,7 @@ const cited = computed(() => {
 	const record =
 		review.evidence.find((evidence) => evidence.id === id) ??
 		review.behaviorChanges.find((behavior) => behavior.id === id);
-	return record?.anchors.find(onFile);
+	return record?.anchors.find(onFile) ?? stepElsewhere.value;
 });
 const citedLines = computed(() =>
 	cited.value === undefined || ready.value === undefined || change.value === undefined
@@ -231,7 +248,7 @@ let takesFocus = false;
 /** Brings what the address selects into view. A place with no line shows from the top. */
 async function reveal(): Promise<void> {
 	await nextTick();
-	if (selected.line === undefined && selected.anchor === undefined) {
+	if (takesFocus && selected.line === undefined && selected.anchor === undefined) {
 		// What's on no line of the diff is above its first one.
 		section.value?.scrollIntoView({ block: "start" });
 		section.value?.focus({ preventScroll: true });
@@ -278,7 +295,7 @@ defineExpose({
 
 <template>
 	<section ref="section" class="diff" tabindex="-1" aria-labelledby="code-diff-title">
-		<header class="diff-head">
+		<header ref="head" class="diff-head">
 			<h3 id="code-diff-title">Code diff</h3>
 			<p class="diff-path" :title="file.path">
 				<bdi>{{ file.path }}</bdi>

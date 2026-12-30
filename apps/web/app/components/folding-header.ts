@@ -1,0 +1,72 @@
+import { onBeforeUnmount, onMounted, ref } from "vue";
+import type { ShallowRef } from "vue";
+
+import { foldHeader } from "../review/header-fold";
+
+type Part = Readonly<ShallowRef<HTMLElement | null>>;
+
+/**
+ * Folds the page's sticky header down to its title, where the style sheet makes it stick. The
+ * browser does the folding, from the variables this keeps on the header's parent:
+ *
+ * - `--header-fold` is how far above the page's edge the header sticks.
+ * - `--header-cover` is how much of the page's top it covers there.
+ *
+ * Only a header opened part-way down folds by script, until it's folded again.
+ */
+export function useFoldingHeader(header: Part, title: Part) {
+	const isFolded = ref(false);
+	let height = 0;
+	let travel = 0;
+	let openedAt = 0;
+	/** Where the page was last seen. A browser scrolls to what Tab reaches before it says so. */
+	let position = 0;
+
+	function follow(): void {
+		position = window.scrollY;
+		const fold = foldHeader(position, travel, openedAt);
+		openedAt = fold.openedAt;
+		isFolded.value = travel > 0 && fold.folded === travel;
+		const above = openedAt > 0 ? fold.folded : travel;
+		const style = header.value?.parentElement?.style;
+		style?.setProperty("--header-fold", `${above}px`);
+		style?.setProperty("--header-cover", `${height - above}px`);
+	}
+	function measure(): void {
+		if (header.value === null || title.value === null) {
+			return;
+		}
+		const isSticky = getComputedStyle(header.value).position === "sticky";
+		const box = header.value.getBoundingClientRect();
+		height = isSticky ? box.height : 0;
+		travel = isSticky ? title.value.getBoundingClientRect().top - box.top : 0;
+		follow();
+	}
+	/** Opens the header where the page is, and moves the page along, so its text stays under it. */
+	function open(): void {
+		const { folded } = foldHeader(position, travel, openedAt);
+		if (folded > 0) {
+			openedAt = position - folded;
+			window.scrollTo({ top: openedAt, behavior: "instant" });
+			follow();
+		}
+	}
+
+	let observer: ResizeObserver | undefined;
+	onMounted(() => {
+		observer = new ResizeObserver(measure);
+		if (header.value !== null) {
+			observer.observe(header.value, { box: "border-box" });
+		}
+		window.addEventListener("scroll", follow, { passive: true });
+		// A window can get too low for a sticky header without changing the header's size.
+		window.addEventListener("resize", measure);
+	});
+	onBeforeUnmount(() => {
+		observer?.disconnect();
+		window.removeEventListener("scroll", follow);
+		window.removeEventListener("resize", measure);
+	});
+
+	return { isFolded, open };
+}

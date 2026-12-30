@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { Pattern, ReviewMark, ReviewPath, ReviewPathStop } from "@mergemap/contracts";
+import { isOnOtherRevision } from "@mergemap/review";
 import { UiButton } from "@mergemap/ui";
-import { computed, useId } from "vue";
+import { computed, nextTick, useId, useTemplateRef } from "vue";
 
 import type { Selection, View } from "../review/address";
 import { activeBatches, incompleteFiles, previewGroup } from "../review/groups";
@@ -33,7 +34,9 @@ const emit = defineEmits<{
 	/** Opens a file, or another view or list with no file. */
 	select: [change: Partial<Selection>];
 	group: [pattern: Pattern];
-	undo: [batchId: string];
+	undo: [batchId: string, patternId: string];
+	/** Opens Tree and goes to it, from a button that goes away with this view. */
+	tree: [];
 }>();
 const filter = defineModel<Filter>("filter", { required: true });
 
@@ -111,10 +114,14 @@ function doneOf(files: Array<{ fileId: string }>): string {
 }
 const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
 
-function openStop(
-	{ id: pathId }: ReviewPath,
-	{ fileId, anchor: { target } }: ReviewPathStop,
-): void {
+/** Opens a step at its line. One on another revision has none here, and the diff says so. */
+function openStop({ id: pathId }: ReviewPath, { fileId, anchor }: ReviewPathStop): void {
+	const file = changed.value.get(fileId);
+	if (file !== undefined && isOnOtherRevision(file, anchor)) {
+		emit("select", { fileId, pathId, line: undefined, anchorId: undefined });
+		return;
+	}
+	const { target } = anchor;
 	emit("select", {
 		fileId,
 		pathId,
@@ -142,6 +149,13 @@ const isEmpty = computed(
 			0,
 );
 const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...part });
+const search = useTemplateRef("search");
+/** Its button goes away with the filter, so the focus goes to the search. */
+async function clearFilter(): Promise<void> {
+	filter.value = noFilter();
+	await nextTick();
+	search.value?.focus();
+}
 </script>
 
 <template>
@@ -158,6 +172,7 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 				/>
 			</div>
 			<input
+				ref="search"
 				class="navigator-search"
 				type="search"
 				aria-label="Search files and behavior"
@@ -183,13 +198,13 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 		<div class="navigator-list">
 			<div v-if="isEmpty" class="navigator-empty">
 				<p>No file matches here.</p>
-				<UiButton label="Clear the search and filters" @click="filter = noFilter()" />
+				<UiButton label="Clear the search and filters" @click="clearFilter" />
 			</div>
 
 			<template v-else-if="selected.view === 'plan'">
 				<div v-if="review.paths.length === 0" class="navigator-empty">
 					<p>This review has no path. Tree lists every changed file.</p>
-					<UiButton label="Open Tree" @click="emit('select', { view: 'tree' })" />
+					<UiButton label="Open Tree" @click="emit('tree')" />
 				</div>
 				<section
 					v-for="{ path, stops, done } in paths"
@@ -221,7 +236,7 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 						{{ filesText(unplanned) }} {{ unplanned === 1 ? "isn't" : "aren't" }} on a path. Tree
 						lists every changed file.
 					</p>
-					<UiButton label="Open Tree" @click="emit('select', { view: 'tree' })" />
+					<UiButton label="Open Tree" @click="emit('tree')" />
 				</div>
 			</template>
 
@@ -261,15 +276,17 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 						<p v-else-if="group.unreviewed.length === 0">Every file of this group is reviewed.</p>
 						<UiButton
 							v-else
+							class="nav-group-review"
 							:label="`Review as a group: ${filesText(group.unreviewed.length)}`"
 							@click="emit('group', group.pattern)"
 						/>
 						<UiButton
 							v-for="{ batchId, count } in group.batches"
 							:key="batchId"
+							:data-batch="batchId"
 							:label="`Undo ${count} ${count === 1 ? 'mark' : 'marks'}`"
 							variant="quiet"
-							@click="emit('undo', batchId)"
+							@click="emit('undo', batchId, group.pattern.id)"
 						/>
 						<template v-if="group.exceptions.length > 0">
 							<h4>Not in the group: {{ filesText(group.pattern.exceptions.length) }}</h4>
@@ -336,6 +353,7 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 <style>
 .navigator {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	grid-template-rows: auto minmax(0, 1fr);
 	min-block-size: 0;
 	min-inline-size: 0;
@@ -344,6 +362,7 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 
 .navigator-head {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--ui--spacing--sm);
 	padding: var(--ui--spacing--sm) var(--ui--spacing--md);
 	border-block-end: 1px solid var(--ui--base--line);
@@ -352,6 +371,7 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 .navigator-views,
 .navigator-filters {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--ui--spacing--xs);
 }
@@ -425,6 +445,7 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 
 .nav-group {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--ui--spacing--sm);
 	padding: var(--ui--spacing--sm);
 }
@@ -465,6 +486,13 @@ const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...
 .nav-row[aria-current] {
 	background: var(--ui--base--raised);
 	box-shadow: inset 2px 0 0 var(--ui--focus--ring);
+}
+
+/* The page scrolls here, and the list with it. */
+@media (max-width: 56rem) {
+	.navigator-list {
+		overflow-y: visible;
+	}
 }
 
 @media (pointer: coarse) {

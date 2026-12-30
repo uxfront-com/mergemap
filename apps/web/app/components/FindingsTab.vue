@@ -256,7 +256,7 @@ async function choose(anchorId: string): Promise<void> {
 .finding-detail > h3 {
 	max-inline-size: 60ch;
 	font-size: var(--ui--typography--title);
-	scroll-margin-block-start: var(--ui--spacing--lg);
+	scroll-margin-block-start: calc(var(--header-cover, 0px) + var(--ui--spacing--lg));
 }
 
 @media (max-width: 56rem) {
