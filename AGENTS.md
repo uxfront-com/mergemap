@@ -1,6 +1,6 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, and one placeholder that later work fills: `crates/engine`.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, and one placeholder that later work fills: `crates/engine`.
 
 ## Layout
 
@@ -10,6 +10,8 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 | `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                 |
 | `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`  |
 | `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                        |
+| `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo    |
+| `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                  |
 | `tests/`                  | Checks on the repository itself: the licence test, the boundary test and the stale check on the generated TypeScript             |
 | `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                           |
 
@@ -33,7 +35,7 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 
 The narrower loops:
 
-- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`.
+- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review` and `@mergemap/graph`.
 - **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`.
 - **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
 - **The licence test:** `pnpm exec vitest run tests/licences.test.ts`.
@@ -71,3 +73,4 @@ Nothing here is published yet. Every package is `"private": true` and every crat
 - `LICENSE.md`, before you add a package or a crate.
 - `.github/workflows/ci.yml`, for what CI does around the gate line.
 - `packages/contracts/schemas/`, before you read or write a review record. `common.schema.json` holds what the records share.
+- `packages/review/src/digest.ts`, before you compute an anchor's `contextDigest` or a pattern's `manifestDigest`. It holds the one definition of each.

@@ -1,0 +1,176 @@
+import { InvalidDocumentError, validate } from "@mergemap/contracts";
+import type { Anchor } from "@mergemap/contracts";
+import { expect, test } from "vitest";
+
+import { checkAnchor, resolveAnchor } from "./anchors";
+import { contextDigest, splitLines } from "./digest";
+import { digestOf, objectId } from "./test-support";
+
+const oldBlob = objectId("1");
+const newBlob = objectId("2");
+
+/** An anchor on lines of a blob, with the digest those lines have there. */
+async function anchorOn(lines: Array<string>, startLine: number, endLine: number): Promise<Anchor> {
+	return {
+		comparisonId: "cmp_1",
+		fileId: "file_a",
+		blob: oldBlob,
+		state: "current",
+		target: {
+			kind: "lines",
+			side: "new",
+			startLine,
+			endLine,
+			contextDigest: await contextDigest(lines, startLine, endLine),
+		},
+	};
+}
+
+const numbered = (count: number, prefix = "line"): string =>
+	Array.from({ length: count }, (_, index) => `${prefix} ${index + 1}\n`).join("");
+
+const before = splitLines(numbered(12));
+
+test("checkAnchor rejects an endLine before its startLine", async () => {
+	const anchor = await anchorOn(before, 5, 6);
+	const backwards = { ...anchor, target: { ...anchor.target, startLine: 6, endLine: 5 } };
+
+	expect(checkAnchor(backwards)).toEqual({
+		ok: false,
+		issues: [{ path: "/target/endLine", message: "must be at or after startLine 6" }],
+	});
+});
+
+test("checkAnchor accepts one line, a range and a file target", async () => {
+	const anchor = await anchorOn(before, 5, 5);
+
+	expect(checkAnchor(anchor)).toEqual({ ok: true, value: anchor });
+	expect(checkAnchor(await anchorOn(before, 5, 6)).ok).toBe(true);
+	expect(checkAnchor({ ...anchor, target: { kind: "file" } }).ok).toBe(true);
+});
+
+test("checkAnchor gives the contract's own issues for a document that is no anchor", () => {
+	expect(checkAnchor({ target: { kind: "lines", startLine: 6, endLine: 5 } })).toEqual(
+		validate("anchor", { target: { kind: "lines", startLine: 6, endLine: 5 } }),
+	);
+	expect(checkAnchor(null).ok).toBe(false);
+});
+
+test("resolveAnchor moves an anchor to the line its context digest matches", async () => {
+	const anchor = await anchorOn(before, 7, 8);
+	const after = splitLines(`added 1\nadded 2\n${numbered(12)}`);
+
+	expect(await resolveAnchor(anchor, { id: newBlob, lines: after })).toEqual({
+		...anchor,
+		blob: newBlob,
+		state: "current",
+		target: { ...anchor.target, startLine: 9, endLine: 10 },
+	});
+});
+
+test("resolveAnchor reports an anchor whose context digest matches nowhere as obsolete", async () => {
+	const anchor = await anchorOn(before, 7, 7);
+	// Other text stands at line 7, so only the line number could attach it there.
+	const after = splitLines(numbered(12, "other"));
+
+	expect(await resolveAnchor(anchor, { id: newBlob, lines: after })).toEqual({
+		...anchor,
+		blob: oldBlob,
+		state: "obsolete",
+	});
+});
+
+test("resolveAnchor reports an anchor on a deleted line as obsolete when the same line stands elsewhere", async () => {
+	const guarded = splitLines(
+		"function f(id, row) {\n\tif (!id) {\n\t\treturn null;\n\t}\n\tload(row);\n\tif (row.deleted) {\n\t\treturn null;\n\t}\n\treturn row;\n}\n",
+	);
+	const firstGuardDeleted = splitLines(
+		"function f(id, row) {\n\tload(row);\n\tif (row.deleted) {\n\t\treturn null;\n\t}\n\treturn row;\n}\n",
+	);
+	const anchor = await anchorOn(guarded, 3, 3);
+
+	expect(await resolveAnchor(anchor, { id: newBlob, lines: firstGuardDeleted })).toEqual({
+		...anchor,
+		state: "obsolete",
+	});
+});
+
+test("resolveAnchor reports an anchor whose digest matches two ranges as outdated", async () => {
+	const block = numbered(7);
+	const anchor = await anchorOn(splitLines(block), 4, 4);
+	const twice = splitLines(`${block}between\n${block}`);
+
+	expect(await resolveAnchor(anchor, { id: newBlob, lines: twice })).toEqual({
+		...anchor,
+		state: "outdated",
+	});
+});
+
+test("resolveAnchor keeps an anchor at its own lines on its own blob", async () => {
+	const block = numbered(7);
+	const twice = splitLines(`${block}between\n${block}`);
+	// The same lines stand twice, and the anchor's own blob settles which it is on.
+	const anchor = { ...(await anchorOn(twice, 12, 12)), state: "outdated" as const };
+
+	expect(await resolveAnchor(anchor, { id: oldBlob, lines: twice })).toEqual({
+		...anchor,
+		state: "current",
+	});
+});
+
+test("resolveAnchor never trusts its own blob's line number without the digest", async () => {
+	const anchor = await anchorOn(before, 7, 7);
+	const wrong = { ...anchor, target: { ...anchor.target, contextDigest: digestOf("9") } };
+	const pastTheEnd = { ...anchor, target: { ...anchor.target, startLine: 40, endLine: 40 } };
+
+	expect(await resolveAnchor(wrong, { id: oldBlob, lines: before })).toEqual({
+		...wrong,
+		state: "obsolete",
+	});
+	// Its digest still stands at line 7, so it moves there.
+	expect(await resolveAnchor(pastTheEnd, { id: oldBlob, lines: before })).toEqual(anchor);
+});
+
+test("resolveAnchor reports an anchor as obsolete on an empty blob and on a shorter one", async () => {
+	const anchor = await anchorOn(before, 3, 9);
+
+	expect((await resolveAnchor(anchor, { id: newBlob, lines: [] })).state).toBe("obsolete");
+	expect((await resolveAnchor(anchor, { id: newBlob, lines: before.slice(0, 5) })).state).toBe(
+		"obsolete",
+	);
+});
+
+test("resolveAnchor moves a file anchor to the given blob", async () => {
+	const anchor: Anchor = { ...(await anchorOn(before, 1, 1)), target: { kind: "file" } };
+
+	expect(await resolveAnchor({ ...anchor, state: "obsolete" }, { id: newBlob, lines: [] })).toEqual(
+		{
+			...anchor,
+			blob: newBlob,
+			state: "current",
+		},
+	);
+});
+
+test("resolveAnchor returns an anchor the contract accepts", async () => {
+	const anchor = await anchorOn(before, 7, 8);
+	const blobs = [
+		{ id: newBlob, lines: splitLines(`added\n${numbered(12)}`) },
+		{ id: newBlob, lines: splitLines(numbered(12, "other")) },
+		{ id: oldBlob, lines: before },
+	];
+
+	for (const blob of blobs) {
+		const resolved = await resolveAnchor(anchor, blob);
+		expect(validate("anchor", resolved)).toEqual({ ok: true, value: resolved });
+	}
+});
+
+test("resolveAnchor throws for an anchor whose endLine is before its startLine", async () => {
+	const anchor = await anchorOn(before, 5, 6);
+	const backwards = { ...anchor, target: { ...anchor.target, startLine: 6, endLine: 5 } };
+
+	await expect(resolveAnchor(backwards, { id: oldBlob, lines: before })).rejects.toThrow(
+		InvalidDocumentError,
+	);
+});

@@ -1,0 +1,71 @@
+import { byCodePoint } from "./order";
+
+/** How many lines above and below a range its context digest covers. Git's default context. */
+export const CONTEXT_LINES = 3;
+
+/**
+ * Splits a text into lines that keep their `\n`, so the text is exactly its lines put together.
+ * The last line has no `\n` when the text doesn't end with one, and an empty text has no lines.
+ */
+export function splitLines(text: string): Array<string> {
+	return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+/** The SHA-256 of a text's UTF-8 bytes, as the contract writes a digest. */
+async function sha256(text: string): Promise<string> {
+	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+	const hex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0"));
+	return `sha256:${hex.join("")}`;
+}
+
+/** Whether lines `startLine` to `endLine`, counted from 1, are a range of this many lines. */
+export function isRange(length: number, startLine: number, endLine: number): boolean {
+	return (
+		Number.isInteger(startLine) &&
+		Number.isInteger(endLine) &&
+		startLine >= 1 &&
+		endLine >= startLine &&
+		endLine <= length
+	);
+}
+
+/**
+ * The digest of a line range with the lines around it: `CONTEXT_LINES` above and as many below,
+ * or as many as the text has. An anchor carries it, so it never attaches by line number alone.
+ *
+ * @param lines A blob's lines, as `splitLines` gives them.
+ * @throws RangeError, as a rejection, when the text has no such lines.
+ */
+export async function contextDigest(
+	lines: Array<string>,
+	startLine: number,
+	endLine: number,
+): Promise<string> {
+	if (!isRange(lines.length, startLine, endLine)) {
+		throw new RangeError(
+			`A text of ${lines.length} lines has no lines ${startLine} to ${endLine}.`,
+		);
+	}
+	const before = lines.slice(Math.max(0, startLine - 1 - CONTEXT_LINES), startLine - 1);
+	const range = lines.slice(startLine - 1, endLine);
+	const after = lines.slice(endLine, endLine + CONTEXT_LINES);
+	return sha256(JSON.stringify([before.join(""), range.join(""), after.join("")]));
+}
+
+/**
+ * The digest of a pattern's candidate manifest. A changed patch, candidate, rule version or
+ * comparison each give a new one, which is how a stale preview is found.
+ *
+ * @param candidates Each candidate's file ID and patch digest, in any order.
+ */
+export function manifestDigest(
+	ruleId: string,
+	ruleVersion: string,
+	comparisonId: string,
+	candidates: Array<{ fileId: string; patchDigest: string }>,
+): Promise<string> {
+	const pairs = candidates
+		.map(({ fileId, patchDigest }) => [fileId, patchDigest] as const)
+		.sort(([a], [b]) => byCodePoint(a, b));
+	return sha256(JSON.stringify([ruleId, ruleVersion, comparisonId, pairs]));
+}
