@@ -31,6 +31,11 @@ export function isActive(mark: ReviewMark): boolean {
 	return mark.history.at(-1)?.kind === "marked";
 }
 
+/** Whether a file's whole change is here, which marking it with its group needs. */
+export function isComplete({ patch, coverage }: FileChange): boolean {
+	return patch === "complete" && coverage === "complete";
+}
+
 const byFileId = (a: ReviewMark, b: ReviewMark): number => byCodePoint(a.fileId, b.fileId);
 
 const idsOf = (marks: Array<ReviewMark>): Array<string> =>
@@ -166,7 +171,7 @@ export function applyBatch(
 		const files = new Map(current.files.map((file) => [file.fileId, file]));
 		const complete = (fileId: string) => {
 			const file = files.get(fileId);
-			return file?.patch === "complete" && file.coverage === "complete" ? file : undefined;
+			return file !== undefined && isComplete(file) ? file : undefined;
 		};
 		const incomplete = matches.map(({ fileId }) => fileId).filter((fileId) => !complete(fileId));
 		if (incomplete.length > 0) {
