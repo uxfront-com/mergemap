@@ -1,0 +1,519 @@
+<script setup lang="ts">
+import { PanelLeft } from "@lucide/vue";
+import type { Pattern } from "@mergemap/contracts";
+import type { TerrainPoint, View as MapView } from "@mergemap/terrain";
+import { UiButton } from "@mergemap/ui";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+
+import type { FileLine, Selection } from "../review/address";
+import { previewGroup } from "../review/groups";
+import type { GroupPreview } from "../review/groups";
+import { mapSelection } from "../review/map-selection";
+import { fileNames } from "../review/map-text";
+import { contextOf, isFiltering, nextUnreviewed, orderOf } from "../review/navigator";
+import type { Filter } from "../review/navigator";
+import type { CitedPlace } from "../review/places";
+import type { Review } from "../review/provider";
+import type { Selected } from "../review/selection";
+import { usePatchStore } from "../stores/patch";
+import { useReviewProvider } from "../stores/review";
+import { useSelectionStore } from "../stores/selection";
+import { useWorkStore } from "../stores/work";
+import BehaviorDiff from "./BehaviorDiff.vue";
+import CodeDiff from "./CodeDiff.vue";
+import GroupDialog from "./GroupDialog.vue";
+import ImpactMap from "./ImpactMap.vue";
+import ReviewNavigator from "./ReviewNavigator.vue";
+
+const { review, selected } = defineProps<{
+	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
+	review: Review;
+	selected: Selected;
+	/** The saved decision in words, with its revision. */
+	decided?: string;
+}>();
+const emit = defineEmits<{ finish: [] }>();
+const mapView = defineModel<MapView>("mapView");
+const filter = defineModel<Filter>("filter", { required: true });
+
+const provider = useReviewProvider();
+const selection = useSelectionStore();
+const work = useWorkStore();
+const patches = usePatchStore();
+
+const { files } = review.manifest;
+const names = fileNames(review.manifest);
+const changedLines = Object.fromEntries(
+	files.flatMap(({ fileId, changedLines: lines }) =>
+		lines === undefined ? [] : [[fileId, lines.added + lines.removed]],
+	),
+);
+
+const file = computed(() => selected.file);
+const fileId = computed(() => selected.file?.fileId);
+const isChanged = computed(() => files.some((changed) => changed.fileId === fileId.value));
+
+/** What the last action did, for the bar and for a screen reader. */
+const message = ref("");
+
+const reader = useTemplateRef("reader");
+const code = useTemplateRef("code");
+const navigator = useTemplateRef("navigator");
+/** On a narrow page the navigator and the reader take turns. A wide one always shows both. */
+const isNavigatorOpen = ref(fileId.value === undefined);
+
+function loadPatch(): void {
+	if (fileId.value !== undefined && isChanged.value) {
+		void patches.open(review, fileId.value);
+	}
+}
+// Only another file loads a diff. Another scope or view leaves the open one as it is.
+watch(
+	fileId,
+	() => {
+		loadPatch();
+		reader.value?.scrollTo({ top: 0 });
+	},
+	{ immediate: true },
+);
+
+/** Goes to the reader, where it took the navigator's place. */
+async function showReader(): Promise<void> {
+	isNavigatorOpen.value = false;
+	await nextTick();
+	if (navigator.value?.offsetParent === null) {
+		reader.value?.focus();
+	}
+}
+async function open(change: Partial<Selection>): Promise<void> {
+	message.value = "";
+	await selection.select(change);
+	if (change.fileId !== undefined) {
+		await showReader();
+	}
+}
+function openPoint(point: TerrainPoint): void {
+	const opened = mapSelection(review.manifest, point, fileId.value);
+	if (opened !== undefined) {
+		void open(opened);
+	}
+}
+/** Opens Tree, and goes to it: its button is in the navigator, which a narrow page may hide. */
+async function openTree(): Promise<void> {
+	await selection.select({ view: "tree" });
+	isNavigatorOpen.value = true;
+	await nextTick();
+	navigator.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+}
+/** Follows a statement or a finding to its line, and takes the focus along. */
+async function follow({ change }: CitedPlace): Promise<void> {
+	await selection.select(change);
+	await nextTick();
+	code.value?.land();
+}
+
+const anchorOf = (line?: FileLine) => provider.anchor(review, fileId.value ?? "", line);
+
+const next = (marked: ReadonlySet<string>) =>
+	nextUnreviewed(orderOf(selected.view, review), marked, fileId.value);
+async function markAndGoOn(): Promise<void> {
+	const marked = fileId.value;
+	if (marked === undefined) {
+		return;
+	}
+	const following = next(work.marked);
+	await work.mark(marked);
+	const name = names.get(marked) ?? marked;
+	if (following === undefined) {
+		message.value = `${name} is reviewed. No unreviewed file is left.`;
+		return;
+	}
+	await openNext(following);
+	message.value = `${name} is reviewed. ${names.get(following) ?? following} is open.`;
+}
+async function openNext(following: string): Promise<void> {
+	const { pathId, patternId } = selection.address.selection;
+	const context = contextOf(selected.view, review, following, { pathId, patternId });
+	await selection.select({ fileId: following, ...context });
+	await showReader();
+}
+function start(): void {
+	const first = next(work.marked);
+	if (first !== undefined) {
+		void openNext(first);
+	}
+}
+
+const preview = shallowRef<GroupPreview>();
+const isStale = ref(false);
+function show(pattern: Pattern): void {
+	isStale.value = false;
+	preview.value = previewGroup(pattern, work.marked);
+}
+/** Shows the group as the review has it now. One the review no longer has is closed. */
+function refresh(): void {
+	const id = preview.value?.pattern.id;
+	const pattern = review.patterns.find((current) => current.id === id);
+	if (pattern === undefined) {
+		preview.value = undefined;
+	} else {
+		show(pattern);
+	}
+}
+async function confirmGroup(): Promise<void> {
+	if (preview.value === undefined) {
+		return;
+	}
+	const result = await work.markGroup(preview.value);
+	if (result.ok) {
+		preview.value = undefined;
+		message.value = `${filesText(result.inserted.length)} marked as reviewed.`;
+	} else {
+		isStale.value = true;
+	}
+}
+async function undo(batchId: string): Promise<void> {
+	const count = await work.undoGroup(batchId);
+	message.value = `The marks of ${filesText(count)} were removed.`;
+}
+const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
+
+const reviewed = computed(() => files.filter((changed) => work.marked.has(changed.fileId)).length);
+const isDone = computed(() => reviewed.value === files.length);
+</script>
+
+<template>
+	<div class="review-changes" :data-navigator="isNavigatorOpen ? 'open' : undefined">
+		<ImpactMap
+			v-model:view="mapView"
+			:manifest="review.manifest"
+			:changed-lines="changedLines"
+			:selected-file-id="fileId"
+			:scope="selected.scope"
+			@select="openPoint"
+			@tree="openTree"
+		/>
+		<div class="review-columns">
+			<div ref="navigator" class="review-navigator">
+				<ReviewNavigator
+					v-model:filter="filter"
+					:review="review"
+					:selected="selected"
+					:marks="work.marks"
+					:marked="work.marked"
+					:names="names"
+					@select="open"
+					@group="show"
+					@undo="undo"
+				/>
+			</div>
+			<div ref="reader" class="reader" tabindex="-1">
+				<div v-if="file === undefined" class="reader-empty">
+					<p>No file is open. Choose one from the navigator or the map.</p>
+					<UiButton v-if="!isDone" label="Open the first unreviewed file" @click="start" />
+				</div>
+				<template v-else>
+					<BehaviorDiff
+						:review="review"
+						:file="file"
+						:scope="selected.scope"
+						:names="names"
+						@scope="selection.select({ scope: $event })"
+						@follow="follow"
+					/>
+					<CodeDiff
+						ref="code"
+						:key="file.fileId"
+						:review="review"
+						:file="file"
+						:selected="selected"
+						:patch="patches.state"
+						:names="names"
+						:comments="work.notes.comments"
+						:drafts="work.notes.drafts"
+						:is-marked="work.marked.has(file.fileId)"
+						:is-saved="work.saving"
+						:anchor-of="anchorOf"
+						@retry="loadPatch"
+						@toggle="work.toggleMark(file.fileId)"
+						@follow="follow"
+						@draft="work.keepDraft"
+						@add="work.addComment"
+						@remove="work.removeComment($event.id)"
+						@restore="work.restoreComment"
+					/>
+				</template>
+			</div>
+		</div>
+		<footer class="review-bar">
+			<UiButton
+				class="review-bar-navigator"
+				:label="isNavigatorOpen ? 'Hide the navigator' : 'Show the navigator'"
+				:aria-expanded="isNavigatorOpen"
+				variant="quiet"
+				icon-only
+				@click="isNavigatorOpen = !isNavigatorOpen"
+			>
+				<template #icon><PanelLeft :size="16" /></template>
+			</UiButton>
+			<p class="review-progress">
+				<progress :value="reviewed" :max="files.length" aria-label="Reviewed files" />
+				<span>{{ reviewed }} of {{ files.length }}<span class="review-wide"> reviewed</span></span>
+			</p>
+			<p class="review-status" role="status">{{ message }}</p>
+			<p v-if="decided" class="review-decision">{{ decided }}</p>
+			<UiButton
+				:label="decided ? 'Update decision' : 'Finish review'"
+				:variant="isDone ? 'primary' : 'secondary'"
+				@click="emit('finish')"
+			/>
+			<UiButton
+				label="Mark & next"
+				:variant="isDone ? 'secondary' : 'primary'"
+				:disabled="!isChanged"
+				@click="markAndGoOn"
+			/>
+		</footer>
+		<GroupDialog
+			:preview="preview"
+			:manifest="review.manifest"
+			:is-stale="isStale"
+			:is-filtering="isFiltering(filter)"
+			@close="preview = undefined"
+			@confirm="confirmGroup"
+			@refresh="refresh"
+		/>
+	</div>
+</template>
+
+<style>
+/* The map and the bar stay in place, and the two columns between them scroll. */
+.review-changes {
+	display: grid;
+	flex: 1;
+	grid-template-rows: auto minmax(0, 1fr) auto;
+	min-block-size: 0;
+	min-inline-size: 0;
+}
+
+.review-changes > .impact-map {
+	gap: 0;
+	padding: 0 var(--inset);
+	border-block-end: 1px solid var(--ui--base--line);
+}
+
+/* The diff needs the room more than the map does here. */
+.review-changes .impact-map-stage {
+	block-size: clamp(12rem, 24vh, 18rem);
+}
+
+.review-columns {
+	display: grid;
+	grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
+	min-block-size: 0;
+}
+
+.review-navigator {
+	display: grid;
+	min-block-size: 0;
+}
+
+.reader {
+	/* What's hidden inside stays inside, or it would make the page scroll. */
+	position: relative;
+	min-block-size: 0;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+}
+
+.reader-empty {
+	display: grid;
+	justify-items: start;
+	gap: var(--ui--spacing--md);
+	padding: var(--ui--spacing--xl);
+}
+
+.diff-head {
+	position: sticky;
+	z-index: 1;
+	inset-block-start: 0;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 var(--ui--spacing--md);
+	min-block-size: 2.75rem;
+	padding: var(--ui--spacing--xs) var(--ui--spacing--md);
+	border-block-end: 1px solid var(--ui--base--line);
+	background: var(--ui--base--panel);
+}
+
+.diff + .diff {
+	border-block-start: 1px solid var(--ui--base--line);
+}
+
+.diff-message {
+	display: grid;
+	justify-items: start;
+	gap: var(--ui--spacing--sm);
+	padding: var(--ui--spacing--md);
+}
+
+.behavior > .diff-message {
+	padding: 0;
+	color: var(--ui--base--muted);
+}
+
+.note-message {
+	color: var(--ui--severity--warning);
+}
+
+.badge {
+	margin-inline-start: var(--ui--spacing--sm);
+	padding: 0 0.375rem;
+	border-radius: 0.375rem;
+	background: var(--ui--added--surface);
+	color: var(--ui--added--text);
+	font-size: var(--ui--typography--small);
+}
+
+.place-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--ui--spacing--lg);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.behavior-section > .place-links {
+	padding-inline: var(--ui--spacing--md);
+}
+
+.text-button {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ui--spacing--xs);
+	min-block-size: 1.75rem;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: var(--ui--focus--ring);
+	font: inherit;
+	font-size: var(--ui--typography--small);
+	text-align: start;
+	text-decoration: underline;
+	cursor: pointer;
+}
+
+.review-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ui--spacing--sm) var(--ui--spacing--md);
+	padding: var(--ui--spacing--sm) var(--inset);
+	border-block-start: 1px solid var(--ui--base--line);
+	background: var(--ui--base--panel);
+}
+
+.review-bar .review-bar-navigator {
+	display: none;
+}
+
+.review-progress {
+	display: flex;
+	align-items: center;
+	gap: var(--ui--spacing--sm);
+	white-space: nowrap;
+}
+
+.review-progress > progress {
+	inline-size: 6rem;
+	block-size: 0.5rem;
+	border: 1px solid var(--ui--base--edge);
+	border-radius: 1rem;
+	background: none;
+	overflow: hidden;
+	appearance: none;
+}
+
+.review-progress > progress::-webkit-progress-bar {
+	background: none;
+}
+
+.review-progress > progress::-webkit-progress-value {
+	background: var(--ui--focus--ring);
+}
+
+.review-progress > progress::-moz-progress-bar {
+	background: var(--ui--focus--ring);
+}
+
+.review-status {
+	flex: 1;
+	min-inline-size: 0;
+	color: var(--ui--base--muted);
+}
+
+@media (pointer: coarse) {
+	.text-button {
+		min-block-size: 2.75rem;
+	}
+}
+
+@media (max-width: 56rem) {
+	/* The least height that has room for the label of every system. */
+	.review-changes .impact-map-stage {
+		block-size: clamp(14rem, 24vh, 18rem);
+	}
+
+	.review-columns {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.review-changes:not([data-navigator]) .review-navigator,
+	.review-changes[data-navigator] .reader {
+		display: none;
+	}
+
+	.navigator {
+		border-inline-end: 0;
+	}
+
+	.review-bar .review-bar-navigator {
+		display: inline-flex;
+	}
+
+	/* The words of the last action and the decision get a line of their own, above the buttons. */
+	.review-status,
+	.review-decision {
+		flex-basis: 100%;
+		order: -1;
+	}
+
+	.review-status:empty {
+		display: none;
+	}
+
+	.review-progress {
+		margin-inline-end: auto;
+	}
+
+	.review-progress > progress,
+	.review-wide {
+		display: none;
+	}
+
+	/* The path names the section here, so its header is one row and leaves the lines more room. */
+	.diff-head > #code-diff-title {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.diff-head:has(> .diff-tools) {
+		flex-wrap: nowrap;
+	}
+}
+</style>

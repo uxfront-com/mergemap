@@ -8,6 +8,15 @@ import type { Review, ReviewProvider } from "../review/provider";
 /** What the host provides, and the only way a screen or a store reads a review. */
 export const reviewProviderKey: InjectionKey<ReviewProvider> = Symbol("review provider");
 
+/** The app's provider, for a store. */
+export function useReviewProvider(): ReviewProvider {
+	const provider = inject(reviewProviderKey);
+	if (provider === undefined) {
+		throw new Error("The app has no review provider. A plugin has to provide one.");
+	}
+	return provider;
+}
+
 export type ReviewState =
 	| { status: "loading" }
 	| { status: "ready"; review: Review }
@@ -15,10 +24,7 @@ export type ReviewState =
 
 /** The opened review. It's in a shallow ref, since a snapshot is large and never changes. */
 export const useReviewStore = defineStore("review", () => {
-	const provider = inject(reviewProviderKey);
-	if (provider === undefined) {
-		throw new Error("The app has no review provider. A plugin has to provide one.");
-	}
+	const provider = useReviewProvider();
 	const state = shallowRef<ReviewState>({ status: "loading" });
 	let latest = 0;
 
