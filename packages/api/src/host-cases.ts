@@ -441,6 +441,60 @@ export function hostCases<V extends { id: string }>(
 		expect(JSON.stringify([event, marks])).not.toMatch(/someone|2001|_x/);
 	});
 
+	test("C12: no action is saved with a field the contract doesn't name, wherever it is", async () => {
+		const { caller } = await opened();
+		const forged = { forged: "a value nobody checked" };
+		const target = {
+			kind: "lines",
+			side: "new",
+			startLine: 2,
+			endLine: 3,
+			contextDigest: digest,
+		} as const;
+		const onLines = comment("comment_1", { ...anchor, target });
+		const cases: Array<{ sent: object; saved: ReviewAction }> = [
+			{ sent: { ...markChanged, ...forged }, saved: markChanged },
+			{
+				sent: {
+					...onLines,
+					...forged,
+					anchor: { ...anchor, ...forged, target: { ...target, ...forged } },
+				},
+				saved: onLines,
+			},
+			{
+				sent: {
+					...comment("comment_2"),
+					anchor: { ...anchor, target: { kind: "file", ...forged } },
+				},
+				saved: comment("comment_2"),
+			},
+			...(
+				[
+					{ kind: "unmark-file", fileId: files.changed },
+					{ kind: "remove-comment", commentId: "comment_1" },
+					{ kind: "restore-comment", commentId: "comment_1" },
+					{ kind: "decide", decision: "approve", body: "" },
+				] satisfies Array<ReviewAction>
+			).map((action) => ({ sent: { ...action, ...forged }, saved: action })),
+		];
+
+		for (const [index, { sent, saved }] of cases.entries()) {
+			const body = { operationId: `op_${index}`, snapshotId: "snap_1", action: sent };
+			const response = await caller.post(JSON.stringify(body));
+			expect(response.status, saved.kind).toBe(201);
+			const { event }: EventAnswer = await response.json();
+			expect(event.action).toEqual(saved);
+		}
+
+		const { events } = await caller.events();
+		expect(events.map(({ action }) => action)).toEqual(cases.map(({ saved }) => saved));
+		expect((await caller.review()).comments.map((shown) => shown.anchor)).toEqual([
+			{ ...anchor, target },
+			anchor,
+		]);
+	});
+
 	test("C12: an action that isn't on the snapshot is refused, and writes nothing", async () => {
 		const { caller } = await opened();
 		const lines = (startLine: number, endLine: number, side: "old" | "new" = "new"): Anchor => ({
