@@ -264,6 +264,9 @@ importers:
       '@mergemap/replay':
         specifier: workspace:*
         version: link:../../packages/replay
+      '@mergemap/review':
+        specifier: workspace:*
+        version: link:../../packages/review
       '@mergemap/terrain':
         specifier: workspace:*
         version: link:../../packages/terrain
@@ -380,6 +383,9 @@ importers:
       '@mergemap/contracts':
         specifier: workspace:*
         version: link:../contracts
+      diff:
+        specifier: ^10.0.1
+        version: 10.0.1
     devDependencies:
       '@uxfront/typescript-config':
         specifier: 'catalog:'
@@ -2587,6 +2593,9 @@ packages:
   devalue@6.0.4:
     resolution: {integrity: sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA==}
     engines: {node: '>=18'}
+
+  diff@10.0.1:
+    resolution: {integrity: sha512-fWUzbsVHDNoW/++dd0s3nrRiidk2uU12VJYV+km5D1KrDmYeBytG2aNcdHQqB/M2dHGBtrKAV2/sFVCvk1392w==}
 
   dot-prop@10.2.0:
     resolution: {integrity: sha512-BTJ9aZYL3vCfZlZOBLy9v8TUqWGQ0pzFnygKwFZt5udj6viBoFIBviKPUoZLDCPn1FoXffv6McQFDenrm5Krfw==}
@@ -6305,6 +6314,8 @@ snapshots:
   detect-libc@2.1.2: {}
 
   devalue@6.0.4: {}
+
+  diff@10.0.1: {}
 
   dot-prop@10.2.0:
     dependencies:

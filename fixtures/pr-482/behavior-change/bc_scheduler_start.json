@@ -1,0 +1,28 @@
+{
+	"id": "bc_scheduler_start",
+	"entity": {
+		"kind": "file",
+		"id": "file_scheduler"
+	},
+	"sectionId": "start",
+	"baseText": "Looks for due runs once a second, and starts each one.",
+	"proposedText": "Looks for due runs 4 times a second, and starts each one that no other process reserved first.",
+	"origin": "authored",
+	"evidenceIds": ["ev_race"],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_scheduler",
+			"blob": "736975b27503ed2f0c7cf526f297168d491facff",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 14,
+				"endLine": 14,
+				"contextDigest": "sha256:eaa0c1729684561a9288e57d078113478bf837f3eb428632a0782e816bba86e9"
+			}
+		}
+	]
+}

@@ -12,7 +12,8 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"@mergemap/contracts": "workspace:*"
+		"@mergemap/contracts": "workspace:*",
+		"diff": "^10.0.1"
 	},
 	"devDependencies": {
 		"@uxfront/typescript-config": "catalog:",
