@@ -39,6 +39,15 @@ async function open(page: Page, address: string): Promise<void> {
 async function expectProgress(page: Page, count: number, total: number): Promise<void> {
 	await expect(page.locator(".review-progress")).toHaveText(`${count} of ${total} reviewed`);
 }
+/** Changes the recorded reviews on their way to the page. */
+const changeReviews = (page: Page, change: (script: string) => string) =>
+	page.route("**/_nuxt/**/*.js", async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, body: change(await response.text()) });
+	});
+// A script the page still asks for as a test ends has no page to go to.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
+
 const boxOf = async (part: Locator) => {
 	const box = await part.boundingBox();
 	if (box === null) {
@@ -238,19 +247,86 @@ for (const { place, spoil, message } of [
 	},
 ]) {
 	test(`C8: evidence ${place} shows above the lines, and says so`, async ({ page }) => {
-		await page.route("**/_nuxt/**/*.js", async (route) => {
-			const response = await route.fetch();
-			const body = await response.text();
-			await route.fulfill({ response, body: body.includes("snap_482") ? spoil(body) : body });
-		});
+		await changeReviews(page, (script) => (script.includes("snap_482") ? spoil(script) : script));
 		await open(page, `${changes}?anchor=ev_cancel_check`);
 		const note = code(page).locator(".diff-notes [data-evidence=ev_cancel_check]");
 		await expect(note).toContainText(message);
 		await expect(note).toBeInViewport();
+		// The finding says it, so nothing else does.
+		await expect(code(page).getByText(message)).toHaveCount(1);
 		await expect(code(page).locator("table [data-evidence]")).toHaveCount(0);
 		await expect(line(page, "new-89")).not.toHaveAttribute("aria-current");
 	});
 }
+
+/** Gives a record of pr-482 another anchor in the same file, made from its first one. */
+const citeAgain = (page: Page, id: string, change: (anchor: string) => string) =>
+	changeReviews(page, (script) => {
+		const anchors = new RegExp(
+			`("id": "${id}"[\\s\\S]*?"anchors": \\[\\s*)(\\{[^{}]*\\{[^{}]*\\}[^{}]*\\})`,
+		);
+		return script.replace(anchors, (_, before, first) => `${before}${first},${change(first)}`);
+	});
+const atLines = (start: number, end: number) => (anchor: string) =>
+	anchor.replace(/(?<="startLine": )\d+/, `${start}`).replace(/(?<="endLine": )\d+/, `${end}`);
+
+test("C8: evidence with two places in one file leads to each, and keeps it after a reload", async ({
+	page,
+}) => {
+	await citeAgain(page, "ev_cancel_check", atLines(82, 84));
+	await open(page, `${changes}?anchor=ev_cancel_check`);
+	const cited = code(page).locator("tr[data-cited]");
+	await expect(cited).toHaveCount(1);
+	await below(page, "new-89")
+		.getByRole("button", { name: "Also at executor.ts, lines 82 to 84" })
+		.click();
+	// Every line of the place is marked, and the finding is below the last one.
+	await expect(cited).toHaveCount(3);
+	await expect(line(page, "new-82")).toBeFocused();
+	await expect(line(page, "new-84")).toHaveAttribute("aria-current", "true");
+	await expect(below(page, "new-84").locator("[data-evidence=ev_cancel_check]")).toBeVisible();
+	await page.reload();
+	await expect(line(page, "new-82")).toHaveAttribute("aria-current", "true");
+	await expect(line(page, "new-89")).not.toHaveAttribute("aria-current");
+	await below(page, "new-84").getByRole("button", { name: "Also at executor.ts, line 89" }).click();
+	await expect(line(page, "new-89")).toBeFocused();
+	await expect(line(page, "new-82")).not.toHaveAttribute("aria-current");
+});
+
+test("C8: a statement with two places in one file leads to each", async ({ page }) => {
+	await citeAgain(page, "bc_executor_failure", atLines(89, 89));
+	await open(page, `${changes}?file=file_executor`);
+	for (const number of [89, 78]) {
+		await behavior(page)
+			.getByRole("button", { name: `executor.ts, line ${number}`, exact: true })
+			.click();
+		await expect(line(page, `new-${number}`)).toBeFocused();
+		await expect(code(page).locator("tr[data-cited]")).toHaveCount(1);
+	}
+});
+
+test("C8: a second place on another revision leads to its reason, and marks no line", async ({
+	page,
+}) => {
+	await citeAgain(page, "ev_cancel_check", (anchor) =>
+		atLines(82, 82)(anchor).replace(/(?<="blob": ")[0-9a-f]+/, "9".repeat(40)),
+	);
+	await open(page, `${changes}?anchor=ev_cancel_check`);
+	await below(page, "new-89").getByRole("button", { name: "Also at executor.ts, line 82" }).click();
+	await expect(code(page)).toBeFocused();
+	await expect(code(page).locator(".diff-notes")).toBeInViewport();
+	await expect(code(page).locator(".diff-notes")).toContainText("another revision of the file");
+	await expect(code(page).locator("tr[data-cited]")).toHaveCount(0);
+});
+
+test("a finding on a range of lines marks them all", async ({ page }) => {
+	await changeReviews(page, (script) => script.replaceAll(/(?<="startLine": )89\b/g, "82"));
+	await open(page, `${changes}?anchor=ev_cancel_check`);
+	await expect(code(page).locator("tr[data-cited]")).toHaveCount(8);
+	await expect(line(page, "new-82")).toHaveAttribute("aria-current", "true");
+	await expect(line(page, "new-89")).toHaveAttribute("aria-current", "true");
+	await expect(line(page, "new-90")).not.toHaveAttribute("aria-current");
+});
 
 test("a line the address names is shown, and one that isn't there says so", async ({ page }) => {
 	await open(page, `${changes}?file=file_executor&line=new-82`);
@@ -334,7 +410,26 @@ test("C9: each side keeps its own draft, and Escape closes the editor and keeps 
 	await button(page, "Add comment").click();
 	await expect(editor(page)).toHaveAttribute("aria-invalid", "true");
 	await expect(editor(page)).toBeFocused();
+	await expect(page.getByText("Saved in this browser", { exact: true })).toHaveCount(0);
+	await editor(page).fill("Now there's one.");
+	await expect(editor(page)).not.toHaveAttribute("aria-invalid", "true");
 	await expect(code(page).locator("[data-comment]")).toHaveCount(1);
+	// The button that opened the editor closes it too.
+	await button(page, "Continue your draft on this file").click();
+	await expect(editor(page)).toHaveCount(0);
+});
+
+test("C9: Escape cancels a word that's being composed, and leaves the editor open", async ({
+	page,
+}) => {
+	await open(page, `${changes}?file=file_executor`);
+	await write(page, "Comment on line 82", "再試行");
+	const escape = { key: "Escape", bubbles: true, cancelable: true };
+	await editor(page).dispatchEvent("keydown", { ...escape, isComposing: true });
+	await expect(editor(page)).toBeFocused();
+	await expect(editor(page)).toHaveValue("再試行");
+	await editor(page).dispatchEvent("keydown", escape);
+	await expect(editor(page)).toHaveCount(0);
 });
 
 test("a removed comment can be put back where it was", async ({ page }) => {
@@ -356,11 +451,121 @@ test("a removed comment can be put back where it was", async ({ page }) => {
 	await expect(code(page).locator("[data-comment]")).toHaveCount(0);
 });
 
+test("comments on one line stay in the order they were written", async ({ page }) => {
+	await open(page, `${changes}?file=file_executor`);
+	for (const body of ["First.", "Second."]) {
+		await write(page, "Comment on line 82", body);
+		await button(page, "Add comment").click();
+		await expect(code(page).locator("[data-comment]", { hasText: body })).toBeVisible();
+	}
+	const comments = code(page).locator("[data-comment]");
+	await expect(comments).toContainText(["First.", "Second."]);
+	await comments.first().getByRole("button", { name: "Remove" }).click();
+	await expect(comments).toContainText(["Comment removed.", "Second."]);
+});
+
+test("another file starts at its top, with its row in view", async ({ page }) => {
+	await open(page, `${patterns}?view=tree&file=file_page_030`);
+	await expect(navigator(page).locator("[data-file=file_page_030]")).toBeInViewport();
+	const top = () => page.locator(".reader").evaluate((reader) => reader.scrollTop);
+	await open(page, `${changes}?file=file_executor`);
+	// A long description, which would keep the place on its own.
+	await page.addStyleTag({ content: ".behavior { min-block-size: 200rem; }" });
+	await page.locator(".reader").evaluate((reader) => reader.scrollTo(0, 200));
+	expect(await top()).toBe(200);
+	await navigator(page).locator("[data-file=file_scheduler]").click();
+	await expect(code(page).locator(".diff-path")).toContainText("scheduler.ts");
+	await expect.poll(top).toBe(0);
+});
+
+test("a place takes the focus only when the reviewer followed a link to it", async ({ page }) => {
+	await open(page, `${changes}?anchor=ev_cancel_check`);
+	await expect(line(page, "new-89")).toBeInViewport();
+	await expect(line(page, "new-89")).not.toBeFocused();
+	await behavior(page).getByRole("button", { name: "executor.ts, line 78", exact: true }).click();
+	await expect(line(page, "new-78")).toBeFocused();
+	await page.goBack();
+	await expect(line(page, "new-89")).toHaveAttribute("aria-current", "true");
+	await expect(line(page, "new-89")).toBeInViewport();
+	await expect(line(page, "new-89")).not.toBeFocused();
+});
+
+test("a line that's found late doesn't take the place of a later one", async ({ page }) => {
+	await open(page, `${changes}?file=file_executor`);
+	await expect(page).toHaveURL(/comparison=/);
+	// The one address of each place, so that opening it is a single navigation.
+	const goTo = (name: string) =>
+		page.evaluate(
+			(address) => window.useNuxtApp().$router.push(address),
+			`${changes}?comparison=cmp_482&file=file_executor&line=${name}`,
+		);
+	// The first line's anchor waits until the test lets it go.
+	await page.evaluate(() => {
+		const { digest } = crypto.subtle;
+		const held = new Promise((resolve) => {
+			addEventListener("release", resolve, { once: true });
+		});
+		crypto.subtle.digest = async (...given) => {
+			crypto.subtle.digest = digest;
+			await held;
+			return digest.apply(crypto.subtle, given);
+		};
+	});
+	await goTo("new-82");
+	await goTo("new-89");
+	await expect(line(page, "new-89")).toHaveAttribute("aria-current", "true");
+	await page.evaluate(async () => {
+		dispatchEvent(new Event("release"));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 100);
+		});
+	});
+	await expect(line(page, "new-89")).toHaveAttribute("aria-current", "true");
+	await expect(line(page, "new-82")).not.toHaveAttribute("aria-current");
+});
+
+test("a file the review doesn't change says so, and has no diff to ask for", async ({ page }) => {
+	const errors: Array<string> = [];
+	page.on("console", (message) => {
+		if (message.type() === "error") {
+			errors.push(message.text());
+		}
+	});
+	const file = JSON.stringify({
+		fileId: "file_same",
+		path: "src/same.ts",
+		blob: "a".repeat(40),
+		ownerIds: ["sub_execution"],
+	});
+	await changeReviews(page, (script) =>
+		script.replaceAll(/("unchangedFiles": \[)\s*\]/g, `$1${file}]`),
+	);
+	await open(page, `${changes}?file=file_same`);
+	await expect(code(page)).toContainText("This file isn't changed here.");
+	await expect(button(page, "Reviewed")).toHaveCount(0);
+	await expect(button(page, "Mark & next")).toBeDisabled();
+	expect(errors).toEqual([]);
+});
+
+test("another review starts with no filter on", async ({ page }) => {
+	await open(page, `${changes}?view=tree`);
+	await search(page).fill("history");
+	await expect.poll(() => listed(page)).toHaveLength(1);
+	await page.evaluate(
+		(address) => window.useNuxtApp().$router.push(address),
+		"/reviews/scale%2Fanchors/review-changes?view=tree",
+	);
+	await expect(search(page)).toHaveValue("");
+	await expect.poll(() => listed(page)).toHaveLength(17);
+});
+
 test("the arrow keys go from line to line, and Tab leaves the lines at once", async ({ page }) => {
 	await open(page, `${changes}?file=file_executor`);
 	const lines = code(page).locator(".code-comment");
 	await expect(code(page).locator('.code-comment[tabindex="0"]')).toHaveCount(1);
 	await lines.first().focus();
+	await page.keyboard.press("Alt+ArrowDown");
+	await expect(lines.first()).toBeFocused();
 	await page.keyboard.press("ArrowDown");
 	await expect(lines.nth(1)).toBeFocused();
 	await page.keyboard.press("End");
@@ -410,6 +615,29 @@ test("a review with no path says so, and leads to Tree", async ({ page }) => {
 	await expect(navigator(page).getByRole("tree")).toBeVisible();
 });
 
+for (const { width, height } of [
+	{ width: 1440, height: 900 },
+	{ width: 1280, height: 720 },
+	{ width: 1920, height: 1080 },
+	{ width: 390, height: 844 },
+]) {
+	test(`every system keeps its label on the lower map, at ${width} by ${height}`, async ({
+		page,
+	}) => {
+		// Fonts differ from machine to machine, so the labels have room for a wider one too.
+		await page.addInitScript(() => {
+			addEventListener("DOMContentLoaded", () => {
+				const wider = document.createElement("style");
+				wider.textContent = ".impact-map-label { letter-spacing: 0.08em; }";
+				document.head.append(wider);
+			});
+		});
+		await page.setViewportSize({ width, height });
+		await open(page, changes);
+		await expect(map(page).locator(".impact-map-label.is-placed")).toHaveCount(6);
+	});
+}
+
 for (const [name, address, count] of [
 	["pr-482", changes, 18],
 	["scale/patterns", patterns, 340],
@@ -446,19 +674,23 @@ for (const [name, address, count] of [
 test("C11: a file with no owner and one with two are listed, each under its label", async ({
 	page,
 }) => {
-	await page.route("**/_nuxt/**/*.js", async (route) => {
-		const response = await route.fetch();
-		const body = (await response.text())
+	await changeReviews(page, (script) =>
+		script
 			.replaceAll('"ownerIds": ["sub_webhooks"]', '"ownerIds": []')
-			.replaceAll('"ownerIds": ["sub_workspace"]', '"ownerIds": ["sub_storage", "sub_queries"]');
-		await route.fulfill({ response, body });
-	});
+			.replaceAll('"ownerIds": ["sub_workspace"]', '"ownerIds": ["sub_storage", "sub_queries"]'),
+	);
 	await open(page, `${changes}?view=tree`);
 	const names = await navigator(page).getByRole("treeitem").allTextContents();
 	const at = (text: string) => names.findIndex((name) => name.trim().startsWith(text));
 	expect(at("history.ts")).toBe(at("Several owners") + 1);
 	expect(at("notify.ts")).toBe(at("No owner") + 1);
 	expect(new Set(await listed(page)).size).toBe(18);
+	// It's no scope of a behavior, so choosing it opens and closes it.
+	await rowOf(page, "No owner").click();
+	await expect(rowOf(page, "notify.ts")).toHaveCount(0);
+	await rowOf(page, "No owner").click();
+	await expect(rowOf(page, "notify.ts")).toBeVisible();
+	expect(parameter(page, "file")).toBeNull();
 });
 
 test("the tree opens, closes and moves by keyboard, as one stop for Tab", async ({ page }) => {
@@ -586,12 +818,25 @@ test("C13: the last file is marked too, and then the decision leads", async ({ p
 	await open(page, changes);
 	await expect(button(page, "Mark & next")).toBeDisabled();
 	await button(page, "Open the first unreviewed file").click();
+	await expect.poll(() => parameter(page, "path")).toBe("path_retry");
+	const leading = "rgb(11, 122, 104)";
+	await expect(button(page, "Mark & next")).toHaveCSS("background-color", leading);
 	for (let count = 1; count <= 18; count += 1) {
 		await button(page, "Mark & next").click();
 		await expectProgress(page, count, 18);
 	}
-	await expect(bar(page).getByRole("status")).toContainText("No unreviewed file is left.");
+	const status = bar(page).getByRole("status");
+	await expect(status).toContainText("No unreviewed file is left.");
 	expect(new Set(await listed(page)).size).toBe(18);
+	// The two buttons swap which one leads.
+	await expect(button(page, "Finish review")).toHaveCSS("background-color", leading);
+	await expect(button(page, "Mark & next")).not.toHaveCSS("background-color", leading);
+	// What the last mark did is said until another file opens.
+	await navigator(page).locator("[data-file=file_workflows]").click();
+	await expect(status).toBeEmpty();
+	await open(page, changes);
+	await expect(page.getByText("No file is open.")).toBeVisible();
+	await expect(button(page, "Open the first unreviewed file")).toHaveCount(0);
 });
 
 const pattern = (id: string): Pattern => read(`scale/patterns/pattern/${id}.json`);
@@ -700,21 +945,23 @@ test("C15: a group that changed while it was shown marks nothing, and is shown a
 	await expect(button(page, "Mark 33 files as reviewed")).toHaveCount(0);
 	await button(page, "Show the group as it is now").click();
 	await expect(dialog(page).getByRole("alert")).toHaveCount(0);
-	await button(page, "Cancel").click();
+	// A group the review no longer has can't be shown again.
+	await inStore(page, "review", "store.state.review.patterns.splice(0);");
+	await button(page, "Mark 33 files as reviewed").click();
+	await button(page, "Show the group as it is now").click();
+	await expect(dialog(page)).toHaveCount(0);
 	await expectProgress(page, 1, 340);
 });
 
 test("C15: a group with a file whose change isn't all here has no button that marks it", async ({
 	page,
 }) => {
-	await page.route("**/_nuxt/**/*.js", async (route) => {
-		const response = await route.fetch();
-		const body = (await response.text()).replace(
+	await changeReviews(page, (script) =>
+		script.replace(
 			/("fileId": "file_output_002"[\s\S]{0,700}?"coverage": )"complete"/,
 			'$1"partial"',
-		);
-		await route.fulfill({ response, body });
-	});
+		),
+	);
 	await open(page, `${patterns}?view=patterns&pattern=cmp_patterns/add-guide-link`);
 	await expect(group(page, "add-guide-link")).toContainText("This group can't be marked at once");
 	await expect(button(page, /^Review as a group/)).toHaveCount(0);
@@ -738,6 +985,7 @@ test("C16: a decision needs its text and a confirmation, shows its revision and 
 		await expect(text).toBeFocused();
 	}
 	await text.fill("Book the run only when it wasn't cancelled.");
+	await expect(text).not.toHaveAttribute("aria-invalid", "true");
 	await page.keyboard.press("Escape");
 	await expect(dialog(page)).toHaveCount(0);
 	await expect(button(page, "Finish review")).toBeFocused();
