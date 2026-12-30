@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "3.2.0";
+export const SCHEMA_VERSION = "3.3.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -41,13 +41,16 @@ export interface Records {
 	anchor: Anchor;
 	"api-error": ApiError;
 	"behavior-change": BehaviorChange;
+	"check-run": CheckRun;
 	codespace: Codespace;
+	commit: Commit;
 	comparison: Comparison;
 	coverage: Coverage;
 	evidence: Evidence;
 	"file-change": FileChange;
 	"file-patch": FilePatch;
 	pattern: Pattern;
+	"pull-request": PullRequest;
 	"review-mark": ReviewMark;
 	"review-path": ReviewPath;
 	"snapshot-manifest": SnapshotManifest;
@@ -359,6 +362,30 @@ export interface BehaviorEntity {
 	id: string;
 }
 /**
+ * One check that ran on a revision, or still does.
+ */
+export interface CheckRun {
+	id: string;
+	/**
+	 * A string with something in it.
+	 */
+	name: string;
+	result: "pending" | "passed" | "failed" | "warning" | "cancelled" | "skipped";
+	/**
+	 * The revision it tested, which may not be the head.
+	 */
+	revision: string;
+	output: string;
+	/**
+	 * Null until it finishes.
+	 */
+	completedAt: string | null;
+	/**
+	 * The findings it supports.
+	 */
+	evidenceIds: Array<string>;
+}
+/**
  * The `codespace.json` at the root of a repository: its systems, their subsystems and the paths each one owns.
  */
 export interface Codespace {
@@ -388,6 +415,28 @@ export interface CodespaceSubsystem {
 	 * Items: A string with something in it.
 	 */
 	paths: Array<string>;
+}
+/**
+ * One commit of a pull request. Its files are the snapshot manifest of its own comparison.
+ */
+export interface Commit {
+	/**
+	 * The commit's object ID.
+	 */
+	id: string;
+	/**
+	 * The comparison from the commit's parent to the commit.
+	 */
+	comparisonId: string;
+	title: string;
+	/**
+	 * A string with something in it.
+	 */
+	author: string;
+	/**
+	 * A time in UTC, as RFC 3339 writes it.
+	 */
+	committedAt: string;
 }
 /**
  * The pinned pair of revisions a review reads.
@@ -542,6 +591,33 @@ export interface PatternException {
 	 * A string with something in it.
 	 */
 	reason: string;
+}
+/**
+ * What the provider says of the pull request a review is on.
+ */
+export interface PullRequest {
+	id: string;
+	number: number;
+	/**
+	 * A string with something in it.
+	 */
+	title: string;
+	/**
+	 * What the author says the change is for. Empty when they gave none.
+	 */
+	intent: string;
+	/**
+	 * A string with something in it.
+	 */
+	author: string;
+	/**
+	 * A time in UTC, as RFC 3339 writes it.
+	 */
+	openedAt: string;
+	/**
+	 * The provider's page of the commits. It becomes a link, so it is `https` only.
+	 */
+	commitsUrl?: string;
 }
 export interface ReviewMark {
 	reviewerId: string;

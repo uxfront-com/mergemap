@@ -1,0 +1,45 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "check-run.schema.json",
+	"title": "CheckRun",
+	"description": "One check that ran on a revision, or still does.",
+	"type": "object",
+	"required": ["id", "name", "result", "revision", "output", "completedAt", "evidenceIds"],
+	"properties": {
+		"id": {
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"name": {
+			"$ref": "common.schema.json#/$defs/Text"
+		},
+		"result": {
+			"type": "string",
+			"enum": ["pending", "passed", "failed", "warning", "cancelled", "skipped"]
+		},
+		"revision": {
+			"description": "The revision it tested, which may not be the head.",
+			"$ref": "common.schema.json#/$defs/ObjectId"
+		},
+		"output": {
+			"type": "string"
+		},
+		"completedAt": {
+			"description": "Null until it finishes.",
+			"oneOf": [
+				{
+					"$ref": "common.schema.json#/$defs/Timestamp"
+				},
+				{
+					"type": "null"
+				}
+			]
+		},
+		"evidenceIds": {
+			"description": "The findings it supports.",
+			"type": "array",
+			"items": {
+				"$ref": "common.schema.json#/$defs/Id"
+			}
+		}
+	}
+}

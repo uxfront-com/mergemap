@@ -13,6 +13,23 @@ const tooLarge = 2 ** 32;
 type Case = [record: keyof typeof examples, path: string, value: Json];
 
 const cases: Array<Case> = [
+	["pull-request", "number", 0],
+	["pull-request", "number", tooLarge],
+	["pull-request", "title", ""],
+	["pull-request", "author", ""],
+	["pull-request", "openedAt", "yesterday"],
+	["pull-request", "commitsUrl", "http://example.com/commits"],
+	["pull-request", "commitsUrl", "javascript:alert(1)//https://"],
+	["pull-request", "commitsUrl", null],
+	["commit", "id", "main"],
+	["commit", "comparisonId", ""],
+	["commit", "committedAt", "2026-01-05"],
+	["check-run", "name", ""],
+	["check-run", "result", "succeeded"],
+	["check-run", "revision", "main"],
+	["check-run", "output", null],
+	["check-run", "completedAt", ""],
+	["check-run", "evidenceIds", [""]],
 	["codespace", "version", 0],
 	["codespace", "version", 1.5],
 	["codespace", "version", "1"],

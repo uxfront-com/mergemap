@@ -13,7 +13,7 @@ const comparison: Comparison = {
 	permissions: { base: "full", head: "full" },
 	engineVersion: "0.0.0+1",
 	configurationVersion: "cfg_1",
-	schemaVersion: "3.2.0",
+	schemaVersion: "3.3.0",
 };
 const engine = { id: "mergemap-engine", version: "0.0.0+1" };
 
@@ -28,7 +28,7 @@ const other: Comparison = {
 	permissions: { base: "metadata", head: "full" },
 	engineVersion: "0.0.0+2",
 	configurationVersion: "cfg_2",
-	schemaVersion: "3.3.0",
+	schemaVersion: "3.4.0",
 };
 
 test("every field of the comparison and every analyzer decides the snapshot's ID", () => {
