@@ -7,6 +7,7 @@ import type {
 	RecordName,
 	Records,
 	ReviewMark,
+	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
 import { memoryMarkStore } from "@mergemap/review";
@@ -20,6 +21,7 @@ export interface FixtureProvider extends ChangeProvider, SourceProvider, MarkSto
 		evidence: Array<Evidence>;
 		behaviorChanges: Array<BehaviorChange>;
 		patterns: Array<Pattern>;
+		paths: Array<ReviewPath>;
 		/** The marks as recorded. `transaction` reads and writes the live ones. */
 		marks: Array<ReviewMark>;
 	};
@@ -111,6 +113,7 @@ export function fixtureProvider(files: Record<string, string>): FixtureProvider 
 		evidence: documentsOf(files, "evidence"),
 		behaviorChanges: documentsOf(files, "behavior-change"),
 		patterns: documentsOf(files, "pattern"),
+		paths: documentsOf(files, "review-path"),
 		marks: documentsOf(files, "review-mark"),
 	};
 	const identities = identitiesOf(manifest);

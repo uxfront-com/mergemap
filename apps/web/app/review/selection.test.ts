@@ -1,0 +1,82 @@
+import { expect, test } from "vitest";
+
+import type { Selection } from "./address";
+import { resolveSelection } from "./selection";
+import { madeUpReview } from "./test-support";
+
+const resolve = (selection: Partial<Selection>) =>
+	resolveSelection(madeUpReview(), {
+		reviewId: "review",
+		tab: "review-changes",
+		selection: { scope: "file", view: "plan", ...selection },
+	});
+
+const names = (fileId: string, scope: Selection["scope"]) =>
+	resolve({ fileId, scope }).selected.scopeNames;
+
+test("a scope names each owner in the file's order, and each system once", () => {
+	expect(names("file_shared", "file")).toEqual(["s.ts"]);
+	expect(names("file_shared", "subsystem")).toEqual(["Three", "Two", "One"]);
+	expect(names("file_shared", "system")).toEqual(["System B", "System A"]);
+	expect(names("file_free", "subsystem")).toEqual([]);
+	expect(names("file_free", "system")).toEqual([]);
+});
+
+test("a removed file goes by its old path, and an unchanged file can be selected", () => {
+	expect(resolve({ fileId: "file_free" }).selected.file?.path).toBe("gone.ts");
+	expect(resolve({ fileId: "file_same" }).selected.file?.path).toBe("same.ts");
+});
+
+test("an anchor lands in the named file, or in its own first file, which it selects", () => {
+	const named = resolve({ fileId: "file_shared", anchorId: "ev_two" });
+	expect(named.selected.anchor?.target).toMatchObject({ startLine: 9 });
+	expect(named.address.selection.fileId).toBe("file_shared");
+
+	const alone = resolve({ anchorId: "ev_two" });
+	expect(alone.selected.anchor?.target).toMatchObject({ startLine: 4 });
+	expect(alone.address.selection.fileId).toBe("file_a");
+});
+
+test("an ID in both kinds of record means the evidence, which may be on a whole file", () => {
+	expect(resolve({ anchorId: "both" }).selected).toMatchObject({
+		file: { fileId: "file_same" },
+		anchor: { about: "The evidence.", target: { kind: "file" } },
+	});
+});
+
+test("an anchor with no place in the named file, or in any, is a problem", () => {
+	const elsewhere = resolve({ fileId: "file_free", anchorId: "ev_two" });
+	expect(elsewhere.problems).toEqual([
+		{ part: "anchor", message: "The anchor “ev_two” has no line in the file “file_free”." },
+	]);
+	expect(elsewhere.selected.file?.fileId).toBe("file_free");
+	expect(elsewhere.address.selection.anchorId).toBeUndefined();
+
+	const nowhere = resolve({ anchorId: "bc_removed" });
+	expect(nowhere.problems).toEqual([
+		{ part: "anchor", message: "The anchor “bc_removed” has no line in this review." },
+	]);
+	expect(nowhere.selected.file).toBeUndefined();
+});
+
+test("an unknown file selects no file, and not the one its anchor is in", () => {
+	const { selected, address, problems } = resolve({ fileId: "file_x", anchorId: "ev_two" });
+	expect(problems).toEqual([{ part: "file", message: "This review has no file “file_x”." }]);
+	expect(selected.file).toBeUndefined();
+	expect(selected.anchor).toBeUndefined();
+	expect(address.selection).toMatchObject({ fileId: undefined, anchorId: undefined });
+});
+
+test("each ID that leads nowhere is a problem, and the others stay selected", () => {
+	const { selected, address, problems } = resolve({
+		fileId: "file_a",
+		pathId: "path_1",
+		patternId: "constructor",
+	});
+	expect(problems).toEqual([
+		{ part: "pattern", message: "This review has no pattern “constructor”." },
+	]);
+	expect(selected).toMatchObject({ file: { path: "a.ts" }, path: { question: "Why?" } });
+	expect(address.selection).toMatchObject({ comparisonId: "cmp_1", pathId: "path_1" });
+	expect(address.selection.patternId).toBeUndefined();
+});

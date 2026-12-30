@@ -13,3 +13,12 @@ catalog:
 catalogs:
   ts6:
     typescript: npm:@typescript/typescript6@^6.0.2
+
+# `esbuild` ships its binary as a package of its own, so it works without its install script.
+allowBuilds:
+  esbuild: false
+
+# `vue-router` offers skills to coding agents, and this repository takes none from a dependency.
+permissions:
+  vue-router:
+    skills: false

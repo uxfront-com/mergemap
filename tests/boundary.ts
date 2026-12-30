@@ -27,8 +27,8 @@ const aliases: Array<string> = [];
 /** The stored secrets a workflow may refer to. */
 const allowedSecrets = new Set(["GITHUB_TOKEN"]);
 
-/** Folders no rule reads: installed dependencies, caches and Git's own. */
-const skippedFolders = new Set(["node_modules", "target", ".turbo", ".git"]);
+/** Folders no rule reads: installed dependencies, caches, Nuxt's generated files and Git's own. */
+const skippedFolders = new Set(["node_modules", "target", ".turbo", ".nuxt", ".git"]);
 
 /** The folder a build writes to, which holds no source file. */
 const buildOutput = "dist";

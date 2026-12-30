@@ -5,9 +5,11 @@ import type {
 	PatternException,
 	PatternMatch,
 	Producer,
+	ReviewPath,
 	Subsystem,
 	System,
 } from "../../packages/contracts/src/index";
+import type { TraceInput } from "../../packages/review/src/trace";
 
 /** A file of a case, with the one subsystem that owns it. */
 export interface CaseFile {
@@ -54,6 +56,10 @@ export interface Case {
 		matches: Array<PatternMatch>;
 		exceptions: Array<PatternException>;
 	}>;
+	/** Each path is the trace from its entry points, through the case's own edges. */
+	reviewPaths: Array<
+		Pick<ReviewPath, "id" | "question"> & Pick<TraceInput, "entryPointIds" | "testFileIds">
+	>;
 	/** Each mark is one made by hand: a single `marked` event with no batch. */
 	marks: Array<{ fileId: string; reviewerId: string; reviewId: string; operationId: string }>;
 }

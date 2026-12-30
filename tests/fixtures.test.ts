@@ -10,6 +10,7 @@ import type {
 	Evidence,
 	Pattern,
 	ReviewMark,
+	ReviewPath,
 	SnapshotManifest,
 } from "../packages/contracts/src/index";
 import type { Json } from "../packages/contracts/src/test-support";
@@ -225,6 +226,7 @@ const alone = (manifest: SnapshotManifest): Documents => ({
 	evidence: [],
 	behaviorChanges: [],
 	patterns: [],
+	paths: [],
 	marks: [],
 });
 
@@ -407,6 +409,7 @@ const withFields = (fields: Planted): Edit =>
 const race = `${flowkit}/evidence/ev_race.json`;
 const flowkitManifest = `${flowkit}/snapshot-manifest.json`;
 const flowkitExpected = `${flowkit}/expected.json`;
+const retryPath = `${flowkit}/review-path/path_retry.json`;
 const executor = `${flowkit}/source/head/src/execution/executor.ts`;
 const capacity = `${anchorsCase}/behavior-change/bc_capacity.json`;
 const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
@@ -764,6 +767,34 @@ const plantedProblems: Array<{
 			}),
 		},
 		expected: [stale],
+	},
+	{
+		name: "a review path that stops at an unknown file",
+		changes: {
+			[retryPath]: edited<ReviewPath>(({ stops }) => {
+				Object.assign(stops[0] ?? {}, { fileId: "file_x" });
+				Object.assign(stops[0]?.anchor ?? {}, { fileId: "file_x" });
+			}),
+		},
+		expected: [[retryPath, "has an anchor on file_x, which is no file of the manifest"]],
+	},
+	{
+		name: "a review path whose stop is anchored in another file, or on another comparison",
+		changes: {
+			[retryPath]: edited<ReviewPath>(({ stops }) => {
+				Object.assign(stops[0] ?? {}, { fileId: "file_x" });
+				Object.assign(stops[1]?.anchor ?? {}, { comparisonId: "cmp_x" });
+			}),
+		},
+		expected: [
+			[retryPath, "has an anchor on comparison cmp_x"],
+			[retryPath, "stops at file_x with an anchor on file_workflows"],
+		],
+	},
+	{
+		name: "a review path that follows an unknown edge",
+		changes: { [retryPath]: withFields({ edgeIds: ["edge_x"] }) },
+		expected: [[retryPath, "follows edge_x, which is no edge of the manifest"]],
 	},
 	{
 		name: "a credential",
