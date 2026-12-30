@@ -1,0 +1,27 @@
+{
+	"name": "@mergemap/api",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"exports": {
+		".": "./src/index.ts",
+		"./client": "./src/client.ts",
+		"./host-cases": "./src/host-cases.ts",
+		"./made-up-review": "./src/made-up-review.ts",
+		"./memory-host": "./src/memory-host.ts"
+	},
+	"scripts": {
+		"typecheck": "tsc --noEmit",
+		"test": "vitest run"
+	},
+	"dependencies": {
+		"@mergemap/contracts": "workspace:*",
+		"@mergemap/review": "workspace:*",
+		"hono": "^5.0.6"
+	},
+	"devDependencies": {
+		"@uxfront/typescript-config": "catalog:",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
+	}
+}

@@ -1,9 +1,14 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { expect, test } from "vitest";
 
 import { generate } from "../packages/contracts/scripts/generate";
+import {
+	generateValidators,
+	generateValidatorTypes,
+} from "../packages/contracts/scripts/validators";
 import { generateTokens } from "../packages/ui/scripts/tokens";
 import { generateFixtures } from "./fixtures/generate";
 
@@ -13,6 +18,8 @@ const update = process.env.UPDATE_GENERATED !== undefined;
 // `pnpm run generate` sets UPDATE_GENERATED, which rewrites each file before the comparison.
 test.each([
 	["packages/contracts/src/generated.ts", "the schemas", generate],
+	["packages/contracts/src/validators.generated.js", "the schemas", generateValidators],
+	["packages/contracts/src/validators.generated.d.ts", "the schemas", generateValidatorTypes],
 	["packages/ui/src/tokens.css", "the tokens", generateTokens],
 ])("%s matches %s", async (file, _source, write) => {
 	const path = join(root, file);
@@ -24,6 +31,27 @@ test.each([
 		readFileSync(path, "utf8") === fresh,
 		`${file} is stale: run \`pnpm run generate\` and commit the result.`,
 	).toBe(true);
+});
+
+// A bundler and Node read the CommonJS helper it imports in two ways, and Vitest covers only one.
+test("C15: the generated validators run in Node with no code made from a string", () => {
+	const script = `
+		const { validators } = await import(process.argv[1]);
+		const text = (operationId) => ({ operationId, snapshotId: "s", action: { kind: "unmark-file", fileId: "f" } });
+		console.log(JSON.stringify([text("op"), text("")].map(validators["review-event-request"])));
+	`;
+	const output = execFileSync(
+		process.execPath,
+		[
+			"--disallow-code-generation-from-strings",
+			"--input-type=module",
+			"--eval",
+			script,
+			join(root, "packages/contracts/src/validators.generated.js"),
+		],
+		{ encoding: "utf8" },
+	);
+	expect(JSON.parse(output)).toEqual([true, false]);
 });
 
 /**

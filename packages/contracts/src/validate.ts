@@ -1,11 +1,9 @@
-import type { ValidateFunction } from "ajv";
-import Ajv2020 from "ajv/dist/2020.js";
-
 import { SCHEMA_VERSION } from "./generated";
 import type { Records, SnapshotManifest } from "./generated";
-import { references, schemas } from "./schemas";
+import { validators } from "./validators.generated";
+import type { Validator } from "./validators.generated";
 
-/** A record `validate` can check: the contract's 16 records, and `evidence`. */
+/** A record `validate` can check: the contract's 18 records, and `evidence`. */
 export type RecordName = keyof Records;
 
 /** One reason a document isn't the record it was checked as. */
@@ -17,18 +15,11 @@ export interface Issue {
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; issues: Array<Issue> };
 
-// `uint32` tells the Rust generator which integer to use. Each schema's `minimum` and `maximum`
-// hold the range here, so the format itself checks nothing.
-const ajv = new Ajv2020({ strict: true, schemas, formats: { uint32: true } });
-
-function validatorOf(record: RecordName): ValidateFunction {
-	const validator = Object.hasOwn(references, record)
-		? ajv.getSchema(references[record])
-		: undefined;
-	if (validator === undefined) {
+function validatorOf(record: RecordName): Validator {
+	if (!Object.hasOwn(validators, record)) {
 		throw new Error(`The contract has no record named ${record}.`);
 	}
-	return validator;
+	return validators[record];
 }
 
 /**

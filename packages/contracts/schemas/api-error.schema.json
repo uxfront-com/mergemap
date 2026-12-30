@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "api-error.schema.json",
 	"title": "ApiError",
-	"description": "The body of every API error. An unknown and a forbidden resource both get not_found.",
+	"description": "The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, and internal_error for an unexpected failure.",
 	"oneOf": [
 		{
 			"title": "PlainApiError",
@@ -11,7 +11,15 @@
 			"properties": {
 				"code": {
 					"type": "string",
-					"enum": ["invalid_request", "unauthenticated", "not_found", "conflict", "cursor_expired"]
+					"enum": [
+						"invalid_request",
+						"unauthenticated",
+						"not_found",
+						"conflict",
+						"cursor_expired",
+						"refused",
+						"internal_error"
+					]
 				},
 				"message": {
 					"$ref": "common.schema.json#/$defs/Text"

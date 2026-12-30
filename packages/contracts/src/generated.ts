@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "3.3.0";
+export const SCHEMA_VERSION = "4.0.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -20,7 +20,7 @@ export type AnalyzerMessage =
 	| FailedMessage;
 export type Capability = AvailableCapability | PartialCapability | UnavailableCapability;
 /**
- * The body of every API error. An unknown and a forbidden resource both get not_found.
+ * The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, and internal_error for an unexpected failure.
  */
 export type ApiError = PlainApiError | UnavailableApiError | IncompatibleSchemaVersionApiError;
 /**
@@ -32,6 +32,16 @@ export type RevisionPermission = "full" | "metadata" | "none";
  * A Git file mode, like 100644.
  */
 export type FileMode = string;
+/**
+ * One thing a reviewer did. It never holds the mark or the state that results.
+ */
+export type ReviewAction =
+	| MarkFileAction
+	| UnmarkFileAction
+	| AddCommentAction
+	| RemoveCommentAction
+	| RestoreCommentAction
+	| DecideAction;
 
 /**
  * Each record `validate` can check, by name.
@@ -51,6 +61,8 @@ export interface Records {
 	"file-patch": FilePatch;
 	pattern: Pattern;
 	"pull-request": PullRequest;
+	"review-event": ReviewEvent;
+	"review-event-request": ReviewEventRequest;
 	"review-mark": ReviewMark;
 	"review-path": ReviewPath;
 	"snapshot-manifest": SnapshotManifest;
@@ -317,7 +329,14 @@ export interface FailedMessage {
 	message: string;
 }
 export interface PlainApiError {
-	code: "invalid_request" | "unauthenticated" | "not_found" | "conflict" | "cursor_expired";
+	code:
+		| "invalid_request"
+		| "unauthenticated"
+		| "not_found"
+		| "conflict"
+		| "cursor_expired"
+		| "refused"
+		| "internal_error";
 	/**
 	 * A string with something in it.
 	 */
@@ -618,6 +637,82 @@ export interface PullRequest {
 	 * The provider's page of the commits. It becomes a link, so it is `https` only.
 	 */
 	commitsUrl?: string;
+}
+/**
+ * One action on a review, with what the server set: its sequence, its actor, its review and comparison, and its time.
+ */
+export interface ReviewEvent {
+	/**
+	 * The event's place in its review, which only goes up. It's the cursor to read on from.
+	 */
+	sequence: number;
+	/**
+	 * One ID for each thing a reviewer does. A retry repeats it.
+	 */
+	operationId: string;
+	/**
+	 * The snapshot the reviewer had open.
+	 */
+	snapshotId: string;
+	action: ReviewAction;
+	actorId: string;
+	reviewId: string;
+	comparisonId: string;
+	/**
+	 * A time in UTC, as RFC 3339 writes it.
+	 */
+	at: string;
+}
+export interface MarkFileAction {
+	kind: "mark-file";
+	fileId: string;
+	/**
+	 * What the reviewer saw of the file, as a review mark's `contextDigest` says it.
+	 */
+	contextDigest: string;
+}
+export interface UnmarkFileAction {
+	kind: "unmark-file";
+	fileId: string;
+}
+export interface AddCommentAction {
+	kind: "add-comment";
+	commentId: string;
+	anchor: Anchor;
+	/**
+	 * A string with something in it.
+	 */
+	body: string;
+}
+export interface RemoveCommentAction {
+	kind: "remove-comment";
+	commentId: string;
+}
+/**
+ * Puts back a comment that was removed.
+ */
+export interface RestoreCommentAction {
+	kind: "restore-comment";
+	commentId: string;
+}
+export interface DecideAction {
+	kind: "decide";
+	decision: "approve" | "comment" | "request-changes";
+	body: string;
+}
+/**
+ * What a reviewer asks to add to a review. The server sets who asked and when.
+ */
+export interface ReviewEventRequest {
+	/**
+	 * One ID for each thing a reviewer does. A retry repeats it.
+	 */
+	operationId: string;
+	/**
+	 * The snapshot the reviewer had open.
+	 */
+	snapshotId: string;
+	action: ReviewAction;
 }
 export interface ReviewMark {
 	reviewerId: string;

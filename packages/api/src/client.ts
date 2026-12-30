@@ -1,0 +1,90 @@
+import { validate } from "@mergemap/contracts";
+import type { Anchor, ApiError, FilePatch, ReviewEventRequest } from "@mergemap/contracts";
+import type { FileLine } from "@mergemap/review";
+
+import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
+
+/** The part of `fetch` the client calls. Hono's `app.request` fits it too. */
+export type Fetch = (url: string, init?: RequestInit) => Response | Promise<Response>;
+
+/** An error the API answered. Its `code` is the contract's, and `error` its whole record. */
+export class ReviewApiError extends Error {
+	override readonly name = "ReviewApiError";
+	readonly code: ApiError["code"];
+
+	constructor(
+		readonly status: number,
+		readonly error: ApiError,
+	) {
+		super(error.message);
+		this.code = error.code;
+	}
+}
+
+/**
+ * One function for each route of the review API. Each throws a `ReviewApiError` for an error the
+ * API answers. An error of `fetch` itself, like a server that is gone, passes through as it is.
+ */
+export interface ReviewClient {
+	review(reviewId: string): Promise<ReviewAnswer>;
+	patch(snapshotId: string, fileId: string): Promise<FilePatch>;
+	/** The anchor of a line, or of the whole file with no line. */
+	anchor(snapshotId: string, fileId: string, line?: FileLine): Promise<Anchor>;
+	/** Sends what a reviewer did. A retry sends the same request, and it counts once. */
+	send(reviewId: string, request: ReviewEventRequest): Promise<EventAnswer>;
+	/** The events after a cursor, which starts at 0. */
+	events(reviewId: string, after: number): Promise<EventsAnswer>;
+}
+
+/** What a failure says: the record it answered, or an unexpected failure when it isn't one. */
+async function errorOf(response: Response): Promise<ReviewApiError> {
+	const text = await response.text();
+	let document: unknown;
+	try {
+		document = JSON.parse(text);
+	} catch {
+		// Something between the page and the API answered, and not in the contract's words.
+		document = undefined;
+	}
+	const result = validate("api-error", document);
+	return new ReviewApiError(
+		response.status,
+		result.ok
+			? result.value
+			: { code: "internal_error", message: "The server gave an answer Mergemap can't read." },
+	);
+}
+
+/**
+ * Calls the review API.
+ *
+ * @param base Where its routes are mounted.
+ * @example
+ * const { manifest } = await reviewClient((url, init) => fetch(url, init)).review("rev_1");
+ */
+export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
+	async function call<T>(path: Array<string>, query = "", init?: RequestInit): Promise<T> {
+		const url = `${base}/${path.map(encodeURIComponent).join("/")}${query}`;
+		const response = await fetch(url, init);
+		if (!response.ok) {
+			throw await errorOf(response);
+		}
+		return response.json();
+	}
+	return {
+		review: (reviewId) => call(["reviews", reviewId]),
+		patch: (snapshotId, fileId) => call(["snapshots", snapshotId, "files", fileId, "patch"]),
+		anchor: (snapshotId, fileId, line) =>
+			call(
+				["snapshots", snapshotId, "files", fileId, "anchor"],
+				line === undefined ? "" : `?side=${line.side}&line=${line.number}`,
+			),
+		send: (reviewId, request) =>
+			call(["reviews", reviewId, "events"], "", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(request),
+			}),
+		events: (reviewId, after) => call(["reviews", reviewId, "events"], `?after=${after}`),
+	};
+}

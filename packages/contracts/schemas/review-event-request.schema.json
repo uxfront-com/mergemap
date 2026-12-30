@@ -1,0 +1,21 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "review-event-request.schema.json",
+	"title": "ReviewEventRequest",
+	"description": "What a reviewer asks to add to a review. The server sets who asked and when.",
+	"type": "object",
+	"required": ["operationId", "snapshotId", "action"],
+	"properties": {
+		"operationId": {
+			"description": "One ID for each thing a reviewer does. A retry repeats it.",
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"snapshotId": {
+			"description": "The snapshot the reviewer had open.",
+			"$ref": "common.schema.json#/$defs/Id"
+		},
+		"action": {
+			"$ref": "common.schema.json#/$defs/ReviewAction"
+		}
+	}
+}
