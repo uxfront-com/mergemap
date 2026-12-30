@@ -1,0 +1,462 @@
+{
+	"schemaVersion": "2.0.0",
+	"snapshotId": "snap_anchors",
+	"comparison": {
+		"id": "cmp_anchors",
+		"repositoryId": "repo_parcelway",
+		"targetTip": "ffbb977db025ee381f89542a939b37803f2f526f",
+		"base": "0c7a68651286168646ad61d1f80c5b64609f7d70",
+		"head": "d3b1b336b844525317df2dce28f45fd14a6561ef",
+		"method": "merge-base",
+		"permissions": {
+			"base": "full",
+			"head": "full"
+		},
+		"engineVersion": "0.1.0",
+		"configurationVersion": "1",
+		"schemaVersion": "2.0.0"
+	},
+	"analyzers": [
+		{
+			"id": "typescript",
+			"version": "0.1.0"
+		}
+	],
+	"systems": [
+		{
+			"id": "sys_dispatch",
+			"name": "Dispatch"
+		},
+		{
+			"id": "sys_tracking",
+			"name": "Tracking"
+		},
+		{
+			"id": "sys_platform",
+			"name": "Platform"
+		}
+	],
+	"subsystems": [
+		{
+			"id": "sub_planning",
+			"name": "Route planning",
+			"systemId": "sys_dispatch"
+		},
+		{
+			"id": "sub_fleet",
+			"name": "Fleet",
+			"systemId": "sys_dispatch"
+		},
+		{
+			"id": "sub_feed",
+			"name": "Status feed",
+			"systemId": "sys_tracking"
+		},
+		{
+			"id": "sub_notifications",
+			"name": "Notifications",
+			"systemId": "sys_tracking"
+		},
+		{
+			"id": "sub_api",
+			"name": "Public API",
+			"systemId": "sys_platform"
+		}
+	],
+	"files": [
+		{
+			"fileId": "file_route_planner",
+			"oldPath": "services/dispatch/src/route-planner.ts",
+			"newPath": "services/dispatch/src/route-planner.ts",
+			"oldBlob": "7ac688d7737708f5af4c28319f70b6ae7dda4454",
+			"newBlob": "b21fc8b142f1fa3d6388ad21b4ec195de6fea335",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:7613d935279dfd60c29b735ac610653e845e1e104e51e5f2baa81f96ed4d3fde",
+			"ownerIds": ["sub_planning"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_route_planner_test",
+			"oldPath": "services/dispatch/src/route-planner.test.ts",
+			"newPath": "services/dispatch/src/route-planner.test.ts",
+			"oldBlob": "cae59d32fa1b2c8402ca1982ba3add082cabf296",
+			"newBlob": "302bc3efb5baf960296eae38846ed1906bb87e6a",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:ccf1dcbea80ab803b5fdca751ad522ac7b8726a36f5bfa45d7ce4496c5223242",
+			"ownerIds": ["sub_planning"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_geometry",
+			"oldPath": "services/dispatch/src/geometry.ts",
+			"newPath": "services/dispatch/src/geometry.ts",
+			"oldBlob": "6fddf198ca8139efdcabadb78968f0c5e3bef58c",
+			"newBlob": "51be9fe2f3260411cc4cf81a892d874c1a055ff9",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:79c6cf08d345264a6c566a708185c77e836e69877cb6f20a29d3d02f49cfaab7",
+			"ownerIds": ["sub_planning"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_model",
+			"oldPath": "services/dispatch/src/model.ts",
+			"newPath": "services/dispatch/src/model.ts",
+			"oldBlob": "211e976542854c8b24993e9cea5763ca9f85f9c8",
+			"newBlob": "d3abda10004f2b03440f6777ce106c72fcb46db8",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:47da9ff87951a75477f51c49deb76b6ebf13bcb543e1660d52434ff5641f3c23",
+			"ownerIds": ["sub_planning"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_plan_options",
+			"oldPath": null,
+			"newPath": "services/dispatch/src/plan-options.ts",
+			"oldBlob": null,
+			"newBlob": "c1f2ff14cc63d29fab721044b74bceea36ab0466",
+			"oldMode": null,
+			"newMode": "100644",
+			"status": "added",
+			"patch": "complete",
+			"patchDigest": "sha256:68f6d44bd84d56b8888ad497dd23004d22bb4eea0fdd9bd5edeb719b1fb63ef4",
+			"ownerIds": ["sub_planning"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_roster",
+			"oldPath": "services/dispatch/src/fleet/roster.ts",
+			"newPath": "services/dispatch/src/fleet/roster.ts",
+			"oldBlob": "9e6030cedb392244fbd7ed80ff5290e017c5d20f",
+			"newBlob": "513d8ddd7db9d13a9f47edd93c2c7d60721c6456",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:e3e901b98ad8a74a82404b48097ccceb94967240c1c0d5bc3731265bda85c0bf",
+			"ownerIds": ["sub_fleet"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_status_feed",
+			"oldPath": "services/tracking/src/status-feed.ts",
+			"newPath": "services/tracking/src/status-feed.ts",
+			"oldBlob": "14baa9002a8196e7144ea979fba98cda8d95c485",
+			"newBlob": "48c3b7f211195c575dcc7bf90f3da94504e16088",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:2ab73577671085994830600d1d43731930ea4f634092629c0429f5621552cb7b",
+			"ownerIds": ["sub_feed"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_status_feed_test",
+			"oldPath": null,
+			"newPath": "services/tracking/src/status-feed.test.ts",
+			"oldBlob": null,
+			"newBlob": "393990d8446de36dd75e92e8d72226f230e54c20",
+			"oldMode": null,
+			"newMode": "100644",
+			"status": "added",
+			"patch": "complete",
+			"patchDigest": "sha256:5c33e30d46a401f969557b30d238bf4bb36035f94ec0b24228bf3c1a4fecdcd2",
+			"ownerIds": ["sub_feed"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_events",
+			"oldPath": "services/tracking/src/events.ts",
+			"newPath": "services/tracking/src/events.ts",
+			"oldBlob": "e5db2445890031fdd6761917e7a80b0b60b6891b",
+			"newBlob": "2b3bc28a2246a14b75a3fb1314ff40b87719ed45",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:ab323d11a12984af5b5a670705f3767e9adca26b8dcd946b2f10f17914c87bd5",
+			"ownerIds": ["sub_feed"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_estimate",
+			"oldPath": null,
+			"newPath": "services/tracking/src/estimate.ts",
+			"oldBlob": null,
+			"newBlob": "4aec955edd140fbe0b9791f8d14f08ce53d90ea5",
+			"oldMode": null,
+			"newMode": "100644",
+			"status": "added",
+			"patch": "complete",
+			"patchDigest": "sha256:6cae02dffae8bb968bbd19b0d4f0a31fc5811a1b32182ffe05490632df4fa5f4",
+			"ownerIds": ["sub_feed"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_sms",
+			"oldPath": "services/tracking/src/notifications/sms.ts",
+			"newPath": "services/tracking/src/notifications/sms.ts",
+			"oldBlob": "c32e28e5776461fc6d182fee20e16df984453529",
+			"newBlob": "652a83e90b7bdba537d272db880625da37fb2788",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:279fe58944db133100aa8f394f6cdb239331eaddaa151357b4922df90bd69bb2",
+			"ownerIds": ["sub_notifications"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_mail",
+			"oldPath": "services/tracking/src/notifications/mail.ts",
+			"newPath": "services/tracking/src/notifications/mail.ts",
+			"oldBlob": "a814015a129f6cf2faea62ee7885df1d5a9a5886",
+			"newBlob": "04460283829e486b4451b963735f79d3abd13e9d",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:6c2b98032efa4e218d7684a98c3c0448f7a50a524a1509b33b706f3a236e6c30",
+			"ownerIds": ["sub_notifications"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_on_the_way",
+			"oldPath": "services/tracking/src/notifications/templates/on-the-way.txt",
+			"newPath": "services/tracking/src/notifications/templates/on-the-way.txt",
+			"oldBlob": "aa1274b86fda0ea32d3890654f6677de7d952366",
+			"newBlob": "35c3ee1393a8b35a83c529bd41ef8daf2499115e",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:507bb024acaed65ceeb91ef13a209805d7f9977acff8d537796075c202268273",
+			"ownerIds": ["sub_notifications"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_plans_route",
+			"oldPath": "services/api/src/routes/plans.ts",
+			"newPath": "services/api/src/routes/plans.ts",
+			"oldBlob": "415947ff5e333cd6ac97d6954e9b8e58bcb96f62",
+			"newBlob": "944aaebf2c1c2befddf3be023e753667bfa1c1bd",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:c9476d89953c6896b576a342c5d0275fa78a009a206957f34e5c0724da534e7d",
+			"ownerIds": ["sub_api"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_tracking_route",
+			"oldPath": "services/api/src/routes/tracking.ts",
+			"newPath": "services/api/src/routes/tracking.ts",
+			"oldBlob": "cc66fe7e9907480cff8fdfa022bc0362c7c9ef14",
+			"newBlob": "9055fca773344202e79ceeec0e27c25054a66c05",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:641065418be439f75224b65d6f042ebd4281eef11a7a2b600683256e2c6cce1a",
+			"ownerIds": ["sub_api"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_plan_schema",
+			"oldPath": "services/api/src/schema/plan.ts",
+			"newPath": "services/api/src/schema/plan.ts",
+			"oldBlob": "fd0f5e0995e319e0d23b27df35874ade430e32b9",
+			"newBlob": "5be09fd8b3065a0845ee0f4707f32e645a3d901b",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:7dcf2d96a035bc2752ed20cc55fbb0733980bb24507fde43c3f0613adfb73909",
+			"ownerIds": ["sub_api"],
+			"coverage": "complete"
+		},
+		{
+			"fileId": "file_openapi",
+			"oldPath": "services/api/openapi.yaml",
+			"newPath": "services/api/openapi.yaml",
+			"oldBlob": "46fa7dc1814c47e224e5a949079543cc1b593520",
+			"newBlob": "cd8f0d100bac802a3ab1460e201c198f1918a332",
+			"oldMode": "100644",
+			"newMode": "100644",
+			"status": "modified",
+			"patch": "complete",
+			"patchDigest": "sha256:4e10b2b42c445242b5bc9d233f8fc2671f59f01beb46a1541b60c31d0c89dcc0",
+			"ownerIds": ["sub_api"],
+			"coverage": "complete"
+		}
+	],
+	"unchangedFiles": [
+		{
+			"fileId": "file_vehicle_limits",
+			"path": "services/dispatch/src/vehicle-limits.ts",
+			"blob": "02379b822f6603e5f13b02fedaef4da27186ef7f",
+			"ownerIds": ["sub_fleet"]
+		}
+	],
+	"edges": [
+		{
+			"id": "edge_route_planner_geometry",
+			"kind": "imports",
+			"sourceFileId": "file_route_planner",
+			"target": {
+				"kind": "file",
+				"fileId": "file_geometry"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_route_planner_model",
+			"kind": "imports",
+			"sourceFileId": "file_route_planner",
+			"target": {
+				"kind": "file",
+				"fileId": "file_model"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_route_planner_vehicle_limits",
+			"kind": "imports",
+			"sourceFileId": "file_route_planner",
+			"target": {
+				"kind": "file",
+				"fileId": "file_vehicle_limits"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_route_planner_test_route_planner",
+			"kind": "imports",
+			"sourceFileId": "file_route_planner_test",
+			"target": {
+				"kind": "file",
+				"fileId": "file_route_planner"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_status_feed_model",
+			"kind": "imports",
+			"sourceFileId": "file_status_feed",
+			"target": {
+				"kind": "file",
+				"fileId": "file_model"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_status_feed_events",
+			"kind": "imports",
+			"sourceFileId": "file_status_feed",
+			"target": {
+				"kind": "file",
+				"fileId": "file_events"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_plans_route_route_planner",
+			"kind": "imports",
+			"sourceFileId": "file_plans_route",
+			"target": {
+				"kind": "file",
+				"fileId": "file_route_planner"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		},
+		{
+			"id": "edge_tracking_route_status_feed",
+			"kind": "imports",
+			"sourceFileId": "file_tracking_route",
+			"target": {
+				"kind": "file",
+				"fileId": "file_status_feed"
+			},
+			"status": "resolved",
+			"producer": {
+				"id": "typescript",
+				"version": "0.1.0"
+			},
+			"anchors": []
+		}
+	],
+	"coverage": [
+		{
+			"scope": {
+				"kind": "root",
+				"path": ""
+			},
+			"capabilities": {
+				"repository": {
+					"status": "available"
+				},
+				"syntax": {
+					"status": "available"
+				},
+				"semantics": {
+					"status": "available"
+				},
+				"framework": {
+					"status": "available"
+				},
+				"verification": {
+					"status": "available"
+				}
+			}
+		}
+	],
+	"evidenceIds": ["ev_stale_estimate"]
+}

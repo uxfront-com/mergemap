@@ -1,0 +1,420 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+
+import { readSnapshotManifest, validate } from "../packages/contracts/src/index";
+import type {
+	Anchor,
+	BehaviorChange,
+	Evidence,
+	Pattern,
+	RecordName,
+	Records,
+	ReviewMark,
+	SnapshotManifest,
+} from "../packages/contracts/src/index";
+import { references } from "../packages/contracts/src/schemas";
+import type { Json } from "../packages/contracts/src/test-support";
+import { credentialShapes } from "./boundary";
+import { contextDigest, gitBlobId, manifestDigest, patternId, splitLines } from "./fixtures/digest";
+import { project } from "./fixtures/project";
+
+/** One thing wrong under `fixtures/`, and the file it is in. */
+export interface Problem {
+	file: string;
+	detail: string;
+}
+
+/** The public pull requests the two scale cases stand for: the only addresses a fixture names. */
+const publicPullRequests = new Set([
+	"https://github.com/n8n-io/n8n/pull/46420",
+	"https://github.com/uxfront-com/unframework/pull/415",
+]);
+const readme = "fixtures/README.md";
+const manifestName = "snapshot-manifest.json";
+const expectedName = "expected.json";
+const sourceFolder = "source/head/";
+
+const url = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
+const emailAddress = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
+
+const isRecord = (name: string): name is RecordName => Object.hasOwn(references, name);
+
+/** Every file under a folder, by its path from `root`. */
+function filesIn(root: string, folder: string): Array<string> {
+	return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
+		const path = `${folder}/${entry.name}`;
+		return entry.isDirectory() ? filesIn(root, path) : [path];
+	});
+}
+
+/** A credential, an address or an e-mail address a public fixture has no reason to hold. */
+function textProblems(file: string, text: string): Array<Problem> {
+	const details = credentialShapes.some((shape) => shape.test(text)) ? ["holds a credential"] : [];
+	for (const [address] of text.matchAll(url)) {
+		if (file !== readme || !publicPullRequests.has(address)) {
+			details.push(`names ${address}, and a fixture names only the two public pull requests`);
+		}
+	}
+	if (emailAddress.test(text)) {
+		details.push("holds an e-mail address");
+	}
+	return details.map((detail) => ({ file, detail }));
+}
+
+/** A fixture's files, by what each one is. */
+interface CaseFiles {
+	folder: string;
+	documents: Array<{ file: string; record: RecordName }>;
+	expected: string | undefined;
+	sources: Array<{ file: string; path: string }>;
+}
+
+/** Sorts each file into its fixture by the layout rule, and reports the ones the rule has no place for. */
+function layout(files: Array<string>) {
+	const cases = new Map<string, CaseFiles>();
+	for (const file of files) {
+		if (file.endsWith(`/${manifestName}`)) {
+			const folder = file.slice(0, -manifestName.length);
+			cases.set(folder, { folder, documents: [], expected: undefined, sources: [] });
+		}
+	}
+	const problems: Array<Problem> = [];
+	for (const file of files) {
+		if (file === readme) {
+			continue;
+		}
+		// The longest folder wins, so a fixture inside another's folder keeps its own files.
+		const fixture = [...cases.values()]
+			.filter(({ folder }) => file.startsWith(folder))
+			.sort((a, b) => b.folder.length - a.folder.length)[0];
+		if (fixture === undefined) {
+			problems.push({
+				file,
+				detail: `is in no fixture: a fixture is a folder with a ${manifestName}`,
+			});
+			continue;
+		}
+		const path = file.slice(fixture.folder.length);
+		const parts = path.split("/");
+		const record = parts.length === 1 ? path.slice(0, -".json".length) : (parts[0] ?? "");
+		if (path.startsWith(sourceFolder)) {
+			fixture.sources.push({ file, path: path.slice(sourceFolder.length) });
+		} else if (!path.endsWith(".json")) {
+			problems.push({ file, detail: "is a kind of file no fixture has" });
+		} else if (path === expectedName) {
+			fixture.expected = file;
+		} else if (parts.length <= 2 && isRecord(record)) {
+			fixture.documents.push({ file, record });
+		} else {
+			problems.push({
+				file,
+				detail: "matches no record of the contract by its folder or its name",
+			});
+		}
+	}
+	return { cases: [...cases.values()], problems };
+}
+
+/** One fixture's documents, each beside the file it was read from. */
+interface Read {
+	manifest: SnapshotManifest;
+	manifestFile: string;
+	evidence: Array<[file: string, document: Evidence]>;
+	behaviorChanges: Array<[file: string, document: BehaviorChange]>;
+	patterns: Array<[file: string, document: Pattern]>;
+	marks: Array<[file: string, document: ReviewMark]>;
+}
+
+/** A file's JSON, or nothing when it isn't JSON, which no schema accepts. */
+function readJson(root: string, file: string): Json | undefined {
+	try {
+		return JSON.parse(readFileSync(join(root, file), "utf8"));
+	} catch {
+		return undefined;
+	}
+}
+
+/** A fixture's documents of one record, and what the record's schema refuses in the others. */
+function readRecord<N extends RecordName>(root: string, fixture: CaseFiles, record: N) {
+	const documents: Array<[file: string, document: Records[N]]> = [];
+	const problems: Array<Problem> = [];
+	for (const { file } of fixture.documents.filter((document) => document.record === record)) {
+		const result = validate(record, readJson(root, file));
+		if (result.ok) {
+			documents.push([file, result.value]);
+		} else {
+			problems.push(
+				...result.issues.map(({ path, message }) => ({
+					file,
+					detail: `isn't a valid ${record}: ${path || "the document"} ${message}`,
+				})),
+			);
+		}
+	}
+	return { documents, problems };
+}
+
+/** Reads a fixture's documents through the contract, or says which ones the contract refuses. */
+function read(root: string, fixture: CaseFiles): Read | Array<Problem> {
+	const manifestFile = `${fixture.folder}${manifestName}`;
+	const records = Object.keys(references).filter(isRecord);
+	const problems = records.flatMap((record) =>
+		record === "snapshot-manifest" ? [] : readRecord(root, fixture, record).problems,
+	);
+	let manifest: SnapshotManifest;
+	try {
+		manifest = readSnapshotManifest(readJson(root, manifestFile));
+	} catch (error) {
+		const detail = error instanceof Error ? error.message : String(error);
+		return [{ file: manifestFile, detail }, ...problems];
+	}
+	if (problems.length > 0) {
+		return problems;
+	}
+	return {
+		manifest,
+		manifestFile,
+		evidence: readRecord(root, fixture, "evidence").documents,
+		behaviorChanges: readRecord(root, fixture, "behavior-change").documents,
+		patterns: readRecord(root, fixture, "pattern").documents,
+		marks: readRecord(root, fixture, "review-mark").documents,
+	};
+}
+
+/** The values that come up more than once. */
+function repeated(values: Array<string>): Array<string> {
+	return [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
+}
+
+/** What a fixture's files are, as its anchors and its sources need them. */
+interface FileIndex {
+	/** Each file's blob on each side, by file ID. */
+	blobs: Map<string, { old: string | null; new: string | null }>;
+	/** Each head blob's lines, for a blob whose text the fixture holds. */
+	lines: Map<string, Array<string>>;
+}
+
+function indexFiles(root: string, fixture: CaseFiles, manifest: SnapshotManifest) {
+	const problems: Array<Problem> = [];
+	const index: FileIndex = { blobs: new Map(), lines: new Map() };
+	const headBlobs = new Map<string, string | null>();
+	for (const file of manifest.files) {
+		index.blobs.set(file.fileId, { old: file.oldBlob, new: file.newBlob });
+		if (file.newPath !== null) {
+			headBlobs.set(file.newPath, file.newBlob);
+		}
+	}
+	for (const file of manifest.unchangedFiles) {
+		index.blobs.set(file.fileId, { old: file.blob, new: file.blob });
+		headBlobs.set(file.path, file.blob);
+	}
+	for (const { file, path } of fixture.sources) {
+		const bytes = readFileSync(join(root, file));
+		const blob = headBlobs.get(path);
+		if (blob === undefined || blob === null) {
+			problems.push({ file, detail: "is the text of no file the manifest has at the head" });
+		} else if (gitBlobId(bytes) === blob) {
+			index.lines.set(blob, splitLines(bytes.toString("utf8")));
+		} else {
+			problems.push({
+				file,
+				detail: `isn't its file's blob: the manifest has ${blob}, and this text is ${gitBlobId(bytes)}`,
+			});
+		}
+	}
+	return { index, problems };
+}
+
+/** What is wrong with one anchor: a reference, its blob, its range or its context digest. */
+function anchorProblem(anchor: Anchor, comparisonId: string, index: FileIndex): string | undefined {
+	const blobs = index.blobs.get(anchor.fileId);
+	const { target } = anchor;
+	if (anchor.comparisonId !== comparisonId) {
+		return `has an anchor on comparison ${anchor.comparisonId}, and the fixture's is ${comparisonId}`;
+	}
+	if (blobs === undefined) {
+		return `has an anchor on ${anchor.fileId}, which is no file of the manifest`;
+	}
+	if (target.kind === "file") {
+		return anchor.blob === blobs.old || anchor.blob === blobs.new
+			? undefined
+			: `has an anchor on ${anchor.fileId} at blob ${anchor.blob}, which the file has on neither side`;
+	}
+	const range = `${anchor.fileId}:${target.startLine}-${target.endLine}`;
+	if (anchor.blob !== blobs[target.side]) {
+		return `has an anchor at ${range} on blob ${anchor.blob}, and the file's ${target.side} blob is ${blobs[target.side]}`;
+	}
+	if (target.endLine < target.startLine) {
+		return `has an anchor at ${range}, which ends before it starts`;
+	}
+	const lines = index.lines.get(anchor.blob);
+	if (lines === undefined || target.endLine > lines.length) {
+		return `has an anchor at ${range}, and the fixture has no source text for those lines`;
+	}
+	return target.contextDigest === contextDigest(lines, target.startLine, target.endLine)
+		? undefined
+		: `has an anchor at ${range} whose context digest isn't the one its blob gives for those lines`;
+}
+
+/** What is wrong inside one fixture whose documents the contract accepts. */
+function caseProblems(root: string, fixture: CaseFiles, documents: Read): Array<Problem> {
+	const { manifest, manifestFile, evidence, behaviorChanges, patterns, marks } = documents;
+	const { index, problems } = indexFiles(root, fixture, manifest);
+	const inManifest = (detail: string): void => {
+		problems.push({ file: manifestFile, detail });
+	};
+	const comparisonId = manifest.comparison.id;
+	const systemIds = new Set(manifest.systems.map(({ id }) => id));
+	const subsystemIds = new Set(manifest.subsystems.map(({ id }) => id));
+	const files = [
+		...manifest.files.map((file) => ({ ...file, path: file.newPath ?? file.oldPath ?? "" })),
+		...manifest.unchangedFiles,
+	];
+	const patchDigests = new Map(manifest.files.map((file) => [file.fileId, file.patchDigest]));
+	const evidenceIds = new Set(evidence.map(([, { id }]) => id));
+	const entityIds = { system: systemIds, subsystem: subsystemIds, file: index.blobs };
+
+	for (const fileId of repeated(files.map((file) => file.fileId))) {
+		inManifest(`has the file ID ${fileId} more than once`);
+	}
+	for (const path of repeated(files.map((file) => file.path))) {
+		inManifest(`has the path ${path} more than once`);
+	}
+	for (const { id, systemId } of manifest.subsystems) {
+		if (!systemIds.has(systemId)) {
+			inManifest(`puts ${id} in ${systemId}, which is no system`);
+		}
+	}
+	for (const { fileId, ownerIds } of files) {
+		for (const ownerId of ownerIds.filter((id) => !subsystemIds.has(id))) {
+			inManifest(`gives ${fileId} the owner ${ownerId}, which is no subsystem`);
+		}
+	}
+	for (const { id, sourceFileId, target } of manifest.edges) {
+		const ends = [sourceFileId, ...(target.kind === "file" ? [target.fileId] : [])];
+		for (const fileId of ends.filter((end) => !index.blobs.has(end))) {
+			inManifest(`has the edge ${id} on ${fileId}, which is no file of the manifest`);
+		}
+	}
+	for (const id of manifest.evidenceIds.filter((listed) => !evidenceIds.has(listed))) {
+		inManifest(`lists the evidence ${id}, and no document gives it`);
+	}
+
+	const anchored: Array<[file: string, anchors: Array<Anchor>]> = [
+		...manifest.edges.map(({ anchors }): [string, Array<Anchor>] => [manifestFile, anchors]),
+		...evidence.map(([file, { anchors }]): [string, Array<Anchor>] => [file, anchors]),
+		...behaviorChanges.map(([file, { anchors }]): [string, Array<Anchor>] => [file, anchors]),
+	];
+	for (const [file, anchors] of anchored) {
+		for (const anchor of anchors) {
+			const detail = anchorProblem(anchor, comparisonId, index);
+			if (detail !== undefined) {
+				problems.push({ file, detail });
+			}
+		}
+	}
+
+	for (const [file, { id, revision }] of evidence) {
+		if (!manifest.evidenceIds.includes(id)) {
+			problems.push({ file, detail: "is evidence the manifest doesn't list" });
+		}
+		if (revision !== manifest.comparison.head) {
+			problems.push({
+				file,
+				detail: `is on revision ${revision}, and the comparison's head is ${manifest.comparison.head}`,
+			});
+		}
+	}
+	for (const [file, change] of behaviorChanges) {
+		if (!entityIds[change.entity.kind].has(change.entity.id)) {
+			problems.push({
+				file,
+				detail: `is about ${change.entity.id}, which is no ${change.entity.kind}`,
+			});
+		}
+		for (const id of change.evidenceIds.filter((cited) => !evidenceIds.has(cited))) {
+			problems.push({ file, detail: `cites the evidence ${id}, and no document gives it` });
+		}
+	}
+	for (const [file, pattern] of patterns) {
+		const tried = [...pattern.matches, ...pattern.exceptions].map(({ fileId }) => fileId);
+		const candidates = pattern.candidates.flatMap((fileId) => {
+			const patchDigest = patchDigests.get(fileId);
+			return patchDigest === undefined ? [] : [{ fileId, patchDigest }];
+		});
+		if (pattern.comparisonId !== comparisonId) {
+			problems.push({
+				file,
+				detail: `is on comparison ${pattern.comparisonId}, and the fixture's is ${comparisonId}`,
+			});
+		}
+		if (candidates.length < pattern.candidates.length) {
+			problems.push({ file, detail: "has a candidate that is no changed file of the manifest" });
+		} else if (pattern.manifestDigest !== manifestDigest(pattern, candidates)) {
+			problems.push({
+				file,
+				detail: "has a manifest digest that isn't the one its candidates give",
+			});
+		}
+		if (!isDeepStrictEqual([...tried].sort(), [...pattern.candidates].sort())) {
+			problems.push({
+				file,
+				detail: "has candidates that aren't its matches and its exceptions, each once",
+			});
+		}
+		if (pattern.id !== patternId(pattern.comparisonId, pattern.ruleId)) {
+			problems.push({
+				file,
+				detail: `has the ID ${pattern.id}, which isn't its comparison and its rule`,
+			});
+		}
+	}
+	for (const [file, mark] of marks) {
+		if (mark.comparisonId !== comparisonId) {
+			problems.push({
+				file,
+				detail: `is on comparison ${mark.comparisonId}, and the fixture's is ${comparisonId}`,
+			});
+		}
+		if (!patchDigests.has(mark.fileId)) {
+			problems.push({
+				file,
+				detail: `marks ${mark.fileId}, which is no changed file of the manifest`,
+			});
+		} else if (mark.patchDigest !== patchDigests.get(mark.fileId)) {
+			problems.push({ file, detail: "has a patch digest that isn't its file's" });
+		}
+	}
+
+	const expected = project({
+		manifest,
+		evidence: evidence.map(([, document]) => document),
+		behaviorChanges: behaviorChanges.map(([, document]) => document),
+		patterns: patterns.map(([, document]) => document),
+		marks: marks.map(([, document]) => document),
+	});
+	if (fixture.expected === undefined) {
+		inManifest(`has no ${expectedName} beside it`);
+	} else if (!isDeepStrictEqual(readJson(root, fixture.expected), expected)) {
+		problems.push({
+			file: fixture.expected,
+			detail: "isn't what the fixture's documents give: run `pnpm run generate`",
+		});
+	}
+	return problems;
+}
+
+/** Everything wrong under `root/fixtures`: with a file's place, a document, a reference or a digest. */
+export function problems(root: string): Array<Problem> {
+	const files = filesIn(root, "fixtures").sort();
+	const { cases, problems: misplaced } = layout(files);
+	return [
+		...misplaced,
+		...files.flatMap((file) => textProblems(file, readFileSync(join(root, file), "utf8"))),
+		...cases.flatMap((fixture) => {
+			const documents = read(root, fixture);
+			return Array.isArray(documents) ? documents : caseProblems(root, fixture, documents);
+		}),
+	];
+}

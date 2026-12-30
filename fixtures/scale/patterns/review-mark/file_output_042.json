@@ -1,0 +1,17 @@
+{
+	"reviewerId": "user_1",
+	"reviewId": "rev_1",
+	"comparisonId": "cmp_patterns",
+	"fileId": "file_output_042",
+	"patchDigest": "sha256:5fe0d598445bd64e9caf9c1f95ec013c0679c3715c25b093fd24607722c5c3f2",
+	"contextDigest": "sha256:a4790e747758c8b6291bede2778de2a772fb833c50cb85b1718431c55a2eb994",
+	"operationId": "op_1",
+	"history": [
+		{
+			"kind": "marked",
+			"operationId": "op_1",
+			"actorId": "user_1",
+			"at": "2026-01-05T10:00:00Z"
+		}
+	]
+}

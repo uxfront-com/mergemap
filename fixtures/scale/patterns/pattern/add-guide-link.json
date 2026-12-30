@@ -1,0 +1,667 @@
+{
+	"id": "cmp_patterns/add-guide-link",
+	"ruleId": "add-guide-link",
+	"ruleVersion": "1",
+	"comparisonId": "cmp_patterns",
+	"manifestDigest": "sha256:a78f5d65f7ad0b4e95641d30fd68035cf174ec47c05de17876cc75045e9d3d20",
+	"candidates": [
+		"file_output_001",
+		"file_output_002",
+		"file_output_003",
+		"file_output_004",
+		"file_output_005",
+		"file_output_006",
+		"file_output_007",
+		"file_output_008",
+		"file_output_009",
+		"file_output_010",
+		"file_output_011",
+		"file_output_012",
+		"file_output_013",
+		"file_output_014",
+		"file_output_015",
+		"file_output_016",
+		"file_output_017",
+		"file_output_018",
+		"file_output_019",
+		"file_output_020",
+		"file_output_021",
+		"file_output_022",
+		"file_output_023",
+		"file_output_024",
+		"file_output_025",
+		"file_output_026",
+		"file_output_027",
+		"file_output_028",
+		"file_output_029",
+		"file_output_030",
+		"file_output_031",
+		"file_output_032",
+		"file_output_033",
+		"file_output_034",
+		"file_output_035",
+		"file_output_036",
+		"file_output_037",
+		"file_output_038",
+		"file_output_039",
+		"file_output_040",
+		"file_output_041",
+		"file_output_042",
+		"file_output_043",
+		"file_output_044",
+		"file_output_045",
+		"file_output_046",
+		"file_output_047",
+		"file_output_048",
+		"file_output_049",
+		"file_output_050",
+		"file_output_051",
+		"file_output_052",
+		"file_output_053",
+		"file_output_054",
+		"file_output_055",
+		"file_output_056",
+		"file_output_057",
+		"file_output_058",
+		"file_output_059",
+		"file_output_060",
+		"file_output_061",
+		"file_output_062",
+		"file_output_063",
+		"file_output_064",
+		"file_output_065",
+		"file_output_066",
+		"file_output_067",
+		"file_output_068",
+		"file_output_069",
+		"file_output_070",
+		"file_output_071",
+		"file_output_072",
+		"file_output_073",
+		"file_output_074",
+		"file_output_075",
+		"file_output_076",
+		"file_output_077",
+		"file_output_078",
+		"file_output_079",
+		"file_output_080",
+		"file_output_081",
+		"file_output_082",
+		"file_output_083",
+		"file_output_084",
+		"file_output_085",
+		"file_output_086",
+		"file_output_087",
+		"file_output_088",
+		"file_output_089",
+		"file_output_090",
+		"file_output_091",
+		"file_output_092",
+		"file_output_093",
+		"file_output_094",
+		"file_output_095",
+		"file_output_096",
+		"file_output_097",
+		"file_output_098",
+		"file_output_099",
+		"file_output_100",
+		"file_output_101",
+		"file_output_102",
+		"file_output_103",
+		"file_output_104",
+		"file_output_105",
+		"file_output_106",
+		"file_output_107",
+		"file_output_108",
+		"file_output_109",
+		"file_output_110",
+		"file_output_111",
+		"file_output_112",
+		"file_output_113",
+		"file_output_114",
+		"file_output_115",
+		"file_output_116",
+		"file_output_117",
+		"file_output_118",
+		"file_output_119",
+		"file_output_120",
+		"file_output_121",
+		"file_output_122",
+		"file_output_123",
+		"file_output_124",
+		"file_output_125",
+		"file_output_126",
+		"file_output_127",
+		"file_output_128",
+		"file_output_129",
+		"file_output_130",
+		"file_output_131"
+	],
+	"matches": [
+		{
+			"fileId": "file_output_001",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_002",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_003",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_004",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_005",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_006",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_007",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_008",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_009",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_010",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_011",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_012",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_013",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_014",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_015",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_016",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_017",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_018",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_019",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_020",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_021",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_022",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_023",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_024",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_025",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_026",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_027",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_028",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_029",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_030",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_031",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_032",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_033",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_034",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_035",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_036",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_037",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_038",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_039",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_040",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_041",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_042",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_043",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_044",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_045",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_046",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_047",
+			"occurrences": 2
+		},
+		{
+			"fileId": "file_output_048",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_049",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_050",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_051",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_052",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_053",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_054",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_055",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_056",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_057",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_058",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_059",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_060",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_061",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_062",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_063",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_064",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_065",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_066",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_067",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_068",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_069",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_070",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_071",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_072",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_073",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_074",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_075",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_076",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_077",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_078",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_079",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_080",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_081",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_082",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_083",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_084",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_085",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_086",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_087",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_088",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_089",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_090",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_091",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_092",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_093",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_094",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_095",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_096",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_097",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_098",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_099",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_100",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_101",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_102",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_103",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_104",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_105",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_106",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_107",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_108",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_109",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_110",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_111",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_112",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_113",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_114",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_115",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_116",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_117",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_118",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_119",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_120",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_121",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_122",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_123",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_124",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_125",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_126",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_127",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_128",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_129",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_130",
+			"occurrences": 1
+		},
+		{
+			"fileId": "file_output_131",
+			"occurrences": 1
+		}
+	],
+	"exceptions": []
+}

@@ -4,10 +4,9 @@ import { examples, removedSection } from "./test-support";
 import { validate } from "./validate";
 import type { RecordName } from "./validate";
 
-const records = [
-	...Object.entries(examples),
-	["behavior-change", removedSection],
-] as Array<[RecordName, unknown]>;
+const records = [...Object.entries(examples), ["behavior-change", removedSection]] as Array<
+	[RecordName, unknown]
+>;
 
 test.each(records)("%s example is valid", (record, example) => {
 	expect(validate(record, example)).toEqual({ ok: true, value: example });

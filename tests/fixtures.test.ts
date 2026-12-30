@@ -1,0 +1,574 @@
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+import { expect, onTestFinished, test } from "vitest";
+
+import { readSnapshotManifest } from "../packages/contracts/src/index";
+import type {
+	BehaviorChange,
+	Evidence,
+	Pattern,
+	ReviewMark,
+	SnapshotManifest,
+} from "../packages/contracts/src/index";
+import type { Json } from "../packages/contracts/src/test-support";
+import { problems } from "./fixtures";
+import type { Problem } from "./fixtures";
+import type { Expected, ExpectedEdge } from "./fixtures/project";
+
+const root = join(import.meta.dirname, "..");
+
+const flowkit = "fixtures/pr-482";
+const anchorsCase = "fixtures/scale/anchors";
+const patternsCase = "fixtures/scale/patterns";
+
+const json = <T>(file: string): T => JSON.parse(readFileSync(join(root, file), "utf8")) as T;
+const manifestOf = (fixture: string): SnapshotManifest =>
+	readSnapshotManifest(json(`${fixture}/snapshot-manifest.json`));
+const expectedOf = (fixture: string): Expected => json(`${fixture}/expected.json`);
+
+test("the fixtures have no problem", () => {
+	expect(problems(root)).toEqual([]);
+});
+
+test("#482 has 6 systems, 21 subsystems with 8 touched, 18 files and 3 findings", () => {
+	const manifest = manifestOf(flowkit);
+	expect(manifest.systems).toHaveLength(6);
+	expect(manifest.subsystems).toHaveLength(21);
+	expect(new Set(manifest.files.flatMap((file) => file.ownerIds)).size).toBe(8);
+	expect(manifest.files).toHaveLength(18);
+	expect(manifest.unchangedFiles).toEqual([]);
+	expect(
+		manifest.evidenceIds.map((id) => json<Evidence>(`${flowkit}/evidence/${id}.json`).kind),
+	).toEqual(["check", "hypothesis", "rule"]);
+	expect(expectedOf(flowkit).counts).toEqual({
+		systems: 6,
+		subsystems: 21,
+		touchedSubsystems: 8,
+		files: 18,
+		unchangedFiles: 0,
+		findings: 3,
+	});
+});
+
+/** The projected edges that hold the import from scheduler.ts to database.ts. */
+const holding = (rows: Array<ExpectedEdge>): Array<ExpectedEdge> =>
+	rows.filter(({ fileEdgeIds }) => fileEdgeIds.includes("edge_scheduler_database"));
+
+test("#482 has one import from scheduler.ts to database.ts, which projects in that direction", () => {
+	const manifest = manifestOf(flowkit);
+	const pathOf = new Map(manifest.files.map((file) => [file.fileId, file.newPath]));
+	const between = (source: string, target: string) =>
+		manifest.edges.filter(
+			(edge) =>
+				pathOf.get(edge.sourceFileId) === source &&
+				edge.target.kind === "file" &&
+				pathOf.get(edge.target.fileId) === target,
+		);
+	expect(between("src/execution/scheduler.ts", "src/storage/database.ts")).toMatchObject([
+		{ id: "edge_scheduler_database", kind: "imports", status: "resolved" },
+	]);
+	expect(between("src/storage/database.ts", "src/execution/scheduler.ts")).toEqual([]);
+
+	const nameOf = new Map(
+		[...manifest.systems, ...manifest.subsystems].map(({ id, name }) => [id, name]),
+	);
+	const { edges } = expectedOf(flowkit);
+	const named = (rows: Array<ExpectedEdge>) =>
+		rows.map(({ sourceId, targetId }) => [nameOf.get(sourceId), nameOf.get(targetId)]);
+	expect(named(holding(edges.subsystem))).toEqual([["Execution", "Storage"]]);
+	expect(named(holding(edges.system))).toEqual([["Core Engine", "Data Layer"]]);
+	expect(named(edges.subsystem)).not.toContainEqual(["Storage", "Execution"]);
+	expect(named(edges.system)).not.toContainEqual(["Data Layer", "Core Engine"]);
+});
+
+test("the #46420 equivalent has 17 files, three behavior changes anchored in one and a finding in a second", () => {
+	const manifest = manifestOf(anchorsCase);
+	expect(manifest.files).toHaveLength(17);
+	expect(manifest.unchangedFiles).toHaveLength(1);
+	expect(expectedOf(anchorsCase).anchors).toEqual([
+		{
+			record: "behavior-change",
+			id: "bc_arrival",
+			fileId: "file_route_planner",
+			side: "new",
+			startLine: 82,
+			endLine: 82,
+		},
+		{
+			record: "behavior-change",
+			id: "bc_capacity",
+			fileId: "file_route_planner",
+			side: "new",
+			startLine: 76,
+			endLine: 76,
+		},
+		{
+			record: "behavior-change",
+			id: "bc_order",
+			fileId: "file_route_planner",
+			side: "new",
+			startLine: 147,
+			endLine: 147,
+		},
+		{
+			record: "evidence",
+			id: "ev_stale_estimate",
+			fileId: "file_status_feed",
+			side: "new",
+			startLine: 23,
+			endLine: 23,
+		},
+	]);
+	for (const id of ["bc_arrival", "bc_capacity", "bc_order"]) {
+		expect(json<BehaviorChange>(`${anchorsCase}/behavior-change/${id}.json`).entity).toEqual({
+			kind: "file",
+			id: "file_route_planner",
+		});
+	}
+});
+
+test("the #46420 equivalent has a behavior section the head removes", () => {
+	expect(json<BehaviorChange>(`${anchorsCase}/behavior-change/bc_polling.json`)).toMatchObject({
+		baseText: "A client asks for a parcel's status once a minute.",
+		proposedText: null,
+		anchors: [],
+	});
+});
+
+test("the #415 equivalent has 340 files, groups of 131 and 33, and two near-matches in neither", () => {
+	const { files } = manifestOf(patternsCase);
+	expect(new Set(files.map((file) => file.fileId)).size).toBe(340);
+	expect(new Set(files.map((file) => file.newPath)).size).toBe(340);
+
+	const guideLinks = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`);
+	const indexLinks = json<Pattern>(`${patternsCase}/pattern/rewrite-index-link.json`);
+	expect(guideLinks.matches).toHaveLength(131);
+	expect(guideLinks.exceptions).toEqual([]);
+	expect(indexLinks.matches).toHaveLength(33);
+	expect(indexLinks.candidates).toHaveLength(35);
+	expect(indexLinks.exceptions).toEqual([
+		{ fileId: "file_page_012", reason: expect.stringMatching(/\w/) },
+		{ fileId: "file_page_027", reason: expect.stringMatching(/\w/) },
+	]);
+	const matched = [...guideLinks.matches, ...indexLinks.matches].map((match) => match.fileId);
+	expect(new Set(matched).size).toBe(164);
+	expect(matched).not.toContain("file_page_012");
+	expect(matched).not.toContain("file_page_027");
+	expect(expectedOf(patternsCase).patterns).toEqual([
+		{
+			patternId: "cmp_patterns/add-guide-link",
+			matches: 131,
+			occurrences: 178,
+			exceptionFileIds: [],
+		},
+		{
+			patternId: "cmp_patterns/rewrite-index-link",
+			matches: 33,
+			occurrences: 304,
+			exceptionFileIds: ["file_page_012", "file_page_027"],
+		},
+	]);
+});
+
+test("the #415 equivalent's batch of 130 completes the group of 131, and its undo leaves the one manual mark", () => {
+	const mark = json<ReviewMark>(`${patternsCase}/review-mark/file_output_042.json`);
+	expect(mark.history).toEqual([
+		{ kind: "marked", operationId: "op_1", actorId: "user_1", at: "2026-01-05T10:00:00Z" },
+	]);
+	const group = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`).matches.map(
+		(match) => match.fileId,
+	);
+	const { batch } = expectedOf(patternsCase);
+	expect(batch).toMatchObject({
+		patternId: "cmp_patterns/add-guide-link",
+		manualMarkFileIds: ["file_output_042"],
+		activeAfterBatch: 131,
+		activeAfterUndoFileIds: ["file_output_042"],
+	});
+	expect(batch?.insertedFileIds).toHaveLength(130);
+	expect([...(batch?.insertedFileIds ?? []), "file_output_042"].sort()).toEqual(group.sort());
+	expect(expectedOf(flowkit).batch).toBeNull();
+});
+
+test("every line anchor in the fixtures carries a blob and a context digest", () => {
+	const anchors = [flowkit, anchorsCase, patternsCase].flatMap((fixture) => [
+		...manifestOf(fixture).edges.flatMap((edge) => edge.anchors),
+		...expectedOf(fixture).anchors.flatMap(({ record, id }) =>
+			record === "edge" ? [] : json<Evidence>(`${fixture}/${record}/${id}.json`).anchors,
+		),
+	]);
+	expect(anchors).toHaveLength(8);
+	for (const anchor of anchors) {
+		expect(anchor).toMatchObject({
+			blob: expect.stringMatching(/^[0-9a-f]{40}$/),
+			target: { kind: "lines", contextDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/) },
+		});
+	}
+});
+
+/** How a file's content changes. */
+type Edit = (content: string) => string;
+
+/** A file's new content, how its content changes, or null for a file taken away. */
+type Change = string | Edit | null;
+
+/** The problems in a temporary copy of `fixtures/` with the changes planted in it. */
+function problemsWith(changes: Record<string, Change>): Array<Problem> {
+	const copy = mkdtempSync(join(tmpdir(), "mergemap-fixtures-"));
+	onTestFinished(() => rmSync(copy, { recursive: true }));
+	cpSync(join(root, "fixtures"), join(copy, "fixtures"), { recursive: true });
+	for (const [file, change] of Object.entries(changes)) {
+		const path = join(copy, file);
+		if (change === null) {
+			rmSync(path);
+			continue;
+		}
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, typeof change === "string" ? change : change(readFileSync(path, "utf8")));
+	}
+	return problems(copy);
+}
+
+/** A JSON document with an edit made to it. */
+const edited =
+	<T>(edit: (document: T) => void): Edit =>
+	(content) => {
+		const document = JSON.parse(content) as T;
+		edit(document);
+		return JSON.stringify(document);
+	};
+
+/** Fields planted in a document, with values its type may not allow. */
+interface Planted {
+	[field: string]: Json | undefined;
+}
+
+/** A JSON document with fields replaced. */
+const withFields = (fields: Planted): Edit =>
+	edited<Planted>((document) => Object.assign(document, fields));
+
+const race = `${flowkit}/evidence/ev_race.json`;
+const flowkitManifest = `${flowkit}/snapshot-manifest.json`;
+const flowkitExpected = `${flowkit}/expected.json`;
+const executor = `${flowkit}/source/head/src/execution/executor.ts`;
+const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
+const patternsManifest = `${patternsCase}/snapshot-manifest.json`;
+const guideLinks = `${patternsCase}/pattern/add-guide-link.json`;
+const mark = `${patternsCase}/review-mark/file_output_042.json`;
+const otherBlob = "a".repeat(40);
+const otherDigest = `sha256:${"0".repeat(64)}`;
+// Joined at run time, so no line here has the shape of a credential.
+const plantedToken = ["gh", "p_", "a".repeat(36)].join("");
+
+/** The race finding's document, with an edit made to its one anchor. */
+const raceAnchor = (fields: Planted, target: Planted = {}) => ({
+	[race]: edited<Evidence>(({ anchors }) => {
+		Object.assign(anchors[0] ?? {}, fields);
+		Object.assign(anchors[0]?.target ?? {}, target);
+	}),
+});
+
+const stale: [file: string, detail: string] = [
+	flowkitExpected,
+	"isn't what the fixture's documents give",
+];
+const staleBatch: [file: string, detail: string] = [
+	`${patternsCase}/expected.json`,
+	"isn't what the fixture's documents give",
+];
+const oldDatabaseBlob = manifestOf(flowkit).files.find(
+	(file) => file.fileId === "file_database",
+)?.oldBlob;
+const lastModule = manifestOf(patternsCase).files.at(-1);
+
+test.each<{
+	name: string;
+	changes: Record<string, Change>;
+	/** Each problem's file, and a part of its detail. */
+	expected: Array<[file: string, detail: string]>;
+}>([
+	{
+		name: "a document that matches no record",
+		changes: { [`${flowkit}/widget/x.json`]: "{}", [`${flowkit}/widget.json`]: "{}" },
+		expected: [
+			[`${flowkit}/widget.json`, "matches no record of the contract"],
+			[`${flowkit}/widget/x.json`, "matches no record of the contract"],
+		],
+	},
+	{
+		name: "a document its schema refuses",
+		changes: { [race]: withFields({ kind: "opinion" }) },
+		expected: [[race, "isn't a valid evidence: /kind must be equal to one of the allowed values"]],
+	},
+	{
+		name: "a document that isn't JSON",
+		changes: { [race]: "{" },
+		expected: [[race, "isn't a valid evidence: the document must be object"]],
+	},
+	{
+		name: "a manifest of another major version",
+		changes: { [flowkitManifest]: withFields({ schemaVersion: "1.0.0" }) },
+		expected: [[flowkitManifest, "This snapshot uses contract version 1.0.0"]],
+	},
+	{
+		name: "a file of a kind no fixture has",
+		changes: { [`${flowkit}/notes.txt`]: "A note.\n", [`${flowkit}/README.md`]: "# Flowkit\n" },
+		expected: [
+			[`${flowkit}/README.md`, "is a kind of file no fixture has"],
+			[`${flowkit}/notes.txt`, "is a kind of file no fixture has"],
+		],
+	},
+	{
+		name: "a file in no fixture",
+		changes: { "fixtures/scale/evidence/ev_1.json": "{}" },
+		expected: [["fixtures/scale/evidence/ev_1.json", "is in no fixture"]],
+	},
+	{
+		name: "a fixture with no expected projection",
+		changes: { [flowkitExpected]: null },
+		expected: [[flowkitManifest, "has no expected.json beside it"]],
+	},
+	{
+		name: "an anchor on a blob its file doesn't have",
+		changes: raceAnchor({ blob: otherBlob }),
+		expected: [[race, `on blob ${otherBlob}, and the file's new blob is`]],
+	},
+	{
+		name: "a file anchor on a blob its file doesn't have",
+		changes: raceAnchor({ blob: otherBlob, target: { kind: "file" } }),
+		expected: [[race, "which the file has on neither side"], stale],
+	},
+	{
+		name: "a context digest that isn't its blob's",
+		changes: raceAnchor({}, { contextDigest: otherDigest }),
+		expected: [[race, "whose context digest isn't the one its blob gives"]],
+	},
+	{
+		name: "an anchor moved to another line with its old context digest",
+		changes: raceAnchor({}, { startLine: 57, endLine: 57 }),
+		expected: [
+			[race, "file_database:57-57 whose context digest isn't the one its blob gives"],
+			stale,
+		],
+	},
+	{
+		name: "an anchor that ends before it starts",
+		changes: raceAnchor({}, { endLine: 57 }),
+		expected: [[race, "file_database:58-57, which ends before it starts"], stale],
+	},
+	{
+		name: "an anchor past its file's last line",
+		changes: raceAnchor({}, { startLine: 900, endLine: 900 }),
+		expected: [[race, "the fixture has no source text for those lines"], stale],
+	},
+	{
+		name: "an anchor on the old side, whose text no fixture holds",
+		changes: raceAnchor({ blob: oldDatabaseBlob }, { side: "old" }),
+		expected: [[race, "the fixture has no source text for those lines"], stale],
+	},
+	{
+		name: "an anchor on another comparison",
+		changes: raceAnchor({ comparisonId: "cmp_other" }),
+		expected: [[race, "has an anchor on comparison cmp_other, and the fixture's is cmp_482"]],
+	},
+	{
+		name: "an anchor on a file the manifest doesn't have",
+		changes: raceAnchor({ fileId: "file_nowhere" }),
+		expected: [[race, "has an anchor on file_nowhere, which is no file of the manifest"], stale],
+	},
+	{
+		name: "evidence on a revision that isn't the head",
+		changes: { [race]: withFields({ revision: otherBlob }) },
+		expected: [[race, `is on revision ${otherBlob}, and the comparison's head is`]],
+	},
+	{
+		name: "evidence the manifest doesn't list",
+		changes: {
+			[`${flowkit}/evidence/ev_extra.json`]: edited<Evidence>((evidence) => {
+				evidence.id = "ev_extra";
+			})(readFileSync(join(root, race), "utf8")),
+		},
+		expected: [
+			[`${flowkit}/evidence/ev_extra.json`, "is evidence the manifest doesn't list"],
+			stale,
+		],
+	},
+	{
+		name: "evidence the manifest lists and no document gives",
+		changes: { [race]: null },
+		expected: [[flowkitManifest, "lists the evidence ev_race, and no document gives it"], stale],
+	},
+	{
+		name: "a source file that isn't its blob",
+		changes: { [executor]: (text) => `${text}\n` },
+		expected: [
+			[executor, "isn't its file's blob"],
+			[
+				`${flowkit}/evidence/ev_cancel_check.json`,
+				"the fixture has no source text for those lines",
+			],
+		],
+	},
+	{
+		name: "a source file of no file in the manifest",
+		changes: { [`${flowkit}/source/head/src/nowhere.ts`]: "export {};\n" },
+		expected: [
+			[`${flowkit}/source/head/src/nowhere.ts`, "is the text of no file the manifest has"],
+		],
+	},
+	{
+		name: "an owner that is no subsystem",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ files }) => {
+				Object.assign(files[0] ?? {}, { ownerIds: ["sub_nowhere"] });
+			}),
+		},
+		expected: [
+			[flowkitManifest, "gives file_executor the owner sub_nowhere, which is no subsystem"],
+			stale,
+		],
+	},
+	{
+		name: "a subsystem in no system",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ subsystems }) => {
+				Object.assign(subsystems[1] ?? {}, { systemId: "sys_nowhere" });
+			}),
+		},
+		expected: [[flowkitManifest, "puts sub_expressions in sys_nowhere, which is no system"]],
+	},
+	{
+		name: "an edge to a file the manifest doesn't have",
+		changes: {
+			[flowkitManifest]: edited<SnapshotManifest>(({ edges }) => {
+				Object.assign(edges[0] ?? {}, { target: { kind: "file", fileId: "file_nowhere" } });
+			}),
+		},
+		expected: [
+			[flowkitManifest, "has the edge edge_executor_scheduler on file_nowhere, which is no file"],
+			stale,
+		],
+	},
+	{
+		name: "a file ID and a path used twice",
+		changes: {
+			[patternsManifest]: edited<SnapshotManifest>(({ unchangedFiles }) => {
+				unchangedFiles.push({
+					fileId: lastModule?.fileId ?? "",
+					path: lastModule?.newPath ?? "",
+					blob: otherBlob,
+					ownerIds: lastModule?.ownerIds ?? [],
+				});
+			}),
+		},
+		expected: [
+			[patternsManifest, "has the file ID file_module_024 more than once"],
+			[patternsManifest, "has the path packages/cli/src/module-024.ts more than once"],
+			staleBatch,
+		],
+	},
+	{
+		name: "a behavior change about a subsystem the manifest doesn't have",
+		changes: { [polling]: withFields({ entity: { kind: "subsystem", id: "sub_nowhere" } }) },
+		expected: [[polling, "is about sub_nowhere, which is no subsystem"]],
+	},
+	{
+		name: "a behavior change that cites evidence no document gives",
+		changes: { [polling]: withFields({ evidenceIds: ["ev_nowhere"] }) },
+		expected: [[polling, "cites the evidence ev_nowhere, and no document gives it"]],
+	},
+	{
+		name: "a pattern candidate that is no changed file",
+		changes: {
+			[guideLinks]: edited<Pattern>(({ candidates }) => void candidates.push("file_nowhere")),
+		},
+		expected: [
+			[guideLinks, "has a candidate that is no changed file of the manifest"],
+			[guideLinks, "has candidates that aren't its matches and its exceptions, each once"],
+		],
+	},
+	{
+		name: "a pattern candidate listed twice",
+		changes: {
+			[guideLinks]: edited<Pattern>(({ candidates }) => void candidates.push(candidates[0] ?? "")),
+		},
+		expected: [
+			[guideLinks, "has a manifest digest that isn't the one its candidates give"],
+			[guideLinks, "has candidates that aren't its matches and its exceptions, each once"],
+		],
+	},
+	{
+		name: "a manifest digest its candidates don't give",
+		changes: { [guideLinks]: withFields({ manifestDigest: otherDigest }) },
+		expected: [[guideLinks, "has a manifest digest that isn't the one its candidates give"]],
+	},
+	{
+		name: "a pattern ID that isn't its comparison and its rule",
+		changes: { [guideLinks]: withFields({ id: "pat_1" }) },
+		expected: [
+			[guideLinks, "has the ID pat_1, which isn't its comparison and its rule"],
+			staleBatch,
+		],
+	},
+	{
+		name: "a pattern on another comparison",
+		changes: { [guideLinks]: withFields({ comparisonId: "cmp_other" }) },
+		expected: [
+			[guideLinks, "is on comparison cmp_other, and the fixture's is cmp_patterns"],
+			[guideLinks, "has a manifest digest that isn't the one its candidates give"],
+			[guideLinks, "which isn't its comparison and its rule"],
+		],
+	},
+	{
+		name: "a review mark on another comparison",
+		changes: { [mark]: withFields({ comparisonId: "cmp_other" }) },
+		expected: [[mark, "is on comparison cmp_other, and the fixture's is cmp_patterns"]],
+	},
+	{
+		name: "a review mark on a file the manifest doesn't have",
+		changes: { [mark]: withFields({ fileId: "file_nowhere" }) },
+		expected: [[mark, "marks file_nowhere, which is no changed file of the manifest"], staleBatch],
+	},
+	{
+		name: "a review mark whose patch digest isn't its file's",
+		changes: { [mark]: withFields({ patchDigest: otherDigest }) },
+		expected: [[mark, "has a patch digest that isn't its file's"]],
+	},
+	{
+		name: "an expected projection the documents don't give",
+		changes: {
+			[flowkitExpected]: edited<Expected>(({ counts }) => {
+				counts.files = 19;
+			}),
+		},
+		expected: [stale],
+	},
+	{
+		name: "a credential",
+		changes: { "fixtures/README.md": (text) => `${text}\n${plantedToken}\n` },
+		expected: [["fixtures/README.md", "holds a credential"]],
+	},
+	{
+		name: "a URL outside the README",
+		changes: {
+			[race]: withFields({ summary: "See https://example.invalid/claims for the report." }),
+		},
+		expected: [[race, "names https://example.invalid/claims"]],
+	},
+	{
+		name: "a URL in the README that is neither public pull request",
+		changes: { "fixtures/README.md": (text) => `${text}\nSee https://example.invalid/claims.\n` },
+		expected: [["fixtures/README.md", "names https://example.invalid/claims"]],
+	},
+	{
+		name: "an e-mail address",
+		changes: { "fixtures/README.md": (text) => `${text}\nWrite to reviewer@example.invalid.\n` },
+		expected: [["fixtures/README.md", "holds an e-mail address"]],
+	},
+])("a fixture problem is found: $name", ({ changes, expected }) => {
+	expect(problemsWith(changes)).toEqual(
+		expected.map(([file, detail]) => ({ file, detail: expect.stringContaining(detail) })),
+	);
+});

@@ -1,0 +1,28 @@
+{
+	"id": "bc_capacity",
+	"entity": {
+		"kind": "file",
+		"id": "file_route_planner"
+	},
+	"sectionId": "capacity",
+	"baseText": "Every vehicle carries up to the depot's one load limit.",
+	"proposedText": "Each vehicle carries up to its own load limit.",
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_anchors",
+			"fileId": "file_route_planner",
+			"blob": "b21fc8b142f1fa3d6388ad21b4ec195de6fea335",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 76,
+				"endLine": 76,
+				"contextDigest": "sha256:54047f4f2ef1accb2a711f6cdf1790cbf2ffa05429f52dd1c96b6ce7d7ca2698"
+			}
+		}
+	]
+}

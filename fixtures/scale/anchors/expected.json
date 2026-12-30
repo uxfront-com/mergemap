@@ -1,0 +1,144 @@
+{
+	"counts": {
+		"systems": 3,
+		"subsystems": 5,
+		"touchedSubsystems": 5,
+		"files": 17,
+		"unchangedFiles": 1,
+		"findings": 1
+	},
+	"findings": [
+		{
+			"evidenceId": "ev_stale_estimate",
+			"kind": "hypothesis"
+		}
+	],
+	"edges": {
+		"subsystem": [
+			{
+				"sourceId": "sub_api",
+				"targetId": "sub_feed",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_tracking_route_status_feed"]
+			},
+			{
+				"sourceId": "sub_api",
+				"targetId": "sub_planning",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_plans_route_route_planner"]
+			},
+			{
+				"sourceId": "sub_feed",
+				"targetId": "sub_feed",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_status_feed_events"]
+			},
+			{
+				"sourceId": "sub_feed",
+				"targetId": "sub_planning",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_status_feed_model"]
+			},
+			{
+				"sourceId": "sub_planning",
+				"targetId": "sub_fleet",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_route_planner_vehicle_limits"]
+			},
+			{
+				"sourceId": "sub_planning",
+				"targetId": "sub_planning",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": [
+					"edge_route_planner_geometry",
+					"edge_route_planner_model",
+					"edge_route_planner_test_route_planner"
+				]
+			}
+		],
+		"system": [
+			{
+				"sourceId": "sys_dispatch",
+				"targetId": "sys_dispatch",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": [
+					"edge_route_planner_geometry",
+					"edge_route_planner_model",
+					"edge_route_planner_test_route_planner",
+					"edge_route_planner_vehicle_limits"
+				]
+			},
+			{
+				"sourceId": "sys_platform",
+				"targetId": "sys_dispatch",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_plans_route_route_planner"]
+			},
+			{
+				"sourceId": "sys_platform",
+				"targetId": "sys_tracking",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_tracking_route_status_feed"]
+			},
+			{
+				"sourceId": "sys_tracking",
+				"targetId": "sys_dispatch",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_status_feed_model"]
+			},
+			{
+				"sourceId": "sys_tracking",
+				"targetId": "sys_tracking",
+				"kind": "imports",
+				"status": "resolved",
+				"fileEdgeIds": ["edge_status_feed_events"]
+			}
+		]
+	},
+	"anchors": [
+		{
+			"record": "behavior-change",
+			"id": "bc_arrival",
+			"fileId": "file_route_planner",
+			"side": "new",
+			"startLine": 82,
+			"endLine": 82
+		},
+		{
+			"record": "behavior-change",
+			"id": "bc_capacity",
+			"fileId": "file_route_planner",
+			"side": "new",
+			"startLine": 76,
+			"endLine": 76
+		},
+		{
+			"record": "behavior-change",
+			"id": "bc_order",
+			"fileId": "file_route_planner",
+			"side": "new",
+			"startLine": 147,
+			"endLine": 147
+		},
+		{
+			"record": "evidence",
+			"id": "ev_stale_estimate",
+			"fileId": "file_status_feed",
+			"side": "new",
+			"startLine": 23,
+			"endLine": 23
+		}
+	],
+	"patterns": [],
+	"batch": null
+}

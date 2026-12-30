@@ -1,0 +1,23 @@
+{
+	"id": "ev_stale_estimate",
+	"kind": "hypothesis",
+	"revision": "d3b1b336b844525317df2dce28f45fd14a6561ef",
+	"source": "personal-runner",
+	"recordedAt": "2026-01-05T10:00:00Z",
+	"summary": "A second plan for a parcel may publish an earlier arrival after a later one, and no check plans the same parcel twice.",
+	"anchors": [
+		{
+			"comparisonId": "cmp_anchors",
+			"fileId": "file_status_feed",
+			"blob": "48c3b7f211195c575dcc7bf90f3da94504e16088",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 23,
+				"endLine": 23,
+				"contextDigest": "sha256:5930bea3d47be5ce843805b36b2e22997b04f286468316eb6484e3487353e475"
+			}
+		}
+	]
+}

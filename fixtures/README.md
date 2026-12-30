@@ -1,0 +1,47 @@
+# Fixtures
+
+Three recorded reviews, as documents of the review contract in `packages/contracts`. Each one has an `expected.json` that says what the code reading it must compute. They need no network and no credentials, and every project, path and name in them is made up.
+
+| Fixture          | What it is                                                                                                         | What it tests                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `pr-482`         | Flowkit #482, a fictional pull request that adds retries to a workflow engine                                      | 6 systems, 21 subsystems with 8 touched, 18 files, 3 findings, and one import from `scheduler.ts` to `database.ts`                   |
+| `scale/anchors`  | A synthetic pull request with the shape of [n8n #46420](https://github.com/n8n-io/n8n/pull/46420)                  | 17 files, 3 behavior changes anchored in one file at lines 76, 82 and 147, a finding at line 23 of a second file, a removed section  |
+| `scale/patterns` | A synthetic pull request with the shape of [Unframework #415](https://github.com/uxfront-com/unframework/pull/415) | 340 files, two groups of 131 and 33 files that change the same way, 2 near-matches, and one mark made by hand for the batch and undo |
+
+The two scale cases copy nothing from the pull requests they stand for: no path, no name and no line. They keep only the counts.
+
+## Layout
+
+```text
+fixtures/
+  <fixture>/
+    snapshot-manifest.json
+    expected.json
+    <record>/<name>.json
+    source/head/<path>
+```
+
+- **A document is a `.json` file.** Its record is its folder's name, like `evidence` or `pattern`, or its own name when it sits beside the manifest. The file's name is the record's `id`, a pattern's `ruleId` or a review mark's `fileId`.
+- **`expected.json` is the one file that isn't a contract record.** `tests/fixtures/project.ts` has its shape, `Expected`, and derives it from the fixture's documents.
+- **`source/head/<path>` is the text of a file at the head revision,** for each file an anchor points into. The manifest's blob for that file is the text's Git blob ID, and each anchor's context digest is computed from the text.
+- **Nothing else belongs here.** `tests/fixtures.ts` lists every file the rule has no place for.
+
+## What stands for nothing
+
+A fixture holds no patch text and no base revision, so some values are the hash of a label, and nothing can be computed from them:
+
+- The three revisions of each comparison: `targetTip`, `base` and `head`.
+- The blob of a file with no text under `source/head/`, and every `oldBlob`.
+- Every `patchDigest`, and a review mark's `contextDigest`.
+
+An anchor's blob and context digest, a pattern's `id` and its `manifestDigest` are real. `tests/fixtures/digest.ts` computes them.
+
+## Changing a fixture
+
+Never edit a `.json` file here. Change the fixture's description in `tests/fixtures/`, or the text under its `source/head/`, then run:
+
+```bash
+pnpm run generate
+```
+
+The gate fails when a document isn't what the generator writes, and when `tests/fixtures.ts` finds a problem: a document its schema refuses, an ID that leads nowhere, an anchor whose digest isn't its blob's, or an `expected.json` the documents don't give.

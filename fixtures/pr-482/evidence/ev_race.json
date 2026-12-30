@@ -1,0 +1,23 @@
+{
+	"id": "ev_race",
+	"kind": "hypothesis",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"source": "personal-runner",
+	"recordedAt": "2026-01-05T10:00:00Z",
+	"summary": "Two workers may read the same attempt before either writes its claim, and no check runs two claims at once.",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_database",
+			"blob": "b42d7ba3f8c7708360a760b3a74382db7e45ced3",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 58,
+				"endLine": 58,
+				"contextDigest": "sha256:390a6b7573bfc78d53c4de7f5730e9fd7ae4816f78b98a43db3db9c078e86a95"
+			}
+		}
+	]
+}

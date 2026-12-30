@@ -1,0 +1,28 @@
+{
+	"id": "bc_arrival",
+	"entity": {
+		"kind": "file",
+		"id": "file_route_planner"
+	},
+	"sectionId": "arrival",
+	"baseText": null,
+	"proposedText": "An arrival is the route's clock and the time to drive at the plan's speed.",
+	"origin": "authored",
+	"evidenceIds": [],
+	"verification": "unverified",
+	"anchors": [
+		{
+			"comparisonId": "cmp_anchors",
+			"fileId": "file_route_planner",
+			"blob": "b21fc8b142f1fa3d6388ad21b4ec195de6fea335",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 82,
+				"endLine": 82,
+				"contextDigest": "sha256:aec4f6b2775c10742bf02b359db53e4a87e7e9fd815c9aeda637776809740060"
+			}
+		}
+	]
+}

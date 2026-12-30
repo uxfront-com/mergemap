@@ -1,0 +1,23 @@
+{
+	"id": "ev_cancel_check",
+	"kind": "check",
+	"revision": "a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+	"source": "independent-check",
+	"recordedAt": "2026-01-05T10:00:00Z",
+	"summary": "A job cancelled during its backoff is still dispatched: the cancellation test expects no dispatch and sees one.",
+	"anchors": [
+		{
+			"comparisonId": "cmp_482",
+			"fileId": "file_executor",
+			"blob": "9aac136ac5102382cf53099f63dc51cdd3c3490e",
+			"state": "current",
+			"target": {
+				"kind": "lines",
+				"side": "new",
+				"startLine": 89,
+				"endLine": 89,
+				"contextDigest": "sha256:94e0ce58b707815e9b050839c299076c7f2e0f6beb87cb20992e1d5c93d67335"
+			}
+		}
+	]
+}
