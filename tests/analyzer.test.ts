@@ -156,21 +156,17 @@ test(
 	},
 );
 
-test(
-	"the file limit: the real engine answers for 200,000 files",
-	{ timeout: TIME_LIMIT },
-	async () => {
-		const files = Array.from({ length: 200_001 }, (_, index) => fileAt(index));
-		const analysis = await analyze({
-			...requestOf(0),
-			changed: files.slice(0, 1000),
-			unchanged: files.slice(1000),
-			read: async () => ({ content: "text", text: "" }),
-		});
-		expect(analysis.leftOut).toBe(1);
-		expect(analysis.messages).toHaveLength(200_001);
-	},
-);
+test("the file limit: 200,000 files each get an answer", { timeout: TIME_LIMIT }, async () => {
+	const files = Array.from({ length: 200_001 }, (_, index) => fileAt(index));
+	const analysis = await analyze({
+		...requestOf(0),
+		changed: files.slice(0, 1000),
+		unchanged: files.slice(1000),
+		read: async () => ({ content: "text", text: "" }),
+	});
+	expect(analysis.leftOut).toBe(1);
+	expect(analysis.messages).toHaveLength(200_001);
+});
 
 test.each([
 	["an interrupted answer", "cut line"],

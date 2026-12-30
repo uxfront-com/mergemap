@@ -1,6 +1,9 @@
+import { execFile } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { getEventListeners } from "node:events";
 import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -14,7 +17,6 @@ import {
 	fakeEngine,
 	fileAt,
 	requestOf,
-	runChild,
 	temporaryFolder,
 	written,
 } from "./test-support";
@@ -23,6 +25,29 @@ import {
 const MARKER = "secretSource";
 /** How long after its cause a call may take to end. */
 const END_MS = 1000;
+
+/** How a process of its own ended. */
+interface ChildEnd {
+	code: number | null;
+	signal: NodeJS.Signals | null;
+	output: string;
+	errors: string;
+}
+
+/** Runs a task of `child.ts` in another process. */
+function runChild(task: string, folder: string) {
+	let child: ChildProcess | undefined;
+	const end = new Promise<ChildEnd>((resolve) => {
+		const started = execFile(
+			process.execPath,
+			[join(import.meta.dirname, "run-child.mjs"), task, folder],
+			(_error, output, errors) =>
+				resolve({ code: started.exitCode, signal: started.signalCode, output, errors }),
+		);
+		child = started;
+	});
+	return { end, kill: (signal: NodeJS.Signals) => child?.kill(signal) };
+}
 
 let folder: string;
 let remove: () => void;

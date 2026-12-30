@@ -74,7 +74,7 @@ test("the build finds Cargo's `dev` profile, and leaves no engine of an earlier 
 	expect(readFileSync(join(output(), linux, "mergemap-engine"), "utf8")).toBe(`${linux} dev`);
 });
 
-test("the build refuses a target no platform has", () => {
+test("the build refuses a target it doesn't know", () => {
 	const { status, stderr } = build("wasm32-wasip1", "release", "release");
 	expect(status).toBe(1);
 	expect(stderr).toContain("The engine can't be built for wasm32-wasip1.");

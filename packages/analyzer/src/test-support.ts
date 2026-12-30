@@ -1,5 +1,3 @@
-import { execFile } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,27 +61,4 @@ export async function errorOf(call: Promise<unknown>): Promise<AnalyzerError> {
 		return error as AnalyzerError;
 	}
 	throw new Error("The call gave a result.");
-}
-
-/** How a process of its own ended. */
-export interface ChildEnd {
-	code: number | null;
-	signal: NodeJS.Signals | null;
-	output: string;
-	errors: string;
-}
-
-/** Runs a task of `child.ts` in another process. */
-export function runChild(task: string, folder: string) {
-	let child: ChildProcess | undefined;
-	const end = new Promise<ChildEnd>((resolve) => {
-		const started = execFile(
-			process.execPath,
-			[join(import.meta.dirname, "run-child.mjs"), task, folder],
-			(_error, output, errors) =>
-				resolve({ code: started.exitCode, signal: started.signalCode, output, errors }),
-		);
-		child = started;
-	});
-	return { end, kill: (signal: NodeJS.Signals) => child?.kill(signal) };
 }
