@@ -397,6 +397,24 @@ test.describe("on a phone", () => {
 		expect(await page.evaluate(() => [window.scrollY, visualViewport?.scale])).toEqual([0, 1]);
 	});
 
+	test("nothing below the map moves as it loads", async ({ page }) => {
+		let load = (): void => undefined;
+		const loaded = new Promise<void>((resolve) => (load = resolve));
+		await page.route(/worker[^/]*\.js/, async (route) => {
+			await loaded;
+			await route.continue();
+		});
+		await page.goto(changes);
+		await expect(mapOn(page).getByRole("status")).toHaveText("Drawing the map…");
+		await expect(mapOn(page).locator("summary")).toBeHidden();
+		const below = page.locator("dl.selected");
+		const before = await below.boundingBox();
+		load();
+		await expect(pointsOn(page).first()).toBeAttached();
+		await expect(mapOn(page).locator("summary")).toBeVisible();
+		expect(await below.boundingBox()).toEqual(before);
+	});
+
 	test("every system has its label, and the canvas has two pixels for each one", async ({
 		page,
 	}) => {

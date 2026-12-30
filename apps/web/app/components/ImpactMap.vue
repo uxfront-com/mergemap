@@ -406,7 +406,12 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 			</button>
 		</div>
 		<footer class="impact-map-foot">
-			<UndrawnConnections v-if="undrawn && !failed" :groups="undrawn" />
+			<!-- It holds its place while the map loads, so nothing below moves. -->
+			<UndrawnConnections
+				v-if="!failed"
+				:class="{ 'is-waiting': undrawn === undefined }"
+				:groups="undrawn ?? []"
+			/>
 			<!-- The status stays in the page while it is empty, or a screen reader would miss its text. -->
 			<div>
 				<p v-show="!status" :id="`${id}-help`">
@@ -541,6 +546,10 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 	gap: 0 var(--ui--spacing--xl);
 	color: var(--ui--base--muted);
 	font-size: var(--ui--typography--small);
+}
+
+.impact-map-foot > .is-waiting {
+	visibility: hidden;
 }
 
 .impact-map-foot > div {
