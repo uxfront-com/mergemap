@@ -254,9 +254,12 @@ test("a provider refuses a comparison, a revision or a path it doesn't record", 
 	const { comparison } = provider.review.manifest;
 	const path = "src/execution/backoff.ts";
 
-	await expect(provider.changes({ ...comparison, id: "cmp_other" })).rejects.toThrow(
-		"This fixture records cmp_482, and has no comparison cmp_other.",
-	);
+	for (const side of ["base", "head"] as const) {
+		const other = { ...comparison, [side]: "f".repeat(40) };
+		await expect(provider.changes(other)).rejects.toThrow(
+			`This fixture records cmp_482, and has no comparison of ${other.base} and ${other.head}.`,
+		);
+	}
 	await expect(provider.identify("main", path)).rejects.toThrow(
 		`This fixture has no file ${path} at revision main.`,
 	);

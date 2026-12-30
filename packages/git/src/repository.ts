@@ -1,11 +1,13 @@
 import type { ChangeProvider, SourceProvider } from "@mergemap/review";
 
-import { readText } from "./blobs";
+import { readTexts } from "./blobs";
 import { listChanges } from "./changes";
 import { openGit } from "./process";
 import type { Git } from "./process";
+import type { TreeFile } from "./renames";
 import { checkObjectId, objectIdPattern, pinComparison, resolveRevision } from "./revisions";
 import type { AmbiguousComparison, ComparisonRequest, PinnedComparison } from "./revisions";
+import { listFiles } from "./tree";
 
 /**
  * A local repository, read through the installed Git. It writes nothing, fetches nothing and runs
@@ -18,7 +20,24 @@ export interface GitRepository extends Pick<ChangeProvider, "changes">, SourcePr
 	compare(request: ComparisonRequest): Promise<PinnedComparison | AmbiguousComparison>;
 	/** The blob of a file at a path of a commit, or nothing when the path has no file there. */
 	blobAt(revision: string, path: string): Promise<string | undefined>;
+	/**
+	 * Every file of a commit, with its mode. A submodule is one entry, whose `blob` names a commit
+	 * of another repository. A path that isn't valid UTF-8 is left out: `changes` refuses it when
+	 * it changed.
+	 */
+	filesAt(revision: string): Promise<Array<TreeFile>>;
+	/**
+	 * Reads many blobs in one go. It hands over what `text` gives for each, once for each ID, and
+	 * keeps none of them.
+	 */
+	texts(
+		blobs: Array<string>,
+		receive: (blob: string, text: string | undefined) => void,
+	): Promise<void>;
 }
+
+/** Whether a value is an ID. Git would read anything else as a name. */
+const isId = (blob: string): boolean => objectIdPattern.test(blob);
 
 /** Whether a tree could hold the path. Git refuses the others, or reads them from a folder. */
 const isTreePath = (path: string): boolean =>
@@ -46,11 +65,25 @@ async function findBlob(git: Git, commit: string, path: string): Promise<string 
  */
 export async function openRepository(directory: string): Promise<GitRepository> {
 	const git = await openGit(directory);
+	const readAll: GitRepository["texts"] = async (blobs, receive) => {
+		await readTexts(git, blobs.filter(isId), receive);
+		for (const blob of new Set(blobs.filter((it) => !isId(it)))) {
+			receive(blob, undefined);
+		}
+	};
 	return {
 		resolve: (revision) => resolveRevision(git, revision),
 		compare: (request) => pinComparison(git, request),
 		changes: (comparison) => listChanges(git, comparison),
-		text: async (blob) => (objectIdPattern.test(blob) ? readText(git, blob) : undefined),
+		async text(blob) {
+			let found: string | undefined;
+			await readAll([blob], (_, text) => {
+				found = text;
+			});
+			return found;
+		},
+		texts: readAll,
 		blobAt: (revision, path) => findBlob(git, revision, path),
+		filesAt: (revision) => listFiles(git, revision),
 	};
 }

@@ -1,8 +1,8 @@
 //! The contract's example documents and its version check, read through the generated types.
 
 use mergemap_contracts::{
-    AnalyzerMessage, Anchor, AnchorState, AnchorTarget, ApiError, BehaviorChange, Comparison,
-    ContractError, Coverage, FileChange, FilePatch, Pattern, ReviewMark, ReviewPath,
+    AnalyzerMessage, Anchor, AnchorState, AnchorTarget, ApiError, BehaviorChange, Codespace,
+    Comparison, ContractError, Coverage, FileChange, FilePatch, Pattern, ReviewMark, ReviewPath,
     SCHEMA_VERSION, Side, SnapshotManifest, read_snapshot_manifest,
 };
 use serde_json::{Value, json};
@@ -40,6 +40,7 @@ example_deserializes! {
     api_error_example_deserializes: ApiError = "api-error";
     behavior_change_example_deserializes: BehaviorChange = "behavior-change";
     behavior_change_removed_example_deserializes: BehaviorChange = "behavior-change-removed";
+    codespace_example_deserializes: Codespace = "codespace";
     comparison_example_deserializes: Comparison = "comparison";
     coverage_example_deserializes: Coverage = "coverage";
     file_change_example_deserializes: FileChange = "file-change";

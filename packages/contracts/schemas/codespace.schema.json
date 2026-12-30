@@ -1,0 +1,69 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"$id": "codespace.schema.json",
+	"title": "Codespace",
+	"description": "The `codespace.json` at the root of a repository: its systems, their subsystems and the paths each one owns.",
+	"type": "object",
+	"required": ["version", "systems"],
+	"properties": {
+		"version": {
+			"description": "The version of this format. 1 is the only one so far.",
+			"type": "integer",
+			"minimum": 1,
+			"maximum": 4294967295,
+			"format": "uint32"
+		},
+		"systems": {
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/CodespaceSystem"
+			}
+		}
+	},
+	"$defs": {
+		"CodespaceId": {
+			"description": "No two systems share one, and no two subsystems do.",
+			"type": "string",
+			"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+		},
+		"CodespaceSystem": {
+			"title": "CodespaceSystem",
+			"type": "object",
+			"required": ["id", "name", "subsystems"],
+			"properties": {
+				"id": {
+					"$ref": "#/$defs/CodespaceId"
+				},
+				"name": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"subsystems": {
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/CodespaceSubsystem"
+					}
+				}
+			}
+		},
+		"CodespaceSubsystem": {
+			"title": "CodespaceSubsystem",
+			"type": "object",
+			"required": ["id", "name", "paths"],
+			"properties": {
+				"id": {
+					"$ref": "#/$defs/CodespaceId"
+				},
+				"name": {
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"paths": {
+					"description": "Files, and folders with everything under them, from the root of the repository. A slash at the end is optional, and there are no wildcards.",
+					"type": "array",
+					"items": {
+						"$ref": "common.schema.json#/$defs/Text"
+					}
+				}
+			}
+		}
+	}
+}

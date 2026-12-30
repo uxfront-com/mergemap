@@ -1,0 +1,16 @@
+{
+	"version": 1,
+	"systems": [
+		{
+			"id": "engine",
+			"name": "Engine",
+			"subsystems": [
+				{
+					"id": "scheduler",
+					"name": "Scheduler",
+					"paths": ["src/execution/", "docs/retry.md"]
+				}
+			]
+		}
+	]
+}

@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "3.1.0";
+export const SCHEMA_VERSION = "3.2.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -23,6 +23,10 @@ export type Capability = AvailableCapability | PartialCapability | UnavailableCa
  * The body of every API error. An unknown and a forbidden resource both get not_found.
  */
 export type ApiError = PlainApiError | UnavailableApiError | IncompatibleSchemaVersionApiError;
+/**
+ * No two systems share one, and no two subsystems do.
+ */
+export type CodespaceId = string;
 export type RevisionPermission = "full" | "metadata" | "none";
 /**
  * A Git file mode, like 100644.
@@ -37,6 +41,7 @@ export interface Records {
 	anchor: Anchor;
 	"api-error": ApiError;
 	"behavior-change": BehaviorChange;
+	codespace: Codespace;
 	comparison: Comparison;
 	coverage: Coverage;
 	evidence: Evidence;
@@ -187,6 +192,10 @@ export interface DependencyEdge {
 	sourceFileId: string;
 	target: FileEdgeTarget | UnresolvedEdgeTarget;
 	status: "resolved" | "unresolved" | "candidate";
+	/**
+	 * The edge's status on the base, only where it differs from `status`, which is then the head's.
+	 */
+	oldStatus?: "resolved" | "unresolved" | "candidate";
 	producer: Producer;
 	anchors: Array<Anchor>;
 }
@@ -348,6 +357,37 @@ export interface BehaviorChange {
 export interface BehaviorEntity {
 	kind: "system" | "subsystem" | "file";
 	id: string;
+}
+/**
+ * The `codespace.json` at the root of a repository: its systems, their subsystems and the paths each one owns.
+ */
+export interface Codespace {
+	/**
+	 * The version of this format. 1 is the only one so far.
+	 */
+	version: number;
+	systems: Array<CodespaceSystem>;
+}
+export interface CodespaceSystem {
+	id: CodespaceId;
+	/**
+	 * A string with something in it.
+	 */
+	name: string;
+	subsystems: Array<CodespaceSubsystem>;
+}
+export interface CodespaceSubsystem {
+	id: CodespaceId;
+	/**
+	 * A string with something in it.
+	 */
+	name: string;
+	/**
+	 * Files, and folders with everything under them, from the root of the repository. A slash at the end is optional, and there are no wildcards.
+	 *
+	 * Items: A string with something in it.
+	 */
+	paths: Array<string>;
 }
 /**
  * The pinned pair of revisions a review reads.
@@ -564,6 +604,7 @@ export interface SnapshotManifest {
 	analyzers: Array<Producer>;
 	systems: Array<System>;
 	subsystems: Array<Subsystem>;
+	ownership?: SnapshotOwnership;
 	files: Array<FileChange>;
 	/**
 	 * The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
@@ -581,6 +622,23 @@ export interface Subsystem {
 	id: string;
 	name: string;
 	systemId: string;
+}
+/**
+ * Where the owners on each side come from. A manifest without it doesn't say.
+ */
+export interface SnapshotOwnership {
+	base: OwnershipSource;
+	head: OwnershipSource;
+}
+export interface OwnershipSource {
+	/**
+	 * `directories` means the owners are inferred from the folders, since `codespace.json` gave none.
+	 */
+	source: "codespace" | "directories";
+	/**
+	 * Why the revision's `codespace.json` couldn't be used, in one sentence.
+	 */
+	problem?: string;
 }
 /**
  * A file the comparison leaves as it is, at the one blob both revisions have.

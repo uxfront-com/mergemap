@@ -5,7 +5,7 @@ import type { ChangedPath } from "@mergemap/review";
 import { BLOB_SIZE_LIMIT, blobSizes, decodeText, decodeUtf8, readBlobs } from "./blobs";
 import { GitError } from "./error";
 import type { Git } from "./process";
-import { pairSameContent, pairSimilar, similarityCandidates } from "./renames";
+import { pairSameContent, pairSimilar, similarityCandidates, SUBMODULE_MODE } from "./renames";
 import type { TreeFile } from "./renames";
 import { checkObjectId } from "./revisions";
 
@@ -17,7 +17,6 @@ interface Difference {
 
 /** The mode Git prints for a side that has nothing at the path. */
 const ABSENT_MODE = "000000";
-const SUBMODULE_MODE = "160000";
 
 /** A path as a string, which is what the contract carries. */
 function decodePath(bytes: Buffer): string {
@@ -35,7 +34,7 @@ function decodePath(bytes: Buffer): string {
 }
 
 /** Splits output where each field ends with a NUL byte. */
-function* fieldsOf(output: Buffer): Generator<Buffer, void> {
+export function* fieldsOf(output: Buffer): Generator<Buffer, void> {
 	let start = 0;
 	for (let end = output.indexOf(0); end !== -1; end = output.indexOf(0, start)) {
 		yield output.subarray(start, end);
