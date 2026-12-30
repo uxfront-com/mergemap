@@ -67,7 +67,7 @@ const isSame = (a: ReviewAction, b: ReviewAction): boolean =>
 	JSON.stringify(knownAction(a)) === JSON.stringify(knownAction(b));
 
 /** Why an anchor isn't a place in the snapshot, or nothing when it is one. */
-function anchorProblem(anchor: Anchor, manifest: SnapshotManifest): string | undefined {
+export function anchorProblem(anchor: Anchor, manifest: SnapshotManifest): string | undefined {
 	if (!checkAnchor(anchor).ok) {
 		return "The comment's lines end before they start.";
 	}

@@ -5,6 +5,7 @@
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
+		"./made-repository": "./src/made-repository.ts",
 		"./test-support": "./src/test-support.ts"
 	},
 	"scripts": {

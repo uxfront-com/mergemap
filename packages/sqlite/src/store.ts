@@ -10,6 +10,8 @@ import { StoreError } from "./error";
 import { eraseLog, markStore, pendingLog } from "./log";
 import type { PendingLog } from "./log";
 import { indexMigrations, logMigrations } from "./migrations";
+import { draftStore, reviewStore } from "./reviews";
+import type { DraftStore, ReviewStore } from "./reviews";
 import { snapshotStore } from "./snapshots";
 import type { SnapshotStore } from "./snapshots";
 
@@ -38,12 +40,15 @@ export interface StoreLocation {
 /**
  * What one account keeps on this machine for one workspace.
  *
- * Calls run one at a time, so a call that a mark transaction's `work` waits for never ends when
- * it is to `marks`, `pending`, `erase` or `close`.
+ * Calls run one at a time, so a call that a transaction's `work` waits for never ends when it is to
+ * anything here but `snapshots`.
  */
 export interface LocalStore {
 	/** The review marks. Each transaction also adds what it wrote to `pending`. */
 	marks: MarkStore;
+	/** The events of each review, which also go to `pending`, and its current snapshot. */
+	reviews: ReviewStore;
+	drafts: DraftStore;
 	pending: PendingLog;
 	snapshots: SnapshotStore;
 	/**
@@ -120,6 +125,8 @@ export async function openStore(location: StoreLocation): Promise<LocalStore> {
 	const snapshots = snapshotStore(index);
 	return {
 		marks: markStore(log),
+		reviews: reviewStore(log),
+		drafts: draftStore(log),
 		pending: pendingLog(log),
 		snapshots,
 		async erase({ discardUnsent } = { discardUnsent: false }) {
