@@ -1,31 +1,71 @@
-import type { Case } from "./case";
+import { exceptionReasons } from "../../packages/review/src/patterns";
+import type { Case, CaseChange } from "./case";
 
 /** `count` numbers from 1, each as 3 digits. */
 const numbers = (count: number): Array<string> =>
 	Array.from({ length: count }, (_, index) => String(index + 1).padStart(3, "0"));
 
-const modified = (fileId: string, path: string, ownerId: string): Case["files"][number] => ({
+const modified = (fileId: string, path: string, ownerId: string): CaseChange => ({
 	fileId,
 	path,
 	ownerId,
 	status: "modified",
 });
 
+const textOf = (lines: Array<string>): string => lines.map((line) => `${line}\n`).join("");
+
+/** How many outputs name two diagnostics, and so gain two links. */
+const doubleOutputs = 47;
+
+/** One example's output, where each diagnostic's code is the number of the guide on it. */
+function outputText(index: number, linked: boolean): string {
+	const codes = index < doubleOutputs ? [index + 1, index + 51] : [index + 1];
+	const diagnostics = codes.flatMap((code) => {
+		const guide = String(code).padStart(3, "0");
+		const diagnostic = `warning L${guide}: line ${code + 4} breaks this rule`;
+		return linked ? [diagnostic, `  guide: ../../docs/guides/guide-${guide}.md`] : [diagnostic];
+	});
+	return textOf(["Checked 1 page.", "", ...diagnostics, "", `Warnings: ${codes.length}`]);
+}
+
 /** The 131 example outputs that each gain a link to a guide. */
-const outputs = numbers(131).map((n) =>
-	modified(`file_output_${n}`, `examples/case-${n}/expected.txt`, "sub_examples"),
-);
+const outputs = numbers(131).map((n, index) => ({
+	...modified(`file_output_${n}`, `examples/case-${n}/expected.txt`, "sub_examples"),
+	text: { base: outputText(index, false), head: outputText(index, true) },
+}));
+
+const linksOnAPage = 9;
+/** How many pages, from the first, have one link more. */
+const longerPages = 7;
+
+/** The two pages that hold a rewritten link and one more edit, each with that edit. */
+const nearMatches = new Map<string, (head: string) => string>([
+	["file_page_012", (head) => head.replace("# Setting 012", "# Setting 012, in short")],
+	["file_page_027", (head) => head.replace("index.md#term-4", "index.md?from=page-027#term-4")],
+]);
+
+/** One page's lines, with every link to the index at `index`. */
+function pageText(n: string, links: number, index: string): string {
+	const terms = Array.from(
+		{ length: links },
+		(_, term) => `- Uses [term ${term + 1}](${index}#term-${term + 1}).`,
+	);
+	return textOf([`# Setting ${n}`, "", ...terms]);
+}
 
 /** The 35 reference pages whose links to the index are rewritten, or nearly. */
-const pages = numbers(35).map((n) =>
-	modified(`file_page_${n}`, `docs/reference/page-${n}.md`, "sub_reference"),
-);
-
-/** The two pages that hold a rewritten link and one more edit. */
-const nearMatches = new Map([
-	["file_page_012", "The file also changes a heading, which the rule does not explain."],
-	["file_page_027", "One link gains a query string the rule does not add."],
-]);
+const pages = numbers(35).map((n, index) => {
+	const fileId = `file_page_${n}`;
+	const links = index < longerPages ? linksOnAPage + 1 : linksOnAPage;
+	const head = pageText(n, links, "./index.md");
+	return {
+		...modified(fileId, `docs/reference/page-${n}.md`, "sub_reference"),
+		text: {
+			base: pageText(n, links, "../index.md"),
+			head: nearMatches.get(fileId)?.(head) ?? head,
+		},
+	};
+});
 
 const exactPages = pages.filter((page) => !nearMatches.has(page.fileId));
 
@@ -70,16 +110,25 @@ export const patterns: Case = {
 		{
 			ruleId: "add-guide-link",
 			ruleVersion: "1",
-			// 178 occurrences: the first 47 outputs name two diagnostics, and so gain two links.
-			matches: outputs.map(({ fileId }, index) => ({ fileId, occurrences: index < 47 ? 2 : 1 })),
+			// 178 occurrences: one for each diagnostic.
+			matches: outputs.map(({ fileId }, index) => ({
+				fileId,
+				occurrences: index < doubleOutputs ? 2 : 1,
+			})),
 			exceptions: [],
 		},
 		{
 			ruleId: "rewrite-index-link",
 			ruleVersion: "1",
-			// 304 occurrences: 9 links on each page, and one more on the first 7.
-			matches: exactPages.map(({ fileId }, index) => ({ fileId, occurrences: index < 7 ? 10 : 9 })),
-			exceptions: [...nearMatches].map(([fileId, reason]) => ({ fileId, reason })),
+			// 304 occurrences: one for each link.
+			matches: exactPages.map(({ fileId }, index) => ({
+				fileId,
+				occurrences: index < longerPages ? linksOnAPage + 1 : linksOnAPage,
+			})),
+			exceptions: [...nearMatches.keys()].map((fileId) => ({
+				fileId,
+				reason: exceptionReasons.extra,
+			})),
 		},
 	],
 	marks: [

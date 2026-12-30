@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L087: line 91 breaks this rule
+  guide: ../../docs/guides/guide-087.md
+
+Warnings: 1

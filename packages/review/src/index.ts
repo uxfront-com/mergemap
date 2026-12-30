@@ -4,6 +4,7 @@ export type { Inventory } from "./comparison";
 export { contextDigest, splitLines } from "./digest";
 export { applyBatch, isActive, markFile, undoBatch } from "./marks";
 export type { BatchRequest, BatchResult, MarkRequest } from "./marks";
+export { memoryMarkStore } from "./memory";
 export { exceptionReasons, matchPatterns } from "./patterns";
 export type { PatternRule, RuleEdit } from "./patterns";
 export type {

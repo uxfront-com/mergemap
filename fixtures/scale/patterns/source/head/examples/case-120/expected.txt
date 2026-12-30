@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L120: line 124 breaks this rule
+  guide: ../../docs/guides/guide-120.md
+
+Warnings: 1

@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L074: line 78 breaks this rule
+  guide: ../../docs/guides/guide-074.md
+
+Warnings: 1

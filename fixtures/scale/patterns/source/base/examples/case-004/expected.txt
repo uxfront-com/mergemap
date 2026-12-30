@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L004: line 8 breaks this rule
+warning L054: line 58 breaks this rule
+
+Warnings: 2

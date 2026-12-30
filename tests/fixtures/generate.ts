@@ -19,7 +19,7 @@ import type {
 import { contextDigest, manifestDigest, splitLines } from "../../packages/review/src/digest";
 import { byCodePoint } from "../../packages/review/src/order";
 import { anchors } from "./anchors";
-import type { Case, CaseLine } from "./case";
+import type { Case, CaseChange, CaseLine } from "./case";
 import { gitBlobId, patternId, standInDigest, standInObjectId } from "./digest";
 import { patterns } from "./patterns";
 import { pr482 } from "./pr-482";
@@ -46,6 +46,9 @@ const rootCoverage: Coverage = {
 	},
 };
 
+/** The text a case gives for a file on both sides, when it gives one. */
+const textOf = (file: CaseChange) => (file.status === "modified" ? file.text : undefined);
+
 /** One case's contract documents, with each blob, digest and anchor filled in. */
 async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 	const label = (...parts: Array<string>): string => [fixture.folder, ...parts].join(":");
@@ -53,12 +56,24 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 		[...fixture.files, ...fixture.unchangedFiles].map(({ fileId, path }) => [fileId, path]),
 	);
 
+	const texts = new Map(fixture.files.map((file) => [file.fileId, textOf(file)]));
+
 	/** A file's head text, for a file whose text the fixture holds. */
 	function sourceOf(fileId: string): Buffer | undefined {
+		const text = texts.get(fileId);
+		if (text !== undefined) {
+			return Buffer.from(text.head);
+		}
 		const path = join(root, "fixtures", fixture.folder, "source/head", paths.get(fileId) ?? "");
 		return paths.has(fileId) && existsSync(path) ? readFileSync(path) : undefined;
 	}
 
+	const baseBlob = (fileId: string): string => {
+		const text = texts.get(fileId);
+		return text === undefined
+			? standInObjectId(label(fileId, "old"))
+			: gitBlobId(Buffer.from(text.base));
+	};
 	const headBlob = (fileId: string): string => {
 		const source = sourceOf(fileId);
 		return source === undefined ? standInObjectId(label(fileId, "new")) : gitBlobId(source);
@@ -107,7 +122,7 @@ async function documentsOf(root: string, fixture: Case): Promise<Documents> {
 			fileId,
 			oldPath: added ? null : path,
 			newPath: path,
-			oldBlob: added ? null : standInObjectId(label(fileId, "old")),
+			oldBlob: added ? null : baseBlob(fileId),
 			newBlob: headBlob(fileId),
 			oldMode: added ? null : fileMode,
 			newMode: fileMode,
@@ -242,8 +257,9 @@ function filesOf(documents: Documents): Array<[path: string, document: object]> 
 }
 
 /**
- * Every generated file under `fixtures/`, by its path from `root`: each case's documents and its
- * `expected.json`. It reads only the hand-written text under each case's `source/head/`.
+ * Every generated file under `fixtures/`, by its path from `root`: each case's documents, its
+ * `expected.json`, and the text its description gives. It reads only the hand-written text under
+ * each case's `source/head/`.
  */
 export async function generateFixtures(root: string): Promise<Map<string, string>> {
 	const files = new Map<string, string>();
@@ -255,6 +271,13 @@ export async function generateFixtures(root: string): Promise<Map<string, string
 				throw new Error(`oxfmt can't format ${file}: ${errors[0]?.message}`);
 			}
 			files.set(file, code);
+		}
+		for (const file of fixture.files) {
+			const text = textOf(file);
+			if (text !== undefined) {
+				files.set(`fixtures/${fixture.folder}/source/base/${file.path}`, text.base);
+				files.set(`fixtures/${fixture.folder}/source/head/${file.path}`, text.head);
+			}
 		}
 	}
 	return files;

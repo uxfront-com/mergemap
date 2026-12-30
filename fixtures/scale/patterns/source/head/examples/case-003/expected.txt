@@ -1,0 +1,8 @@
+Checked 1 page.
+
+warning L003: line 7 breaks this rule
+  guide: ../../docs/guides/guide-003.md
+warning L053: line 57 breaks this rule
+  guide: ../../docs/guides/guide-053.md
+
+Warnings: 2

@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L113: line 117 breaks this rule
+  guide: ../../docs/guides/guide-113.md
+
+Warnings: 1

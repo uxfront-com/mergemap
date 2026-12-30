@@ -16,6 +16,10 @@ export interface CaseFile {
 	ownerId: string;
 }
 
+/** A changed file. A modified one may give its text on both sides, which the generator writes. */
+export type CaseChange = CaseFile &
+	({ status: "added" } | { status: "modified"; text?: { base: string; head: string } });
+
 /** A line of a file's head blob that something is anchored to. */
 export interface CaseLine {
 	fileId: string;
@@ -35,7 +39,8 @@ export interface Case {
 	analyzer: Producer;
 	systems: Array<System>;
 	subsystems: Array<Subsystem>;
-	files: Array<CaseFile & { status: "added" | "modified" }>;
+	/** A case gives the text of its files here or by hand under `source/`, and never both. */
+	files: Array<CaseChange>;
 	unchangedFiles: Array<CaseFile>;
 	/** Each edge runs between two files, and `line` is its import line in the source file. */
 	edges: Array<

@@ -4,7 +4,8 @@ import { expect, test } from "vitest";
 
 import { applyBatch, isActive, markFile, undoBatch } from "./marks";
 import type { BatchRequest, MarkRequest } from "./marks";
-import { digestOf, fileChange, markStore } from "./test-support";
+import { memoryMarkStore } from "./memory";
+import { digestOf, fileChange } from "./test-support";
 
 const scope = { reviewId: "rev_1", reviewerId: "user_1", comparisonId: "cmp_1" };
 const manifest = digestOf("4");
@@ -51,7 +52,7 @@ const filesOf = (count: number): Array<FileChange> =>
 
 /** 131 matching files, the one in the middle already marked by hand. */
 async function reviewOf131() {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(131));
 	const manual = current.files[65] ?? fileChange("none");
 	await markFile(byHand("op_manual"), manual, scope.comparisonId, store);
@@ -97,7 +98,7 @@ test("applyBatch refuses a stale manifest digest and asks for a new preview", as
 });
 
 test("applyBatch refuses a file with partial coverage", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const files = filesOf(4);
 	const current = patternOf(
 		files.map((file, index) => (index === 2 ? { ...file, coverage: "partial" } : file)),
@@ -110,7 +111,7 @@ test("applyBatch refuses a file with partial coverage", async () => {
 });
 
 test("applyBatch refuses a matched file with an incomplete patch or one that isn't in the files", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const files = filesOf(4);
 	// The pattern lists its matches backwards, and the refusal still names the files in order.
 	const { pattern } = patternOf([...files].reverse());
@@ -143,7 +144,7 @@ test("applyBatch writes marks the contract accepts", async () => {
 });
 
 test("applyBatch builds a batch mark from the pattern and the file", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const [file] = filesOf(1);
 
 	const result = await applyBatch(batch("op_batch"), patternOf(filesOf(1)), store);
@@ -174,7 +175,7 @@ test("applyBatch builds a batch mark from the pattern and the file", async () =>
 });
 
 test("applyBatch marks a file once when the pattern lists it twice", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const { pattern, files } = patternOf(filesOf(2));
 	const twice = { ...pattern, matches: [...pattern.matches, ...pattern.matches] };
 
@@ -185,7 +186,7 @@ test("applyBatch marks a file once when the pattern lists it twice", async () =>
 });
 
 test("applyBatch marks a file again after its batch was undone, and keeps its history", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(2));
 	await applyBatch(batch("op_batch"), current, store);
 	await undoBatch(undo("op_undo"), store);
@@ -223,7 +224,7 @@ test("applyBatch, undoBatch and markFile write nothing for an operation they alr
 });
 
 test("applyBatch repeats its first result after its batch was undone and marked again", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(3));
 	const [file = fileChange("none")] = current.files;
 	const first = await applyBatch(batch("op_batch"), current, store);
@@ -239,7 +240,7 @@ test("applyBatch repeats its first result after its batch was undone and marked 
 });
 
 test("undoBatch repeats its first result after a file was marked again by hand", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(3));
 	const [file = fileChange("none")] = current.files;
 	await applyBatch(batch("op_batch"), current, store);
@@ -252,7 +253,7 @@ test("undoBatch repeats its first result after a file was marked again by hand",
 });
 
 test("markFile repeats its first result after a batch marked the file again", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(1));
 	const [file = fileChange("none")] = current.files;
 	await applyBatch(batch("op_batch"), current, store);
@@ -274,7 +275,7 @@ test("markFile repeats its first result after a batch marked the file again", as
 });
 
 test("applyBatch and undoBatch give files by ID, on the first call and on a retry", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const { pattern, files } = patternOf([...filesOf(3)].reverse());
 	const ids = ["file_000", "file_001", "file_002"];
 	const run = () => applyBatch(batch("op_batch"), { pattern, files }, store);
@@ -287,7 +288,7 @@ test("applyBatch and undoBatch give files by ID, on the first call and on a retr
 });
 
 test("undoBatch leaves a mark the reviewer made again by hand after the batch", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(3));
 	const [first] = current.files;
 	await applyBatch(batch("op_batch"), current, store);
@@ -308,7 +309,7 @@ test("undoBatch leaves a mark the reviewer made again by hand after the batch", 
 });
 
 test("undoBatch leaves another batch's marks, and removes nothing for a batch it doesn't know", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	await applyBatch(batch("op_batch", { batchId: "batch_2" }), patternOf(filesOf(2)), store);
 
 	expect(await undoBatch(undo("op_undo"), store)).toEqual({ removed: [] });
@@ -316,7 +317,7 @@ test("undoBatch leaves another batch's marks, and removes nothing for a batch it
 });
 
 test("undoBatch removes nothing from a batch that is already undone", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	await applyBatch(batch("op_batch"), patternOf(filesOf(2)), store);
 	await undoBatch(undo("op_undo"), store);
 
@@ -325,7 +326,7 @@ test("undoBatch removes nothing from a batch that is already undone", async () =
 });
 
 test("undoBatch keeps the mark's own operation and appends an unmarked event", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	await applyBatch(batch("op_batch"), patternOf(filesOf(1)), store);
 
 	const { removed } = await undoBatch(undo("op_undo"), store);
@@ -344,7 +345,7 @@ test("undoBatch keeps the mark's own operation and appends an unmarked event", a
 });
 
 test("applyBatch and undoBatch touch only their own reviewer's marks", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(2));
 	const other = { ...scope, reviewerId: "user_2" };
 	await applyBatch({ ...batch("op_other"), reviewerId: "user_2" }, current, store);
@@ -357,7 +358,7 @@ test("applyBatch and undoBatch touch only their own reviewer's marks", async () 
 });
 
 test("applyBatch writes nothing when its store fails part of the way", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const failure = new Error("The disk is full.");
 	const failing = {
 		transaction: <T>(...[given, work]: Parameters<typeof store.transaction<T>>) =>
@@ -371,8 +372,59 @@ test("applyBatch writes nothing when its store fails part of the way", async () 
 	expect(store.marks(scope)).toEqual([]);
 });
 
+test("a store in memory starts from the marks it is given, each in its own scope", async () => {
+	const earlier = memoryMarkStore();
+	const [first = fileChange("none"), second = fileChange("none")] = filesOf(2);
+	const other = { ...byHand("op_other"), reviewerId: "user_2" };
+	const mine = [
+		await markFile(byHand("op_1"), first, scope.comparisonId, earlier),
+		await markFile(byHand("op_2"), second, scope.comparisonId, earlier),
+	];
+	const theirs = await markFile(other, first, scope.comparisonId, earlier);
+
+	const store = memoryMarkStore([...mine, theirs]);
+
+	expect(store.marks(scope)).toEqual(mine);
+	expect(store.marks({ ...scope, reviewerId: "user_2" })).toEqual([theirs]);
+	expect(store.marks({ ...scope, comparisonId: "cmp_2" })).toEqual([]);
+});
+
+test("a transaction that throws leaves the marks a store started from", async () => {
+	const mark = await markFile(
+		byHand("op_1"),
+		fileChange("a"),
+		scope.comparisonId,
+		memoryMarkStore(),
+	);
+	const store = memoryMarkStore([mark]);
+	const failure = new Error("The disk is full.");
+
+	const failing = store.transaction(scope, async (marks) => {
+		await marks.put([
+			{ ...mark, operationId: "op_2" },
+			{ ...mark, fileId: "file_b" },
+		]);
+		throw failure;
+	});
+
+	await expect(failing).rejects.toBe(failure);
+	expect(store.marks(scope)).toEqual([mark]);
+});
+
+test("a transaction runs after one that threw", async () => {
+	const store = memoryMarkStore();
+	const failing = store.transaction(scope, async () => {
+		throw new Error("The disk is full.");
+	});
+	const next = applyBatch(batch("op_batch"), patternOf(filesOf(2)), store);
+
+	await expect(failing).rejects.toThrow("The disk is full.");
+	expect((await next).ok).toBe(true);
+	expect(store.marks(scope)).toHaveLength(2);
+});
+
 test("two batches at once mark each file once", async () => {
-	const store = markStore();
+	const store = memoryMarkStore();
 	const current = patternOf(filesOf(20));
 
 	const results = await Promise.all([

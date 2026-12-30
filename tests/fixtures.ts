@@ -34,7 +34,9 @@ const publicPullRequests = new Set([
 const readme = "fixtures/README.md";
 const manifestName = "snapshot-manifest.json";
 const expectedName = "expected.json";
-const sourceFolder = "source/head/";
+/** Where a fixture holds a file's text on each side. */
+const sourceFolders = { base: "source/base/", head: "source/head/" } as const;
+type SourceSide = keyof typeof sourceFolders;
 
 const url = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
 const emailAddress = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
@@ -68,7 +70,7 @@ interface CaseFiles {
 	folder: string;
 	documents: Array<{ file: string; record: RecordName }>;
 	expected: string | undefined;
-	sources: Array<{ file: string; path: string }>;
+	sources: Array<{ file: string; side: SourceSide; path: string }>;
 }
 
 /** Sorts each file into its fixture by the layout rule, and reports the ones the rule has no place for. */
@@ -96,8 +98,9 @@ function layout(files: Array<string>) {
 		const path = file.slice(fixture.folder.length);
 		const parts = path.split("/");
 		const record = parts.length === 1 ? path.slice(0, -".json".length) : (parts[0] ?? "");
-		if (path.startsWith(sourceFolder)) {
-			fixture.sources.push({ file, path: path.slice(sourceFolder.length) });
+		const side = (["base", "head"] as const).find((at) => path.startsWith(sourceFolders[at]));
+		if (side !== undefined) {
+			fixture.sources.push({ file, side, path: path.slice(sourceFolders[side].length) });
 		} else if (!path.endsWith(".json")) {
 			problems.push({ file, detail: "is a kind of file no fixture has" });
 		} else if (path === expectedName) {
@@ -189,29 +192,36 @@ function repeated(values: Array<string>): Array<string> {
 interface FileIndex {
 	/** Each file's blob on each side, by file ID. */
 	blobs: Map<string, { old: string | null; new: string | null }>;
-	/** Each head blob's lines, for a blob whose text the fixture holds. */
+	/** Each blob's lines, for a blob whose text the fixture holds. */
 	lines: Map<string, Array<string>>;
 }
 
 function indexFiles(root: string, fixture: CaseFiles, manifest: SnapshotManifest) {
 	const problems: Array<Problem> = [];
 	const index: FileIndex = { blobs: new Map(), lines: new Map() };
-	const headBlobs = new Map<string, string | null>();
+	const blobsAt = {
+		base: new Map<string, string | null>(),
+		head: new Map<string, string | null>(),
+	};
 	for (const file of manifest.files) {
 		index.blobs.set(file.fileId, { old: file.oldBlob, new: file.newBlob });
+		if (file.oldPath !== null) {
+			blobsAt.base.set(file.oldPath, file.oldBlob);
+		}
 		if (file.newPath !== null) {
-			headBlobs.set(file.newPath, file.newBlob);
+			blobsAt.head.set(file.newPath, file.newBlob);
 		}
 	}
 	for (const file of manifest.unchangedFiles) {
 		index.blobs.set(file.fileId, { old: file.blob, new: file.blob });
-		headBlobs.set(file.path, file.blob);
+		// Its text is the same on both sides, and has one place: the head.
+		blobsAt.head.set(file.path, file.blob);
 	}
-	for (const { file, path } of fixture.sources) {
+	for (const { file, side, path } of fixture.sources) {
 		const bytes = readFileSync(join(root, file));
-		const blob = headBlobs.get(path);
+		const blob = blobsAt[side].get(path);
 		if (blob === undefined || blob === null) {
-			problems.push({ file, detail: "is the text of no file the manifest has at the head" });
+			problems.push({ file, detail: `is the text of no file the manifest has at the ${side}` });
 		} else if (gitBlobId(bytes) === blob) {
 			index.lines.set(blob, splitLines(bytes.toString("utf8")));
 		} else {

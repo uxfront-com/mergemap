@@ -1,0 +1,8 @@
+Checked 1 page.
+
+warning L036: line 40 breaks this rule
+  guide: ../../docs/guides/guide-036.md
+warning L086: line 90 breaks this rule
+  guide: ../../docs/guides/guide-086.md
+
+Warnings: 2

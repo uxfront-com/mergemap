@@ -178,11 +178,11 @@
 	"exceptions": [
 		{
 			"fileId": "file_page_012",
-			"reason": "The file also changes a heading, which the rule does not explain."
+			"reason": "The file has an edit the rule does not explain."
 		},
 		{
 			"fileId": "file_page_027",
-			"reason": "One link gains a query string the rule does not add."
+			"reason": "The file has an edit the rule does not explain."
 		}
 	]
 }

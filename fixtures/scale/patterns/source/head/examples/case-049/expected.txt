@@ -1,0 +1,6 @@
+Checked 1 page.
+
+warning L049: line 53 breaks this rule
+  guide: ../../docs/guides/guide-049.md
+
+Warnings: 1
