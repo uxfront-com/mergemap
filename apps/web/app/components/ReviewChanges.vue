@@ -325,6 +325,8 @@ const isDone = computed(() => reviewed.value === files.length);
 				<span>{{ reviewed }} of {{ files.length }}<span class="review-wide"> reviewed</span></span>
 			</p>
 			<p class="review-status" role="status">{{ message }}</p>
+			<!-- On a narrow page the alert that says this can be scrolled away. Its reader heard it. -->
+			<p v-if="work.problem" class="review-problem" aria-hidden="true">{{ work.problem }}</p>
 			<p v-if="decided" class="review-decision">{{ decided }}</p>
 			<UiButton
 				:label="decided ? 'Update decision' : 'Finish review'"
@@ -533,6 +535,11 @@ const isDone = computed(() => reviewed.value === files.length);
 	color: var(--ui--base--muted);
 }
 
+.review-problem {
+	display: none;
+	color: var(--ui--severity--warning);
+}
+
 @media (pointer: coarse) {
 	.text-button {
 		min-block-size: 2.75rem;
@@ -570,9 +577,14 @@ const isDone = computed(() => reviewed.value === files.length);
 
 	/* The words of the last action and the decision get a line of their own, above the buttons. */
 	.review-status,
+	.review-problem,
 	.review-decision {
 		flex-basis: 100%;
 		order: -1;
+	}
+
+	.review-problem {
+		display: block;
 	}
 
 	.review-status:empty {

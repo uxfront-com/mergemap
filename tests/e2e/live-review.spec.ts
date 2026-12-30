@@ -428,3 +428,50 @@ test("C14: text that wasn't saved outlasts its editor and a visit to another fil
 	await expect(alert(page, unsaved)).toHaveCount(0);
 	expect(command.drafts().map(({ body }) => body)).toEqual(["Fine.", "Why 3 now?"]);
 });
+
+test("on a phone, a mark that wasn't saved says so where the reviewer is", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const { state } = await serve(page);
+	await page.goto(changes);
+	await expect(code(page).locator("table")).toBeVisible();
+	const bar = page.locator(".review-bar");
+	await expect(bar).not.toContainText(stopped);
+	await page.evaluate(() => window.scrollTo({ top: 900, behavior: "instant" }));
+	state.isUp = false;
+	await button(page, "Mark & next").click();
+	await expect(alert(page, stopped)).toHaveCount(1);
+	await expect(bar.getByText(stopped)).toBeInViewport({ ratio: 1 });
+	// A wide page keeps the alert itself in view.
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await expect(alert(page, stopped)).toBeInViewport({ ratio: 1 });
+	await expect(bar.getByText(stopped)).toBeHidden();
+});
+
+test("on a phone, a header that would hide half the page goes with it instead", async ({
+	page,
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	// The longest title GitHub takes.
+	const title = "Retry a step".padEnd(256, " that failed");
+	await serve(page, await madeUpCommand({ ...(await unanalyzedReview()), title }));
+	await page.goto(changes);
+	await expect(page.getByRole("heading", { level: 1 })).toHaveText(title.trim());
+	await expect(code(page).locator("table")).toBeVisible();
+	const tabBar = page.locator(".tabs");
+	const scrollTo = (top: number) =>
+		page.evaluate((y) => window.scrollTo({ top: y, behavior: "instant" }), top);
+	await scrollTo(600);
+	await expect(tabBar).toBeInViewport();
+	await page.addStyleTag({ content: "html { font-size: 200% }" });
+	await scrollTo(2000);
+	await expect(tabBar).not.toBeInViewport();
+	await expect(button(page, "Show the full header")).toHaveCount(0);
+	// Going back to the link by keyboard still shows it.
+	await page.getByRole("link", { name: "Mergemap" }).focus();
+	await expect(page.getByRole("link", { name: "Mergemap" })).toBeInViewport();
+	// Once the text is smaller, the header stays again.
+	await page.addStyleTag({ content: "html { font-size: 100% !important }" });
+	await expect(button(page, "Show the full header")).toHaveCount(0);
+	await scrollTo(600);
+	await expect(tabBar).toBeInViewport();
+});

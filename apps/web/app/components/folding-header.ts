@@ -3,6 +3,9 @@ import type { ShallowRef } from "vue";
 
 import { foldHeader } from "../review/header-fold";
 
+/** The most of the window a folded header may keep. One with a long title in large text needs more. */
+const MOST_KEPT = 0.5;
+
 type Part = Readonly<ShallowRef<HTMLElement | null>>;
 
 /**
@@ -11,6 +14,8 @@ type Part = Readonly<ShallowRef<HTMLElement | null>>;
  *
  * - `--header-fold` is how far above the page's edge the header sticks.
  * - `--header-cover` is how much of the page's top it covers there.
+ *
+ * A header that would still cover too much then doesn't stick at all.
  *
  * Only a header opened part-way down folds by script, until it's folded again.
  */
@@ -36,10 +41,15 @@ export function useFoldingHeader(header: Part, title: Part) {
 		if (header.value === null || title.value === null) {
 			return;
 		}
-		const isSticky = getComputedStyle(header.value).position === "sticky";
+		header.value.style.position = "";
 		const box = header.value.getBoundingClientRect();
+		const above = title.value.getBoundingClientRect().top - box.top;
+		if (box.height - above > window.innerHeight * MOST_KEPT) {
+			header.value.style.position = "static";
+		}
+		const isSticky = getComputedStyle(header.value).position === "sticky";
 		height = isSticky ? box.height : 0;
-		travel = isSticky ? title.value.getBoundingClientRect().top - box.top : 0;
+		travel = isSticky ? above : 0;
 		follow();
 	}
 	/** Opens the header where the page is, and moves the page along, so its text stays under it. */
