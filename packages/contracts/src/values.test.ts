@@ -200,21 +200,153 @@ test.each(otherCases)("%s (%s) rejects %j with %s as %j", (_, record, document, 
 	expect(validate(record, withValue(document, path, value)).ok).toBe(false);
 });
 
-test("the three kinds of evidence stay distinct", () => {
-	for (const kind of ["check", "rule", "hypothesis"]) {
-		expect(validate("evidence", { ...evidence, kind }).ok).toBe(true);
-	}
-});
+const plainError = { code: "not_found", message: "No such review." };
 
-test("a file change takes null for a side it has no value for", () => {
-	const added = {
-		...examples["file-change"],
-		status: "added",
-		oldPath: null,
-		oldBlob: null,
-		oldMode: null,
-	};
-	expect(validate("file-change", added).ok).toBe(true);
+// Every value a schema allows, written out here and never read from the schemas, so a schema
+// that loses one fails. The wrong values above only show what a schema refuses.
+const allowed: Array<
+	[name: string, record: RecordName, document: unknown, path: string, values: Array<Json>]
+> = [
+	[
+		"comparison",
+		"comparison",
+		examples.comparison,
+		"method",
+		["merge-base", "provider", "explicit"],
+	],
+	[
+		"comparison",
+		"comparison",
+		examples.comparison,
+		"permissions.base",
+		["full", "metadata", "none"],
+	],
+	[
+		"comparison",
+		"comparison",
+		examples.comparison,
+		"permissions.head",
+		["full", "metadata", "none"],
+	],
+	[
+		"file-change",
+		"file-change",
+		examples["file-change"],
+		"status",
+		["added", "removed", "modified", "renamed"],
+	],
+	[
+		"file-change",
+		"file-change",
+		examples["file-change"],
+		"patch",
+		["complete", "truncated", "binary", "inaccessible"],
+	],
+	["file-change", "file-change", examples["file-change"], "coverage", ["complete", "partial"]],
+	["file-change", "file-change", examples["file-change"], "oldPath", [null, "src/old.ts"]],
+	["file-change", "file-change", examples["file-change"], "newPath", [null, "src/new.ts"]],
+	["file-change", "file-change", examples["file-change"], "oldBlob", [null, commit]],
+	["file-change", "file-change", examples["file-change"], "newBlob", [null, commit]],
+	["file-change", "file-change", examples["file-change"], "oldMode", [null, "100755"]],
+	["file-change", "file-change", examples["file-change"], "newMode", [null, "120000"]],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"entity.kind",
+		["system", "subsystem", "file"],
+	],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"baseText",
+		[null, "A cancelled job finishes its step."],
+	],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"origin",
+		["authored", "model"],
+	],
+	[
+		"behavior-change",
+		"behavior-change",
+		examples["behavior-change"],
+		"verification",
+		["verified", "unverified", "failed"],
+	],
+	["anchor", "anchor", examples.anchor, "state", ["current", "outdated", "obsolete"]],
+	["anchor", "anchor", examples.anchor, "target.side", ["old", "new"]],
+	[
+		"review-path",
+		"review-path",
+		examples["review-path"],
+		"origin",
+		["authored", "deterministic", "model"],
+	],
+	["review-mark", "review-mark", examples["review-mark"], "history.0.kind", ["marked", "unmarked"]],
+	[
+		"snapshot-manifest",
+		"snapshot-manifest",
+		examples["snapshot-manifest"],
+		"edges.0.kind",
+		[
+			"imports",
+			"calls",
+			"implements",
+			"extends",
+			"publishes",
+			"subscribes",
+			"http",
+			"grpc",
+			"reads",
+			"writes",
+			"configures",
+		],
+	],
+	[
+		"snapshot-manifest",
+		"snapshot-manifest",
+		examples["snapshot-manifest"],
+		"edges.0.status",
+		["resolved", "unresolved", "candidate"],
+	],
+	["evidence", "evidence", evidence, "kind", ["check", "rule", "hypothesis"]],
+	[
+		"evidence",
+		"evidence",
+		evidence,
+		"source",
+		["personal-runner", "dedicated-runner", "managed-job", "independent-check"],
+	],
+	["diagnostic message", "analyzer-message", diagnostic, "severity", ["error", "warning", "info"]],
+	[
+		"api-error",
+		"api-error",
+		plainError,
+		"code",
+		["invalid_request", "unauthenticated", "not_found", "conflict", "cursor_expired"],
+	],
+	[
+		"unavailable api-error",
+		"api-error",
+		examples["api-error"],
+		"reason",
+		["restricted", "binary", "missing"],
+	],
+];
+
+test.each(
+	allowed.flatMap(([name, record, document, path, values]) =>
+		values.map((value) => ({ name, record, document, path, value })),
+	),
+)("$name ($record) accepts $path as $value", ({ record, document, path, value }) => {
+	expect(validate(record, withValue(document, path, value))).toEqual({
+		ok: true,
+		value: withValue(document, path, value),
+	});
 });
 
 test("an object ID is 40 or 64 hex characters", () => {

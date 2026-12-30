@@ -60,8 +60,11 @@ function majorOf(version: unknown): string | undefined {
 	return typeof version === "string" ? /^0*(\d+)\.\d+\.\d+$/.exec(version)?.[1] : undefined;
 }
 
-/** Whether one major version, as its digits, is later than another. */
-function isLater(major: string, other: string): boolean {
+/**
+ * Whether one major version, as its digits, is later than another. Exported for its test only,
+ * since no snapshot reaches a major version of two digits while the contract is at 1.
+ */
+export function isLater(major: string, other: string): boolean {
 	return major.length === other.length ? major > other : major.length > other.length;
 }
 
@@ -70,20 +73,16 @@ const supportedMajor = majorOf(SCHEMA_VERSION) ?? "";
 /** A snapshot written under another major version of the contract. Its message says what to do. */
 export class IncompatibleSchemaVersionError extends Error {
 	override readonly name = "IncompatibleSchemaVersionError";
-	/**
-	 * @param found The version the snapshot was written under.
-	 * @param supported The version the reader takes, which is this package's unless a host says.
-	 */
-	constructor(
-		readonly found: string,
-		readonly supported: string = SCHEMA_VERSION,
-	) {
-		const reads = majorOf(supported) ?? supported;
-		const advice = isLater(majorOf(found) ?? found, reads)
+	/** The version this package reads. */
+	readonly supported = SCHEMA_VERSION;
+
+	/** @param found The version the snapshot was written under. */
+	constructor(readonly found: string) {
+		const advice = isLater(majorOf(found) ?? found, supportedMajor)
 			? "Update Mergemap to open it."
 			: "Run the analysis again to write a snapshot this version can read.";
 		super(
-			`This snapshot uses contract version ${found}, and this Mergemap reads version ${reads}.x. ${advice}`,
+			`This snapshot uses contract version ${found}, and this Mergemap reads version ${supportedMajor}.x. ${advice}`,
 		);
 	}
 }

@@ -7,6 +7,7 @@ import { examples, without } from "./test-support";
 import {
 	IncompatibleSchemaVersionError,
 	InvalidDocumentError,
+	isLater,
 	readSnapshotManifest,
 } from "./validate";
 
@@ -106,11 +107,8 @@ test("a version with leading zeros is read as its number", () => {
 });
 
 test("a major version is compared as a number, whatever its length", () => {
-	const older = new IncompatibleSchemaVersionError("9.0.0", "10.2.0");
-	expect(older.message).toBe(
-		"This snapshot uses contract version 9.0.0, and this Mergemap reads version 10.x. Run the analysis again to write a snapshot this version can read.",
-	);
-	expect(new IncompatibleSchemaVersionError("11.0.0", "10.2.0").message).toContain(
-		"Update Mergemap to open it.",
-	);
+	expect(isLater("11", "10")).toBe(true);
+	expect(isLater("100", "99")).toBe(true);
+	expect(isLater("9", "10")).toBe(false);
+	expect(isLater("10", "10")).toBe(false);
 });
