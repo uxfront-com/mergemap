@@ -261,6 +261,9 @@ importers:
       '@mergemap/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@mergemap/graph':
+        specifier: workspace:*
+        version: link:../../packages/graph
       '@mergemap/replay':
         specifier: workspace:*
         version: link:../../packages/replay

@@ -12,6 +12,7 @@
 	"dependencies": {
 		"@lucide/vue": "^1.96.0",
 		"@mergemap/contracts": "workspace:*",
+		"@mergemap/graph": "workspace:*",
 		"@mergemap/replay": "workspace:*",
 		"@mergemap/review": "workspace:*",
 		"@mergemap/terrain": "workspace:*",
