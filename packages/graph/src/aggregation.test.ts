@@ -178,3 +178,20 @@ test("aggregateEdges returns nothing for no edges, and the same groups in any or
 		aggregateEdges(edges, ownership, "system"),
 	);
 });
+
+test("aggregateEdges keeps each file as its own endpoint at file level", () => {
+	const edges = [
+		edge("edge_1", "file_scheduler", "file_database"),
+		edge("edge_2", "file_scheduler", "file_database"),
+		edge("edge_3", "file_database", "file_retry"),
+	];
+
+	expect(aggregateEdges(edges, ownership, "file").edges).toMatchObject([
+		{ source: file("file_database"), target: file("file_retry"), pairs: [{ edgeId: "edge_3" }] },
+		{
+			source: file("file_scheduler"),
+			target: file("file_database"),
+			pairs: [{ edgeId: "edge_1" }, { edgeId: "edge_2" }],
+		},
+	]);
+});
