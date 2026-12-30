@@ -1,0 +1,32 @@
+{
+	"name": "mergemap",
+	"private": true,
+	"license": "FSL-1.1-ALv2",
+	"type": "module",
+	"scripts": {
+		"typecheck": "turbo run typecheck && tsc --noEmit",
+		"lint": "oxlint && cargo clippy --locked --workspace --all-targets -- -D warnings",
+		"format": "oxfmt && cargo fmt --all",
+		"format:check": "oxfmt --check && cargo fmt --all --check",
+		"test": "turbo run test && vitest run"
+	},
+	"devDependencies": {
+		"@types/node": "^26.0.0",
+		"@uxfront/oxfmt-config": "^0.2.1",
+		"@uxfront/oxlint-config": "^0.2.0",
+		"@uxfront/typescript-config": "catalog:",
+		"oxfmt": "^0.85.0",
+		"oxlint": "^1.100.0",
+		"turbo": "^2.11.18",
+		"typescript": "catalog:",
+		"vitest": "catalog:"
+	},
+	"devEngines": {
+		"runtime": {
+			"name": "node",
+			"version": "26.15.1",
+			"onFail": "download"
+		}
+	},
+	"packageManager": "pnpm@12.31.0"
+}

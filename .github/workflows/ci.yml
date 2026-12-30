@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # One job, which runs the gate line from AGENTS.md, so the gate has one owner.
+  # The Node and Rust versions come from package.json and rust-toolchain.toml:
+  # pnpm downloads the first and the runner's rustup installs the second.
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Reads the pnpm version from `packageManager` in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Print the toolchain
+        run: |
+          pnpm exec node -v
+          rustc -V
+
+      # The `test -n` fails the step when AGENTS.md has no gate line, since an
+      # empty command would pass.
+      - name: Gate
+        run: |
+          gate="$(grep '# the gate$' AGENTS.md | sed 's/ *# the gate$//')"
+          test -n "$gate"
+          bash -c "$gate"
