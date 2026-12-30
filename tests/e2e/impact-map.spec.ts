@@ -273,6 +273,43 @@ test("a drag turns the map, and chooses nothing where it ends", async ({ page })
 	expect(page.url()).toBe(address);
 });
 
+test("the right button turns nothing, and neither does a press that left the map", async ({
+	page,
+}) => {
+	await open(page, changes);
+	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+	const start = await centerOf(core);
+	const { x, y } = await emptyPlace(page);
+	await page.mouse.move(x, y);
+	await page.mouse.down({ button: "right" });
+	await page.mouse.move(x + 60, y, { steps: 3 });
+	await page.mouse.up({ button: "right" });
+	expect(await centerOf(core)).toEqual(start);
+
+	// Two pixels over the edge is too short for a drag, and its release is never seen.
+	const edge = x - 20;
+	await page.mouse.move(edge + 1, y);
+	await page.mouse.down();
+	await page.mouse.move(edge - 2, y);
+	await page.mouse.up();
+	await page.mouse.move(edge + 100, y, { steps: 3 });
+	expect(await centerOf(core)).toEqual(start);
+});
+
+test("an arrow key with a modifier stays the browser's", async ({ page }) => {
+	await open(page, changes);
+	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+	const start = await centerOf(core);
+	for (const modifier of ["altKey", "ctrlKey", "metaKey"]) {
+		const wasLeft = await core.evaluate((point, held) => {
+			const press = { key: "ArrowLeft", bubbles: true, cancelable: true, [held]: true };
+			return point.dispatchEvent(new KeyboardEvent("keydown", press));
+		}, modifier);
+		expect(wasLeft).toBe(true);
+	}
+	expect(await centerOf(core)).toEqual(start);
+});
+
 test("a drag goes on past the edge of the map", async ({ page }) => {
 	await open(page, changes);
 	const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
@@ -461,6 +498,24 @@ test("no two labels overlap, at any level and angle", async ({ page }) => {
 	}
 });
 
+test("a point with no room for its label shows it under the pointer", async ({ page }) => {
+	await page.setViewportSize({ width: 500, height: 900 });
+	await open(page, `${changes}?file=file_scheduler&scope=subsystem`);
+	await tool(page, "Center the open file").click();
+	const hidden = mapOn(page).locator(".impact-map-point:not(.is-outside)", {
+		has: page.locator(".impact-map-label:not(.is-placed)"),
+	});
+	await expect(async () => {
+		await tool(page, "Zoom out").click();
+		expect(await hidden.count()).toBeGreaterThan(0);
+	}).toPass({ timeout: 5000 });
+	const name = (await hidden.first().getAttribute("aria-label")) ?? "";
+	const point = mapOn(page).getByRole("button", { name, exact: true });
+	const { x, y } = await centerOf(point);
+	await page.mouse.move(x, y);
+	await expect(point.locator(".impact-map-label")).toHaveClass(/is-placed/);
+});
+
 test("Tab reaches every point, and brings one past the edge into view", async ({ page }) => {
 	await open(page, `${changes}?file=file_scheduler`);
 	await tool(page, "Center the open file").click();
@@ -533,6 +588,31 @@ test("a file opened elsewhere comes into view, and one opened on the map moves n
 	await expect(database).toHaveAttribute("aria-current", "true");
 	expectNear(await centerOf(database), await middleOf(page));
 });
+
+for (const { owners, ids } of [
+	{ owners: "no owner", ids: "" },
+	{ owners: "owners in two systems", ids: '"sub_webhooks", "sub_storage"' },
+]) {
+	test(`a file with ${owners}, chosen on the whole map, moves nothing`, async ({ page }) => {
+		await page.route("**/_nuxt/**/*.js", async (route) => {
+			const response = await route.fetch();
+			const body = await response.text();
+			await route.fulfill({
+				response,
+				body: body.replaceAll('"ownerIds": ["sub_webhooks"]', `"ownerIds": [${ids}]`),
+			});
+		});
+		await open(page, changes);
+		const lone = mapOn(page).getByRole("button", { name: "notify.ts" });
+		const core = mapOn(page).getByRole("button", { name: "Core Engine, 6 files" });
+		const before = [await centerOf(lone), await centerOf(core)];
+		await lone.click();
+		await expect(lone).toHaveAttribute("aria-current", "true");
+		await expect.poll(() => fileParameter(page)).toBe("file_notify");
+		await expect(core).toBeAttached();
+		expect([await centerOf(lone), await centerOf(core)]).toEqual(before);
+	});
+}
 
 test("a closed list names each connection the map doesn't draw", async ({ page }) => {
 	await open(page, changes);

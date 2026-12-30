@@ -321,13 +321,14 @@ const tools = computed(() => {
 	];
 });
 
+/** Whether the map already shows the selection at its scope, or its file on its own at any level. */
+const isInView = ({ point, isSelected, isInside }: (typeof onScreen.value)[number]): boolean =>
+	isSelected && isInside && (level.value === scope || (scope === "file" && point.kind === "file"));
+
 // A selection made on the map is already in view, and the camera stays. Any other is brought in.
 watch([() => selectedFileId, () => scope], () => {
 	notice.value = "";
-	const isInView =
-		level.value === scope &&
-		onScreen.value.some(({ isSelected, isInside }) => isSelected && isInside);
-	if (!isInView) {
+	if (!onScreen.value.some(isInView)) {
 		center();
 	}
 });
