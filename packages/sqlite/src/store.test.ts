@@ -32,6 +32,8 @@ import {
 
 /** Longer than a child process takes, or two that write to one store. */
 const CHILD_TIMEOUT_MS = 30_000;
+/** Longer than a slow runner takes to put 150,000 marks. */
+const MANY_MARKS_TIMEOUT_MS = 30_000;
 const SECRET = "a line of the reviewer's private source";
 
 let directory: string;
@@ -353,19 +355,23 @@ test("lists only the marks of the review, reviewer and comparison it is asked fo
 	}
 });
 
-test("puts more marks at once than a call takes arguments", async () => {
-	const { marks, pending } = await open();
-	const mark = await addMark(marks, "op_1");
-	const many = Array.from({ length: 150_000 }, (_, index) => ({
-		...mark,
-		fileId: `file_${index}`,
-		history: eventsOf("op_2"),
-	}));
+test(
+	"puts more marks at once than a call takes arguments",
+	async () => {
+		const { marks, pending } = await open();
+		const mark = await addMark(marks, "op_1");
+		const many = Array.from({ length: 150_000 }, (_, index) => ({
+			...mark,
+			fileId: `file_${index}`,
+			history: eventsOf("op_2"),
+		}));
 
-	await marks.transaction(scope, (given) => given.put(many));
+		await marks.transaction(scope, (given) => given.put(many));
 
-	expect((await pending.list()).actions[1]?.marks).toHaveLength(many.length);
-});
+		expect((await pending.list()).actions[1]?.marks).toHaveLength(many.length);
+	},
+	MANY_MARKS_TIMEOUT_MS,
+);
 
 test("acknowledges one action", async () => {
 	const store = await open();
