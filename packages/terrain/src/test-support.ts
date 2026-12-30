@@ -117,7 +117,10 @@ export function localMaxima({ field }: TerrainLayout): Array<WorldPoint> {
 	return maxima;
 }
 
-/** Whether a point is strictly inside a convex outline, whichever way round it goes. */
+/**
+ * Whether a point is strictly inside a convex outline, whichever way round it goes. Nothing is
+ * inside an outline with no area.
+ */
 export function isInside(
 	outline: Array<{ x: number; y: number }>,
 	{ x, y }: { x: number; y: number },
@@ -126,7 +129,7 @@ export function isInside(
 		const to = outline[(index + 1) % outline.length] ?? from;
 		return (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x);
 	});
-	return sides.every((side) => side > 0) || sides.every((side) => side < 0);
+	return outline.length > 2 && (sides.every((side) => side > 0) || sides.every((side) => side < 0));
 }
 
 /** A border's x and z pairs as an outline on the ground. */
@@ -157,6 +160,8 @@ export interface Call {
 	color?: string;
 	/** How opaque it was. */
 	alpha?: number;
+	/** How wide a stroke's line was. */
+	lineWidth?: number;
 }
 
 interface Recorder {
@@ -173,13 +178,15 @@ export function recorder(): Recorder {
 			calls.push({ name, args: args.filter((arg) => typeof arg === "number") });
 		};
 	const paint = (name: string, color: DrawContext["fillStyle"], ...args: Array<number>): void => {
-		calls.push({ name, args, color: String(color), alpha: context.globalAlpha });
+		const { globalAlpha: alpha, lineWidth } = context;
+		calls.push({ name, args, color: String(color), alpha, lineWidth });
 	};
 	const context: DrawContext = {
 		fillStyle: "unset",
 		strokeStyle: "unset",
-		globalAlpha: 1,
-		lineWidth: 1,
+		// Left over from another drawing, so a setting that this one forgets shows.
+		globalAlpha: 0.5,
+		lineWidth: 99,
 		arc: record("arc"),
 		beginPath: record("beginPath"),
 		bezierCurveTo: record("bezierCurveTo"),

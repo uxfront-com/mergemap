@@ -37,4 +37,22 @@ test("a point between nodes stands between their heights", () => {
 
 	expect(onTerrain(field, 20, 14)).toEqual({ x: 20, y: 9, z: 14 });
 	expect(onTerrain(field, 22.25, 14).y).toBeCloseTo(from * 0.75 + to * 0.25, 5);
+
+	const back = onTerrain(field, 22.25, 15).y;
+	const front = onTerrain(field, 22.25, 16).y;
+	expect(front).toBeLessThan(back);
+	expect(onTerrain(field, 22.25, 15.25).y).toBeCloseTo(back * 0.75 + front * 0.25, 5);
+});
+
+test("a ring is closed, and its box is the one around its points", () => {
+	const rings = contoursOf(heightField(40, 30, [peak], [])).flatMap((contour) => contour.rings);
+	for (const { points, ...box } of rings) {
+		const xs = [...points].filter((_, index) => index % 2 === 0);
+		const zs = [...points].filter((_, index) => index % 2 === 1);
+		expect([xs.at(-1), zs.at(-1)]).toEqual([xs[0], zs[0]]);
+		expect(box.minX).toBeCloseTo(Math.min(...xs), 5);
+		expect(box.maxX).toBeCloseTo(Math.max(...xs), 5);
+		expect(box.minZ).toBeCloseTo(Math.min(...zs), 5);
+		expect(box.maxZ).toBeCloseTo(Math.max(...zs), 5);
+	}
 });

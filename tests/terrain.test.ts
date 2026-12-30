@@ -500,6 +500,44 @@ test("minor contours fade with the scale, and empty subsystems are dim", async (
 	expect([...alphasOf(palette.point, 1)].sort()).toEqual([0.4, 1]);
 });
 
+test("the selected file's edges are drawn over the others, and wider", async () => {
+	const calls = drawingOf(await open("pr-482"), "file", undefined, "file_scheduler");
+	const strokes = calls.filter(({ name }) => name === "stroke");
+	const other = strokes.findIndex(({ color }) => color === palette.edge);
+	const active = strokes.findIndex(({ color }) => color === palette.edgeActive);
+
+	expect(other).toBeGreaterThan(-1);
+	expect(active).toBeGreaterThan(other);
+	expect(strokes[active]?.lineWidth).toBeGreaterThan(strokes[other]?.lineWidth ?? Infinity);
+	expect(strokes[active]?.alpha).toBeGreaterThan(strokes[other]?.alpha ?? Infinity);
+});
+
+test("a group's point is larger than a file's", async () => {
+	const review = await open("scale/patterns");
+	const points = pointsAt(review.layout, "file");
+	const radii = drawingOf(review, "file").flatMap(({ name, args }) =>
+		name === "arc" ? [args[2] ?? 0] : [],
+	);
+	const radiiOf = (kind: string): Array<number> =>
+		radii.filter((_, index) => points[index]?.kind === kind);
+
+	expect(radiiOf("file")).toHaveLength(27);
+	expect(radiiOf("group")).toHaveLength(3);
+	expect(Math.min(...radiiOf("group"))).toBeGreaterThan(Math.max(...radiiOf("file")));
+});
+
+test.each([
+	["left", { x: -3000, y: 0 }],
+	["right", { x: 3000, y: 0 }],
+	["top", { x: 0, y: -3000 }],
+	["bottom", { x: 0, y: 3000 }],
+])("no ring past the %s of the viewport is traced", async (_, by) => {
+	const review = await open("pr-482");
+	const away = pan(review.layout, initialView(review.layout), desktop, by);
+
+	expect(pathsIn(drawingOf(review, "file", away), palette.contourMajor)).toEqual([]);
+});
+
 test("a ring outside the viewport is not drawn", async () => {
 	const review = await open("pr-482");
 	const contourPoints = (view: View): number =>
@@ -535,4 +573,96 @@ test("At rest: one drawing makes no later call", async () => {
 
 	expect(calls.length - drawn).toBe(0);
 	expect(frames).not.toHaveBeenCalled();
+});
+
+test("every line and shape is a path of its own, on the canvas's own pixels", async () => {
+	const review = await open("pr-482");
+	const calls = drawingOf(review, "file", undefined, "file_scheduler");
+	const paints = calls.filter(({ color }) => color !== undefined);
+	const background = calls.find(({ name }) => name === "fillRect");
+
+	expect(calls.find(({ name }) => name === "setTransform")?.args).toEqual([2, 0, 0, 2, 0, 0]);
+	expect(background).toMatchObject({ args: [0, 0, 1280, 800], alpha: 1 });
+	// All but the background paint a path that began after the last paint.
+	const order = calls.flatMap(({ name }) =>
+		name === "beginPath" ? ["begin"] : name === "stroke" || name === "fill" ? ["paint"] : [],
+	);
+	expect(order).toEqual(paints.slice(1).flatMap(() => ["begin", "paint"]));
+	for (const { alpha = 0, lineWidth = 0 } of paints) {
+		expect(alpha).toBeGreaterThan(0);
+		expect(alpha).toBeLessThanOrEqual(1);
+		expect(lineWidth).toBeGreaterThan(0);
+	}
+	for (const { lineWidth } of calls.filter(({ name }) => name === "stroke")) {
+		expect(lineWidth).toBeLessThan(10);
+	}
+	// A subsystem's ground shows through its system's, and both show the background.
+	const grounds = paints.filter(({ color }) => color === palette.fill);
+	expect(grounds).toHaveLength(review.layout.regions.length);
+	expect(grounds.every(({ alpha = 1 }) => alpha < 0.5)).toBe(true);
+	for (const { args } of calls.filter(({ name }) => name === "arc")) {
+		expect(args[2]).toBeGreaterThan(0);
+		expect(args.slice(3)).toEqual([0, 2 * Math.PI]);
+	}
+});
+
+test("each border is stroked along its region's outline, by what the region is", async () => {
+	const review = await open("pr-482");
+	const { layout } = review;
+	const view = initialView(layout);
+	const projection = projectionOf(layout, view, desktop);
+	const calls = drawingOf(review, "file", view);
+	const strokes = calls.flatMap((call, index) =>
+		call.name === "stroke" && call.color === palette.border ? [{ ...call, index }] : [],
+	);
+	expect(strokes).toHaveLength(layout.regions.length);
+
+	const widths = { system: new Set<number>(), subsystem: new Set<number>() };
+	const alphas = { touched: new Set<number>(), empty: new Set<number>() };
+	for (const [index, region] of layout.regions.entries()) {
+		const stroke = strokes[index];
+		const outline = projection.border(region);
+		// The context's settings aren't calls, so a path is the calls right before its stroke.
+		const path = calls.slice((stroke?.index ?? 0) - outline.length - 2, stroke?.index);
+		expect(path.map(({ name }) => name)).toEqual([
+			"beginPath",
+			"moveTo",
+			...outline.slice(1).map(() => "lineTo"),
+			"closePath",
+		]);
+		expect(path.slice(1, -1).map(({ args }) => args)).toEqual(outline.map(({ x, y }) => [x, y]));
+		widths[region.kind].add(stroke?.lineWidth ?? 0);
+		alphas[region.state].add(stroke?.alpha ?? 0);
+	}
+	expect(widths.system.size + widths.subsystem.size).toBe(2);
+	expect(Math.min(...widths.system)).toBeGreaterThan(Math.max(...widths.subsystem));
+	expect([...alphas.touched]).toEqual([1]);
+	expect(Math.max(...alphas.empty)).toBeLessThan(1);
+});
+
+test("each contour is traced through every point of its rings", async () => {
+	const review = await open("pr-482");
+	const major = review.layout.contours.filter((contour) => contour.major);
+	const paths = pathsIn(drawingOf(review, "file"), palette.contourMajor);
+	const closed = drawingOf(review, "file").filter(({ name }) => name === "closePath");
+	const rings = review.layout.contours.flatMap((contour) => contour.rings);
+
+	expect(paths.map((path) => path.flat())).toEqual(
+		major.map((contour) => contour.rings.flatMap(({ points }) => [...points])),
+	);
+	// Each region closes a path for its fill and one for its border.
+	expect(closed).toHaveLength(rings.length + 2 * review.layout.regions.length);
+});
+
+test("a point with no changed file is dim, and every other one is bright", async () => {
+	const review = await open("pr-482");
+	const points = pointsAt(review.layout, "subsystem");
+	const alphas = drawingOf(review, "subsystem").flatMap(({ name, color, alpha }) =>
+		name === "fill" && color === palette.point ? [alpha] : [],
+	);
+
+	expect(alphas).toHaveLength(points.length);
+	for (const [index, { fileIds }] of points.entries()) {
+		expect(alphas[index] === 1).toBe(fileIds.length > 0);
+	}
 });

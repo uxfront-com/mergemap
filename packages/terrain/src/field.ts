@@ -28,7 +28,10 @@ export interface Contour {
 	rings: Array<ContourRing>;
 }
 
-/** A place on a node that the ground rises to, and how far from it the rise reaches. */
+/**
+ * A place on a node that the ground rises to, and how far from it the rise reaches. It ends inside
+ * the field.
+ */
 export interface Rise {
 	x: number;
 	z: number;
@@ -47,10 +50,10 @@ function eachNode(
 	rise: Rise,
 	visit: (index: number, height: number) => void,
 ): void {
-	const firstRow = Math.max(0, Math.ceil(rise.z - rise.radiusZ));
-	const lastRow = Math.min(field.rows - 1, Math.floor(rise.z + rise.radiusZ));
-	const firstColumn = Math.max(0, Math.ceil(rise.x - rise.radiusX));
-	const lastColumn = Math.min(field.columns - 1, Math.floor(rise.x + rise.radiusX));
+	const firstRow = Math.ceil(rise.z - rise.radiusZ);
+	const lastRow = Math.floor(rise.z + rise.radiusZ);
+	const firstColumn = Math.ceil(rise.x - rise.radiusX);
+	const lastColumn = Math.floor(rise.x + rise.radiusX);
 	for (let row = firstRow; row <= lastRow; row += 1) {
 		for (let column = firstColumn; column <= lastColumn; column += 1) {
 			const distance = Math.hypot((column - rise.x) / rise.radiusX, (row - rise.z) / rise.radiusZ);

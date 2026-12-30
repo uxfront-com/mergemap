@@ -15,9 +15,10 @@ import {
 	projectionOf,
 	zoomAt,
 } from "./camera";
-import type { View } from "./camera";
+import type { ScreenPoint, View } from "./camera";
 import { layoutTerrain } from "./layout";
-import { edge, fileChange, reviewOf, unchangedFile } from "./test-support";
+import { edgesAt } from "./scene";
+import { edge, fileChange, outlineOf, reviewOf, unchangedFile } from "./test-support";
 import type { WorldPoint } from "./types";
 
 const review = reviewOf([5, 2, 0], [1]);
@@ -28,7 +29,6 @@ const layout = layoutTerrain({
 });
 const viewport = { width: 1280, height: 800, pixelRatio: 2 };
 const phone = { width: 390, height: 700, pixelRatio: 3 };
-const hidden = { width: 0, height: 0, pixelRatio: 2 };
 const levels = ["system", "subsystem", "file"] as const;
 
 /** A view away from every default, so no term of a formula is zero. */
@@ -142,27 +142,78 @@ test("two fingers at one point move the map and don't zoom it", () => {
 	}
 });
 
-test("the first view shows the whole map, at any yaw", () => {
-	const { width, depth, height } = layout.extent;
-	for (const size of [viewport, phone]) {
-		for (let yaw = 0; yaw < 6; yaw += 0.5) {
+test("the first view shows every region whole, at any yaw", () => {
+	for (const size of [viewport, phone, { width: 2000, height: 300, pixelRatio: 1 }]) {
+		for (let yaw = 0; yaw < 6.2; yaw += 0.2) {
 			const projection = projectionOf(layout, { ...initialView(layout), yaw }, size);
-			for (const { x, z } of [
-				{ x: 0, z: 0 },
-				{ x: width, z: 0 },
-				{ x: 0, z: depth },
-				{ x: width, z: depth },
-			]) {
-				for (const y of [0, height]) {
-					const point = projection.point({ x, y, z });
-					expect(Math.min(point.x, point.y)).toBeGreaterThan(-height * projection.scale);
-					expect(point.x).toBeLessThanOrEqual(size.width);
-					expect(point.y).toBeLessThanOrEqual(size.height + height * projection.scale);
-				}
+			for (const { x, y } of layout.regions.flatMap((region) => projection.border(region))) {
+				expect(x).toBeGreaterThan(0);
+				expect(x).toBeLessThan(size.width);
+				expect(y).toBeGreaterThan(0);
+				expect(y).toBeLessThan(size.height);
 			}
 		}
 	}
 	expect(levelAt(layout, initialView(layout), viewport)).toBe("system");
+});
+
+test("the limits are the interface's: 32% to 1200%, and 5° to 89°", () => {
+	expect([MIN_ZOOM, MAX_ZOOM]).toEqual([0.32, 12]);
+	expect(MIN_PITCH).toBeCloseTo((5 / 180) * Math.PI, 12);
+	expect(MAX_PITCH).toBeCloseTo((89 / 180) * Math.PI, 12);
+	expect(orbit(turned, { yaw: 0.25, pitch: 0.1 })).toEqual({ ...turned, yaw: 0.95, pitch: 0.5 });
+});
+
+test("a region's outline is convex, and holds its border on the ground and raised", () => {
+	const projection = projectionOf(layout, turned, viewport);
+	for (const region of layout.regions) {
+		const outline = projection.border(region);
+		const expected = outlineOf(region.border).flatMap(({ x, y: z }) =>
+			[0, region.height].map((y) => projection.point({ x, y, z })),
+		);
+		const isExpected = (corner: ScreenPoint): boolean =>
+			expected.some(({ x, y }) => x === corner.x && y === corner.y);
+		expect(outline.length).toBeGreaterThan(2);
+		expect(outline.every(isExpected)).toBe(true);
+		expect(new Set(outline.map(({ x, y }) => `${x} ${y}`)).size).toBe(outline.length);
+		// Each of them is on the inner side of every side, or on it.
+		for (const [index, from] of outline.entries()) {
+			const to = outline[(index + 1) % outline.length] ?? from;
+			const length = Math.hypot(to.x - from.x, to.y - from.y);
+			for (const { x, y } of expected) {
+				const side = (to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x);
+				expect(side / length).toBeGreaterThan(-1e-6);
+			}
+		}
+	}
+});
+
+test("fitting connections fills the viewport up to the margin, whichever side is short", () => {
+	const margin = 30;
+	const edges = [edge("a0-00", "b0-00")];
+	const curve = edgesAt(layout, edges, "file").edges.flatMap((drawn) => drawn.curve);
+	for (const size of [
+		{ width: 300, height: 2000, pixelRatio: 1 },
+		{ width: 4000, height: 260, pixelRatio: 1 },
+	]) {
+		const view = fitConnections(layout, turned, size, edges, "a0-00", margin);
+		const points = curve.map((point) => projectionOf(layout, view, size).point(point));
+		const left = Math.min(...points.map(({ x }) => x));
+		const right = Math.max(...points.map(({ x }) => x));
+		const top = Math.min(...points.map(({ y }) => y));
+		const bottom = Math.max(...points.map(({ y }) => y));
+		const free =
+			size.width < size.height ? [left, size.width - right] : [top, size.height - bottom];
+		expect(free[0]).toBeCloseTo(margin, 6);
+		expect(free[1]).toBeCloseTo(margin, 6);
+	}
+});
+
+test("subsystems show at a lower zoom on a larger screen", () => {
+	const view = { ...turned, zoom: 2 };
+
+	expect(levelAt(layout, view, viewport)).not.toBe("system");
+	expect(levelAt(layout, view, phone)).toBe("system");
 });
 
 test("a plane's transform agrees with the projection of each of its points", () => {
@@ -221,13 +272,28 @@ test("framing centers a file with no owner itself, and an unchanged one's owner"
 	for (const level of ["subsystem", "file"] as const) {
 		expectSamePlace(screenOf(frame(layout, turned, viewport, "still", level), owner), center);
 	}
+	// Its system has two peaks, which the camera centers as it does for a changed file there.
+	expect(frame(layout, turned, viewport, "still", "system")).toEqual(
+		frame(layout, turned, viewport, "a0-00", "system"),
+	);
 });
 
 test("a file with no place on the map leaves the view as it is", () => {
 	for (const fileId of ["adrift", "unknown"]) {
-		expect(frame(layout, turned, viewport, fileId, "file")).toBe(turned);
+		for (const level of levels) {
+			expect(frame(layout, turned, viewport, fileId, level)).toBe(turned);
+		}
 		expect(fitConnections(layout, turned, viewport, [], fileId, 10)).toBe(turned);
 	}
+});
+
+test("fitting close connections zooms in as far as framing the file, and no further", () => {
+	const closest = frame(layout, turned, viewport, "a0-00", "file").zoom;
+	for (const edges of [[], [edge("a0-00", "a0-01")]]) {
+		expect(fitConnections(layout, turned, viewport, edges, "a0-00", 10).zoom).toBe(closest);
+	}
+	const far = fitConnections(layout, turned, viewport, [edge("a0-00", "b0-00")], "a0-00", 10);
+	expect(far.zoom).toBeLessThan(closest);
 });
 
 test("a margin wider than the viewport still gives a zoom inside the limits", () => {
@@ -237,7 +303,11 @@ test("a margin wider than the viewport still gives a zoom inside the limits", ()
 	expect(view.zoom).toBe(MIN_ZOOM);
 });
 
-test("an empty viewport leaves every view as it is, and projects to numbers", () => {
+test.each([
+	{ width: 0, height: 0, pixelRatio: 2 },
+	{ width: 0, height: 800, pixelRatio: 2 },
+	{ width: 800, height: 0, pixelRatio: 2 },
+])("an empty viewport $width wide and $height high leaves every view as it is", (hidden) => {
 	const at = { x: 0, y: 0 };
 	const fingers = { midpoint: at, distance: 10 };
 

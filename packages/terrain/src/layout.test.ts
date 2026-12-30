@@ -1,6 +1,7 @@
 import { InconsistentTopologyError } from "@mergemap/graph";
 import { expect, test } from "vitest";
 
+import { onTerrain } from "./field";
 import { layoutTerrain } from "./layout";
 import type { TerrainInput } from "./layout";
 import { pointsAt } from "./scene";
@@ -124,7 +125,7 @@ test("Accounted for: files with several owners or none, and a subsystem with no 
 	]);
 	// The two files stand apart, on flat ground, in the world and in no region.
 	const [, notes, shared] = layout.files.map(({ position }) => position);
-	expect(notes).not.toEqual(shared);
+	expect((shared?.x ?? 0) - (notes?.x ?? 0)).toBeGreaterThan(10);
 	for (const place of [notes, shared]) {
 		expect(place).toMatchObject({ y: 0 });
 		const ground = { x: place?.x ?? 0, y: place?.z ?? 0 };
@@ -156,6 +157,19 @@ test("a subsystem of 24 files shows each, and one of 25 groups all but its summi
 
 const bordersOf = (input: TerrainInput) =>
 	layoutTerrain(input).regions.map(({ id, border }) => ({ id, border }));
+
+test("a subsystem with more changed files has the higher peak, up to a limit", () => {
+	const { regions } = layoutTerrain(reviewOf([1, 2, 5, 100, 200]));
+	const [one = 0, two = 0, five = 0, hundred = 0, more = 0] = regions
+		.slice(1)
+		.map(({ anchor }) => anchor.y);
+
+	expect(one).toBeGreaterThan(0);
+	expect(two).toBeGreaterThan(one);
+	expect(five).toBeGreaterThan(two);
+	expect(hundred).toBeGreaterThan(five);
+	expect(more).toBe(hundred);
+});
 
 test("unchanged files in another order give the same layout", () => {
 	const unchangedFiles = ["still", "calm"].map((id) => unchangedFile(id, ["a0"]));
@@ -212,4 +226,63 @@ test("an owner that no record defines is refused, for a changed and an unchanged
 	expect(() =>
 		layoutTerrain({ ...review, unchangedFiles: [unchangedFile("lost", ["nowhere"])] }),
 	).toThrow(InconsistentTopologyError);
+});
+
+const anchorsOf = (counts: Array<number>) =>
+	new Map(layoutTerrain(reviewOf(counts)).regions.map(({ id, anchor }) => [id, anchor]));
+
+test("a system's anchor is its highest peak, and the first by ID among equals", () => {
+	const one = anchorsOf([1, 5, 2]);
+	const tied = anchorsOf([1, 5, 5]);
+
+	expect(one.get("a")).toEqual(one.get("a1"));
+	expect(tied.get("a")).toEqual(tied.get("a1"));
+	expect(tied.get("a1")?.y).toBe(tied.get("a2")?.y);
+});
+
+test("no two regions side by side touch, and a short last row fills its system", () => {
+	const { regions } = layoutTerrain(reviewOf([0, 0, 0], [0], [0], [0]));
+	const boxes = regions.map(({ id, kind, systemId, border }) => {
+		const outline = outlineOf(border);
+		const xs = outline.map(({ x }) => x);
+		const zs = outline.map(({ y }) => y);
+		const [left, right] = [Math.min(...xs), Math.max(...xs)];
+		const [back, front] = [Math.min(...zs), Math.max(...zs)];
+		return { id, parent: kind === "system" ? "" : systemId, left, right, back, front };
+	});
+	for (const one of boxes) {
+		for (const other of boxes) {
+			if (one.id !== other.id && one.parent === other.parent) {
+				const apart = [
+					other.left - one.right,
+					one.left - other.right,
+					other.back - one.front,
+					one.back - other.front,
+				];
+				expect(Math.max(...apart)).toBeGreaterThan(1);
+			}
+		}
+	}
+	const [first, second, third] = ["a0", "a1", "a2"].map((id) => boxes.find((box) => box.id === id));
+	expect(third).toMatchObject({ left: first?.left, right: second?.right });
+});
+
+test("two peaks side by side, or one behind the other, meet in a saddle above the ground", () => {
+	const { field, regions } = layoutTerrain(reviewOf([1, 1, 1, 1]));
+	const [, corner, beside, before] = regions.map(({ anchor }) => anchor);
+	const { x = 0, z = 0 } = corner ?? {};
+
+	expect(beside?.z).toBe(z);
+	expect(before?.x).toBe(x);
+	expect(onTerrain(field, (x + (beside?.x ?? 0)) / 2, z).y).toBeGreaterThan(0);
+	expect(onTerrain(field, x, (z + (before?.z ?? 0)) / 2).y).toBeGreaterThan(0);
+});
+
+test("the field has a node for every unit of the ground, both edges included", () => {
+	const { field, extent } = layoutTerrain(reviewOf([1, 1], [1]));
+
+	expect(field.columns).toBe(extent.width + 1);
+	expect(field.rows).toBe(extent.depth + 1);
+	expect(field.heights).toHaveLength(field.columns * field.rows);
+	expect(extent.height).toBe(Math.max(...field.heights));
 });

@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { layoutTerrain } from "./layout";
 import { edgesAt, pointsAt } from "./scene";
 import { edge, fileChange, reviewOf, unchangedFile } from "./test-support";
+import type { WorldPoint } from "./types";
 
 const review = reviewOf([2, 30], [0, 0, 1]);
 const input = {
@@ -77,6 +78,17 @@ test("every edge is drawn, internal, unplaced or unresolved", () => {
 	expect(unresolved).toEqual([edges[4]]);
 });
 
+test("an edge is drawn between two places in one column, and in one row", () => {
+	const grid = layoutTerrain(reviewOf([1, 1, 1, 1]));
+	const edges = [edge("a0-00", "a1-00"), edge("a0-00", "a2-00")];
+	const { edges: drawn, internal } = edgesAt(grid, edges, "subsystem");
+	const [row, column] = drawn.map(({ curve: [from, , , to] }) => ({ from, to }));
+
+	expect(internal).toEqual([]);
+	expect(row?.from.z).toBe(row?.to.z);
+	expect(column?.from.x).toBe(column?.to.x);
+});
+
 test("a member's edge ends at its group, and at the member once it's selected", () => {
 	const edges = [edge("b2-00", "a1-07")];
 	const group = layout.groups[0]?.position;
@@ -101,4 +113,33 @@ test("two files that import each other have curves that bow to opposite sides", 
 	expect(Math.hypot(bows[0]?.x ?? 0, bows[0]?.z ?? 0)).toBeGreaterThan(1);
 	expect(bows[0]?.x).toBeCloseTo(-(bows[1]?.x ?? 0), 6);
 	expect(bows[0]?.z).toBeCloseTo(-(bows[1]?.z ?? 0), 6);
+});
+
+test("a file's point and a group's name the subsystem that owns them", () => {
+	const points = pointsAt(layout, "file");
+
+	expect(points.find(({ id }) => id === "a0-01")).toMatchObject({
+		kind: "file",
+		subsystemId: "a0",
+	});
+	expect(points.find(({ kind }) => kind === "group")).toMatchObject({ subsystemId: "a1" });
+});
+
+test("a curve rises above both ends, and its control points lie between them", () => {
+	const grid = layoutTerrain(reviewOf([1, 1, 1, 1]));
+	const edges = [edge("a0-00", "a1-00"), edge("a0-00", "a2-00"), edge("a3-00", "a0-00")];
+	const { edges: drawn } = edgesAt(grid, edges, "file");
+
+	expect(drawn).toHaveLength(3);
+	for (const { curve } of drawn) {
+		const [from, first, second, to] = curve;
+		const along = ({ x, z }: WorldPoint): number =>
+			((x - from.x) * (to.x - from.x) + (z - from.z) * (to.z - from.z)) /
+			((to.x - from.x) ** 2 + (to.z - from.z) ** 2);
+		expect(first.y).toBeGreaterThan(from.y);
+		expect(second.y).toBeGreaterThan(to.y);
+		expect(along(first)).toBeGreaterThan(0);
+		expect(along(second)).toBeGreaterThan(along(first));
+		expect(along(second)).toBeLessThan(1);
+	}
 });
