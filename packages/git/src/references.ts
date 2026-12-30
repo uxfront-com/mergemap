@@ -1,5 +1,3 @@
-import { realpath } from "node:fs/promises";
-
 import type { Git } from "./process";
 import { checkObjectId, resolveRevision } from "./revisions";
 
@@ -76,8 +74,7 @@ export async function findRemoteAddress(git: Git, remote: string): Promise<strin
 
 /** The real path of the folder that every worktree of the repository shares. */
 export async function findCommonFolder(git: Git): Promise<string> {
-	const path = await git.read(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-	return realpath(lineOf(path));
+	return lineOf(await git.read(["rev-parse", "--path-format=absolute", "--git-common-dir"]));
 }
 
 /** Whether a remote-tracking branch contains a commit. */
