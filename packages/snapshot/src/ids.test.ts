@@ -18,7 +18,7 @@ const comparison: Comparison = {
 const engine = { id: "mergemap-engine", version: "0.0.0+1" };
 
 /** Another value for each field, so a new field of a comparison fails the type check here. */
-const others: { [Field in keyof Comparison]: Comparison[Field] } = {
+const other: Comparison = {
 	id: "cmp_2",
 	repositoryId: "repo_2",
 	targetTip: "d".repeat(40),
@@ -34,7 +34,7 @@ const others: { [Field in keyof Comparison]: Comparison[Field] } = {
 test("every field of the comparison and every analyzer decides the snapshot's ID", () => {
 	const ids = [
 		snapshotIdOf(comparison, [engine]),
-		...Object.entries(others).map(([field, value]) =>
+		...Object.entries(other).map(([field, value]) =>
 			snapshotIdOf({ ...comparison, [field]: value }, [engine]),
 		),
 		snapshotIdOf({ ...comparison, permissions: { base: "full", head: "metadata" } }, [engine]),
