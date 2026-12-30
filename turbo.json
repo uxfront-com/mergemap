@@ -3,11 +3,15 @@
 	"tasks": {
 		"build": {
 			"dependsOn": ["^build"],
+			"env": ["MERGEMAP_UI"],
 			"outputs": ["dist/**"]
 		},
 		"typecheck": {
-			"dependsOn": ["^typecheck"]
+			"dependsOn": ["^typecheck"],
+			"env": ["MERGEMAP_UI"]
 		},
-		"test": {}
+		"test": {
+			"env": ["MERGEMAP_UI"]
+		}
 	}
 }

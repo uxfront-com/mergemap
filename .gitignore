@@ -2,6 +2,10 @@ node_modules/
 .turbo/
 target/
 dist/
+# Inkline's build, and the screenshots of a failed browser test, both in packages/ui.
+.inkline/
+.vitest/
+# Nuxt's generated files, and what a failed Playwright test leaves.
 .nuxt/
 test-results/
 playwright-report/

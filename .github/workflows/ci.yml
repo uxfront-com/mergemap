@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # One job, which runs the gate line from AGENTS.md, so the gate has one owner.
+  # Runs the gate line from AGENTS.md, so the gate has one owner.
   # The Node and Rust versions come from package.json and rust-toolchain.toml:
   # pnpm downloads the first and the runner's rustup installs the second.
   gate:
@@ -62,3 +62,30 @@ jobs:
           gate="$(grep '# the gate$' AGENTS.md | sed 's/ *# the gate$//')"
           test -n "$gate"
           bash -c "$gate"
+
+  # Runs the control suite of packages/ui on Inkline 5, which the gate never installs. The build comes
+  # from Inkline's public source at a pinned commit, takes no secret and stays on this runner: the job
+  # saves no cache and uploads nothing.
+  inkline:
+    name: Inkline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the workspace and a browser
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @mergemap/ui exec playwright install --only-shell chromium
+
+      - name: Build Inkline
+        run: pnpm --filter @mergemap/ui run inkline
+
+      - name: Type check and test on Inkline
+        run: |
+          pnpm --filter @mergemap/ui run typecheck:inkline
+          pnpm --filter @mergemap/ui run test:inkline
