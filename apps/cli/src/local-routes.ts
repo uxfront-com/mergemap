@@ -23,23 +23,30 @@ export interface LocalRun {
 	reached(milestone: Milestone): void;
 }
 
+/** What a body may hold, none of it checked yet. */
+interface Body {
+	anchor?: unknown;
+	body?: unknown;
+	name?: unknown;
+}
+
 /** The body as an object, or nothing when it isn't one sent as JSON. */
-async function readBody(c: Context): Promise<Record<string, unknown> | undefined> {
+async function readBody(c: Context): Promise<Body | undefined> {
 	const [mediaType] = (c.req.header("content-type") ?? "").split(";");
 	if (mediaType?.trim().toLowerCase() !== "application/json") {
 		return undefined;
 	}
 	const text = await c.req.text();
 	try {
-		const body: unknown = JSON.parse(text);
-		return typeof body === "object" && body !== null ? { ...body } : undefined;
+		const body: Body | null = JSON.parse(text);
+		return typeof body === "object" && body !== null ? body : undefined;
 	} catch {
 		// Text that isn't JSON gets the same answer as any other wrong body.
 		return undefined;
 	}
 }
 
-function readDraft(body: Record<string, unknown> | undefined): CommentDraft | undefined {
+function readDraft(body: Body | undefined): CommentDraft | undefined {
 	const anchor = validate("anchor", body?.anchor);
 	return anchor.ok && typeof body?.body === "string"
 		? { anchor: anchor.value, body: body.body }

@@ -10,17 +10,20 @@ export class CommandError extends Error {
 }
 
 /** The errors whose message is written for a person. */
-const written = [
+const written = new Set<unknown>([
 	CommandError,
 	GitError,
 	SnapshotError,
 	AnalyzerError,
 	StoreError,
 	IncompatibleSchemaVersionError,
-];
+]);
+
+const isWritten = (error: unknown): error is Error =>
+	typeof error === "object" && error !== null && written.has(error.constructor);
 
 /** What to tell a person about an error. */
 export const messageOf = (error: unknown): string =>
-	error instanceof Error && written.some((kind) => error instanceof kind)
+	isWritten(error)
 		? error.message
 		: "Something went wrong in Mergemap. Run it again with MERGEMAP_DEBUG=1 to see where.";

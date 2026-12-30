@@ -20,7 +20,7 @@ import type { Options } from "./options";
 import { chooseComparison, shortCommit } from "./revisions";
 import type { ChosenComparison } from "./revisions";
 import { serve } from "./server";
-import { complain, say } from "./terminal";
+import { complain, endWithReader, say } from "./terminal";
 import { startTimes } from "./times";
 import type { Times } from "./times";
 
@@ -191,11 +191,12 @@ async function run(): Promise<number> {
 	return options.clearCache ? clearCache() : review(options);
 }
 
+endWithReader();
+let code = 1;
+try {
+	code = await run();
+} catch (error) {
+	complain(error);
+}
 // The exit is explicit, since work that was cut short may still hold the process.
-run().then(
-	(code) => process.exit(code),
-	(error: unknown) => {
-		complain(error);
-		process.exit(1);
-	},
-);
+process.exit(code);

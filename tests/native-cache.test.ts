@@ -99,20 +99,20 @@ test("a change outside them keeps the engine", { timeout: TIME_LIMIT }, () => {
 	expect(hashWith()).toBe(unchanged);
 });
 
+const commandHash = () => hashWith({}, "@mergemap/cli");
 test.each([
 	["the bridge", "packages/analyzer/src/analyze.ts"],
 	["a package it holds", "packages/git/src/process.ts"],
 	["the review app", "apps/web/app/app.vue"],
 	["its own code", "apps/cli/src/main.ts"],
 ])("C19: a change to %s builds the command again", { timeout: TIME_LIMIT }, (_name, file) => {
-	const command = () => hashWith({}, "@mergemap/cli");
 	cpSync(join(root, file), join(copy, file));
-	const before = command();
+	const before = commandHash();
 	appendFileSync(join(copy, file), "// changed\n");
 	try {
-		expect(command()).not.toBe(before);
+		expect(commandHash()).not.toBe(before);
 	} finally {
 		cpSync(join(root, file), join(copy, file));
 	}
-	expect(command()).toBe(before);
+	expect(commandHash()).toBe(before);
 });

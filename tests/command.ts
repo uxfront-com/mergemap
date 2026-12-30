@@ -139,10 +139,8 @@ export async function enter(link: string) {
 		call: (path: string, method = "GET", body?: unknown) =>
 			ask(origin, path, {
 				method,
-				headers: {
-					cookie,
-					...(method === "GET" ? {} : { origin, "content-type": "application/json" }),
-				},
+				headers:
+					method === "GET" ? { cookie } : { cookie, origin, "content-type": "application/json" },
 				body: body === undefined ? undefined : JSON.stringify(body),
 			}),
 	};

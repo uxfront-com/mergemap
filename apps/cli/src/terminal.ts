@@ -1,4 +1,5 @@
 import { createInterface } from "node:readline";
+import { inspect } from "node:util";
 
 import { messageOf } from "./error";
 
@@ -16,8 +17,21 @@ export function say(text: string): void {
 export function complain(error: unknown): void {
 	process.stderr.write(`${printable(messageOf(error))}\n`);
 	if (process.env.MERGEMAP_DEBUG === "1") {
-		console.error(error);
+		process.stderr.write(`${inspect(error)}\n`);
 	}
+}
+
+/** Ends the command as `SIGTERM` does once nothing reads what it prints, like after `| head`. */
+export function endWithReader(): void {
+	let isGone = false;
+	const end = () => {
+		if (!isGone) {
+			isGone = true;
+			process.kill(process.pid, "SIGTERM");
+		}
+	};
+	process.stdout.on("error", end);
+	process.stderr.on("error", end);
 }
 
 /** Whether there is a person to ask. */

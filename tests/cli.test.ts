@@ -72,7 +72,7 @@ function commitAll(repository: TestRepository, message = "change"): string {
 }
 
 /** A clone of a repository, on a branch with one changed file that is pushed. */
-function pushedBranch(): { checkout: TestRepository; base: string; head: string } {
+function pushedBranch() {
 	const source = createRepository();
 	write(source.folder, "src/a.ts", "export const a = 1;\n");
 	write(source.folder, "src/same.ts", "export const same = 1;\n");
@@ -108,7 +108,7 @@ const isRunning = (pid: number): boolean => {
 const leftovers = (): Array<string> => globSync("**/*.sqlite-*", { cwd: data });
 
 /** A copy of the built command, whose engine is a shell script. */
-function withEngine(script: string): { folder: string; real: string; pid(): Promise<number> } {
+function withEngine(script: string) {
 	const folder = join(temporaryFolder(), "dist");
 	cpSync(commandFolder, folder, { recursive: true });
 	const [engine = ""] = globSync("*/mergemap-engine", { cwd: folder });
@@ -197,7 +197,7 @@ test(
 );
 
 /** Two branches that each merged the other, so they have two merge bases. */
-function crissCross(): { repository: TestRepository; bases: Array<string>; head: string } {
+function crissCross() {
 	const repository = createRepository();
 	const root = repository.commit({ "a.txt": "a\n" });
 	const left = repository.commit({ "a.txt": "left\n" }, root);
@@ -677,6 +677,25 @@ test(
 	},
 );
 
+test(
+	"C16: the command ends once nothing reads what it prints",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { checkout } = pushedBranch();
+		const command = start(checkout);
+		const { call } = await enter(await command.link());
+		command.child.stdout?.destroy();
+		command.child.stderr?.destroy();
+		// The page reports the map, which is the next thing to print.
+		await call("/api/local/milestones", "POST", { name: "map" });
+
+		const { code } = await command.ended();
+
+		expect(code).toBe(130);
+		expect(leftovers()).toEqual([]);
+	},
+);
+
 test.each(["SIGINT", "SIGTERM"] as const)(
 	"C16: %s during the analysis leaves nothing behind",
 	{ timeout: TIME_LIMIT },
@@ -770,9 +789,16 @@ async function storedLog(repository: TestRepository): Promise<string> {
 	return join(data, log);
 }
 
-/** What each case breaks, and the words of the package that says so. */
-const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<typeof start>> }> = {
-	"shallow-history": {
+interface Failure {
+	name: string;
+	/** The words of the package that says so. */
+	words: RegExp;
+	/** Breaks it, and gives what to run. */
+	prepare(): Promise<Parameters<typeof start>>;
+}
+const failures: Array<Failure> = [
+	{
+		name: "shallow-history",
 		words: /This is a shallow clone, .*git fetch --unshallow/,
 		async prepare() {
 			const { checkout } = pushedBranch();
@@ -784,7 +810,8 @@ const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<ty
 			return [shallow, ["--target", "origin/main"]];
 		},
 	},
-	"git-too-old": {
+	{
+		name: "git-too-old",
 		words: /Mergemap needs Git 2\.34 or later, and this one is "git version 2\.20\.0"/,
 		async prepare() {
 			const programs = temporaryFolder();
@@ -798,7 +825,8 @@ const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<ty
 			return [pushedBranch().checkout, [], { env }];
 		},
 	},
-	"unsupported-path": {
+	{
+		name: "unsupported-path",
 		words: /The changed path "\\xff\.txt" isn't valid UTF-8/,
 		async prepare() {
 			const repository = createRepository();
@@ -809,7 +837,8 @@ const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<ty
 			return [repository, ["--target", base, "--head", head]];
 		},
 	},
-	"newer-store": {
+	{
+		name: "newer-store",
 		words: /log\.sqlite has store version 99, .*Update Mergemap to open it\./,
 		async prepare() {
 			const { checkout } = pushedBranch();
@@ -819,7 +848,8 @@ const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<ty
 			return [checkout];
 		},
 	},
-	"unreadable-log": {
+	{
+		name: "unreadable-log",
 		words: /log\.sqlite or its -wal is damaged, .*Move the folder/,
 		async prepare() {
 			const { checkout } = pushedBranch();
@@ -827,7 +857,8 @@ const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<ty
 			return [checkout];
 		},
 	},
-	busy: {
+	{
+		name: "busy",
 		words:
 			/Another Mergemap is using the store\..*\n.*log\.sqlite was in use for more than 10 seconds/,
 		async prepare() {
@@ -838,7 +869,7 @@ const failures: Record<string, { words: RegExp; prepare(): Promise<Parameters<ty
 			return [checkout];
 		},
 	},
-};
+];
 const closeLater: Array<DatabaseSync> = [];
 afterEach(() => {
 	for (const database of closeLater.splice(0)) {
@@ -846,10 +877,10 @@ afterEach(() => {
 	}
 });
 
-test.each(Object.entries(failures))(
-	"C18: %s reaches the person in its own words",
+test.each(failures)(
+	"C18: $name reaches the person in its own words",
 	{ timeout: TIME_LIMIT },
-	async (_code, { words, prepare }) => {
+	async ({ words, prepare }) => {
 		const { code, output } = await run(...(await prepare()));
 
 		expect(output).toMatch(words);

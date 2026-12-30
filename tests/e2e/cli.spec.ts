@@ -336,7 +336,9 @@ test("C15: the six tabs break no rule of the policy, which runs no script but th
 		document.body.append(script);
 		const other = document.createElement("script");
 		other.src = "http://127.0.0.1:9/other.js";
-		const refused = new Promise((resolve) => other.addEventListener("error", resolve));
+		const refused = new Promise((resolve) => {
+			other.addEventListener("error", resolve);
+		});
 		document.body.append(other);
 		await refused;
 		return "wasRun" in window;

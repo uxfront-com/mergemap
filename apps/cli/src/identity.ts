@@ -9,12 +9,12 @@ const digest = (text: string): string =>
 	createHash("sha256").update(text).digest("hex").slice(0, ID_DIGITS);
 
 /** The port each scheme uses when an address names none. */
-const defaultPorts: Record<string, string> = {
-	"ssh:": "22",
-	"git:": "9418",
-	"http:": "80",
-	"https:": "443",
-};
+const defaultPorts = new Map([
+	["ssh:", "22"],
+	["git:", "9418"],
+	["http:", "80"],
+	["https:", "443"],
+]);
 
 /** `git@host:path`, the way SSH writes an address. A slash before the colon makes it a path. */
 const sshAddress = /^(?:[^/@]*@)?(?<host>[^/:]+):(?<path>.*)$/;
@@ -43,7 +43,7 @@ export function remoteKey(address: string, from: string): string {
 		if (url.protocol === "file:") {
 			return trimPath(fileURLToPath(new URL(`file://${url.pathname}`)));
 		}
-		const isDefault = url.port === "" || url.port === defaultPorts[url.protocol];
+		const isDefault = url.port === "" || url.port === defaultPorts.get(url.protocol);
 		return hosted(isDefault ? url.hostname : url.host, url.pathname);
 	}
 	const { host, path } = sshAddress.exec(address)?.groups ?? {};

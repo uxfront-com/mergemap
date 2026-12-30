@@ -39,13 +39,14 @@ export interface RunningServer {
 	close(): Promise<void>;
 }
 
-/** The headers of every answer. Only the app's own files may be kept by the browser. */
-const headersFor = ({ policy }: AppFiles, isFile = false): Record<string, string> => ({
+/** The headers of every answer. */
+const headersFor = ({ policy }: AppFiles) => ({
 	"content-security-policy": policy,
 	"x-content-type-options": "nosniff",
 	"referrer-policy": "no-referrer",
-	...(isFile ? {} : { "cache-control": "no-store" }),
 });
+/** Only the app's own files may be kept by the browser. */
+const unkept = { "cache-control": "no-store" };
 
 const usedLink = `<!doctype html>
 <html lang="en">
@@ -77,8 +78,10 @@ export function routesAt<V extends { id: string }>(
 
 	app.use(async (c, next) => {
 		await next();
-		const isFile = files.paths.has(c.req.path);
-		for (const [name, value] of Object.entries(headersFor(files, isFile))) {
+		const headers = files.paths.has(c.req.path)
+			? headersFor(files)
+			: { ...headersFor(files), ...unkept };
+		for (const [name, value] of Object.entries(headers)) {
 			c.res.headers.set(name, value);
 		}
 		if (c.res.status === TOO_LARGE) {
@@ -136,7 +139,7 @@ export async function serve<V extends { id: string }>(served: Served<V>): Promis
 	const { port } = server.address() as AddressInfo;
 	const authority = `${LOOPBACK}:${port}`;
 	const token = newSecret();
-	const headers = headersFor(served.files);
+	const headers = { ...headersFor(served.files), ...unkept };
 	const answer = getRequestListener(routesAt(authority, token, served).fetch, {
 		// Every error of the routes is answered there, so this is a path the server can't read.
 		errorHandler: () => Response.json(nothingFound, { status: 404, headers }),

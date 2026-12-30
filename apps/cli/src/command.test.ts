@@ -33,16 +33,17 @@ test("reads the arguments, and says how to use the ones it takes", () => {
 	}
 });
 
+const folderFor = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
+	dataFolder(env, platform, "/home/me");
+
 test("keeps its data in the system's own place, unless MERGEMAP_HOME names one", () => {
-	const at = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform) =>
-		dataFolder(env, platform, "/home/me");
-	expect(at({}, "darwin")).toBe("/home/me/Library/Application Support/Mergemap");
-	expect(at({ XDG_DATA_HOME: "/data" }, "darwin")).toContain("Library");
-	expect(at({}, "linux")).toBe("/home/me/.local/share/mergemap");
-	expect(at({ XDG_DATA_HOME: "/data" }, "linux")).toBe("/data/mergemap");
-	expect(at({ XDG_DATA_HOME: "data" }, "linux")).toBe("/home/me/.local/share/mergemap");
-	expect(at({ MERGEMAP_HOME: "/own", XDG_DATA_HOME: "/data" }, "linux")).toBe("/own");
-	expect(at({ MERGEMAP_HOME: "/own" }, "darwin")).toBe("/own");
+	expect(folderFor({}, "darwin")).toBe("/home/me/Library/Application Support/Mergemap");
+	expect(folderFor({ XDG_DATA_HOME: "/data" }, "darwin")).toContain("Library");
+	expect(folderFor({}, "linux")).toBe("/home/me/.local/share/mergemap");
+	expect(folderFor({ XDG_DATA_HOME: "/data" }, "linux")).toBe("/data/mergemap");
+	expect(folderFor({ XDG_DATA_HOME: "data" }, "linux")).toBe("/home/me/.local/share/mergemap");
+	expect(folderFor({ MERGEMAP_HOME: "/own", XDG_DATA_HOME: "/data" }, "linux")).toBe("/own");
+	expect(folderFor({ MERGEMAP_HOME: "/own" }, "darwin")).toBe("/own");
 });
 
 test("C9: only this server's own page may write, and nobody calls it by another name", () => {
@@ -62,6 +63,9 @@ test("C9: only this server's own page may write, and nobody calls it by another 
 	}
 });
 
+const isMarked = (name: string, value: string) =>
+	isPrefetch((asked) => (asked === name ? value : undefined));
+
 test("C8: a secret is long, new each time and matches only itself", () => {
 	const secret = newSecret();
 	expect(Buffer.from(secret, "base64url")).toHaveLength(32);
@@ -70,11 +74,9 @@ test("C8: a secret is long, new each time and matches only itself", () => {
 	for (const wrong of [undefined, "", secret.slice(1), `${secret} `, newSecret()]) {
 		expect(isSecret(secret, wrong)).toBe(false);
 	}
-	const marked = (name: string, value: string) =>
-		isPrefetch((asked) => (asked === name ? value : undefined));
-	expect(marked("sec-purpose", "prefetch;prerender")).toBe(true);
-	expect(marked("purpose", "prefetch")).toBe(true);
-	expect(marked("accept", "prefetch")).toBe(false);
+	expect(isMarked("sec-purpose", "prefetch;prerender")).toBe(true);
+	expect(isMarked("purpose", "prefetch")).toBe(true);
+	expect(isMarked("accept", "prefetch")).toBe(false);
 });
 
 test("C15: the policy names each inline script by its hash, and no other source of scripts", () => {
@@ -131,15 +133,16 @@ test("C17: each time prints once, without the wait for the link", () => {
 	expect(lines).toEqual(["Usable map: 2.5 s", "First patch: not reached."]);
 });
 
+const fileOf = (blob: string, patch?: DraftFile["patch"]): DraftFile => ({
+	fileId: `file_${blob}`,
+	side: "new",
+	path: blob,
+	blob,
+	changed: patch !== undefined,
+	...(patch && { patch }),
+});
+
 test("C2: a file with no text answers why, and every text is read a batch at a time", async () => {
-	const fileOf = (blob: string, patch?: DraftFile["patch"]): DraftFile => ({
-		fileId: `file_${blob}`,
-		side: "new",
-		path: blob,
-		blob,
-		changed: patch !== undefined,
-		...(patch && { patch }),
-	});
 	const files = [
 		fileOf("text", "binary"),
 		fileOf("logo", "binary"),
