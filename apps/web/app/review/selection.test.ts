@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { Selection } from "./address";
-import { resolveSelection } from "./selection";
+import { entitiesAt, resolveSelection } from "./selection";
 import { madeUpReview } from "./test-support";
 
 const resolve = (selection: Partial<Selection>) =>
@@ -11,8 +11,12 @@ const resolve = (selection: Partial<Selection>) =>
 		selection: { scope: "file", view: "plan", ...selection },
 	});
 
-const names = (fileId: string, scope: Selection["scope"]) =>
-	resolve({ fileId, scope }).selected.scopeNames;
+function names(fileId: string, scope: Selection["scope"]): Array<string> {
+	const { file } = resolve({ fileId }).selected;
+	return file === undefined
+		? []
+		: entitiesAt(madeUpReview().manifest, file, scope).map(({ name }) => name);
+}
 
 test("a scope names each owner in the file's order, and each system once", () => {
 	expect(names("file_shared", "file")).toEqual(["s.ts"]);
