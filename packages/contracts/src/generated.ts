@@ -1,13 +1,17 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "2.0.0";
+export const SCHEMA_VERSION = "3.0.0";
+
+export const PROTOCOL_VERSION = 1;
 
 /**
- * One line of the newline-delimited exchange between the runner and the engine.
+ * One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes).
  */
 export type AnalyzerMessage =
 	| AnalyzeMessage
+	| FileMessage
 	| SourceMessage
+	| EndMessage
 	| CancelMessage
 	| FactsMessage
 	| DiagnosticMessage
@@ -42,6 +46,9 @@ export interface Records {
 	"review-path": ReviewPath;
 	"snapshot-manifest": SnapshotManifest;
 }
+/**
+ * Opens a request. Its files follow, then `end`.
+ */
 export interface AnalyzeMessage {
 	type: "analyze";
 	requestId: string;
@@ -49,30 +56,115 @@ export interface AnalyzeMessage {
 	base: string;
 	head: string;
 }
-export interface SourceMessage {
-	type: "source";
+/**
+ * One file on one side: `old` is the base and `new` is the head. A request has at most 200000, both sides together.
+ */
+export interface FileMessage {
+	type: "file";
 	requestId: string;
-	revision: string;
+	fileId: string;
+	side: "old" | "new";
 	/**
 	 * A string with something in it.
 	 */
 	path: string;
 	blob: string;
 	/**
+	 * What the request carries of the file. Only `text` has `source` messages after it. A file whose text is over 10 MiB (10485760 bytes) is sent as `truncated`.
+	 */
+	content: "text" | "binary" | "truncated" | "inaccessible";
+}
+/**
+ * One chunk of the `text` file announced just before it.
+ */
+export interface SourceMessage {
+	type: "source";
+	requestId: string;
+	fileId: string;
+	side: "old" | "new";
+	/**
 	 * The chunk's place in its file, from 0.
 	 */
 	index: number;
 	last: boolean;
+	/**
+	 * At most 128 KiB (131072 bytes) of the text as UTF-8, split between characters. Empty for an empty file.
+	 */
 	data: string;
+}
+/**
+ * Closes a request, so the engine can tell a whole one from a cut one.
+ */
+export interface EndMessage {
+	type: "end";
+	requestId: string;
+	/**
+	 * How many `file` messages came before it.
+	 */
+	files: number;
 }
 export interface CancelMessage {
 	type: "cancel";
 	requestId: string;
 }
+/**
+ * What one adapter found in one file.
+ */
 export interface FactsMessage {
 	type: "facts";
 	requestId: string;
-	edges: Array<DependencyEdge>;
+	fileId: string;
+	side: "old" | "new";
+	producer: Producer;
+	declarations: Array<Declaration>;
+	references: Array<Reference>;
+	edges: Array<SpannedEdge>;
+}
+/**
+ * The analyzer or adapter that produced a fact.
+ */
+export interface Producer {
+	id: string;
+	/**
+	 * A string with something in it.
+	 */
+	version: string;
+}
+/**
+ * A name a file declares.
+ */
+export interface Declaration {
+	/**
+	 * A string with something in it.
+	 */
+	name: string;
+	kind: "function" | "class" | "type" | "value" | "module";
+	span: ByteSpan;
+}
+/**
+ * A byte range in the original blob.
+ */
+export interface ByteSpan {
+	start: number;
+	end: number;
+}
+/**
+ * A name a file uses from elsewhere, as the file writes it.
+ */
+export interface Reference {
+	/**
+	 * A string with something in it.
+	 */
+	name: string;
+	kind: "import" | "call";
+	span: ByteSpan;
+}
+/**
+ * An edge, and where in its source file it comes from. The edge's `anchors` is empty: whoever assembles the snapshot builds the anchors from the spans.
+ */
+export interface SpannedEdge {
+	edge: DependencyEdge;
+	spans: Array<ByteSpan>;
 }
 /**
  * One directed relationship from a file, kept apart from any review path's narrative steps.
@@ -109,16 +201,6 @@ export interface UnresolvedEdgeTarget {
 	reference: string;
 }
 /**
- * The analyzer or adapter that produced a fact.
- */
-export interface Producer {
-	id: string;
-	/**
-	 * A string with something in it.
-	 */
-	version: string;
-}
-/**
  * Where evidence, a comment or a stop attaches. A line range always carries its blob and its context digest.
  */
 export interface Anchor {
@@ -146,22 +228,21 @@ export interface DiagnosticMessage {
 	 * A string with something in it.
 	 */
 	message: string;
-	/**
-	 * A string with something in it.
-	 */
-	path?: string;
+	file?: FileSide;
 	span?: ByteSpan;
+	producer?: Producer;
 }
 /**
- * A byte range in the original blob.
+ * A file on one side of the comparison.
  */
-export interface ByteSpan {
-	start: number;
-	end: number;
+export interface FileSide {
+	fileId: string;
+	side: "old" | "new";
 }
 export interface CoverageMessage {
 	type: "coverage";
 	requestId: string;
+	side: "old" | "new";
 	coverage: Coverage;
 }
 /**
@@ -203,9 +284,16 @@ export interface UnavailableCapability {
 	 */
 	reason: string;
 }
+/**
+ * The last message of an answered request. A result counts only with it.
+ */
 export interface CompleteMessage {
 	type: "complete";
 	requestId: string;
+	/**
+	 * The engine first, then each adapter it ran with.
+	 */
+	analyzers: Array<Producer>;
 }
 export interface FailedMessage {
 	type: "failed";

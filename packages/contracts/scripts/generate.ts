@@ -16,7 +16,8 @@ function withGenericArrays(source: string): string {
 	});
 }
 
-/** The content of `src/generated.ts`: the contract's version and one type for each schema. */
+/** The content of `src/generated.ts`: the contract's version, the engine protocol's
+ * version and one type for each schema. */
 export async function generate(): Promise<string> {
 	const root = {
 		title: "Records",
@@ -36,7 +37,7 @@ export async function generate(): Promise<string> {
 		bannerComment: "",
 		format: false,
 	});
-	const source = `${banner}\n\nexport const SCHEMA_VERSION = ${JSON.stringify(version.version)};\n\n${withGenericArrays(types)}`;
+	const source = `${banner}\n\nexport const SCHEMA_VERSION = ${JSON.stringify(version.version)};\n\nexport const PROTOCOL_VERSION = ${version.protocol};\n\n${withGenericArrays(types)}`;
 	const { code, errors } = await format("generated.ts", source, config);
 	if (errors.length > 0) {
 		throw new Error(`oxfmt can't format the generated types: ${errors[0]?.message}`);

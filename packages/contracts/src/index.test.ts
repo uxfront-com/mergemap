@@ -4,14 +4,16 @@ import examples from "../examples/incompatible-version.json" with { type: "json"
 import {
 	IncompatibleSchemaVersionError,
 	InvalidDocumentError,
+	PROTOCOL_VERSION,
 	readSnapshotManifest,
 	SCHEMA_VERSION,
 	schemas,
 	validate,
 } from "./index";
 
-test("the package exports the version, the validator and its two errors", () => {
-	expect(SCHEMA_VERSION).toBe("2.0.0");
+test("the package exports the versions, the validator and its two errors", () => {
+	expect(SCHEMA_VERSION).toBe("3.0.0");
+	expect(PROTOCOL_VERSION).toBe(1);
 	expect(validate("anchor", {}).ok).toBe(false);
 	expect(() => readSnapshotManifest({})).toThrow(InvalidDocumentError);
 	expect(() => readSnapshotManifest(examples.newer)).toThrow(IncompatibleSchemaVersionError);

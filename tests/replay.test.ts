@@ -205,7 +205,7 @@ function withManifest(name: FixtureName, fields: Partial<SnapshotManifest>) {
 
 test.each([
 	["1.0.0", "Run the analysis again"],
-	["3.0.0", "Update Mergemap to open it."],
+	["99.0.0", "Update Mergemap to open it."],
 ])("a fixture from contract version %s gets the version diagnostic", (schemaVersion, advice) => {
 	const open = () => fixtureProvider(withManifest("pr-482", { schemaVersion }));
 	expect(open).toThrow(IncompatibleSchemaVersionError);

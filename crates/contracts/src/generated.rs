@@ -1,9 +1,11 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "2.0.0";
+pub const SCHEMA_VERSION: &str = "3.0.0";
 
-///One line of the newline-delimited exchange between the runner and the engine.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+///One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes).
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -17,7 +19,9 @@ pub const SCHEMA_VERSION: &str = "2.0.0";
 )]
 #[serde(tag = "type")]
 pub enum AnalyzerMessage {
-    ///AnalyzeMessage
+    /**AnalyzeMessage
+
+Opens a request. Its files follow, then `end`.*/
     #[serde(rename = "analyze")]
     Analyze {
         base: ObjectId,
@@ -27,39 +31,81 @@ pub enum AnalyzerMessage {
         #[serde(rename = "requestId")]
         request_id: Id,
     },
-    ///SourceMessage
-    #[serde(rename = "source")]
-    Source {
+    /**FileMessage
+
+One file on one side: `old` is the base and `new` is the head. A request has at most 200000, both sides together.*/
+    #[serde(rename = "file")]
+    File {
         blob: ObjectId,
-        data: ::std::string::String,
-        ///The chunk's place in its file, from 0.
-        index: u32,
-        last: bool,
+        ///What the request carries of the file. Only `text` has `source` messages after it. A file whose text is over 10 MiB (10485760 bytes) is sent as `truncated`.
+        content: AnalyzerMessageContent,
+        #[serde(rename = "fileId")]
+        file_id: Id,
         path: Text,
         #[serde(rename = "requestId")]
         request_id: Id,
-        revision: ObjectId,
+        side: Side,
+    },
+    /**SourceMessage
+
+One chunk of the `text` file announced just before it.*/
+    #[serde(rename = "source")]
+    Source {
+        ///At most 128 KiB (131072 bytes) of the text as UTF-8, split between characters. Empty for an empty file.
+        data: ::std::string::String,
+        #[serde(rename = "fileId")]
+        file_id: Id,
+        ///The chunk's place in its file, from 0.
+        index: u32,
+        last: bool,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+        side: Side,
+    },
+    /**EndMessage
+
+Closes a request, so the engine can tell a whole one from a cut one.*/
+    #[serde(rename = "end")]
+    End {
+        ///How many `file` messages came before it.
+        files: u32,
+        #[serde(rename = "requestId")]
+        request_id: Id,
     },
     ///CancelMessage
     #[serde(rename = "cancel")]
     Cancel { #[serde(rename = "requestId")] request_id: Id },
-    ///FactsMessage
+    /**FactsMessage
+
+What one adapter found in one file.*/
     #[serde(rename = "facts")]
     Facts {
-        edges: ::std::vec::Vec<DependencyEdge>,
+        declarations: ::std::vec::Vec<Declaration>,
+        edges: ::std::vec::Vec<SpannedEdge>,
+        #[serde(rename = "fileId")]
+        file_id: Id,
+        producer: Producer,
+        references: ::std::vec::Vec<Reference>,
         #[serde(rename = "requestId")]
         request_id: Id,
+        side: Side,
     },
     ///DiagnosticMessage
     #[serde(rename = "diagnostic")]
     Diagnostic {
+        #[serde(
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        file: ::std::option::Option<FileSide>,
         message: Text,
         #[serde(
             default,
             deserialize_with = "::json_serde::deserialize_some",
             skip_serializing_if = "::std::option::Option::is_none"
         )]
-        path: ::std::option::Option<Text>,
+        producer: ::std::option::Option<Producer>,
         #[serde(rename = "requestId")]
         request_id: Id,
         severity: AnalyzerMessageSeverity,
@@ -72,13 +118,88 @@ pub enum AnalyzerMessage {
     },
     ///CoverageMessage
     #[serde(rename = "coverage")]
-    Coverage { coverage: Coverage, #[serde(rename = "requestId")] request_id: Id },
-    ///CompleteMessage
+    Coverage {
+        coverage: Coverage,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+        side: Side,
+    },
+    /**CompleteMessage
+
+The last message of an answered request. A result counts only with it.*/
     #[serde(rename = "complete")]
-    Complete { #[serde(rename = "requestId")] request_id: Id },
+    Complete {
+        ///The engine first, then each adapter it ran with.
+        analyzers: ::std::vec::Vec<Producer>,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+    },
     ///FailedMessage
     #[serde(rename = "failed")]
     Failed { message: Text, #[serde(rename = "requestId")] request_id: Id },
+}
+///What the request carries of the file. Only `text` has `source` messages after it. A file whose text is over 10 MiB (10485760 bytes) is sent as `truncated`.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum AnalyzerMessageContent {
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "binary")]
+    Binary,
+    #[serde(rename = "truncated")]
+    Truncated,
+    #[serde(rename = "inaccessible")]
+    Inaccessible,
+}
+impl ::std::convert::TryFrom<&str> for AnalyzerMessageContent {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for AnalyzerMessageContent {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for AnalyzerMessageContent {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Text => f.write_str("text"),
+            Self::Binary => f.write_str("binary"),
+            Self::Truncated => f.write_str("truncated"),
+            Self::Inaccessible => f.write_str("inaccessible"),
+        }
+    }
+}
+impl ::std::str::FromStr for AnalyzerMessageContent {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "text" => Ok(Self::Text),
+            "binary" => Ok(Self::Binary),
+            "truncated" => Ok(Self::Truncated),
+            "inaccessible" => Ok(Self::Inaccessible),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 ///`AnalyzerMessageSeverity`
 #[derive(
@@ -701,6 +822,90 @@ pub enum CoverageScope {
     ///RootScope
     #[serde(rename = "root")]
     Root { path: ::std::string::String },
+}
+///A name a file declares.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Declaration {
+    pub kind: DeclarationKind,
+    pub name: Text,
+    pub span: ByteSpan,
+}
+///`DeclarationKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum DeclarationKind {
+    #[serde(rename = "function")]
+    Function,
+    #[serde(rename = "class")]
+    Class,
+    #[serde(rename = "type")]
+    Type,
+    #[serde(rename = "value")]
+    Value,
+    #[serde(rename = "module")]
+    Module,
+}
+impl ::std::convert::TryFrom<&str> for DeclarationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for DeclarationKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for DeclarationKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Function => f.write_str("function"),
+            Self::Class => f.write_str("class"),
+            Self::Type => f.write_str("type"),
+            Self::Value => f.write_str("value"),
+            Self::Module => f.write_str("module"),
+        }
+    }
+}
+impl ::std::str::FromStr for DeclarationKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "function" => Ok(Self::Function),
+            "class" => Ok(Self::Class),
+            "type" => Ok(Self::Type),
+            "value" => Ok(Self::Value),
+            "module" => Ok(Self::Module),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 ///One directed relationship from a file, kept apart from any review path's narrative steps.
 #[derive(
@@ -1381,6 +1586,23 @@ impl<'de> ::serde::Deserialize<'de> for FileMode {
             })
     }
 }
+///A file on one side of the comparison.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct FileSide {
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    pub side: Side,
+}
 ///`Id`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -1700,6 +1922,78 @@ impl ::std::str::FromStr for PlainApiErrorCode {
 pub struct Producer {
     pub id: Id,
     pub version: Text,
+}
+///A name a file uses from elsewhere, as the file writes it.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct Reference {
+    pub kind: ReferenceKind,
+    pub name: Text,
+    pub span: ByteSpan,
+}
+///`ReferenceKind`
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum ReferenceKind {
+    #[serde(rename = "import")]
+    Import,
+    #[serde(rename = "call")]
+    Call,
+}
+impl ::std::convert::TryFrom<&str> for ReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for ReferenceKind {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for ReferenceKind {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Import => f.write_str("import"),
+            Self::Call => f.write_str("call"),
+        }
+    }
+}
+impl ::std::str::FromStr for ReferenceKind {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "import" => Ok(Self::Import),
+            "call" => Ok(Self::Call),
+            _ => Err("invalid value".into()),
+        }
+    }
 }
 ///`ReviewMark`
 #[derive(
@@ -2124,6 +2418,22 @@ pub struct SnapshotManifest {
     ///The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
     #[serde(rename = "unchangedFiles")]
     pub unchanged_files: ::std::vec::Vec<UnchangedFile>,
+}
+///An edge, and where in its source file it comes from. The edge's `anchors` is empty: whoever assembles the snapshot builds the anchors from the spans.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct SpannedEdge {
+    pub edge: DependencyEdge,
+    pub spans: ::std::vec::Vec<ByteSpan>,
 }
 ///`Subsystem`
 #[derive(
