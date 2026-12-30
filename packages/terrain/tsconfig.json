@@ -1,0 +1,8 @@
+{
+	"extends": "@uxfront/typescript-config/tsconfig.json",
+	"compilerOptions": {
+		// No `dom`, so a reference to the page fails to compile.
+		"lib": ["es2022", "webworker"]
+	},
+	"include": ["src"]
+}

@@ -1,6 +1,6 @@
 import { defineConfig } from "vitest/config";
 
-// The root suite holds the checks on the repository itself, and the two suites that run several
+// The root suite holds the checks on the repository itself, and the suites that run the
 // packages over `fixtures/`. Each package runs its own tests.
 export default defineConfig({
 	test: {

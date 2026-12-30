@@ -1,21 +1,22 @@
 # Mergemap
 
-Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, and one placeholder that later work fills: `crates/engine`.
+Mergemap's public repository: the review client, the CLI, the runner and the analysis engine, in TypeScript and Rust. It builds and tests with no credentials and no private registry. For now it holds the workspace, the gate, the review contract in `packages/contracts` and `crates/contracts`, the review logic in `packages/review` and `packages/graph`, the impact map's geometry and drawing in `packages/terrain`, three recorded reviews in `fixtures/` and the package that serves them, `packages/replay`, and one placeholder that later work fills: `crates/engine`.
 
 ## Layout
 
-| Path                      | What it is                                                                                                                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`)                                                                          |
-| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                                                                                          |
-| `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`                                                                           |
-| `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                                 |
-| `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                             |
-| `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                           |
-| `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                        |
-| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                             |
-| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay and regression suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures |
-| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                    |
+| Path                      | What it is                                                                                                                                                                                                                                 |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/*`, `packages/*`    | The pnpm workspace (`pnpm-workspace.yaml`). Turborepo runs each package's `build`, `typecheck` and `test` scripts (`turbo.json`)                                                                                                           |
+| `crates/*`                | The Cargo workspace (`Cargo.toml`). Cargo runs outside Turborepo                                                                                                                                                                           |
+| `packages/contracts`      | The review contract: one JSON Schema for each record in `schemas/`, an example of each in `examples/`, and `validate` in `src/`                                                                                                            |
+| `crates/contracts`        | The contract's Rust types, generated from the same schemas, and the version check in Rust                                                                                                                                                  |
+| `packages/review`         | What a review does with contract records: the file inventory, anchors, trace order, exact patterns, and batch marks with undo                                                                                                              |
+| `packages/graph`          | Who owns each file, and the file edges grouped by the endpoints a reviewer sees                                                                                                                                                            |
+| `packages/terrain`        | The impact map: a fixed layout of a review, computed in a worker or directly, with its camera and its Canvas 2D drawing. No Vue and no DOM: its `tsconfig.json` leaves the `dom` library out, so a reference to the page fails `typecheck` |
+| `packages/replay`         | The recorded reviews, served through the interfaces of `packages/review`: `openFixture("pr-482")`, in a browser build or in Vitest                                                                                                         |
+| `fixtures/`               | Three recorded reviews as contract documents, each with the projections it should give (`fixtures/README.md`)                                                                                                                              |
+| `tests/`                  | Checks on the repository: the licence, boundary and fixture tests, and the stale check. The replay, regression and terrain suites, which run the packages over the fixtures. `tests/fixtures/` writes the fixtures                         |
+| `LICENSE.md`, `LICENSES/` | Which licence covers each path, and the two full texts                                                                                                                                                                                     |
 
 ## Commands
 
@@ -37,13 +38,14 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 
 The narrower loops:
 
-- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review` and `@mergemap/graph`. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
+- **One package:** `pnpm --filter @mergemap/contracts run test`, or `typecheck`. The others are `@mergemap/review`, `@mergemap/graph` and `@mergemap/terrain`. `@mergemap/replay` has only `typecheck`, since the root suites test it: Turborepo caches a package's tests by its own files, and would miss a changed fixture.
 - **One crate:** `cargo test --locked -p mergemap-engine`, or `-p mergemap-contracts`.
 - **The stale checks:** `pnpm exec vitest run tests/generated.test.ts` for TypeScript and the fixtures, and `cargo test --locked -p mergemap-contracts --test generated` for Rust.
 - **The licence test:** `pnpm exec vitest run tests/licences.test.ts`.
 - **The fixture test:** `pnpm exec vitest run tests/fixtures.test.ts`.
 - **The replay suite:** `pnpm exec vitest run tests/replay.test.ts`, which compares the review logic's results with each `expected.json`.
 - **The regression suite:** `pnpm exec vitest run tests/regression.test.ts`, which holds the behavior a reviewer relies on.
+- **The terrain suite:** `pnpm exec vitest run tests/terrain.test.ts`, which lays out and draws the fixtures. The tests on made-up reviews are in the package.
 - **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
 
 ## The boundary
