@@ -265,8 +265,11 @@ test("C16 each revision's codespace.json is read once, for 340 changed files", a
 			return opened.texts(blobs, receive);
 		},
 	});
-	const manifest = await finished(draft);
+	const codespaces = [repository.blob(before), repository.blob(after)].sort();
+	expect(asked.splice(0).sort()).toEqual(codespaces);
 
+	// The file changed too, so its own patch needs both texts. Nothing else reads them again.
+	const manifest = await finished(draft);
 	expect(manifest.files).toHaveLength(340);
-	expect(asked.sort()).toEqual([repository.blob(before), repository.blob(after)].sort());
+	expect(asked.filter((blob) => codespaces.includes(blob)).sort()).toEqual(codespaces);
 });

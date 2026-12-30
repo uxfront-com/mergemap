@@ -6,7 +6,7 @@ export type SnapshotErrorCode =
 	| "failed"
 	/** A message names a file or a place that isn't in the comparison. */
 	| "invalid-evidence"
-	/** A file's text was there when the comparison was read, and can't be read now. */
+	/** The text an edge or a patch needs can't be read, though it was there before. */
 	| "missing-text";
 
 /** A snapshot that can't be made. Nothing is saved when it's thrown. */

@@ -503,6 +503,10 @@ test("C14 an answer that isn't whole saves nothing, and the last snapshot reads 
 	const { snapshots } = await temporaryStore();
 	const { manifest } = await draft.finish(answerTo(draft), snapshots);
 	const whole = answerTo(draft);
+	const patches = () =>
+		Promise.all(manifest.files.map(({ fileId }) => snapshots.patch(manifest.snapshotId, fileId)));
+	const before = await patches();
+	expect(before).toEqual([expect.stringContaining('"hunks"')]);
 	const nameless: AnalyzerMessage = { type: "complete", requestId: "req_1", analyzers: [] };
 
 	const broken: Array<[messages: Parameters<SnapshotDraft["finish"]>[0], error: object]> = [
@@ -517,6 +521,7 @@ test("C14 an answer that isn't whole saves nothing, and the last snapshot reads 
 	for (const [messages, error] of broken) {
 		await expect(draft.finish(messages, snapshots)).rejects.toMatchObject(error);
 		expect(await snapshots.latest(manifest.comparison.id)).toEqual(manifest);
+		expect(await patches()).toEqual(before);
 	}
 	await expect(draft.finish([failed], snapshots)).rejects.toThrow("It ran out of memory.");
 });

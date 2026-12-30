@@ -23,6 +23,7 @@ import { comparisonIdOf, configurationVersionOf, fileIdOf, snapshotIdOf } from "
 import { readAnswer } from "./messages";
 import type { Side } from "./messages";
 import { listOwners, readOwners } from "./owners";
+import { assemblePatches } from "./patches";
 
 /** What a snapshot is made of, before any analysis. */
 export interface DraftRequest {
@@ -45,7 +46,7 @@ export interface SnapshotDraft {
 	 */
 	files: Array<DraftFile>;
 	/**
-	 * Assembles the snapshot from the engine's answer and saves it. An error leaves what was saved
+	 * Assembles the snapshot from the engine's answer and saves it with its patches. An error leaves what was saved
 	 * before as it was. The diagnostics come back apart, since the manifest has no place for them.
 	 *
 	 * @throws SnapshotError when the answer isn't whole, or points where the comparison has nothing.
@@ -193,6 +194,7 @@ export async function openDraft(
 					newPath === null ? owners.base.ownersOf(oldPath ?? "") : owners.head.ownersOf(newPath),
 				),
 			];
+			const patches = await assemblePatches(repository, comparison.id, changes);
 			const manifest: SnapshotManifest = {
 				schemaVersion: SCHEMA_VERSION,
 				snapshotId: snapshotIdOf(comparison, analyzers),
@@ -200,7 +202,7 @@ export async function openDraft(
 				analyzers,
 				...listOwners(owners.head.defined, owning),
 				ownership: { base: owners.base.source, head: owners.head.source },
-				files: changes,
+				files: patches.files,
 				unchangedFiles,
 				edges,
 				coverage: assembleCoverage(
@@ -210,7 +212,7 @@ export async function openDraft(
 				),
 				evidenceIds: [],
 			};
-			await snapshots.save(manifest, []);
+			await snapshots.save(manifest, patches.texts);
 			return { manifest, diagnostics };
 		},
 	};
