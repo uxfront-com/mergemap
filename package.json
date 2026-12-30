@@ -9,10 +9,12 @@
 		"lint": "oxlint && cargo clippy --locked --workspace --all-targets -- -D warnings",
 		"format": "oxfmt && cargo fmt --all",
 		"format:check": "oxfmt --check && cargo fmt --all --check",
-		"test": "turbo run test && vitest run",
+		"test": "turbo run test && vitest run && playwright test",
 		"generate": "UPDATE_GENERATED=1 vitest run tests/generated.test.ts && UPDATE_GENERATED=1 cargo test --locked -p mergemap-contracts --test generated"
 	},
 	"devDependencies": {
+		"@axe-core/playwright": "^4.14.1",
+		"@playwright/test": "^1.66.1",
 		"@types/node": "catalog:",
 		"@uxfront/oxfmt-config": "^0.2.1",
 		"@uxfront/oxlint-config": "^0.2.0",

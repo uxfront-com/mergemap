@@ -1,0 +1,152 @@
+import type { Anchor, Pattern, ReviewPath, SnapshotManifest } from "@mergemap/contracts";
+
+import { missing } from "./address";
+import type { Address, Problem, Scope, View } from "./address";
+import type { Review } from "./provider";
+
+/** A file of the review, changed or not, under the path it's listed by. */
+export interface SelectedFile {
+	fileId: string;
+	path: string;
+	ownerIds: Array<string>;
+}
+
+/** What an address selects, as the review's own records. */
+export interface Selected {
+	file?: SelectedFile;
+	scope: Scope;
+	/** What the scope names for the file: its path, or its owners. Empty for a file with no owner. */
+	scopeNames: Array<string>;
+	view: View;
+	path?: ReviewPath;
+	pattern?: Pattern;
+	anchor?: { id: string; about: string; target: Anchor["target"] };
+}
+
+/** An address resolved in its review. */
+export interface Resolution {
+	selected: Selected;
+	/** The address with its comparison and its anchor's file filled in, and only IDs that exist. */
+	address: Address;
+	problems: Array<Problem>;
+}
+
+function findFile(manifest: SnapshotManifest, fileId: string): SelectedFile | undefined {
+	const changed = manifest.files.find((file) => file.fileId === fileId);
+	if (changed !== undefined) {
+		const path = changed.newPath ?? changed.oldPath ?? fileId;
+		return { fileId, path, ownerIds: changed.ownerIds };
+	}
+	return manifest.unchangedFiles.find((file) => file.fileId === fileId);
+}
+
+/** The names of a file at a scope. An owner the manifest doesn't define goes by its ID. */
+function namesAt(manifest: SnapshotManifest, file: SelectedFile, scope: Scope): Array<string> {
+	if (scope === "file") {
+		return [file.path];
+	}
+	const owners = file.ownerIds.map(
+		(id) => manifest.subsystems.find((subsystem) => subsystem.id === id) ?? { id, name: id },
+	);
+	if (scope === "subsystem") {
+		return owners.map(({ name }) => name);
+	}
+	const systemIds = new Set(
+		owners.map((owner) => ("systemId" in owner ? owner.systemId : owner.id)),
+	);
+	return [...systemIds].map(
+		(id) => manifest.systems.find((system) => system.id === id)?.name ?? id,
+	);
+}
+
+/** An evidence or a behavior change record by its ID. An ID in both kinds means the evidence. */
+function findRecord({ evidence, behaviorChanges }: Review, id: string) {
+	const found = evidence.find((record) => record.id === id);
+	if (found !== undefined) {
+		return { about: found.summary, anchors: found.anchors };
+	}
+	const change = behaviorChanges.find((record) => record.id === id);
+	return change === undefined
+		? undefined
+		: {
+				about: change.proposedText ?? change.baseText ?? change.sectionId,
+				anchors: change.anchors,
+			};
+}
+
+/**
+ * Finds what an address selects in the review it opened. An ID that leads nowhere is a problem and
+ * selects nothing, and nothing else is selected in its place.
+ */
+export function resolveSelection(
+	review: Review,
+	{ reviewId, tab, selection }: Address,
+): Resolution {
+	const { manifest } = review;
+	const problems: Array<Problem> = [];
+
+	/** The record an ID names, or a problem. */
+	const found = <T>(
+		part: Problem["part"],
+		id: string | undefined,
+		find: (id: string) => T | undefined,
+	): T | undefined => {
+		const record = id === undefined ? undefined : find(id);
+		if (id !== undefined && record === undefined) {
+			problems.push({ part, message: missing(part, id) });
+		}
+		return record;
+	};
+
+	const { fileId, anchorId } = selection;
+	let file = found("file", fileId, (id) => findFile(manifest, id));
+	const path = found("path", selection.pathId, (id) => review.paths.find((p) => p.id === id));
+	const pattern = found("pattern", selection.patternId, (id) =>
+		review.patterns.find((p) => p.id === id),
+	);
+	const record = found("anchor", anchorId, (id) => findRecord(review, id));
+
+	let anchor: Selected["anchor"];
+	if (anchorId !== undefined && record !== undefined) {
+		const at = record.anchors.find(
+			(candidate) => fileId === undefined || candidate.fileId === fileId,
+		);
+		const anchored = at === undefined ? undefined : findFile(manifest, at.fileId);
+		if (at !== undefined && anchored !== undefined) {
+			file = anchored;
+			anchor = { id: anchorId, about: record.about, target: at.target };
+		} else if (fileId === undefined || file !== undefined) {
+			const place = file === undefined ? "this review" : `the file “${file.fileId}”`;
+			problems.push({
+				part: "anchor",
+				message: `The anchor “${anchorId}” has no line in ${place}.`,
+			});
+		}
+	}
+
+	return {
+		selected: {
+			file,
+			scope: selection.scope,
+			scopeNames: file === undefined ? [] : namesAt(manifest, file, selection.scope),
+			view: selection.view,
+			path,
+			pattern,
+			anchor,
+		},
+		address: {
+			reviewId,
+			tab,
+			selection: {
+				comparisonId: manifest.comparison.id,
+				fileId: file?.fileId,
+				scope: selection.scope,
+				view: selection.view,
+				pathId: path?.id,
+				patternId: pattern?.id,
+				anchorId: anchor?.id,
+			},
+		},
+		problems,
+	};
+}

@@ -22,11 +22,12 @@ fixtures/
     source/base/<path>
 ```
 
-- **A document is a `.json` file.** Its record is its folder's name, like `evidence` or `pattern`, or its own name when it sits beside the manifest. The file's name is the record's `id`, a pattern's `ruleId` or a review mark's `fileId`.
+- **A document is a `.json` file.** Its record is its folder's name, like `evidence` or `review-path`, or its own name when it sits beside the manifest. The file's name is the record's `id`, a pattern's `ruleId` or a review mark's `fileId`.
 - **`expected.json` is the one file that isn't a contract record.** `tests/fixtures/project.ts` has its shape, `Expected`, and derives it from the fixture's documents.
 - **`source/head/<path>` is the text of a file at the head revision,** for each file an anchor points into and each candidate of a pattern. The manifest's blob for that file is the text's Git blob ID, and each anchor's context digest is computed from the text.
 - **`source/base/<path>` is the text of a changed file at the base revision,** by its old path, for each candidate of a pattern. Its Git blob ID is the manifest's `oldBlob`.
 - **A fixture's text is all written by hand or all generated.** `scale/patterns` has the generated kind: `tests/fixtures/patterns.ts` gives the text of its 166 candidates on both sides. The other two are written by hand.
+- **A review path is a trace.** `traceOrder` in `packages/review` orders its stops from the entry points in the fixture's description, along the manifest's own edges.
 - **Nothing else belongs here.** `tests/fixtures.ts` lists every file the rule has no place for.
 
 ## What stands for nothing
@@ -58,4 +59,4 @@ Never edit a `.json` file here, or the text of `scale/patterns`. Change the fixt
 pnpm run generate
 ```
 
-The gate fails when a generated file isn't what the generator writes, and when `tests/fixtures.ts` finds a problem: a document its schema refuses, an ID that leads nowhere, an anchor whose digest isn't its blob's, or an `expected.json` the documents don't give.
+The gate fails when a generated file isn't what the generator writes, and when `tests/fixtures.ts` finds a problem: a document its schema refuses, an ID that leads nowhere, a review path's stop or edge that isn't in the manifest, an anchor whose digest isn't its blob's, or an `expected.json` the documents don't give.
