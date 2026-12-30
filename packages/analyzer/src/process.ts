@@ -8,7 +8,7 @@ import { AnalyzerError } from "./error";
 /** How long one analysis may take before it counts as hung. */
 export const TIME_LIMIT_MS = 600_000;
 /** How much of the end of the engine's standard error is kept, in bytes. */
-export const LOG_LIMIT = 64 * 1024;
+const LOG_LIMIT = 64 * 1024;
 
 /** A program and its arguments. */
 export interface Program {
@@ -57,7 +57,9 @@ function guard(child: ChildProcess): () => void {
 	removeGuard();
 	process.on("exit", killRunning);
 	for (const signal of endingSignals) {
-		process.on(signal, endOnSignal);
+		// Before the caller's own, since Node takes a `once` listener off as it calls it, and
+		// `endOnSignal` would then count none.
+		process.prependListener(signal, endOnSignal);
 	}
 	running.add(child);
 	return () => {
@@ -129,9 +131,6 @@ export function run<T>(
 			log = Buffer.concat([log, chunk]).subarray(-LOG_LIMIT);
 		});
 		child.stdout.on("data", (chunk: Buffer) => {
-			if (failure !== undefined) {
-				return;
-			}
 			try {
 				receive(chunk);
 			} catch (error) {

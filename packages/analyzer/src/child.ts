@@ -37,6 +37,15 @@ export const tasks = {
 		await sleep(SETTLE_MS);
 		process.stdout.write(`${received} signal, then ${error.code}`);
 	},
+	/** Handles SIGINT once, with a cleanup that takes a while and then ends the process. */
+	async handleOnce(folder: string) {
+		process.once("SIGINT", async () => {
+			await sleep(SETTLE_MS);
+			process.stdout.write("cleaned up");
+			process.exit(0);
+		});
+		await analyzeForever(folder).catch(() => {});
+	},
 	/** Sends over 500 MiB to an engine that reads slowly. Prints the bytes it got, and the growth. */
 	async sendMuch(folder: string) {
 		const start = process.memoryUsage.rss();

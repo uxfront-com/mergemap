@@ -9,7 +9,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { analyzeWith } from "./analyze";
-import { LOG_LIMIT } from "./process";
 import type { AnalysisRequest, FileContent } from "./request";
 import {
 	engineRuns,
@@ -71,6 +70,12 @@ describe("a whole answer", () => {
 		expect(messages.map(({ type }) => type)).toEqual(["coverage", "coverage", "complete"]);
 		expect(messages.at(-1)).toMatchObject({ analyzers: [{ id: "fake-engine", version: "1" }] });
 		expect({ leftOut, log }).toEqual({ leftOut: 0, log: "" });
+	});
+
+	test("tells the two sides of a file apart", async () => {
+		const changed = [fileAt(0), { ...fileAt(0), side: "old" as const }];
+		const { messages } = await analyzeAs("answer", { changed });
+		expect(messages).toMatchObject([{ side: "new" }, { side: "old" }, { type: "complete" }]);
 	});
 
 	test("is the same when it comes a byte at a time", async () => {
@@ -302,6 +307,15 @@ describe("other ends", () => {
 		});
 	});
 
+	test("an engine whose path no system takes is a crash too", async () => {
+		const program = { file: "nothing\0here", args: [] };
+		expect(await errorOf(analyzeWith(program, requestOf(1)))).toMatchObject({
+			code: "crashed",
+			message: "The engine couldn't be started.",
+			cause: { code: "ERR_INVALID_ARG_VALUE" },
+		});
+	});
+
 	test("the engine gets none of the caller's environment", async () => {
 		const { log } = await analyzeAs("environment");
 		// macOS adds this one to every process.
@@ -350,13 +364,26 @@ describe("no engine left", () => {
 		expect(engineRuns(folder)).toBe(false);
 	});
 
+	test("while another call ends first, the guard stays on", async () => {
+		const controller = new AbortController();
+		const call = analyzeAs("deaf", { signal: controller.signal });
+		await written(folder, "pid");
+		const other = temporaryFolder();
+		await analyzeWith(fakeEngine("answer", other.folder), requestOf(1));
+		other.remove();
+		expect(listeners()).toEqual(listenersAtFirst.map((count) => count + 1));
+		controller.abort();
+		await errorOf(call);
+		expect(listeners()).toEqual(listenersAtFirst);
+	});
+
 	test("after Node exits", async () => {
 		expect(await runChild("exit", folder).end).toMatchObject({ code: 0, errors: "" });
 		await written(folder, "pid");
 		await expectGone();
 	});
 
-	test.each(["SIGINT", "SIGTERM"] as const)("after Node ends on %s", async (signal) => {
+	test.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("after Node ends on %s", async (signal) => {
 		const child = runChild("wait", folder);
 		await written(folder, "pid");
 		child.kill(signal);
@@ -376,11 +403,19 @@ test("a caller that handles SIGINT itself keeps running, and gets its own reason
 	expect(engineRuns(folder)).toBe(false);
 });
 
+test("a caller that handles SIGINT once finishes its cleanup", async () => {
+	const child = runChild("handleOnce", folder);
+	await written(folder, "pid");
+	child.kill("SIGINT");
+	expect(await child.end).toMatchObject({ code: 0, signal: null, output: "cleaned up" });
+	expect(engineRuns(folder)).toBe(false);
+});
+
 describe("standard error", () => {
 	test("never blocks the answer, and its last 64 KiB reach the caller", async () => {
 		const { messages, log } = await analyzeAs("noisy");
 		expect(messages).toHaveLength(3);
-		expect(Buffer.byteLength(log)).toBe(LOG_LIMIT);
+		expect(Buffer.byteLength(log)).toBe(65_536);
 		expect(log.endsWith(MARKER)).toBe(true);
 	});
 

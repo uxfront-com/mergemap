@@ -78,12 +78,31 @@ const longPath = (index: number): AnalysisFile => ({
 	path: `${index}${"p".repeat(6 * MIB)}`,
 });
 
+/** Files whose lines take 510 MiB, and one more whose path is this long. */
+const fill = (extra: number): AnalysisRequest => ({
+	...requestOf(0),
+	changed: Array.from({ length: 85 }, (_, index) => longPath(index)).concat({
+		...fileAt(85),
+		path: "p".repeat(extra),
+	}),
+	read: async () => ({ content: "inaccessible" }),
+});
+
 describe("the bytes of a request", () => {
 	test("refuse changed files whose lines alone don't fit", () => {
 		const changed = Array.from({ length: 90 }, (_, index) => longPath(index));
 		expect(() => planRequest("req_1", { ...requestOf(0), changed })).toThrow(
 			errorCode("too-large", /536870912/),
 		);
+	});
+
+	test("stay under the limit when the lines of the files fill it", async () => {
+		const room = limits.request - (await messagesOf(fill(1))).bytes;
+		// The `end` line's place is for a longer count of files, so a few bytes stay free.
+		const { bytes } = await messagesOf(fill(room - 10));
+		expect(bytes).toBeLessThanOrEqual(limits.request);
+		expect(bytes).toBeGreaterThan(limits.request - 20);
+		expect(() => planRequest("req_1", fill(room + 2))).toThrow(errorCode("too-large", /536870912/));
 	});
 
 	test("leave out unchanged files whose lines don't fit", () => {
@@ -99,7 +118,9 @@ describe("the bytes of a request", () => {
 		const text = "\0".repeat(9 * MIB);
 		const { messages, bytes } = await messagesOf(
 			{
-				...requestOf(12),
+				...requestOf(0),
+				// Their own lines take 72 MiB of the request.
+				changed: Array.from({ length: 12 }, (_, index) => longPath(index)),
 				read: async ({ fileId }): Promise<FileContent> => {
 					read.push(fileId);
 					return { content: "text", text };
@@ -108,8 +129,8 @@ describe("the bytes of a request", () => {
 			false,
 		);
 		const contents = messages.filter(({ type }) => type === "file").map(({ content }) => content);
-		expect(contents).toEqual([...Array(9).fill("text"), ...Array(3).fill("truncated")]);
-		expect(read).toHaveLength(10);
+		expect(contents).toEqual([...Array(8).fill("text"), ...Array(4).fill("truncated")]);
+		expect(read).toHaveLength(9);
 		expect(bytes).toBeLessThanOrEqual(limits.request);
 	});
 });

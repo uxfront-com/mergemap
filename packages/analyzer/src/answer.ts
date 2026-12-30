@@ -10,7 +10,7 @@ import { AnalyzerError } from "./error";
 import type { AnalysisFile } from "./request";
 
 /** The most bytes in one line, without its line end, as the contract has it. */
-export const LINE_LIMIT = 1024 * 1024;
+const LINE_LIMIT = 1024 * 1024;
 const NEWLINE = 0x0a;
 
 /** A message that is part of a result. */
@@ -42,7 +42,7 @@ export function readAnswer(requestId: string, files: Array<AnalysisFile>): Answe
 	const sent = new Set(files.map(({ side, fileId }) => keyOf(side, fileId)));
 	const covered = new Set<string>();
 	const messages: Array<AnswerMessage> = [];
-	const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+	const decoder = new TextDecoder("utf-8", { fatal: true });
 	/** The line that has no end yet, in the pieces it came in. */
 	let pieces: Array<Buffer> = [];
 	let length = 0;
