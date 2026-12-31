@@ -20,6 +20,7 @@
 		"@mergemap/review": "workspace:*",
 		"@mergemap/snapshot": "workspace:*",
 		"@mergemap/sqlite": "workspace:*",
+		"@mergemap/sync": "workspace:*",
 		"@mergemap/web": "workspace:*",
 		"hono": "^5.0.6"
 	},

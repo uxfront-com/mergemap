@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
-import { openRepository } from "@mergemap/git";
+import { openRepository, pullRequestsAt } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { openDraft } from "@mergemap/snapshot";
 import type { SnapshotDraft } from "@mergemap/snapshot";
@@ -18,13 +18,18 @@ import { findKeychain } from "./keychain";
 import { localHost } from "./local-host";
 import { readCommand } from "./options";
 import type { Options } from "./options";
-import { chooseComparison, shortCommit } from "./revisions";
+import { chooseComparison, describeReview, shortCommit } from "./revisions";
 import type { ChosenComparison } from "./revisions";
 import { serve } from "./server";
 import { openCurrentStore } from "./session";
+import type { Session } from "./session";
+import { shareOpened, shareReview } from "./share";
+import type { NotSharing, Sharing } from "./share";
+import { staysHere } from "./share-words";
 import { signIn } from "./sign-in";
+import type { SignInTools } from "./sign-in";
 import { signOut } from "./sign-out";
-import { askYesNo, canAsk, complain, endWithReader, say } from "./terminal";
+import { askNumber, askText, askYesNo, canAsk, complain, endWithReader, say } from "./terminal";
 import { startTimes } from "./times";
 import type { Times } from "./times";
 
@@ -126,19 +131,45 @@ function firstPage(reviewId: string, { files }: SnapshotManifest): string {
 	return `/reviews/${encodeURIComponent(reviewId)}/review-changes${query}`;
 }
 
+const isEnded = (sharing: Sharing | NotSharing): boolean =>
+	"signInNeeded" in sharing && sharing.signInNeeded;
+
 /** Serves a review until the command is told to end. */
 async function serveUntilEnded(
 	repository: GitRepository,
 	{ reviewId, title }: ChosenComparison,
 	{ manifest, behaviorChanges, notices }: Opening,
+	sharing: Sharing | NotSharing,
 	store: LocalStore,
 	options: Options,
 	times: Times,
 	signal: AbortSignal,
 ): Promise<void> {
+	const loop =
+		"service" in sharing
+			? await shareOpened(sharing, { reviewId, manifest, behaviorChanges }, store, {
+					directory: dataFolder(),
+					say,
+					report: complain,
+				})
+			: undefined;
 	const server = await serve({
-		host: localHost(store, repository, { reviewId, title, manifest, behaviorChanges }, complain),
-		run: { reviewId, manifest, notices, drafts: store.drafts, reached: times.reached },
+		host: localHost(
+			store,
+			repository,
+			{ reviewId, title, manifest, behaviorChanges },
+			complain,
+			loop?.changed,
+		),
+		run: {
+			reviewId,
+			manifest,
+			notices,
+			drafts: store.drafts,
+			reached: times.reached,
+			sync: async () =>
+				loop?.state() ?? { isSharing: false, signInNeeded: isEnded(sharing), items: [] },
+		},
 		files: readAppFiles(appFolder),
 		page: firstPage(reviewId, manifest),
 		opened: times.opened,
@@ -150,25 +181,103 @@ async function serveUntilEnded(
 		if (options.open && !signal.aborted) {
 			await openBrowser(server.link);
 		}
+		loop?.start();
 		await aborted(signal);
 	} finally {
 		await server.close();
+		await loop?.stop();
 	}
 	times.end();
 }
 
-async function review(options: Options): Promise<number> {
+/** What a run settles before it opens the store. */
+interface Prepared {
+	repository: GitRepository;
+	comparison: ChosenComparison;
+	draft: SnapshotDraft;
+	sharing: Sharing | NotSharing;
+	times: Times;
+}
+
+/** Settles whether to share the review and what to compare, and reads what changed. */
+async function prepare(
+	options: Options,
+	signal: AbortSignal,
+	signInHere: () => Promise<number>,
+): Promise<Prepared> {
 	const repository = await openRepository(".");
-	const comparison = await chooseComparison(repository, options);
-	const { repositoryId, reviewId, revisions } = comparison;
+	const described = await describeReview(repository, options);
+	const sharing = await shareReview(repository, described, options, {
+		directory: dataFolder(),
+		address: process.env.MERGEMAP_SERVICE,
+		findKeychain: () => findKeychain(say),
+		signIn: signInHere,
+		questions: canAsk()
+			? {
+					yesNo: (question) => askYesNo(question, signal),
+					number: (question, last) => askNumber(question, last, signal),
+					text: (question) => askText(question, signal),
+				}
+			: undefined,
+		findPulls: (address, commit) => pullRequestsAt(address, commit, { signal }),
+		say,
+		report: complain,
+		signal,
+	});
+	const pinned = "pinned" in sharing ? sharing.pinned?.comparison : undefined;
+	const comparison = await chooseComparison(repository, options, {
+		review: described,
+		pinned,
+		signal,
+	});
 	if (!comparison.isPushed) {
 		say(notPushed);
 	}
 	say("Only committed work is reviewed.");
 
 	const times = startTimes(say);
-	// Nothing is open yet, so Ctrl+C ends the command at once, also while renames are searched for.
+	const { repositoryId, revisions } = comparison;
 	const draft = await openDraft(repository, { repositoryId, revisions });
+	return { repository, comparison, draft, sharing, times };
+}
+
+/** What a run shares, unless somebody else signed in while it asked. */
+function sharedAs(
+	sharing: Sharing | NotSharing,
+	session: Session | undefined,
+): Sharing | NotSharing {
+	if ("session" in sharing && sharing.session.credentialId !== session?.credentialId) {
+		say(`The sign-in on this machine changed meanwhile. ${staysHere}`);
+		return { signInNeeded: false };
+	}
+	return sharing;
+}
+
+async function review(options: Options): Promise<number> {
+	const signal = takeSignals();
+	let signingIn: Promise<unknown> | undefined;
+	const signInHere = () => {
+		const code = signIn(signInTools(options.open, signal));
+		signingIn = code.catch(() => {});
+		return code;
+	};
+	const prepared = await Promise.race([
+		prepare(options, signal, signInHere).catch((error: unknown) => {
+			if (signal.aborted) {
+				return "ended" as const;
+			}
+			throw error;
+		}),
+		// Nothing is open yet, so Ctrl+C ends the command at once, also while renames are searched for.
+		aborted(signal),
+	]);
+	if (prepared === "ended") {
+		// A credential that was just given has to end first.
+		await signingIn;
+		return INTERRUPTED;
+	}
+	const { repository, comparison, draft, times } = prepared;
+	const { reviewId, revisions } = comparison;
 	if (!draft.files.some(({ changed }) => changed)) {
 		const [base, head] = [revisions.base, revisions.head].map(shortCommit);
 		say(`Nothing changed from ${base} to ${head}, so there is no review to open.`);
@@ -179,11 +288,15 @@ async function review(options: Options): Promise<number> {
 		say(problem);
 	}
 
-	const { store, session } = await openStoreHere();
+	const opened = await Promise.race([openStoreHere(), aborted(signal)]);
+	if (opened === "ended") {
+		return INTERRUPTED;
+	}
+	const { store, session } = opened;
 	if (session !== undefined) {
 		say(`Signed in as ${session.name}.`);
 	}
-	const signal = takeSignals();
+	const sharing = sharedAs(prepared.sharing, session);
 	try {
 		const made = await Promise.race([
 			makeSnapshot(repository, draft, comparison, store, signal).catch((error: unknown) => ({
@@ -212,7 +325,7 @@ async function review(options: Options): Promise<number> {
 			opening = made;
 			say(`Analysis: ${times.elapsed()}`);
 		}
-		await serveUntilEnded(repository, comparison, opening, store, options, times, signal);
+		await serveUntilEnded(repository, comparison, opening, sharing, store, options, times, signal);
 		return INTERRUPTED;
 	} finally {
 		await store.close();
@@ -220,31 +333,30 @@ async function review(options: Options): Promise<number> {
 }
 
 /** What signing in and out both need from this machine. */
-function accountTools() {
-	const signal = takeSignals();
-	return {
-		directory: dataFolder(),
-		findKeychain: () => findKeychain(say),
-		ask: canAsk() ? (question: string) => askYesNo(question, signal) : undefined,
-		say,
-		now: Date.now,
-		signal,
-	};
-}
+const accountTools = (signal: AbortSignal) => ({
+	directory: dataFolder(),
+	findKeychain: () => findKeychain(say),
+	ask: canAsk() ? (question: string) => askYesNo(question, signal) : undefined,
+	say,
+	now: Date.now,
+	signal,
+});
+
+const signInTools = (isOpening: boolean, signal: AbortSignal): SignInTools => ({
+	...accountTools(signal),
+	address: process.env.MERGEMAP_SERVICE,
+	open: isOpening ? (page) => openBrowser(page) : undefined,
+	wait: (ms, stopping) => sleep(ms, undefined, { signal: stopping }),
+});
 
 async function run(): Promise<number> {
 	const command = readCommand(process.argv.slice(2));
 	switch (command.name) {
 		case "sign-in":
-			return signIn({
-				...accountTools(),
-				address: process.env.MERGEMAP_SERVICE,
-				open: command.open ? (page) => openBrowser(page) : undefined,
-				wait: (ms, signal) => sleep(ms, undefined, { signal }),
-			});
+			return signIn(signInTools(command.open, takeSignals()));
 		case "sign-out":
 			return signOut({
-				...accountTools(),
+				...accountTools(takeSignals()),
 				discardUnsent: command.discardUnsent,
 				openStore: () => openStoreHere({ alone: true }),
 			});

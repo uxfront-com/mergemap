@@ -1,4 +1,5 @@
 import { CommandError } from "./error";
+import { inLine } from "./share-words";
 
 const CLIENT_ID = "mergemap-cli";
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -76,12 +77,17 @@ export interface Account {
 	workspaceId: string;
 }
 
+/** An account, with what only the service knows of it. */
+export interface AccountDetails extends Account {
+	workspaceName: string;
+}
+
 /** What the command asks of one service. Each call throws a `ServiceError` when it fails. */
 export interface Service {
 	requestCode(signal: AbortSignal): Promise<DeviceCode>;
 	/** The credential, once the person has approved the code. */
 	exchange(deviceCode: string): Promise<Grant>;
-	account(credential: string, signal: AbortSignal): Promise<Account>;
+	account(credential: string, signal: AbortSignal): Promise<AccountDetails>;
 	/** Ends a credential. One that has ended already is no error. */
 	end(credential: string): Promise<void>;
 }
@@ -118,7 +124,7 @@ interface Body {
 	expires_in?: unknown;
 	access_token?: unknown;
 	user?: { id?: unknown; name?: unknown; email?: unknown } | null;
-	workspace?: { id?: unknown } | null;
+	workspace?: { id?: unknown; name?: unknown } | null;
 }
 
 /** The body of an answer. One that isn't an object has none of the fields. */
@@ -243,13 +249,18 @@ export function connect(origin: string): Service {
 		async account(credential, signal) {
 			const body = await call("/api/v1/me", { headers: authorization(credential), signal });
 			const { id: accountId, name, email } = body.user ?? {};
-			const { id: workspaceId } = body.workspace ?? {};
+			const { id: workspaceId, name: workspaceName } = body.workspace ?? {};
 			// Someone can have no name at GitHub.
 			const shown = isText(name) ? name : email;
 			if (!isText(accountId) || !isText(shown) || !isText(workspaceId)) {
 				throw new ServiceError("unexpected");
 			}
-			return { accountId, name: shown.replaceAll(/\s+/g, " "), workspaceId };
+			return {
+				accountId,
+				name: inLine(shown),
+				workspaceId,
+				workspaceName: isText(workspaceName) ? inLine(workspaceName) : "your workspace",
+			};
 		},
 		async end(credential) {
 			try {

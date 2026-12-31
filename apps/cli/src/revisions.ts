@@ -1,9 +1,30 @@
+import { dirname } from "node:path";
+
+import type { Comparison } from "@mergemap/contracts";
 import type { GitRepository, PinnedRevisions } from "@mergemap/git";
 
 import { CommandError } from "./error";
-import { repositoryIdOf, reviewIdOf } from "./identity";
+import { remoteKey, repositoryIdOf, reviewIdOf } from "./identity";
 import type { Options } from "./options";
 import { askNumber, canAsk, say } from "./terminal";
+
+/** What a review goes by, before its base is known. */
+export interface DescribedReview {
+	/** The target as it was given, or the default branch. */
+	target: string;
+	/** The target's full ref name, when it has one. */
+	targetRef?: string;
+	/** The head's commit. */
+	head: string;
+	/** Whether the head is a branch, and not a commit. */
+	isBranch: boolean;
+	/** The head's branch, or its short commit ID. */
+	title: string;
+	/** The remote that the target is on, or the main one. */
+	remote?: { key: string; address: string };
+	repositoryId: string;
+	reviewId: string;
+}
 
 /** A comparison that is settled, and what it goes by. */
 export interface ChosenComparison {
@@ -45,13 +66,13 @@ const remoteOf = (target: string | undefined, remotes: Array<string>): string | 
 		.sort((a, b) => b.length - a.length)[0] ?? mainRemote(remotes);
 
 /** Asks which of several merge bases to compare from. */
-async function chooseBase(candidates: Array<string>): Promise<string> {
+async function chooseBase(candidates: Array<string>, signal: AbortSignal): Promise<string> {
 	say("The target and the head have several merge bases, so the base has to be chosen:");
 	for (const [index, candidate] of candidates.entries()) {
 		say(`  ${index + 1}. ${candidate}`);
 	}
 	const number = canAsk()
-		? await askNumber(`Which one? Type its number: `, candidates.length)
+		? await askNumber(`Which one? Type its number: `, candidates.length, signal)
 		: undefined;
 	const chosen = number === undefined ? undefined : candidates[number - 1];
 	if (chosen === undefined) {
@@ -63,57 +84,105 @@ async function chooseBase(candidates: Array<string>): Promise<string> {
 }
 
 /**
+ * Reads what a review goes by from its repository, and prints nothing.
+ *
+ * @throws GitError or CommandError when the target or the head can't be told.
+ */
+export async function describeReview(
+	repository: GitRepository,
+	options: Pick<Options, "target" | "head">,
+): Promise<DescribedReview> {
+	const remotes = await repository.remotes();
+	const target = options.target ?? (await defaultTarget(repository, remotes));
+	const [targetRef, headRef] = [
+		await repository.refName(target),
+		await repository.refName(options.head),
+	];
+	const targetTip = await repository.resolve(target);
+	const head = await repository.resolve(options.head);
+	const headBranch = headRef !== undefined && branchPrefix.test(headRef) ? headRef : undefined;
+
+	const name = remoteOf(targetRef, remotes);
+	const address = name && (await repository.remoteAddress(name));
+	const commonFolder = await repository.commonFolder();
+	const repositoryId = repositoryIdOf(address, commonFolder);
+	return {
+		target,
+		targetRef,
+		head,
+		isBranch: headBranch !== undefined,
+		title: headBranch?.replace(branchPrefix, "") ?? shortCommit(head),
+		remote: address ? { key: remoteKey(address, dirname(commonFolder)), address } : undefined,
+		repositoryId,
+		reviewId: reviewIdOf(repositoryId, targetRef ?? targetTip, headBranch ?? head),
+	};
+}
+
+/**
  * Settles which commits to compare, and prints them. It asks for the base when there are several.
  *
+ * @param pinned The comparison of a pull request as its provider has it, which is taken as it is.
+ * @param signal Ends the question.
  * @throws GitError or CommandError when the comparison can't be settled.
  */
 export async function chooseComparison(
 	repository: GitRepository,
 	options: Pick<Options, "target" | "head" | "base">,
+	{
+		review,
+		pinned,
+		signal = new AbortController().signal,
+	}: { review?: DescribedReview; pinned?: Comparison; signal?: AbortSignal } = {},
 ): Promise<ChosenComparison> {
-	const remotes = await repository.remotes();
-	const target = options.target ?? (await defaultTarget(repository, remotes));
+	const described = review ?? (await describeReview(repository, options));
+	const { target, targetRef, repositoryId, reviewId, title, isBranch } = described;
+	const revisions =
+		pinned === undefined
+			? await compareHere(repository, { ...options, target }, signal)
+			: revisionsOf(pinned);
+
+	const baseNames: Partial<Record<PinnedRevisions["method"], string>> = {
+		"merge-base": "the merge base",
+		provider: "the pull request's base",
+	};
+	const baseName = baseNames[revisions.method] ?? options.base ?? "chosen by number";
+	say(`Target  ${revisions.targetTip}  ${targetRef?.replace(branchPrefix, "") ?? target}`);
+	say(`Base    ${revisions.base}  ${baseName}`);
+	say(`Head    ${revisions.head}  ${isBranch ? title : options.head}`);
+	return {
+		repositoryId,
+		reviewId,
+		title,
+		revisions,
+		isPushed: pinned !== undefined || (await repository.isPushed(revisions.head)),
+	};
+}
+
+const revisionsOf = ({ targetTip, base, head, method }: Comparison): PinnedRevisions => ({
+	targetTip,
+	base,
+	head,
+	method,
+});
+
+/** The revisions as this repository has them. */
+async function compareHere(
+	repository: GitRepository,
+	{ target, head, base: given }: { target: string; head: string; base?: string },
+	signal: AbortSignal,
+): Promise<PinnedRevisions> {
 	const compare = (base: string | undefined) =>
 		repository.compare({
 			target,
-			head: options.head,
+			head,
 			base: base === undefined ? undefined : { revision: base, method: "explicit" },
 		});
-	const [targetRef, headRef] = [
-		await repository.refName(target),
-		await repository.refName(options.head),
-	];
-	let compared = await compare(options.base);
+	let compared = await compare(given);
 	if (compared.status === "ambiguous") {
-		compared = await compare(await chooseBase(compared.candidates));
+		compared = await compare(await chooseBase(compared.candidates, signal));
 	}
 	if (compared.status === "ambiguous") {
 		throw new Error("A comparison with an exact base can't be ambiguous.");
 	}
-	const { revisions } = compared;
-
-	const headBranch = headRef !== undefined && branchPrefix.test(headRef) ? headRef : undefined;
-	const title = headBranch?.replace(branchPrefix, "") ?? shortCommit(revisions.head);
-	const baseName =
-		revisions.method === "merge-base" ? "the merge base" : (options.base ?? "chosen by number");
-	say(`Target  ${revisions.targetTip}  ${targetRef?.replace(branchPrefix, "") ?? target}`);
-	say(`Base    ${revisions.base}  ${baseName}`);
-	say(`Head    ${revisions.head}  ${headBranch === undefined ? options.head : title}`);
-
-	const remote = remoteOf(targetRef, remotes);
-	const repositoryId = repositoryIdOf(
-		remote && (await repository.remoteAddress(remote)),
-		await repository.commonFolder(),
-	);
-	return {
-		repositoryId,
-		reviewId: reviewIdOf(
-			repositoryId,
-			targetRef ?? revisions.targetTip,
-			headBranch ?? revisions.head,
-		),
-		title,
-		revisions,
-		isPushed: await repository.isPushed(revisions.head),
-	};
+	return compared.revisions;
 }

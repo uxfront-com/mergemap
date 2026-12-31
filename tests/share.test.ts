@@ -1,0 +1,386 @@
+import { spawn } from "node:child_process";
+import { globSync, readFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+import {
+	ada,
+	CODE_PATH,
+	makeKeychain,
+	refuseRealKeychain,
+	startService,
+} from "../apps/cli/src/test-support";
+import type { FakeKeychain, FakeService } from "../apps/cli/src/test-support";
+import type { ReviewAnswer } from "../packages/api/src";
+import {
+	createRepository,
+	temporaryFolder,
+	useHome,
+	write,
+	writeProgram,
+} from "../packages/git/src/test-support";
+import type { TestRepository } from "../packages/git/src/test-support";
+import { standIn } from "../packages/sync/src/test-support";
+import type { StandIn } from "../packages/sync/src/test-support";
+import { commandFolder, enter, follow, startCommand } from "./command";
+import type { RunningCommand } from "./command";
+
+// The built command shares a review, with a service, a keychain and a GitHub that are all made up.
+
+const TIME_LIMIT = 60_000;
+const PULL = 12;
+const program = join(commandFolder, "main.mjs");
+const DRAFT = "MARKED-DRAFT";
+const shareQuestion = /Share this review, and later ones from this checkout\? \[y\/N\] /;
+
+let data: string;
+let keychain: FakeKeychain;
+let hosted: StandIn;
+let service: FakeService;
+let checkout: TestRepository;
+/** The folder of an `ssh` that reaches a GitHub on this machine. */
+let ssh: string;
+let head: string;
+let started: Array<RunningCommand>;
+
+function commitAll(text: string): string {
+	write(checkout.folder, "src/orders/refund.ts", text);
+	checkout.git("add", "--all");
+	checkout.git("commit", "--quiet", "-m", "change");
+	return checkout.git("rev-parse", "HEAD");
+}
+
+beforeEach(async () => {
+	useHome();
+	started = [];
+	data = temporaryFolder();
+	keychain = makeKeychain();
+	checkout = createRepository();
+	checkout.git("remote", "add", "origin", "git@github.com:acme/widgets.git");
+	const base = commitAll("export const a = 1;\n");
+	checkout.git("update-ref", "refs/remotes/origin/main", base);
+	checkout.git("checkout", "--quiet", "-b", "feature");
+	head = commitAll("export const a = 2;\n");
+
+	const gitHub = createRepository();
+	gitHub.git("fetch", "--quiet", checkout.folder, `${head}:refs/pull/${PULL}/head`);
+	ssh = temporaryFolder();
+	writeProgram(ssh, "ssh", `exec git upload-pack "${gitHub.folder}"`);
+
+	const pull = { repositoryId: "repo_there", targetTip: base, base, head };
+	hosted = await standIn({ readPull: (number) => (number === PULL ? pull : "none") });
+	service = await startService({ hosted });
+	service.approveAll(ada);
+});
+afterEach(() => {
+	for (const { child } of started) {
+		child.kill("SIGKILL");
+	}
+});
+
+/** The only way these tests get an environment for the command, so none can reach a real keychain. */
+function environment(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+	const path = [keychain.bin, ssh, process.env.PATH].join(delimiter);
+	refuseRealKeychain(path, keychain);
+	return {
+		...process.env,
+		MERGEMAP_HOME: data,
+		MERGEMAP_SERVICE: service.origin,
+		...env,
+		PATH: path,
+	};
+}
+
+/** Runs the command with nobody to answer it. */
+function runSilent(env?: NodeJS.ProcessEnv, args = ["--no-open"]): RunningCommand {
+	const command = startCommand({ cwd: checkout.folder, args, env: environment(env) });
+	started.push(command);
+	return command;
+}
+
+/** Runs the command in a terminal of its own, and types into it. */
+function runInTerminal(...args: Array<string>) {
+	const line = [process.execPath, program, "--no-open", ...args];
+	// `script` makes the terminal, and takes what is typed from a pipe.
+	const script =
+		process.platform === "linux"
+			? ["-qec", line.map((part) => `'${part}'`).join(" "), "/dev/null"]
+			: ["-q", "/dev/null", ...line];
+	const child = spawn("/bin/sh", ["-c", `/bin/cat | exec script "$@"`, "sh", ...script], {
+		cwd: checkout.folder,
+		env: environment(),
+		stdio: "pipe",
+	});
+	const command = follow(child);
+	started.push(command);
+	return {
+		...command,
+		/** Answers a question once it's there. */
+		async answer(question: RegExp, typed: string) {
+			await command.printed(question);
+			child.stdin.write(`${typed}\n`);
+		},
+		/** Types Ctrl+C, and waits for the end. */
+		async stop() {
+			child.stdin.write("\u0003");
+			child.stdin.end();
+			await command.ended();
+		},
+	};
+}
+
+/** The first run, which signs in, creates a project and says yes. */
+async function shareFirst() {
+	const command = runInTerminal();
+	await command.answer(/Sign in to share this review\? \[y\/N\] /, "y");
+	await command.answer(/Name the first one \[widgets\]: /, "Widgets");
+	await command.answer(shareQuestion, "y");
+	return { command, page: await openPage(command) };
+}
+
+/** Opens the review in its page, with what a reviewer does there. */
+async function openPage(command: Pick<RunningCommand, "link">) {
+	const session = await enter(await command.link());
+	const path = `/api/v1/reviews/${session.reviewId}`;
+	const read = async (): Promise<ReviewAnswer> => JSON.parse((await session.call(path)).text);
+	const { manifest } = await read();
+	const [file] = manifest.files;
+	const anchorPath = `/api/v1/snapshots/${manifest.snapshotId}/files/${file?.fileId}/anchor?review=${session.reviewId}&side=new&line=1`;
+	const anchor = JSON.parse((await session.call(anchorPath)).text);
+	const submit = async (operationId: string, action: unknown) => {
+		const body = { operationId, snapshotId: manifest.snapshotId, action };
+		const { status, text } = await session.call(`${path}/events`, "POST", body);
+		expect(status, text).toBe(201);
+	};
+	return {
+		...session,
+		read,
+		mark: (operationId = "op_mark") =>
+			submit(operationId, {
+				kind: "mark-file",
+				fileId: file?.fileId,
+				contextDigest: file?.patchDigest,
+			}),
+		comment: (body: string, commentId = "comment_1") =>
+			submit(`op_${commentId}`, { kind: "add-comment", commentId, anchor, body }),
+		decide: () => submit("op_decide", { kind: "decide", decision: "comment", body: "Fine." }),
+		async draft(body: string) {
+			const drafts = `/api/local/reviews/${session.reviewId}/drafts`;
+			expect((await session.call(drafts, "PUT", { anchor, body })).status).toBe(204);
+		},
+		sync: async () => JSON.parse((await session.call("/api/local/sync")).text),
+	};
+}
+
+const kindsThere = async () => (await hosted.events()).map(({ action }) => action.kind);
+const until = (check: () => Promise<void> | void) =>
+	vi.waitFor(check, { timeout: 20_000, interval: 20 });
+/** Whether anything of a review was sent. */
+const sentAny = () =>
+	service.paths().some((path) => /\/(comparisons|runs|artifacts|complete|events)\b/.test(path));
+/** How many actions the logs on this machine hold that aren't on the service. */
+function waiting(): number {
+	return globSync(join(data, "*/log.sqlite")).reduce((sum, path) => {
+		const log = new DatabaseSync(path, { readOnly: true });
+		try {
+			return sum + Number(log.prepare("SELECT count(*) AS count FROM operations").get()?.count);
+		} finally {
+			log.close();
+		}
+	}, 0);
+}
+
+test("C1: one run in a terminal signs in and shares", { timeout: TIME_LIMIT }, async () => {
+	const { command, page } = await shareFirst();
+	await command.printed(/The review is shared\./);
+	expect(page.status).toBe(303);
+	expect(service.paths()).toContain(CODE_PATH);
+	expect(hosted.manifests()[0]?.comparison.head).toBe(head);
+
+	const places = [
+		"Sign in to share this review?",
+		"Signed in as Ada.",
+		"Name the first one",
+		`Pull request  #${PULL}`,
+		"Never sent: source files",
+		"Share this review",
+		"Open the review:",
+		"Under structured-evidence, 3 items of this review are withheld:",
+		"The review is shared.",
+	].map((text) => command.output().indexOf(text));
+	expect(places, command.output()).toEqual([...places].sort((a, b) => a - b));
+	expect(places).not.toContain(-1);
+	await command.stop();
+});
+
+test(
+	"C10: what is submitted arrives by itself, and nothing else does",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { command, page } = await shareFirst();
+		await page.draft(DRAFT);
+		await page.mark();
+		await page.comment("Is this rounded twice?");
+		await page.decide();
+		await until(async () => {
+			expect(await kindsThere()).toEqual(["mark-file", "add-comment", "decide"]);
+		});
+		await command.stop();
+
+		const [credential = "none"] = service.issued;
+		expect(keychain.secrets()).toEqual([credential]);
+		const secret = credential.split(".")[1] ?? "none";
+		const bodies = service.requests.map(({ body }) => body).join("\n");
+		expect(bodies).toContain("Is this rounded twice?");
+		expect(bodies).not.toContain(DRAFT);
+		expect(bodies).not.toContain("export const");
+		for (const { path, headers, body } of service.requests) {
+			const { authorization = "", ...others } = headers;
+			expect(JSON.stringify([path, others, body])).not.toContain(secret);
+			expect([`Bearer ${credential}`, ""]).toContain(authorization);
+		}
+		expect(command.output()).not.toContain(DRAFT);
+		expect(command.output()).not.toContain(secret);
+		for (const path of globSync(join(data, "**/*"), { withFileTypes: true })) {
+			if (path.isFile()) {
+				const held = readFileSync(join(path.parentPath, path.name), "latin1");
+				expect(held.includes(secret), path.name).toBe(false);
+			}
+		}
+	},
+);
+
+test(
+	"C12: work done while the service is stopped is sent by the next run, once",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const first = await shareFirst();
+		await first.command.printed(/The review is shared\./);
+		await first.command.stop();
+		await service.stop();
+
+		const alone = runSilent();
+		const page = await openPage(alone);
+		await page.mark();
+		await page.comment("Said while alone.");
+		expect((await page.read()).marks).toHaveLength(1);
+		const { output } = await alone.ended("SIGINT");
+		expect(output).toContain("can't be reached");
+		expect(output).toContain("2 actions wait on this machine for the next run.");
+		expect([waiting(), await kindsThere()]).toEqual([2, []]);
+
+		await service.restart();
+		const back = runSilent();
+		await until(async () => expect(await kindsThere()).toEqual(["mark-file", "add-comment"]));
+		await until(() => expect(waiting()).toBe(0));
+		await back.ended("SIGINT");
+		const again = runSilent();
+		await again.printed(/The review is shared\./);
+		await again.ended("SIGINT");
+		expect(await kindsThere()).toEqual(["mark-file", "add-comment"]);
+	},
+);
+
+test(
+	"C12: a kill between a send and its answer sends nothing twice",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const first = await shareFirst();
+		await first.command.printed(/The review is shared\./);
+		await first.command.stop();
+
+		const killed = runSilent();
+		const page = await openPage(killed);
+		hosted.after = async ({ method, path }, response) => {
+			if (method === "POST" && path.endsWith("/events")) {
+				killed.child.kill("SIGKILL");
+			}
+			return response;
+		};
+		await page.comment("Sent before the kill.");
+		await killed.ended();
+		expect(killed.child.signalCode).toBe("SIGKILL");
+		expect([waiting(), await kindsThere()]).toEqual([1, ["add-comment"]]);
+
+		hosted.after = async (_request, response) => response;
+		const next = runSilent();
+		await until(() => expect(waiting()).toBe(0));
+		await next.ended("SIGINT");
+		expect(await kindsThere()).toEqual(["add-comment"]);
+	},
+);
+
+test.each([
+	["no service address", { MERGEMAP_SERVICE: "" }, false],
+	["nobody signed in", {}, false],
+	["no terminal to confirm in", {}, true],
+])(
+	"C17: with %s the local review opens, and nothing is sent",
+	{ timeout: TIME_LIMIT },
+	async (_, env, signsIn) => {
+		if (signsIn) {
+			const { code } = await runSilent({}, ["sign-in", "--no-open"]).ended();
+			expect(code).toBe(0);
+		}
+		service.requests.length = 0;
+		const command = runSilent(env);
+		const page = await openPage(command);
+		expect(page.status).toBe(303);
+		await page.mark();
+		await page.comment("Kept here.");
+		expect((await page.read()).marks).toHaveLength(1);
+		expect(await page.sync()).toMatchObject({ isSharing: false, items: [] });
+		await sleep(300);
+		const { output } = await command.ended("SIGINT");
+		expect(sentAny()).toBe(false);
+		expect(output).toContain("Open the review:");
+		expect(output).not.toMatch(/is shared|\[y\/N\]/);
+		expect([waiting(), hosted.runs.size, hosted.projects]).toEqual([2, 0, []]);
+	},
+);
+
+test(
+	"C20: the local page is told where the review and each action stand",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		let open: (() => void) | undefined;
+		const gate = new Promise<void>((resolve) => {
+			open = resolve;
+		});
+		hosted.after = async ({ path }, response) => {
+			if (path.endsWith("/complete")) {
+				await gate;
+			}
+			return response;
+		};
+		const { command, page } = await shareFirst();
+		await page.mark();
+		const { manifest } = await page.read();
+		const snapshot = { kind: "snapshot", id: manifest.snapshotId };
+		const before = await page.sync();
+		expect(before).toEqual({
+			isSharing: true,
+			signInNeeded: false,
+			items: [
+				{ ...snapshot, state: "pending" },
+				{ kind: "event", id: "op_mark", state: "pending" },
+			],
+		});
+		open?.();
+		await until(async () =>
+			expect(await page.sync()).toMatchObject({ items: [{ ...snapshot, state: "synced" }] }),
+		);
+		await until(async () => expect((await page.sync()).items).toHaveLength(1));
+		const secret = service.issued[0]?.split(".")[1] ?? "none";
+		expect(JSON.stringify([before, await page.sync()])).not.toContain(secret);
+		await command.stop();
+
+		const local = runSilent({ MERGEMAP_SERVICE: "" });
+		const alone = await openPage(local);
+		expect(await alone.sync()).toEqual({ isSharing: false, signInNeeded: false, items: [] });
+		await local.ended("SIGINT");
+	},
+);

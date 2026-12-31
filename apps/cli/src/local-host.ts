@@ -32,12 +32,14 @@ const blobsIn = ({ files, unchangedFiles }: SnapshotManifest): Set<string> =>
  * snapshot one run opened. Whoever serves it checks the session first, so every caller is `local`.
  *
  * @param report Takes an unexpected error.
+ * @param onEvent Told once an event is saved.
  */
 export function localHost(
 	store: Pick<LocalStore, "reviews" | "snapshots">,
 	repository: Pick<GitRepository, "text">,
 	{ reviewId, title, manifest, behaviorChanges }: OpenedReview,
 	report: (error: unknown) => void,
+	onEvent: () => void = () => {},
 ): ReviewHost<{ id: typeof LOCAL }> {
 	const { snapshotId, comparison } = manifest;
 	const blobs = blobsIn(manifest);
@@ -98,7 +100,8 @@ export function localHost(
 			if (id !== reviewId) {
 				return undefined;
 			}
-			return store.reviews.transaction(reviewId, (held) =>
+			let isAppended = false;
+			const result = await store.reviews.transaction(reviewId, (held) =>
 				work({
 					// Once another run has moved the review on, nothing can be written from this one.
 					snapshotId: held.snapshotId === snapshotId ? snapshotId : NO_SNAPSHOT,
@@ -106,9 +109,18 @@ export function localHost(
 					marks: held.marks,
 					events: held.events,
 					eventOf: (operationId) => held.eventOf({ actorId: viewer.id, operationId }),
-					append: held.append,
+					async append(event) {
+						const appended = await held.append(event);
+						isAppended = true;
+						return appended;
+					},
 				}),
 			);
+			// Only now, since the event isn't in the log before the transaction ends.
+			if (isAppended) {
+				onEvent();
+			}
+			return result;
 		},
 	};
 }

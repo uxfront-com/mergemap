@@ -14,7 +14,7 @@ import { dataFolder } from "./data-folder";
 import { CommandError, messageOf } from "./error";
 import { isOwn, isPrefetch, isSecret, newSecret } from "./guard";
 import { readCommand, readOptions } from "./options";
-import { askYesNo, complain, printable, say } from "./terminal";
+import { askNumber, askText, askYesNo, complain, printable, say } from "./terminal";
 import { startTimes } from "./times";
 
 test("C1: reads the arguments, and says how to use the ones it takes", () => {
@@ -49,6 +49,22 @@ test("C1: reads the two account commands, and leaves every other line to a revie
 		["signin"],
 	]) {
 		expect(() => readCommand(wrong)).toThrow("mergemap sign-out [--discard-unsent]");
+	}
+});
+
+test("reads the pull request and the policy to share under, and refuses what is neither", () => {
+	expect(readOptions(["--pull", "12", "--policy", "metadata-only"])).toMatchObject({
+		pull: 12,
+		policy: "metadata-only",
+	});
+	expect(readOptions(["--pull=#7"]).pull).toBe(7);
+	for (const wrong of ["", "0", "-1", "1.5", "1e3", "twelve", "9".repeat(10)]) {
+		expect(() => readOptions([`--pull=${wrong}`]), wrong).toThrow("the number of a pull request");
+	}
+	for (const wrong of ["", "everything", "toString", "Metadata-only"]) {
+		expect(() => readOptions([`--policy=${wrong}`]), wrong).toThrow(
+			"metadata-only, structured-evidence, selective-source, full-analysis",
+		);
 	}
 });
 
@@ -209,6 +225,38 @@ test("C14: only a yes is a yes, and Ctrl+C or the end of the input ends the ques
 		const waiting = askYesNo("Sign out?", controller.signal);
 		controller.abort();
 		await expect(waiting).rejects.toMatchObject({ name: "AbortError" });
+	} finally {
+		vi.restoreAllMocks();
+	}
+});
+
+test("a number and a line are asked for one after the other, also past the end of the input", async () => {
+	const { signal } = new AbortController();
+	const out = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+	const stdin = new PassThrough();
+	vi.spyOn(process, "stdin", "get").mockReturnValue(stdin as never);
+	try {
+		const number = askNumber("Which? ", 3, signal);
+		for (const typed of ["0\n", "4\n", "two\n", "\n", " 3 \n"]) {
+			stdin.write(typed);
+			// A person types one line for each question.
+			await new Promise((resolve) => {
+				setTimeout(resolve, 5);
+			});
+		}
+		expect(await number).toBe(3);
+		expect(out.mock.calls.map(([text]) => text)).toEqual([
+			"Which? ",
+			...Array<string>(4).fill("Type a number from 1 to 3: "),
+		]);
+		const text = askText("Name? ", signal);
+		stdin.write("  Order Desk \n");
+		expect(await text).toBe("Order Desk");
+		const last = askNumber("Which? ", 3, signal);
+		stdin.end();
+		expect(await last).toBeUndefined();
+		expect(await askText("Name? ", signal)).toBeUndefined();
+		expect(await askYesNo("Share?", signal)).toBe(false);
 	} finally {
 		vi.restoreAllMocks();
 	}
