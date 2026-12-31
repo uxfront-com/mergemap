@@ -1,6 +1,6 @@
 import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
-import { createApp, ref } from "vue";
+import { createApp, ref, watch } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
 import { NotFoundError, NotSavedError } from "../review/provider";
@@ -322,4 +322,36 @@ test("a finding's status is read again when what is sent changes", async () => {
 
 	items.value = [];
 	await vi.waitFor(() => expect([...findings.resolved]).toEqual(["ev_two"]));
+});
+
+test("a slow read of a finding's status never undoes what was done after it began", async () => {
+	const provider = inMemory([madeUpReview()]);
+	const items = ref<Array<SyncItem>>();
+	const read = vi.fn(provider.work.read);
+	const { reviews, findings } = await storesAt("/reviews/review", {
+		...provider,
+		work: { ...provider.work, read },
+		sync: { items, signInNeeded: ref(false) },
+	});
+	await reviews.open("review");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	const before = await provider.work.read(madeUpReview(), "cmp_1");
+	const slow = Promise.withResolvers<typeof before>();
+	const calls = read.mock.calls.length;
+	read.mockReturnValueOnce(slow.promise);
+	/** Every status the page had, even for a moment. */
+	const seen: Array<Array<string>> = [];
+	watch(
+		() => [...findings.resolved],
+		(resolved) => void seen.push(resolved),
+		{ flush: "sync" },
+	);
+
+	items.value = [];
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 1));
+	await findings.setResolved("ev_two", true);
+	slow.resolve(before);
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 2));
+	expect(seen).not.toContainEqual([]);
+	expect([...findings.resolved]).toEqual(["ev_two"]);
 });

@@ -3,7 +3,7 @@ import { openRepository } from "@mergemap/git";
 import { createRepository, useHome } from "@mergemap/git/test-support";
 import type { Entry } from "@mergemap/git/test-support";
 import { contextDigest, splitLines } from "@mergemap/review";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 
 import type { DescribedSection } from "./descriptions";
 import type { SnapshotDraft } from "./draft";
@@ -439,6 +439,37 @@ describe("a finding", () => {
 		expect(await snapshots.evidence(manifest.snapshotId)).toEqual(evidence);
 	});
 
+	test("has the head commit's time, and not the base's", async () => {
+		onTestFinished(() => void vi.unstubAllEnvs());
+		const repository = createRepository();
+		vi.stubEnv("GIT_COMMITTER_DATE", "2020-01-01T00:00:00Z");
+		const base = repository.commit({ ...owned, "a.ts": code, ...cites });
+		vi.stubEnv("GIT_COMMITTER_DATE", "2021-02-03T04:05:06Z");
+		const head = repository.commit({ ...owned, "a.ts": "one\n", ...cites }, base);
+		const draft = await draftOf(repository, base, head);
+		const { snapshots } = await temporaryStore();
+		const { evidence } = await draft.finish(answerTo(draft), snapshots);
+		expect(evidence.map(({ recordedAt }) => recordedAt)).toEqual(["2021-02-03T04:05:06.000Z"]);
+	});
+
+	test("opens every place that its name had", async () => {
+		const text = { [path]: jobs("[It](/a.ts#go).") };
+		const { findings } = await compare(
+			{ "a.ts": code, ...text },
+			{ "a.ts": "x\n", ...text },
+			{
+				at: "a.ts",
+				side: "old",
+				names: [
+					["go", 0, 3],
+					["go", 8, 13],
+				],
+			},
+			at("new", available),
+		);
+		expect(findings.map(([, ...places]) => places)).toEqual([["a.ts old 1-1", "a.ts old 3-3"]]);
+	});
+
 	test("has the same ID wherever its lines are, and however its link is written", async () => {
 		const ids = await Promise.all(
 			[
@@ -505,6 +536,18 @@ describe("a finding", () => {
 
 const links = (count: number) =>
 	Array.from({ length: count }, (_, n) => `[it](/a.ts#L${n + 1})`).join(" ");
+
+test("what was read of a file in one revision says nothing of the other", async () => {
+	const { problems } = await compare(
+		{ "a.ts": code, [path]: jobs("[It](/a.ts#go) before.") },
+		{ "a.ts": "x\n", [path]: jobs("After.") },
+		at("old", partial),
+		at("new", available),
+	);
+	expect(problems).toEqual([
+		`The citation \`/a.ts#go\` in the description \`${path}\` of the base revision has no link: Mergemap found no \`go\` in \`a.ts\`, and couldn't read all of it.`,
+	]);
+});
 
 test("2,000 citations are read in a revision, and each description past that is named", async () => {
 	const { changed, problems } = await compare(
