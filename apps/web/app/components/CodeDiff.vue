@@ -373,18 +373,23 @@ async function reveal(): Promise<void> {
 		takesFocus = false;
 		return;
 	}
+	const find = (selector: string) => section.value?.querySelector<HTMLElement>(selector);
+	const inBlock = find(".cited-lines tr[aria-current], .cited-lines .cited-reason");
 	const target =
-		section.value?.querySelector<HTMLElement>(
-			".cited-lines tr[aria-current], .cited-lines .cited-reason",
-		) ??
-		section.value?.querySelector<HTMLElement>("tr[data-cited]") ??
-		section.value?.querySelector<HTMLElement>(".evidence-note[aria-current], .cited-message");
-	target?.scrollIntoView({ block: "center" });
+		inBlock ?? find("tr[data-cited]") ?? find(".evidence-note[aria-current], .cited-message");
+	/** What's said of the place above its block, so both show from there. */
+	const above = inBlock && find(".diff-notes .evidence-note[aria-current], .cited-message");
+	if (above) {
+		above.scrollIntoView({ block: "start" });
+	} else {
+		target?.scrollIntoView({ block: "center" });
+	}
 	// The page puts the focus on `main` when a link from another tab led here.
 	const isArriving = document.activeElement === section.value?.closest("main");
 	if ((takesFocus || isArriving) && target) {
 		takesFocus = false;
-		target.focus({ preventScroll: true });
+		// Other notes can be between the two, and then the focus goes on to the lines.
+		target.focus({ preventScroll: !above });
 	} else if (takesFocus) {
 		// A statement can cite the whole file, which is no line of it.
 		takesFocus = false;

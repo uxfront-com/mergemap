@@ -4,6 +4,7 @@ import type { FileLines, LineRange } from "@mergemap/review";
 import { UiButton } from "@mergemap/ui";
 import { computed, onMounted, shallowRef } from "vue";
 
+import { lineName, missing } from "../review/address";
 import { citedText } from "../review/places";
 import { NotFoundError, NoTextError, RestrictedError } from "../review/provider";
 
@@ -39,6 +40,17 @@ const asked = computed((): LineRange => {
 	return around.endLine - around.startLine < MAX_LINES ? around : range;
 });
 
+/** What the lines that were asked for show. The ones around the range can be there without it. */
+function stateOf(found: FileLines): State {
+	return found.firstLine + found.lines.length > range.startLine
+		? { status: "ready", found }
+		: noLine();
+}
+/** Names the line that was cited, and not the first one that was asked for. */
+const noLine = (): State => ({
+	status: "missing",
+	message: missing("line", lineName({ side: range.side, number: range.startLine })),
+});
 function failureOf(error: unknown): State {
 	if (error instanceof NoTextError) {
 		return { status: "missing", message: `The text of ${path} isn't in this review.` };
@@ -48,7 +60,7 @@ function failureOf(error: unknown): State {
 		return { status: "missing", message };
 	}
 	if (error instanceof NotFoundError) {
-		return { status: "missing", message: error.message };
+		return noLine();
 	}
 	// oxlint-disable-next-line no-console -- the sentence on the page doesn't say why, and nothing else would.
 	console.error(`The lines of ${path} couldn't be loaded.`, error);
@@ -56,10 +68,7 @@ function failureOf(error: unknown): State {
 }
 async function show(): Promise<void> {
 	state.value = { status: "loading" };
-	state.value = await load(asked.value).then(
-		(found) => ({ status: "ready", found }) as const,
-		failureOf,
-	);
+	state.value = await load(asked.value).then(stateOf, failureOf);
 	emit("shown");
 }
 onMounted(show);
