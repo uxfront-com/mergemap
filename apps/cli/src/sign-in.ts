@@ -200,7 +200,8 @@ async function keep(
 	const { directory, signal } = tools;
 	const item = { service: origin, credentialId: randomUUID() };
 	try {
-		const account = await service.account(grant.credential, signal);
+		// The workspace's name can change, so the session has none.
+		const { workspaceName: _, ...account } = await service.account(grant.credential, signal);
 		if (earlier !== undefined && account.accountId !== earlier.accountId) {
 			throw otherAccount(earlier, account);
 		}

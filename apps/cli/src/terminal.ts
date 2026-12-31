@@ -38,37 +38,56 @@ export function endWithReader(): void {
 /** Whether there is a person to ask. */
 export const canAsk = (): boolean => process.stdin.isTTY && process.stdout.isTTY;
 
-/** Asks a yes or no question. Anything but a yes is a no. Fails once the signal is aborted. */
-export async function askYesNo(question: string, signal: AbortSignal): Promise<boolean> {
+/**
+ * The next line a person types, or nothing once the input has ended, like after Ctrl+D. Fails once
+ * the signal is aborted.
+ */
+async function nextLine(signal: AbortSignal): Promise<string | undefined> {
+	signal.throwIfAborted();
+	if (process.stdin.readableEnded) {
+		// It says so once, to the question before this one.
+		return undefined;
+	}
+	// Without `terminal`, Ctrl+C stays the signal it is.
 	const lines = createInterface({ input: process.stdin, terminal: false });
-	process.stdout.write(`${printable(question)} [y/N] `);
 	try {
-		// The input can end without a line, like after Ctrl+D.
-		const line = await Promise.race([
+		return await Promise.race([
 			once(lines, "line").then(([text]) => String(text)),
-			once(lines, "close", { signal }).then(() => ""),
+			once(lines, "close", { signal }).then(() => undefined),
 		]);
-		return /^\s*y(es)?\s*$/i.test(line);
 	} finally {
 		lines.close();
 	}
 }
 
-/** Asks for a number from 1 to `last`, again until it gets one. Nothing once the input ends. */
-export async function askNumber(question: string, last: number): Promise<number | undefined> {
-	// Without `terminal`, Ctrl+C stays the signal it is, which ends the command.
-	const lines = createInterface({ input: process.stdin, terminal: false });
-	process.stdout.write(question);
-	try {
-		for await (const line of lines) {
-			const number = /^\d+$/.test(line.trim()) ? Number(line) : 0;
-			if (number >= 1 && number <= last) {
-				return number;
-			}
-			process.stdout.write(`Type a number from 1 to ${last}: `);
+/** Asks a yes or no question. Anything but a yes is a no. Fails once the signal is aborted. */
+export async function askYesNo(question: string, signal: AbortSignal): Promise<boolean> {
+	process.stdout.write(`${printable(question)} [y/N] `);
+	return /^\s*y(es)?\s*$/i.test((await nextLine(signal)) ?? "");
+}
+
+/** Asks for one line of text. Nothing once the input ends. Fails once the signal is aborted. */
+export async function askText(question: string, signal: AbortSignal): Promise<string | undefined> {
+	process.stdout.write(printable(question));
+	return (await nextLine(signal))?.trim();
+}
+
+/**
+ * Asks for a number from 1 to `last`, again until it gets one. Nothing once the input ends. Fails
+ * once the signal is aborted.
+ */
+export async function askNumber(
+	question: string,
+	last: number,
+	signal: AbortSignal,
+): Promise<number | undefined> {
+	let line = await askText(question, signal);
+	while (line !== undefined) {
+		const number = /^\d+$/.test(line) ? Number(line) : 0;
+		if (number >= 1 && number <= last) {
+			return number;
 		}
-		return undefined;
-	} finally {
-		lines.close();
+		line = await askText(`Type a number from 1 to ${last}: `, signal);
 	}
+	return undefined;
 }

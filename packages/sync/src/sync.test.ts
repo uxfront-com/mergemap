@@ -10,17 +10,27 @@ import { markFile } from "@mergemap/review";
 import { expect, test, vi } from "vitest";
 
 import { PROJECTION_VERSION } from "./project";
-import { connectSync, pinPullRequest, SyncServiceError } from "./service";
+import {
+	bindRepository,
+	connectSync,
+	createProject,
+	listProjects,
+	pinPullRequest,
+	SyncServiceError,
+} from "./service";
 import { temporaryStore } from "./store-support";
+import { previewSync } from "./sync";
 import type { Item } from "./sync";
 import {
 	act,
 	answer,
+	behaviorOn,
 	commentOn,
 	connectTo,
 	credentials,
 	decide,
 	exampleManifest,
+	examplePull,
 	LOCAL_REVIEW,
 	markOn,
 	ORIGIN,
@@ -478,7 +488,12 @@ test.each<[string, () => Response, { retryAfter?: number }]>([
 
 	const result = await syncTo(hosted, store, manifest);
 
-	expect(result).toEqual({ items: expect.anything(), signInNeeded: false, ...more });
+	expect(result).toEqual({
+		items: expect.anything(),
+		signInNeeded: false,
+		sent: expect.anything(),
+		...more,
+	});
 	expect(summaryOf(result.items)).toEqual(["snap_local synced", "op_1 pending", "op_2 pending"]);
 	expect(hosted.requests.filter(isEvent)).toHaveLength(1);
 	expect((await store.pending.list()).actions).toHaveLength(2);
@@ -566,7 +581,12 @@ test("an event that got through before the snapshot moved is acknowledged, for i
 		snapshotId: sent.snapshotId,
 		action: decide("Theirs."),
 	});
-	hosted.move({ ...sent, snapshotId: "snap_newer" });
+	// Somebody pinned a later head and shared it.
+	hosted.move({
+		...sent,
+		snapshotId: "snap_newer",
+		comparison: { ...sent.comparison, id: "cmp_newer", head: "e".repeat(40) },
+	});
 
 	const { items } = await syncTo(hosted, store, manifest);
 
@@ -738,5 +758,200 @@ test.each([undefined, null, {}, { data: null }])(
 		};
 		await syncTo(hosted, store, manifest);
 		expect(hosted.manifests()[0]?.files[0]?.newPath).toBe("withheld/file-1");
+	},
+);
+
+const strict = "metadata-only";
+const wide = "structured-evidence";
+
+/** Which of the two reports a review shows, by its first file's path. */
+async function shownBy(hosted: StandIn): Promise<string> {
+	const { manifest, behaviorChanges } = await hosted.shown();
+	const isWide = manifest.files[0]?.newPath === "src/orders/refund.ts";
+	expect(behaviorChanges).toHaveLength(isWide ? 1 : 0);
+	return isWide ? wide : strict;
+}
+
+test.each([[[strict, wide, strict]], [[wide, strict, wide]], [[wide, strict, wide, strict, wide]]])(
+	"C13: after %j the service shows the last report",
+	async (policies) => {
+		const { hosted, store, manifest } = await setUp();
+		const behaviorChanges = [behaviorOn(manifest)];
+		for (const [index, localPolicy] of policies.entries()) {
+			const { items } = await syncTo(hosted, store, manifest, { localPolicy, behaviorChanges });
+			expect(summaryOf(items)).toEqual(["snap_local synced"]);
+			expect(await shownBy(hosted)).toBe(localPolicy);
+			expect(hosted.manifests()).toHaveLength(index + 1);
+		}
+	},
+);
+
+test("C13: a crash in the last run, and a repeat, still give it one report", async () => {
+	const { hosted, store, manifest } = await setUp();
+	const sync = (localPolicy: string) =>
+		syncTo(hosted, store, manifest, { localPolicy, behaviorChanges: [behaviorOn(manifest)] });
+	await sync(strict);
+	await sync(wide);
+	// The third run is started, and the process ends before its completion.
+	hosted.before = ({ path }) => (path.endsWith("/complete") ? answer(503) : undefined);
+	await sync(strict);
+	expect(await shownBy(hosted)).toBe(wide);
+	const open = hosted.runs.size;
+
+	hosted.before = () => undefined;
+	await sync(strict);
+	await sync(strict);
+
+	expect(await shownBy(hosted)).toBe(strict);
+	expect(hosted.runs.size).toBe(open);
+	expect(hosted.manifests()).toHaveLength(3);
+});
+
+test("C13: another description alone is another report", async () => {
+	const { hosted, store, manifest } = await setUp();
+	const texts = ["It is paid once.", "It is paid twice.", "It is paid once."];
+	for (const proposedText of texts) {
+		await syncTo(hosted, store, manifest, {
+			behaviorChanges: [behaviorOn(manifest, { proposedText })],
+		});
+		expect((await hosted.shown()).behaviorChanges[0]?.proposedText).toBe(proposedText);
+	}
+	expect(hosted.manifests()).toHaveLength(3);
+});
+
+test("C13: a comparison that was pinned later keeps its place", async () => {
+	const { hosted, store, manifest } = await setUp();
+	await syncTo(hosted, store, manifest);
+	const [sent] = hosted.manifests();
+	if (sent === undefined) {
+		throw new Error("No snapshot arrived.");
+	}
+	hosted.move({
+		...sent,
+		snapshotId: "snap_newer",
+		comparison: { ...sent.comparison, id: "cmp_2" },
+	});
+
+	expect(summaryOf((await syncTo(hosted, store, manifest)).items)).toEqual(["snap_local synced"]);
+	expect((await hosted.shown()).manifest.snapshotId).toBe("snap_newer");
+});
+
+test("runs that are all completed end in a conflict, and never go on for good", async () => {
+	const { hosted, store, manifest } = await setUp();
+	await syncTo(hosted, store, manifest);
+	hosted.before = ({ path }) =>
+		path.endsWith("/runs")
+			? Response.json({ runId: "run", status: "completed", lease: null })
+			: undefined;
+
+	expect(summaryOf((await syncTo(hosted, store, manifest, { localPolicy: strict })).items)).toEqual(
+		["snap_local failed conflict"],
+	);
+	expect(hosted.to(/runs$/).length).toBeLessThan(200);
+});
+
+test.each([{}, { manifest: null }, { manifest: {} }])(
+	"a review that answers %j isn't one that shows the snapshot",
+	async (document) => {
+		const { hosted, store, manifest } = await setUp();
+		await syncTo(hosted, store, manifest);
+		hosted.before = ({ method, path }) =>
+			method === "GET" && path.endsWith("/hosted_1") ? Response.json(document) : undefined;
+		expect(summaryOf((await syncTo(hosted, store, manifest)).items)).toEqual([
+			"snap_local pending",
+		]);
+	},
+);
+
+test("the next call of a run sends its events alone, unless the review or a policy is another", async () => {
+	const { hosted, store, manifest } = await setUp();
+	const pinned = await pinPullRequest(connectTo(hosted), pull);
+	const { sent } = await syncTo(hosted, store, manifest, { pinned });
+	// Somebody else shares the same comparison under another policy meanwhile.
+	await syncTo(hosted, store, manifest, { pinned, localPolicy: strict });
+	const before = hosted.requests.length;
+	await act(store, manifest, decide("Looks right."));
+
+	const next = await syncTo(hosted, store, manifest, { pinned, sent });
+
+	expect(summaryOf(next.items)).toEqual(["snap_local synced", "op_1 synced"]);
+	expect(next.sent).toEqual(sent);
+	expect(hosted.requests.slice(before).map(({ path }) => path.split("/").at(-1))).toEqual([
+		"events",
+	]);
+	expect(await shownBy(hosted)).toBe(strict);
+
+	const behaviorChanges = [behaviorOn(manifest)];
+	const other = await syncTo(hosted, store, manifest, { pinned, sent, behaviorChanges });
+	expect(other.sent).not.toEqual(sent);
+	expect(await shownBy(hosted)).toBe(wide);
+});
+
+test("a review under other local IDs is sent whole, under the pinned ones", async () => {
+	const { hosted, store } = await setUp();
+	const manifest = await exampleManifest({}, { ...examplePull, repositoryId: "repo_local" });
+	await act(
+		store,
+		manifest,
+		markOn(manifest),
+		commentOn(manifest, "Is this rounded twice?"),
+		decide("Looks right."),
+	);
+
+	const { items } = await syncTo(hosted, store, manifest);
+
+	expect(items.map(({ state }) => state)).toEqual(Array(4).fill("synced"));
+	expect(hosted.bodies()).not.toContain("repo_local");
+	expect(hosted.bodies()).not.toContain(manifest.comparison.id);
+});
+
+test("a preview gives what a sync goes by, and asks the service nothing", async () => {
+	const { hosted, store, manifest } = await setUp();
+	const pinned = await pinPullRequest(connectTo(hosted), pull);
+	const review = {
+		reviewId: LOCAL_REVIEW,
+		manifest,
+		behaviorChanges: [behaviorOn(manifest, { proposedText: "return total" })],
+	};
+	const before = hosted.requests.length;
+	for (const localPolicy of [strict, "full-analysis"]) {
+		const preview = await previewSync({ pinned, localPolicy, review });
+		expect(hosted.requests).toHaveLength(before);
+		expect(preview).toMatchObject({ policy: localPolicy === strict ? strict : wide });
+		const { items } = await syncTo(await standIn(), store, manifest, {
+			localPolicy,
+			behaviorChanges: review.behaviorChanges,
+		});
+		expect("withheld" in preview && preview.withheld).toEqual(items[0]?.withheld);
+	}
+	const elsewhere = { ...pinned, comparison: { ...pinned.comparison, head: "e".repeat(40) } };
+	expect(await previewSync({ pinned: elsewhere, localPolicy: wide, review })).toEqual({
+		failed: "not-on-pull-request",
+	});
+});
+
+test("projects are listed, created and bound", async () => {
+	const { hosted } = await setUp();
+	const service = connectTo(hosted);
+	expect(await listProjects(service, "workspace_1")).toEqual([]);
+	const project = await createProject(service, "workspace_1", "Widgets");
+	expect(project).toEqual({ id: "project_1", name: "Widgets" });
+	expect(await listProjects(service, "workspace_1")).toEqual([project]);
+	expect(await bindRepository(service, project.id, "acme/widgets")).toBe(
+		"binding_project_1_acme/widgets",
+	);
+	expect(await bindRepository(service, project.id, "acme/widgets")).toBe(
+		"binding_project_1_acme/widgets",
+	);
+});
+
+test.each([{}, { projects: {} }, { projects: [null] }, { projects: [{ id: "a" }] }])(
+	"a list of projects like %j is an error",
+	async (document) => {
+		const { hosted } = await setUp();
+		hosted.before = () => Response.json(document);
+		await expect(listProjects(connectTo(hosted), "workspace_1")).rejects.toBeInstanceOf(
+			SyncServiceError,
+		);
 	},
 );

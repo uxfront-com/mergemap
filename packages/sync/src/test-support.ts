@@ -5,9 +5,10 @@ import type { Fetch } from "@mergemap/api/client";
 import { madeUpReview } from "@mergemap/api/made-up-review";
 import { headersOf, memoryHost } from "@mergemap/api/memory-host";
 import type { MemoryUser } from "@mergemap/api/memory-host";
-import { readSnapshotManifest, SCHEMA_VERSION } from "@mergemap/contracts";
+import { readSnapshotManifest, SCHEMA_VERSION, validate } from "@mergemap/contracts";
 import type {
 	Anchor,
+	BehaviorChange,
 	Capabilities,
 	Comparison,
 	FileChange,
@@ -22,7 +23,7 @@ import { Hono } from "hono";
 import { connectSync, pinPullRequest } from "./service";
 import type { Pinned, SyncService } from "./service";
 import { syncReview } from "./sync";
-import type { Item } from "./sync";
+import type { Item, SentSnapshot } from "./sync";
 
 // The part of the test support that needs no Vitest, so a child process can use it too.
 
@@ -294,6 +295,36 @@ export async function act(
 	});
 }
 
+/** A run as the stand-in keeps it. */
+interface HeldRun {
+	comparisonId: string;
+	attempt: number;
+	/** Each upload's changes, by its digest. */
+	uploads: Map<string, { size: number; changes: Array<BehaviorChange> }>;
+	manifest?: SnapshotManifest;
+	behaviorChanges?: Array<BehaviorChange>;
+}
+
+/** How many uploads the real service takes in one run. */
+export const MAX_UPLOADS = 16;
+
+/** A change of a description, on the example's first file. */
+export const behaviorOn = (
+	{ files }: SnapshotManifest,
+	fields: Partial<BehaviorChange> = {},
+): BehaviorChange => ({
+	id: "bc_local",
+	entity: { kind: "file", id: files[0]?.fileId ?? "" },
+	sectionId: ":intro",
+	baseText: "A refund is paid at once.",
+	proposedText: "A refund is paid within a day.",
+	origin: "authored",
+	evidenceIds: [],
+	verification: "unverified",
+	anchors: [],
+	...fields,
+});
+
 /** A request as the stand-in got it. */
 export interface Received {
 	method: string;
@@ -302,7 +333,7 @@ export interface Received {
 	body: string;
 }
 
-const refusal = (status: 400 | 401 | 404 | 409 | 503, code: string) =>
+const refusal = (status: 400 | 401 | 404 | 409 | 503, code: string): Response =>
 	Response.json({ code, message: "SERVER WORDS" }, { status });
 
 export const answer = (status: number, headers: Record<string, string> = {}): Response =>
@@ -310,34 +341,60 @@ export const answer = (status: number, headers: Record<string, string> = {}): Re
 
 /**
  * The hosted service, in memory: the review API on a host that deduplicates, with made-up routes
- * that pin, start and complete as the real ones do.
+ * that create a project, bind, pin, start, upload and complete as the real ones do.
  */
 export async function standIn({
 	policy = "structured-evidence",
 	readPull = () => examplePull,
+	repositories,
 }: {
 	policy?: unknown;
-	/** The pull request as the provider sees it now, or nothing when it can't be reached. */
-	readPull?: () => PullRequest | undefined;
+	/**
+	 * A pull request as the provider sees it now. Nothing when the provider can't be reached, and
+	 * `none` when it has no such pull request.
+	 */
+	readPull?: (pullNumber: number) => PullRequest | "none" | undefined;
+	/** The repositories that the person and the GitHub App both reach. All of them, by default. */
+	repositories?: Array<string>;
 } = {}) {
-	const host = memoryHost([{ ...(await madeUpReview(HOSTED_REVIEW)), title: "Hosted" }]);
+	const memory = memoryHost([{ ...(await madeUpReview(HOSTED_REVIEW)), title: "Hosted" }]);
+	let behaviorChanges: Array<BehaviorChange> = [];
+	const host: typeof memory = {
+		...memory,
+		review: async (...asked) => {
+			const held = await memory.review(...asked);
+			return held && { ...held, behaviorChanges };
+		},
+	};
 	const comparisons = new Map<string, Comparison>();
-	const runs = new Map<
-		string,
-		{ comparisonId: string; attempt: number; manifest?: SnapshotManifest }
-	>();
+	const runs = new Map<string, HeldRun>();
+	const projects: Array<{ id: string; name: string }> = [];
+	/** The repository of each binding, by the binding's ID. */
+	const bindings = new Map<string, string>();
 	const requests: Array<Received> = [];
 
 	const service = {
 		requests,
+		projects,
+		bindings,
+		/** The workspace's policy, which its owner can change at any time. */
+		policy,
 		/** Every body it got, put together. */
 		bodies: (): string => requests.map(({ body }) => body).join("\n"),
 		to: (path: RegExp): Array<Received> =>
 			requests.filter((it) => it.method === "POST" && path.test(it.path)),
-		/** The last manifest of a completed run. */
+		/** The manifest of each completed run. */
 		manifests: () => [...runs.values()].flatMap(({ manifest }) => manifest ?? []),
 		runs,
 		events: async () => (await host.events({ id: "user_1" }, HOSTED_REVIEW, 0))?.events ?? [],
+		/** What the review shows now. */
+		shown: async () => {
+			const held = await host.review({ id: "user_1" }, HOSTED_REVIEW);
+			if (held === undefined) {
+				throw new Error("The stand-in has no review.");
+			}
+			return held;
+		},
 		/** Another snapshot becomes the review's current one. */
 		move: (manifest: SnapshotManifest) => host.move(HOSTED_REVIEW, manifest),
 		/** How many leases are expired by the time they're used. */
@@ -349,8 +406,28 @@ export async function standIn({
 	};
 
 	const app = new Hono();
-	app.post("/api/v1/projects/:projectId/comparisons", (c) => {
-		const seen = readPull();
+	app.get("/api/v1/workspaces/:workspaceId/projects", (c) => c.json({ projects }));
+	app.post("/api/v1/workspaces/:workspaceId/projects", async (c) => {
+		const { name } = await c.req.json<{ name: string }>();
+		const project = { id: `project_${projects.length + 1}`, name };
+		projects.push(project);
+		return c.json(project, 201);
+	});
+	app.post("/api/v1/projects/:projectId/repositories", async (c) => {
+		const { repository } = await c.req.json<{ repository: string }>();
+		if (repositories?.includes(repository) === false) {
+			return refusal(404, "not_found");
+		}
+		const id = `binding_${c.req.param("projectId")}_${repository}`;
+		bindings.set(id, repository);
+		return c.json({ id, repositoryId: "repo_1" });
+	});
+	app.post("/api/v1/projects/:projectId/comparisons", async (c) => {
+		const { pullNumber } = await c.req.json<{ pullNumber: number }>();
+		const seen = readPull(pullNumber);
+		if (seen === "none") {
+			return refusal(404, "not_found");
+		}
 		if (seen === undefined) {
 			return refusal(503, "internal_error");
 		}
@@ -361,7 +438,7 @@ export async function standIn({
 			id,
 			reviewId: HOSTED_REVIEW,
 			comparison,
-			policy: { version: "1", data: policy },
+			policy: { version: "1", data: service.policy },
 		});
 	});
 	app.post("/api/v1/comparisons/:id/runs", async (c) => {
@@ -370,7 +447,7 @@ export async function standIn({
 			return refusal(404, "not_found");
 		}
 		const { operationId } = await c.req.json<{ operationId: string }>();
-		const run = runs.get(operationId) ?? { comparisonId, attempt: 1 };
+		const run: HeldRun = runs.get(operationId) ?? { comparisonId, attempt: 1, uploads: new Map() };
 		runs.set(operationId, run);
 		return c.json(
 			run.manifest === undefined
@@ -378,13 +455,41 @@ export async function standIn({
 				: { runId: operationId, status: "completed", lease: null },
 		);
 	});
+	app.put("/api/v1/runs/:id/artifacts/behavior-change/:digest", async (c) => {
+		const run = runs.get(c.req.param("id"));
+		if (run === undefined) {
+			return refusal(404, "not_found");
+		}
+		if (c.req.header("mergemap-lease") !== `lease_${run.attempt}` || run.manifest !== undefined) {
+			return refusal(409, "conflict");
+		}
+		const { digest } = c.req.param();
+		const text = await c.req.text();
+		const isKnown = run.uploads.has(digest);
+		if (
+			digest !== `sha256:${createHash("sha256").update(text).digest("hex")}` ||
+			(!isKnown && run.uploads.size >= MAX_UPLOADS)
+		) {
+			return refusal(400, "invalid_request");
+		}
+		run.uploads.set(digest, { size: Buffer.byteLength(text), changes: JSON.parse(text) });
+		return c.json({ kind: "behavior-change", digest });
+	});
 	app.post("/api/v1/runs/:id/complete", async (c) => {
 		const run = runs.get(c.req.param("id"));
 		const pinned = comparisons.get(run?.comparisonId ?? "");
 		if (run === undefined || pinned === undefined) {
 			return refusal(404, "not_found");
 		}
-		const { lease, manifest: document } = await c.req.json<{ lease: string; manifest: unknown }>();
+		const {
+			lease,
+			manifest: document,
+			artifacts = [],
+		} = await c.req.json<{
+			lease: string;
+			manifest: unknown;
+			artifacts?: Array<{ kind: string; digest: string; size: number }>;
+		}>();
 		if (lease !== `lease_${run.attempt}`) {
 			return refusal(409, "conflict");
 		}
@@ -401,7 +506,23 @@ export async function standIn({
 		if (sent !== JSON.stringify(fixed)) {
 			return refusal(400, "invalid_request");
 		}
+		const changes: Array<BehaviorChange> = [];
+		for (const { kind, digest, size } of artifacts) {
+			const upload = run.uploads.get(digest);
+			if (kind !== "behavior-change" || upload?.size !== size) {
+				return refusal(400, "invalid_request");
+			}
+			for (const change of upload.changes) {
+				const read = validate("behavior-change", change);
+				if (!read.ok) {
+					return refusal(400, "invalid_request");
+				}
+				changes.push(read.value);
+			}
+		}
 		run.manifest = manifest;
+		run.behaviorChanges = changes;
+		behaviorChanges = changes;
 		host.move(HOSTED_REVIEW, manifest);
 		return c.json({ runId: c.req.param("id"), snapshotId: manifest.snapshotId });
 	});
@@ -451,8 +572,16 @@ export async function syncTo(
 	{
 		localPolicy = "full-analysis",
 		pinned,
+		behaviorChanges = [],
+		sent,
 		onChange,
-	}: { localPolicy?: unknown; pinned?: Pinned; onChange?: (item: Item) => void } = {},
+	}: {
+		localPolicy?: unknown;
+		pinned?: Pinned;
+		behaviorChanges?: Array<BehaviorChange>;
+		sent?: SentSnapshot;
+		onChange?: (item: Item) => void;
+	} = {},
 ) {
 	const service = connectTo(hosted);
 	return syncReview({
@@ -460,8 +589,9 @@ export async function syncTo(
 		pinned: pinned ?? (await pinPullRequest(service, pull)),
 		localPolicy,
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges },
 		pending,
+		sent,
 		onChange,
 	});
 }

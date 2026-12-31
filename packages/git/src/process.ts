@@ -49,10 +49,10 @@ const variables = {
 };
 
 /** The caller's environment without its `GIT_*` variables, which could name another repository. */
-function environment(): NodeJS.ProcessEnv {
-	const kept = Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"));
-	return { ...Object.fromEntries(kept), ...variables };
-}
+export const withoutGitVariables = (): NodeJS.ProcessEnv =>
+	Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+
+const environment = (): NodeJS.ProcessEnv => ({ ...withoutGitVariables(), ...variables });
 
 async function isProgram(path: string): Promise<boolean> {
 	try {
@@ -87,39 +87,70 @@ export async function findProgram(name: string): Promise<string | undefined> {
 const cannotStart = (error: unknown): GitError =>
 	new GitError("failed", `Git could not be started: ${String(error)}`);
 
-function start(
+/** Ends a process with all it started, like the `ssh` of a Git command. */
+function endGroup(pid: number): void {
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch {
+		// It ended by itself meanwhile.
+	}
+}
+
+/** How a call runs, where it isn't as usual. */
+interface CallOptions {
+	/** The folder it runs in. The caller's own, by default. */
+	cwd?: string;
+	/** Whether it gets a session of its own, which has no terminal and ends as a whole. */
+	isAlone?: boolean;
+	timeLimit?: number;
+	/** Ends the call once it's aborted. */
+	signal?: AbortSignal;
+}
+
+export function start(
 	program: string,
 	args: Array<string>,
 	env: NodeJS.ProcessEnv,
 	input: string,
 	receive: (chunk: Buffer) => void,
+	{ cwd, isAlone = false, timeLimit = TIME_LIMIT_MS, signal }: CallOptions = {},
 ): Promise<Exit> {
 	return new Promise((settle, reject) => {
 		let child: ChildProcessWithoutNullStreams;
 		try {
-			child = spawn(program, args, { env });
+			child = spawn(program, args, { env, cwd, detached: isAlone });
 		} catch (error) {
 			// Node throws for arguments that are too long, and emits its other reasons.
 			reject(cannotStart(error));
 			return;
 		}
 		child.on("error", (error) => reject(cannotStart(error)));
-		if (child.pid === undefined) {
+		const { pid } = child;
+		if (pid === undefined) {
 			// The error event says why, and the streams may not exist.
 			return;
 		}
-		const stop = (error: unknown) => {
+		const release = () => {
 			clearTimeout(timer);
-			child.kill("SIGKILL");
+			signal?.removeEventListener("abort", abort);
+		};
+		const stop = (error: unknown) => {
+			release();
+			if (isAlone) {
+				endGroup(pid);
+			} else {
+				child.kill("SIGKILL");
+			}
 			child.stdout.destroy();
 			child.stderr.destroy();
 			reject(error);
 		};
 		const timer = setTimeout(
-			() =>
-				stop(new GitError("timed-out", `Git gave no answer in ${TIME_LIMIT_MS / 1000} seconds.`)),
-			TIME_LIMIT_MS,
+			() => stop(new GitError("timed-out", `Git gave no answer in ${timeLimit / 1000} seconds.`)),
+			timeLimit,
 		);
+		const abort = () => stop(signal?.reason);
+		signal?.addEventListener("abort", abort, { once: true });
 		const stderr: Array<Buffer> = [];
 		child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
 		child.stdout.on("data", (chunk: Buffer) => {
@@ -133,7 +164,7 @@ function start(
 		child.stdin.on("error", () => {});
 		child.stdin.end(input);
 		child.on("close", (status) => {
-			clearTimeout(timer);
+			release();
 			settle({ status, stderr: Buffer.concat(stderr).toString().trim() });
 		});
 	});

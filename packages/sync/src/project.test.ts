@@ -1,7 +1,12 @@
 import { createHash } from "node:crypto";
 
 import { readSnapshotManifest, validate } from "@mergemap/contracts";
-import type { ReviewAction, ReviewEvent, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	BehaviorChange,
+	ReviewAction,
+	ReviewEvent,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 import { behaviorDigest, patchDigest } from "@mergemap/review";
 import { expect, test } from "vitest";
 
@@ -11,6 +16,7 @@ import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
 import {
 	act,
+	behaviorOn,
 	commentOn,
 	connectTo,
 	decide,
@@ -61,9 +67,18 @@ function withUnknownFields<T>(value: T): T {
 	);
 }
 
-const project = async (manifest: SnapshotManifest, policy: DataPolicy) => {
+const project = async (
+	manifest: SnapshotManifest,
+	policy: DataPolicy,
+	behaviorChanges: Array<BehaviorChange> = [],
+) => {
 	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
-	const projected = await projectSnapshot(manifest, pinned.comparison, policy, fileIdsOf(manifest));
+	const projected = await projectSnapshot(
+		{ manifest, behaviorChanges },
+		pinned.comparison,
+		policy,
+		fileIdsOf(manifest, pinned.comparison),
+	);
 	if ("failed" in projected) {
 		throw new Error(projected.failed);
 	}
@@ -90,8 +105,14 @@ const actionsOn = (manifest: SnapshotManifest): Array<ReviewAction> => [
 	decide("Looks right."),
 ];
 
-const sentEvents = (manifest: SnapshotManifest, events: Array<ReviewEvent>) =>
-	Promise.all(events.map((event) => projectEvent(event, "snap_sent", fileIdsOf(manifest))));
+async function sentEvents(manifest: SnapshotManifest, events: Array<ReviewEvent>) {
+	const scope = {
+		local: { manifest, behaviorChanges: [] },
+		sent: await project(manifest, "full-analysis"),
+		fileIds: fileIdsOf(manifest, manifest.comparison),
+	};
+	return Promise.all(events.map((event) => projectEvent(event, scope)));
+}
 
 const comparisonFields = [
 	"comparison.base",
@@ -434,9 +455,11 @@ test("a file has one ID under every policy, and identical files have two", async
 test("the same change in another comparison has another ID", async () => {
 	const local = await exampleManifest();
 	const elsewhere = await exampleManifest({}, { ...examplePull, head: "e".repeat(40) });
-	const here = new Set(fileIdsOf(local).local.keys());
+	const here = new Set(fileIdsOf(local, local.comparison).local.keys());
 	expect(here.size).toBe(6);
-	expect([...fileIdsOf(elsewhere).local.keys()].filter((id) => here.has(id))).toEqual([]);
+	expect(
+		[...fileIdsOf(elsewhere, elsewhere.comparison).local.keys()].filter((id) => here.has(id)),
+	).toEqual([]);
 });
 
 test("a comment keeps the state of its anchor", async () => {
@@ -489,10 +512,10 @@ test.each(["", "0.1.0 beta", "secret\nline", "a".repeat(201)])(
 		const analyzers = [{ id: "typescript", version }];
 		expect(
 			await projectSnapshot(
-				{ ...local, analyzers },
+				{ manifest: { ...local, analyzers }, behaviorChanges: [] },
 				pinned.comparison,
 				"full-analysis",
-				fileIdsOf(local),
+				fileIdsOf(local, pinned.comparison),
 			),
 		).toEqual({ failed: "unusable-id" });
 	},
@@ -502,11 +525,6 @@ test.each(["", "0.1.0 beta", "secret\nline", "a".repeat(201)])(
 const TEXT_ID = "a line of text";
 
 test.each<[string, (local: SnapshotManifest) => Partial<SnapshotManifest>]>([
-	["comparison.id", ({ comparison }) => ({ comparison: { ...comparison, id: TEXT_ID } })],
-	[
-		"comparison.repositoryId",
-		({ comparison }) => ({ comparison: { ...comparison, repositoryId: TEXT_ID } }),
-	],
 	[
 		"comparison.engineVersion",
 		({ comparison }) => ({ comparison: { ...comparison, engineVersion: TEXT_ID } }),
@@ -533,7 +551,12 @@ test.each<[string, (local: SnapshotManifest) => Partial<SnapshotManifest>]>([
 	const local = { ...example, ...change(example) };
 	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
 	expect(
-		await projectSnapshot(local, pinned.comparison, "full-analysis", fileIdsOf(local)),
+		await projectSnapshot(
+			{ manifest: local, behaviorChanges: [] },
+			pinned.comparison,
+			"full-analysis",
+			fileIdsOf(local, pinned.comparison),
+		),
 	).toEqual({ failed: "unusable-id" });
 });
 
@@ -553,9 +576,22 @@ test.each<[string, (local: SnapshotManifest) => ReviewEvent]>([
 	expect(await sentEvents(local, [eventIn(local)])).toEqual([{ failed: "unusable-id" }]);
 });
 
+test("a comparison under another ID of its repository is sent under the pinned one's", async () => {
+	const local = await exampleManifest({}, { ...examplePull, repositoryId: "repo_local" });
+	const { comparison: pinned } = await exampleManifest();
+	expect(local.comparison.id).not.toBe(pinned.id);
+	expect(isPinned(local.comparison, pinned)).toBe(true);
+
+	const { manifest } = await project(
+		{ ...local, comparison: { ...local.comparison, id: TEXT_ID, repositoryId: TEXT_ID } },
+		"full-analysis",
+	);
+	expect(manifest.comparison).toMatchObject({ id: pinned.id, repositoryId: "repo_1" });
+	expect(manifest.edges[0]?.anchors[0]?.comparisonId).toBe(pinned.id);
+	expect(JSON.stringify(manifest)).not.toContain(TEXT_ID);
+});
+
 test.each([
-	["ID", { id: "cmp_other" }],
-	["repository", { repositoryId: "repo_other" }],
 	["base", { base: "e".repeat(40) }],
 	["head", { head: "e".repeat(40) }],
 ])("a comparison with another %s isn't the pinned one", async (_, fields) => {
@@ -564,11 +600,46 @@ test.each([
 	expect(isPinned({ ...comparison, ...fields }, comparison)).toBe(false);
 });
 
-test("a mark carries the digest of no behavior, since none is sent with it", async () => {
+test("a mark that is outdated here, and one that isn't, are the same on the service", async () => {
 	const local = await exampleManifest();
-	const [sent] = await sentEvents(local, [eventOf(local, markOn(local))]);
-	expect(sent).toMatchObject({
-		request: { action: { kind: "mark-file", contextDigest: await behaviorDigest([]) } },
+	const mark = markOn(local);
+	const none = await behaviorDigest([]);
+	const [outdated, current] = await sentEvents(local, [
+		eventOf(local, mark),
+		eventOf(local, {
+			kind: "mark-file",
+			fileId: local.files[0]?.fileId ?? "",
+			contextDigest: none,
+		}),
+	]);
+	expect(outdated).toMatchObject({
+		request: { action: { kind: "mark-file", contextDigest: `sha256:${"0".repeat(64)}` } },
+	});
+	expect(current).toMatchObject({
+		request: { action: { kind: "mark-file", contextDigest: none } },
+	});
+});
+
+test("a stand-in is never an ID that is really there", async () => {
+	const local = await exampleManifest({
+		systemId: "withheld-system-2",
+		subsystemId: "withheld-subsystem-1",
+	});
+	const [system] = local.systems;
+	const { manifest } = await project(
+		{
+			...local,
+			// The second one's stand-in would be the first one's own ID.
+			systems: [system!, { id: "password=hunter2", name: "Second" }],
+		},
+		"full-analysis",
+		[behaviorOn(local, { entity: { kind: "system", id: "withheld-system-4" } })],
+	);
+
+	expect(manifest.systems.map(({ id }) => id)).toEqual(["withheld-system-2", "withheld-system-6"]);
+	expect(manifest.subsystems[0]).toMatchObject({
+		id: "withheld-subsystem-1",
+		systemId: "withheld-system-2",
 	});
 });
 

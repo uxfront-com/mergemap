@@ -183,3 +183,38 @@ test("C13: a saved patch that the contract refuses is answered like one that was
 	expect(JSON.parse(text)).toMatchObject({ code: "unavailable", reason: "missing" });
 	expect(reports).toEqual([]);
 });
+
+test("tells of each saved event once it's in the log, and of nothing else", async () => {
+	const review = await madeUpReview();
+	const store = await temporaryStore();
+	await save(store, review, review.manifest);
+	const { reviewId, title, manifest } = review;
+	const counts: Array<Promise<number>> = [];
+	const count = async () => (await store.pending.list()).actions.length;
+	const host = localHost(
+		store,
+		{ text: async () => undefined },
+		{ reviewId, title, manifest, behaviorChanges: [] },
+		() => {},
+		() => void counts.push(count()),
+	);
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const send = async (operationId: string, snapshotId = manifest.snapshotId) => {
+		const { status } = await app.request(`/api/v1/reviews/${reviewId}/events`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				operationId,
+				snapshotId,
+				action: { kind: "decide", decision: "comment", body: "Fine." },
+			}),
+		});
+		return status;
+	};
+	expect([await send("op_1"), await send("op_2", "snap_other"), await send("op_1")]).toEqual([
+		201, 409, 200,
+	]);
+	expect(await Promise.all(counts)).toEqual([1]);
+	await send("op_3");
+	expect(await Promise.all(counts)).toEqual([1, 2]);
+});

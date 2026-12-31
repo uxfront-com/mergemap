@@ -279,6 +279,9 @@ importers:
       '@mergemap/sqlite':
         specifier: workspace:*
         version: link:../../packages/sqlite
+      '@mergemap/sync':
+        specifier: workspace:*
+        version: link:../../packages/sync
       '@mergemap/web':
         specifier: workspace:*
         version: link:../web

@@ -52,6 +52,32 @@ export function remoteKey(address: string, from: string): string {
 		: trimPath(resolve(from, address));
 }
 
+/** A repository on GitHub, as a remote's address names it. */
+export interface GitHubRepository {
+	/** Its owner and name, like `acme/widgets`. */
+	name: string;
+	/** Where to ask it for its refs, the way the remote does, over SSH or HTTPS. */
+	address: string;
+}
+
+const gitHubName = /^\/*([\w.-]+\/[\w.-]+)$/;
+
+/** The repository on github.com that an address names, or nothing for any other address. */
+export function gitHubRepositoryOf(address: string): GitHubRepository | undefined {
+	const url = address.includes("://") ? URL.parse(address) : null;
+	const path = url?.pathname ?? sshAddress.exec(address)?.groups?.path ?? "";
+	const [, name] = gitHubName.exec(trimPath(path)) ?? [];
+	if (name === undefined || !remoteKey(address, "/").startsWith("github.com/")) {
+		return undefined;
+	}
+	const isWeb = url !== null && /^https?:$/.test(url.protocol);
+	return {
+		name,
+		// Made anew, so no password in the remote's address goes along.
+		address: isWeb ? `https://github.com/${name}` : `ssh://git@github.com/${name}.git`,
+	};
+}
+
 /**
  * The repository's ID, the same in every clone of one remote. With no remote it's this
  * repository's own, the same in each of its worktrees.

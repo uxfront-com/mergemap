@@ -98,14 +98,6 @@ function problemsOf(page: Page): Array<string> {
 	const problems: Array<string> = [];
 	page.on("pageerror", ({ message }) => problems.push(message));
 	page.on("console", (message) => {
-		// The page asks for this route, and a command that doesn't sync has none. The browser logs its
-		// 404, which the page takes as no state. This goes once the command answers the route.
-		if (
-			new URL(message.location().url || page.url()).pathname === "/api/local/sync" &&
-			message.text().includes("status of 404")
-		) {
-			return;
-		}
 		if (message.type() === "error" || /content security policy/i.test(message.text())) {
 			problems.push(message.text());
 		}

@@ -7,7 +7,9 @@
 			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/analyzer/src/**"]
 		},
 		"test": {
-			"dependsOn": ["^test"]
+			"dependsOn": ["^test"],
+			// Its tests share the recorded review.
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/fixtures/**"]
 		}
 	}
 }

@@ -266,10 +266,10 @@ test("C4 withheld names and a patch that may not be read show as restricted", as
 		files: made.manifest.files.map((file) => ({ ...file, ownerIds: ["sub_src"] })),
 	};
 	const projected = await projectSnapshot(
-		local,
+		{ manifest: local, behaviorChanges: [] },
 		local.comparison,
 		"metadata-only",
-		fileIdsOf(local),
+		fileIdsOf(local, local.comparison),
 	);
 	if ("failed" in projected) {
 		throw new Error(projected.failed);

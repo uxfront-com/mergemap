@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { remoteKey, repositoryIdOf, reviewIdOf } from "./identity";
+import { gitHubRepositoryOf, remoteKey, repositoryIdOf, reviewIdOf } from "./identity";
 
 const from = "/work/checkout";
 const keyOf = (address: string): string => remoteKey(address, from);
@@ -52,4 +52,31 @@ test("C14: the IDs hold a digest, and change with each part they're made of", ()
 	];
 	expect(new Set(reviews).size).toBe(4);
 	expect(reviews[0]).toMatch(/^rev_[0-9a-f]{32}$/);
+});
+
+test.each([
+	["https://github.com/acme/widgets.git", "https://github.com/acme/widgets"],
+	["https://someone:secret@GitHub.com:443/acme/widgets/", "https://github.com/acme/widgets"],
+	["git@github.com:acme/widgets.git", "ssh://git@github.com/acme/widgets.git"],
+	["git@github.com:/acme/widgets", "ssh://git@github.com/acme/widgets.git"],
+	["ssh://git@github.com:22/acme/widgets.git", "ssh://git@github.com/acme/widgets.git"],
+])("%s is a repository on GitHub, asked with no credential", (address, asked) => {
+	expect(gitHubRepositoryOf(address)).toEqual({ name: "acme/widgets", address: asked });
+});
+
+test.each([
+	"https://gitlab.com/acme/widgets.git",
+	"https://github.com.example.test/acme/widgets",
+	"https://example.test/github.com/acme/widgets",
+	"git@github-work:acme/widgets.git",
+	"https://github.com:8443/acme/widgets",
+	"https://github.com/acme",
+	"https://github.com/acme/widgets/tree/main",
+	"https://github.com/acme/wid%0Agets",
+	"git@github.com:acme/wid gets",
+	"/srv/github.com/acme/widgets",
+	"../acme/widgets",
+	"",
+])("%s isn't a repository on GitHub", (address) => {
+	expect(gitHubRepositoryOf(address)).toBeUndefined();
 });
