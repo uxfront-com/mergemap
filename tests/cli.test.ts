@@ -291,6 +291,34 @@ test(
 	},
 );
 
+test(
+	"links between unchanged files that the review can't hold are counted, in the terminal and on the page",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const repository = createRepository();
+		const config = (folder: string) =>
+			JSON.stringify({ compilerOptions: { paths: { "@/*": [`./${folder}/*`] } } });
+		write(repository.folder, "tsconfig.json", config("one"));
+		write(repository.folder, "one/b.ts", "export {};\n");
+		write(repository.folder, "two/b.ts", "export {};\n");
+		for (let index = 0; index < 1010; index += 1) {
+			write(repository.folder, `src/${index}.ts`, 'import "@/b";\n');
+		}
+		const base = commitAll(repository);
+		write(repository.folder, "tsconfig.json", config("two"));
+		commitAll(repository);
+
+		const command = start(repository, ["--target", base]);
+		const session = await enter(await command.link());
+		// Each of the 1,010 files has a link that is gone and one that is new.
+		const notice =
+			"This change also affects 20 links between unchanged files that aren't in the review.";
+		expect(command.output()).toContain(`${notice}\n`);
+		expect(await noticesOf(session)).toContain(notice);
+		expect((await reviewOf(session)).manifest.edges).toHaveLength(2000);
+	},
+);
+
 test("C5: uncommitted work is in no answer", { timeout: TIME_LIMIT }, async () => {
 	const { checkout } = pushedBranch();
 	write(checkout.folder, "src/a.ts", "export const a = 'uncommitted';\n");

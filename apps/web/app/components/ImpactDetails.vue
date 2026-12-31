@@ -42,7 +42,7 @@ const dependencies = computed(() => {
 	const shown = listed.length + internal + unresolved;
 	return dependenciesNote(review.manifest, filesIn(review, place), shown);
 });
-const unanalyzedReason = computed(() => unanalyzed(review.manifest).get(file?.fileId ?? ""));
+const unanalyzedNote = computed(() => unanalyzed(review.manifest).get(file?.fileId ?? ""));
 
 /** One system, subsystem or file to go to. */
 interface Row {
@@ -142,7 +142,7 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 				<h4 ref="heading" tabindex="-1" class="impact-place">{{ place.name }}</h4>
 				<p class="impact-kind">{{ kindText }}</p>
 				<p v-if="file" class="impact-kind impact-path">{{ file.path }}</p>
-				<p v-if="unanalyzedReason" class="impact-kind">Not analyzed. {{ unanalyzedReason }}</p>
+				<p v-if="unanalyzedNote" class="impact-kind">{{ unanalyzedNote }}</p>
 				<RouterLink
 					v-if="file"
 					class="line-link"
