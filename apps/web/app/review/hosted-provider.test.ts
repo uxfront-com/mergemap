@@ -7,6 +7,7 @@ import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
 import { createApp } from "vue";
 
+import { useFindingsStore } from "../stores/findings";
 import { reviewProviderKey, useReviewStore } from "../stores/review";
 import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
@@ -19,6 +20,7 @@ import type { Received } from "./live-support";
 import {
 	NotFoundError,
 	NotSavedError,
+	NoTextError,
 	OtherRevisionError,
 	RestrictedError,
 	SignInNeededError,
@@ -435,6 +437,52 @@ test("C4 a file the viewer may not read is restricted, and not missing", async (
 	await expect(provider.patch(review, files.changed)).rejects.toThrow(RestrictedError);
 });
 
+test("lines the viewer may not read are restricted, and not missing", async () => {
+	const service = await madeUpService();
+	const { provider, review } = await opened(service);
+	const range = { side: "old", startLine: 2, endLine: 2 } as const;
+	expect((await provider.lines(review, files.changed, range)).lines).toEqual([
+		"export const retries = 2;\n",
+	]);
+	await expect(provider.lines(review, files.binary, range)).rejects.toThrow(NoTextError);
+	service.failing(() => ({
+		status: 403,
+		error: { code: "unavailable", reason: "restricted", message: "You may not read this file." },
+	}));
+	await expect(provider.lines(review, files.changed, range)).rejects.toThrow(RestrictedError);
+});
+
+test("a finding resolved with no connection is pending, and on the service once after it", async () => {
+	const service = await madeUpService();
+	const { browser, review, work, states } = await opened(service);
+	const statusOf = async (tab: ReturnType<typeof browser.tab>) => {
+		const { notes } = await tab.work.read(await tab.provider.open("rev_1"));
+		return notes.resolvedFindings?.map(({ evidenceId }) => evidenceId);
+	};
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	expect((await work.setResolved(review, "ev_1", true)).resolvedFindings).toHaveLength(1);
+	expect(states()).toEqual(["pending"]);
+	// Another page of this browser has it too.
+	const next = browser.tab();
+	expect(await statusOf(next)).toEqual(["ev_1"]);
+	expect(next.states()).toEqual(["pending"]);
+	service.failing(undefined);
+	next.wake();
+	await vi.waitFor(() => expect(next.states()).toEqual([]));
+	expect((await service.events()).map(({ action }) => action)).toEqual([
+		{ kind: "resolve-finding", evidenceId: "ev_1" },
+	]);
+	expect(await statusOf((await opened(service)).browser.tab())).toEqual(["ev_1"]);
+
+	expect((await next.work.setResolved(review, "ev_1", false)).resolvedFindings).toEqual([]);
+	await vi.waitFor(() => expect(next.states()).toEqual([]));
+	expect((await service.events()).at(-1)?.action).toEqual({
+		kind: "reopen-finding",
+		evidenceId: "ev_1",
+	});
+	expect(await statusOf((await opened(service)).browser.tab())).toEqual([]);
+});
+
 test("C9 an acknowledgment that comes while the review is read isn't lost from the page", async () => {
 	const service = await madeUpService();
 	const { browser, review, work, states } = await opened(service);
@@ -465,10 +513,29 @@ async function storesOn(provider: ReviewProvider) {
 		.use(pinia)
 		.provide(reviewProviderKey, provider);
 	const [reviews, work, sync] = [useReviewStore(pinia), useWorkStore(pinia), useSyncStore(pinia)];
+	const findings = useFindingsStore(pinia);
 	await reviews.open("rev_1");
 	await vi.waitFor(() => expect(work.isRead).toBe(true));
-	return { reviews, work, sync };
+	return { reviews, work, sync, findings };
 }
+
+test("a finding is open again on the page when the service refuses to resolve it", async () => {
+	const service = await madeUpService();
+	const { provider } = browserOn(service).tab();
+	const { findings, sync } = await storesOn(provider);
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	service.failing((request) => (isSend(request) ? faults.refused : undefined));
+	await findings.setResolved("ev_1", true);
+	expect([...findings.resolved]).toEqual(["ev_1"]);
+	await vi.waitFor(() => expect(sync.ofFinding("ev_1", false)?.state).toBe("failed"));
+	expect(sync.ofFinding("ev_2", false)).toBeUndefined();
+	await vi.waitFor(() => expect([...findings.resolved]).toEqual([]));
+	service.failing(undefined);
+	await sync.retry(sync.ofFinding("ev_1", false)?.item?.id ?? "");
+	await vi.waitFor(() => expect(sync.ofFinding("ev_1", true)).toEqual({ state: "synced" }));
+	await vi.waitFor(() => expect([...findings.resolved]).toEqual(["ev_1"]));
+	expect(sync.ofFinding("ev_2", false)).toBeUndefined();
+});
 
 test("C3 the page takes a mark off again when the service refuses it", async () => {
 	const service = await madeUpService();

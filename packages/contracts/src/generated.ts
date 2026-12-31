@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "4.0.0";
+export const SCHEMA_VERSION = "5.0.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -20,7 +20,7 @@ export type AnalyzerMessage =
 	| FailedMessage;
 export type Capability = AvailableCapability | PartialCapability | UnavailableCapability;
 /**
- * The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, and internal_error for an unexpected failure.
+ * The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, rate_limited for one that came too soon after others, and internal_error for an unexpected failure.
  */
 export type ApiError = PlainApiError | UnavailableApiError | IncompatibleSchemaVersionApiError;
 /**
@@ -41,6 +41,8 @@ export type ReviewAction =
 	| AddCommentAction
 	| RemoveCommentAction
 	| RestoreCommentAction
+	| ResolveFindingAction
+	| ReopenFindingAction
 	| DecideAction;
 
 /**
@@ -336,6 +338,7 @@ export interface PlainApiError {
 		| "conflict"
 		| "cursor_expired"
 		| "refused"
+		| "rate_limited"
 		| "internal_error";
 	/**
 	 * A string with something in it.
@@ -694,6 +697,20 @@ export interface RemoveCommentAction {
 export interface RestoreCommentAction {
 	kind: "restore-comment";
 	commentId: string;
+}
+/**
+ * Says that the reviewer is done with a finding of the snapshot. It's their own status.
+ */
+export interface ResolveFindingAction {
+	kind: "resolve-finding";
+	evidenceId: string;
+}
+/**
+ * Opens a finding again that the reviewer resolved.
+ */
+export interface ReopenFindingAction {
+	kind: "reopen-finding";
+	evidenceId: string;
 }
 export interface DecideAction {
 	kind: "decide";

@@ -9,6 +9,8 @@ export interface Launch {
 	reviewId: string;
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
+	/** Each citation of a behavior description that has no link, in a sentence with its reason. */
+	citationProblems: Array<string>;
 }
 
 /** Where the review that this run opened stands with the service. */

@@ -29,6 +29,7 @@ export async function madeUpCommand(given?: MemoryReview) {
 	const launch: Launch = {
 		reviewId: review.reviewId,
 		notices: ["This head isn't on any remote-tracking branch, so it isn't pushed."],
+		citationProblems: [],
 	};
 	let drafts: Array<Draft> = [];
 	/** What the sync says. Nothing for a command that has none, which answers a 404. */
@@ -65,6 +66,8 @@ export async function madeUpCommand(given?: MemoryReview) {
 	return {
 		host,
 		received,
+		/** What the run says of itself, which a test can change before a page asks. */
+		launch,
 		drafts: () => drafts,
 		/** Sets where the work stands with the service, by the operations it holds, from the next question on. */
 		setSync: (now: NonNullable<typeof syncing>) => (syncing = now),

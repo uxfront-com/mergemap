@@ -6,9 +6,19 @@ import { linesText, quoted } from "./descriptions";
 import type { DescribedSection, Problem, RevisionDescriptions } from "./descriptions";
 import { behaviorChangeIdOf } from "./ids";
 
+/** One section of an owner, as each revision has it. */
+export interface DescribedStatement {
+	/** Nothing where the revision has no such section, or several. */
+	old?: DescribedSection;
+	new?: DescribedSection;
+	/** Nothing when the wording is the same, or a revision can't tell what it is. */
+	change?: BehaviorChange;
+}
+
 /** What the descriptions of a comparison add up to. */
 export interface Behavior {
-	changes: Array<BehaviorChange>;
+	/** The changes are in the order a reviewer reads them, and have no anchors yet. */
+	statements: Array<DescribedStatement>;
 	/** Each description that isn't used, in one sentence with its path, its revision and why. */
 	problems: Array<string>;
 }
@@ -93,6 +103,8 @@ function indexSections(sections: Array<DescribedSection>) {
 	return { single, claimed };
 }
 
+const scopeOf = (entity?: BehaviorEntity): number => (entity ? SCOPES.indexOf(entity.kind) : -1);
+
 /**
  * Compares the descriptions of both revisions, section by section. Where a revision can't tell
  * what a section says, there's no change for it, so a problem never passes for a removal.
@@ -104,7 +116,7 @@ export function compareDescriptions(
 	const [before, after] = [indexSections(base.sections), indexSections(head.sections)];
 	const [isOpenBefore, isOpenAfter] = [uncertainty(base, head), uncertainty(head, base)];
 
-	const changes: Array<BehaviorChange> = [];
+	const statements: Array<DescribedStatement> = [];
 	// The head's order first, then what the head doesn't have, in the base's.
 	for (const [key, { entity, id }] of new Map([...after.single, ...before.single])) {
 		const [old, current] = [before.single.get(key), after.single.get(key)];
@@ -113,9 +125,10 @@ export function compareDescriptions(
 			(old === undefined && (isOpenBefore(entity) || before.claimed.has(key))) ||
 			(current === undefined && (isOpenAfter(entity) || after.claimed.has(key)))
 		) {
+			statements.push({ old, new: current });
 			continue;
 		}
-		changes.push({
+		const change: BehaviorChange = {
 			id: behaviorChangeIdOf(entity, id),
 			entity,
 			sectionId: id,
@@ -125,13 +138,16 @@ export function compareDescriptions(
 			evidenceIds: [],
 			verification: "unverified",
 			anchors: [],
-		});
+		};
+		statements.push({ old, new: current, change });
 	}
+	const ownerOf = (statement: DescribedStatement): BehaviorEntity | undefined =>
+		(statement.new ?? statement.old)?.entity;
 	// The sort is stable, so an owner's sections keep the order they have here.
-	changes.sort(
-		({ entity: a }, { entity: b }) =>
-			SCOPES.indexOf(a.kind) - SCOPES.indexOf(b.kind) || byCodePoint(a.id, b.id),
-	);
+	statements.sort((one, other) => {
+		const [a, b] = [ownerOf(one), ownerOf(other)];
+		return scopeOf(a) - scopeOf(b) || byCodePoint(a?.id ?? "", b?.id ?? "");
+	});
 
 	const tellersOf = ({ problems }: RevisionDescriptions, { claimed }: typeof before) => [
 		...problems.map(({ tell }) => tell),
@@ -147,5 +163,5 @@ export function compareDescriptions(
 		),
 		...baseTellers.flatMap((tell) => (inHead?.has(tell("")) ? [] : [tell("the base revision")])),
 	];
-	return { changes, problems: [...new Set(sentences)] };
+	return { statements, problems: [...new Set(sentences)] };
 }

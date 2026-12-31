@@ -466,6 +466,182 @@ test("descriptions: a file whose code stays the same shows its wording, with an 
 	await expect(behavior(page).locator("ins")).toHaveText("Cleans up weekly.");
 });
 
+/** Lines that no test cites, so what's between two of them is outside the diff's context. */
+const filler = (word: string) =>
+	Array.from({ length: 20 }, (_, index) => `// ${word} ${index + 1}\n`).join("");
+/** A module whose `start` changes, whose `steady` stays, and whose `drop` can go. */
+const runner = (value: number, before = "") =>
+	`${before}export function start() {\n\treturn ${value};\n}\n${filler("early")}export function steady() {\n\treturn "still";\n}\n${filler("late")}`;
+const dropped = "export function drop() {\n\treturn 9;\n}\n";
+const long = `export function long() {\n${"\t// more\n".repeat(338)}}\n`;
+const sectionsOf = (bodies: Record<string, string>) =>
+	described(
+		"subsystem",
+		"jobs",
+		Object.entries(bodies)
+			.map(([id, body]) => `## ${id}\n\n${body}\n`)
+			.join("\n"),
+	);
+
+/** A change whose descriptions cite code that it moves, keeps, deletes and never had. */
+const citingChange = (added: Record<string, string> = {}, more: Files = {}) =>
+	checkout(
+		{
+			...describedFiles,
+			"src/run.ts": runner(1) + dropped,
+			"src/same.ts": `${filler("early")}export const same = "same";\n${filler("late")}`,
+			"src/long.ts": long,
+			".mergemap/behavior/jobs.md": sectionsOf({
+				Starts: "[Starts](/src/run.ts#start) once.",
+				Breaks: "It [drops](/src/run.ts#drop) always.",
+			}),
+		},
+		() => ({
+			"src/run.ts": runner(2, "// one\n// two\n"),
+			".mergemap/behavior/jobs.md": sectionsOf({
+				Starts: "[Starts](/src/run.ts#start) twice.",
+				Breaks: "It [drops](/src/run.ts#drop) always.",
+				...added,
+			}),
+			...more,
+		}),
+	);
+/** A section of the behavior diff, by the heading that its text begins with. */
+const section = (page: Page, heading: string) =>
+	behavior(page)
+		.locator(".behavior-section")
+		.filter({ has: page.locator("ins", { hasText: new RegExp(`^${heading}\\b`) }) });
+const citedLines = (page: Page) => code(page).getByRole("region", { name: "Cited lines" });
+const markedIn = (page: Page) => citedLines(page).locator("tr[aria-current]");
+
+test("citations: a link opens its lines", async ({ page }) => {
+	const problems = problemsOf(page);
+	const repository = citingChange({
+		Steady: "It is [steady](../../src/run.ts#steady).",
+		Same: "[The same](/src/same.ts#L21) as before.",
+		Long: "[Long](/src/long.ts#long).",
+		Two: "[One](/src/same.ts#L1) and [two](/src/same.ts#L40-L41).",
+	});
+	const manifest = await open(page, await start(repository).link());
+	await at(page, "review-changes", `?file=${fileIn(manifest, "src/run.ts")}&scope=subsystem`);
+
+	// Inside a hunk, each wording on its own side.
+	const marked = code(page).locator("tr[data-cited]");
+	await section(page, "Starts").getByRole("button", { name: "run.ts, old lines 1 to 3" }).click();
+	await expect(marked).toHaveCount(3);
+	await expect(marked.nth(1)).toContainText("return 1;");
+	await expect(marked.nth(0)).toBeFocused();
+	await section(page, "Starts").getByRole("button", { name: "run.ts, lines 3 to 5" }).click();
+	await expect(marked).toHaveCount(3);
+	await expect(marked.nth(1)).toContainText("return 2;");
+	await expect(marked.nth(0)).toBeFocused();
+	await expect(citedLines(page)).toHaveCount(0);
+
+	// Outside every hunk, in a block of its own.
+	await section(page, "Steady").getByRole("button").click();
+	await expect(citedLines(page)).toContainText("src/run.ts, lines 26 to 28");
+	await expect(markedIn(page)).toHaveCount(3);
+	await expect(markedIn(page).nth(1)).toContainText('return "still";');
+	await expect(markedIn(page).nth(0)).toBeFocused();
+	await expect(markedIn(page).nth(0)).toBeInViewport();
+	await expect(citedLines(page).locator("tbody tr")).toHaveCount(9);
+	await page.reload();
+	await expect(markedIn(page)).toHaveCount(3);
+
+	// In a file that the change leaves as it is.
+	await section(page, "Same").getByRole("button").click();
+	await expect(code(page)).toContainText("This file isn't changed here.");
+	await expect(code(page).locator(".diff-path")).toHaveText("src/same.ts");
+	await expect(markedIn(page)).toHaveText(/^21.*export const same = "same";$/);
+	await expect(markedIn(page)).toBeFocused();
+	// Its second place goes by its line, and keeps its whole range until the page is left.
+	await section(page, "Two").getByRole("button", { name: "same.ts, lines 40 to 41" }).click();
+	await expect(markedIn(page)).toHaveCount(2);
+	await expect(markedIn(page).nth(0)).toBeFocused();
+	await page.reload();
+	await expect(markedIn(page)).toHaveText(/^40/);
+	// One that is too long to show whole.
+	await at(page, "review-changes", `?file=${fileIn(manifest, "src/run.ts")}&scope=subsystem`);
+	await section(page, "Long").getByRole("button").click();
+	await expect(markedIn(page)).toHaveCount(200);
+	await expect(citedLines(page)).toContainText("Lines 1 to 200 of 340 are shown.");
+	expect(problems).toEqual([]);
+
+	// Line 42 is the first one past the end, and 3 lines around it are there.
+	for (const number of [42, 999]) {
+		await at(page, "review-changes", `?file=${fileIn(manifest, "src/same.ts")}&line=new-${number}`);
+		await expect(citedLines(page)).toContainText(`This review has no line “new-${number}”.`);
+	}
+});
+
+test("citations: a whole file selects no line", async ({ page }) => {
+	const repository = citingChange({
+		Whole: "All of [it](/src/run.ts).",
+		Other: "All of [another](/src/same.ts).",
+	});
+	const manifest = await open(page, await start(repository).link());
+	await at(page, "review-changes", `?file=${fileIn(manifest, "src/run.ts")}&scope=subsystem`);
+	for (const [heading, name, path] of [
+		["Other", "same.ts", "src/same.ts"],
+		["Whole", "run.ts", "src/run.ts"],
+	] as const) {
+		await section(page, heading).getByRole("button", { name, exact: true }).click();
+		await expect(code(page).locator(".diff-path")).toHaveText(path);
+		await expect(code(page)).toBeFocused();
+		await expect(code(page).locator("tr[aria-current]")).toHaveCount(0);
+		await expect(citedLines(page)).toHaveCount(0);
+		expect(new URL(page.url()).searchParams.get("line")).toBeNull();
+	}
+});
+
+test("citations: a place that isn't there", async ({ page }) => {
+	const targets = Array.from({ length: 7 }, (_, index) => `/src/absent${index}.ts`);
+	const repository = citingChange(
+		{ Missing: `Cites ${targets.map((target) => `[it](${target})`).join(" and ")}.` },
+		Object.fromEntries(
+			Array.from({ length: 6 }, (_, index) => [`.mergemap/behavior/bad${index}.md`, "No owner.\n"]),
+		),
+	);
+	const manifest = await open(page, await start(repository).link());
+	await at(page, "review-changes", `?file=${fileIn(manifest, "src/run.ts")}&scope=subsystem`);
+	await expect(section(page, "Missing")).toContainText("Cites");
+	await expect(section(page, "Missing").getByRole("button")).toHaveCount(0);
+	// The one that the change broke is in the list too, beside the 7 that were never there.
+	const list = page.locator(".citation-problems");
+	await expect(list.getByRole("listitem")).toHaveCount(0);
+	await list.getByText("Citations without a link: 8").click();
+	await expect(list.getByRole("listitem")).toHaveCount(8);
+	for (const target of targets) {
+		await expect(list).toContainText(`there is no file \`${target.slice(1)}\``);
+	}
+	await expect(page.getByRole("alert").filter({ hasText: "bad0.md" })).toHaveCount(1);
+});
+
+test("citations: a finding stays resolved", async ({ page }) => {
+	await open(page, await start(citingChange()).link());
+	const detail = page.getByRole("region", { name: "Finding", exact: true });
+	const status = detail.getByRole("definition").nth(1);
+	await at(page, "findings");
+	await page.getByRole("button", { name: /cites `drop`/ }).click();
+	await expect(status).toHaveText("Open");
+	await button(page, "Resolve finding").click();
+	await expect(status).toHaveText("Resolved");
+	await expect(button(page, "Reopen finding")).toBeFocused();
+	await page.reload();
+	await expect(status).toHaveText("Resolved");
+	await button(page, "Reopen finding").click();
+	await expect(status).toHaveText("Open");
+	await page.reload();
+	await expect(status).toHaveText("Open");
+
+	// It leads to the code as it was.
+	await detail.getByRole("link", { name: "run.ts, old lines 47 to 49" }).click();
+	const marked = code(page).locator("tr[data-cited]");
+	await expect(marked).toHaveCount(3);
+	await expect(marked.nth(1)).toContainText("return 9;");
+	await expect(marked.nth(0)).toBeFocused();
+});
+
 /** The most a printed time can stand for, in seconds. A short one prints as "less than 0.1 s". */
 const seconds = (output: string, name: string): number =>
 	Number(new RegExp(`^${name}: (?:less than )?(\\d+\\.\\d) s$`, "m").exec(output)?.[1]);

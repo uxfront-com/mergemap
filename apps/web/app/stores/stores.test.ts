@@ -1,10 +1,10 @@
 import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
-import { createApp } from "vue";
+import { createApp, ref, watch } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
-import { NotFoundError } from "../review/provider";
-import type { Review, ReviewProvider } from "../review/provider";
+import { NotFoundError, NotSavedError } from "../review/provider";
+import type { Review, ReviewProvider, SyncItem } from "../review/provider";
 import { inMemory, madeUpReview, memoryStorage } from "../review/test-support";
 import { useFindingsStore } from "./findings";
 import { reviewProviderKey, useReviewStore } from "./review";
@@ -282,6 +282,106 @@ test("a review's slow notes never replace those of the review opened after it", 
 
 	release();
 	await saving;
+	await new Promise((resolve) => {
+		setTimeout(resolve);
+	});
+	expect(findings.isRead).toBe(true);
+	expect([...findings.resolved]).toEqual([]);
+});
+
+test("a finding that wasn't saved stays as it was, and any other failure is thrown", async () => {
+	const provider = inMemory([madeUpReview()]);
+	const setResolved = vi.fn(provider.work.setResolved);
+	const { reviews, findings } = await storesAt("/reviews/review", {
+		...provider,
+		work: { ...provider.work, setResolved },
+	});
+	await reviews.open("review");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+
+	setResolved.mockRejectedValueOnce(new NotSavedError("Not saved."));
+	await findings.setResolved("ev_two", true);
+	expect([...findings.resolved]).toEqual([]);
+
+	setResolved.mockRejectedValueOnce(new Error("Broken."));
+	await expect(findings.setResolved("ev_two", true)).rejects.toThrow("Broken.");
+});
+
+test("a finding's status is read again when what is sent changes", async () => {
+	const provider = inMemory([madeUpReview()]);
+	const items = ref<Array<SyncItem>>();
+	const { reviews, findings } = await storesAt("/reviews/review", {
+		...provider,
+		sync: { items, signInNeeded: ref(false) },
+	});
+	const review = madeUpReview();
+	await reviews.open("review");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	await provider.work.setResolved(review, "ev_two", true);
+	expect([...findings.resolved]).toEqual([]);
+
+	items.value = [];
+	await vi.waitFor(() => expect([...findings.resolved]).toEqual(["ev_two"]));
+});
+
+test("a slow read of a finding's status never undoes what was done after it began", async () => {
+	const provider = inMemory([madeUpReview()]);
+	const items = ref<Array<SyncItem>>();
+	const read = vi.fn(provider.work.read);
+	const { reviews, findings } = await storesAt("/reviews/review", {
+		...provider,
+		work: { ...provider.work, read },
+		sync: { items, signInNeeded: ref(false) },
+	});
+	await reviews.open("review");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	const before = await provider.work.read(madeUpReview(), "cmp_1");
+	const slow = Promise.withResolvers<typeof before>();
+	const calls = read.mock.calls.length;
+	read.mockReturnValueOnce(slow.promise);
+	/** Every status the page had, even for a moment. */
+	const seen: Array<Array<string>> = [];
+	watch(
+		() => [...findings.resolved],
+		(resolved) => void seen.push(resolved),
+		{ flush: "sync" },
+	);
+
+	items.value = [];
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 1));
+	await findings.setResolved("ev_two", true);
+	slow.resolve(before);
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 2));
+	expect(seen).not.toContainEqual([]);
+	expect([...findings.resolved]).toEqual(["ev_two"]);
+});
+
+test("a status that can't be read again stays, and one of an earlier review is dropped", async () => {
+	const provider = inMemory([madeUpReview(), madeUpReview("later")]);
+	const items = ref<Array<SyncItem>>();
+	const read = vi.fn(provider.work.read);
+	const { reviews, findings } = await storesAt("/reviews/review", {
+		...provider,
+		work: { ...provider.work, read },
+		sync: { items, signInNeeded: ref(false) },
+	});
+	await reviews.open("review");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	await findings.setResolved("ev_two", true);
+	const calls = read.mock.calls.length;
+	read.mockRejectedValueOnce(new Error("No connection."));
+	items.value = [];
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 1));
+	expect([...findings.resolved]).toEqual(["ev_two"]);
+
+	const earlier = await provider.work.read(madeUpReview(), "cmp_1");
+	const slow = Promise.withResolvers<typeof earlier>();
+	read.mockReturnValueOnce(slow.promise);
+	items.value = [];
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 2));
+	await reviews.open("later");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	slow.resolve(earlier);
 	await new Promise((resolve) => {
 		setTimeout(resolve);
 	});

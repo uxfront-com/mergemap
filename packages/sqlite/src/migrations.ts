@@ -49,7 +49,7 @@ export const logMigrations = [
 
 /**
  * The tables of `index.sqlite`: the cached snapshots, and the patches of each. Then each
- * snapshot's behavior changes.
+ * snapshot's behavior changes, and its evidence.
  */
 export const indexMigrations = [
 	`CREATE TABLE snapshots (
@@ -66,4 +66,5 @@ export const indexMigrations = [
 		PRIMARY KEY (snapshot_id, file_id)
 	) STRICT;`,
 	"ALTER TABLE snapshots ADD COLUMN behavior TEXT NOT NULL DEFAULT '[]';",
+	"ALTER TABLE snapshots ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]';",
 ];

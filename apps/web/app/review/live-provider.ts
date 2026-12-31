@@ -9,7 +9,15 @@ import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
 import { localSync } from "./local-sync";
 import type { Watched } from "./local-sync";
-import { anchorIn, spotKey, spotOf, withComment, withDraft, withoutComment } from "./notes";
+import {
+	anchorIn,
+	spotKey,
+	spotOf,
+	withComment,
+	withDraft,
+	withoutComment,
+	withResolved,
+} from "./notes";
 import { NotFoundError, NotSavedError } from "./provider";
 import type { Milestone, Notes, Place, Review, ReviewProvider, SavedWork } from "./provider";
 
@@ -46,7 +54,7 @@ const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
 
 /**
  * Serves the review a run of the `mergemap` command opened, and saves the reviewer's work through
- * it. A local review has one comparison, no pattern and no finding.
+ * it. A local review has one comparison and no pattern.
  *
  * @param page Whether someone looks at the page, for how often it asks what's synced.
  */
@@ -60,6 +68,7 @@ export function liveReviews(
 	const failures = shallowRef<ReadonlyMap<Subject, string>>(new Map());
 	const problem = computed(() => [...failures.value.values()].at(-1));
 	const notices = ref<Array<string>>([]);
+	const citationProblems = shallowRef<Array<string>>([]);
 	const start = ref<{ reviewId: string; label: string }>();
 	/** The work on each snapshot that was opened, as the server last said it is. */
 	const held = new Map<string, SavedWork>();
@@ -194,6 +203,7 @@ export function liveReviews(
 	answerTo(local.launch()).then(
 		(launch) => {
 			notices.value = launch.notices;
+			citationProblems.value = launch.citationProblems;
 			start.value = { reviewId: launch.reviewId, label: "the one this run of mergemap opened" };
 		},
 		(error) => {
@@ -209,10 +219,11 @@ export function liveReviews(
 	return {
 		problem,
 		notices,
+		citationProblems,
 		start,
 		savedWhere: "on this machine",
 		marksGroups: false,
-		resolvesFindings: false,
+		resolvesFindings: true,
 		sync: syncing.sync,
 		async open(reviewId, comparisonId) {
 			asked += 1;
@@ -306,9 +317,14 @@ export function liveReviews(
 			undoGroup: async () => {
 				throw new Error("A local review has no pattern, so it has no group to undo.");
 			},
-			setResolved: async () => {
-				throw new Error("A local review has no finding to resolve.");
-			},
+			setResolved: (review, evidenceId, isResolved) =>
+				changeNotes(review, ["event"], async () => {
+					await send(review, `finding ${evidenceId}`, () => ({
+						kind: isResolved ? "resolve-finding" : "reopen-finding",
+						evidenceId,
+					}));
+					return (notes) => withResolved(notes, { evidenceId }, isResolved);
+				}),
 		},
 	};
 }

@@ -50,6 +50,11 @@ test("C11: the client has a function for each route", async () => {
 		side: "old",
 		startLine: 2,
 	});
+	const range = { side: "old", startLine: 2, endLine: 9 } as const;
+	expect(await client.lines("rev_1", "snap_1", files.changed, range)).toEqual({
+		firstLine: 2,
+		lines: ["export const retries = 2;\n", "export function run() {}\n"],
+	});
 	const { event } = await client.send("rev_1", mark);
 	expect((await client.send("rev_1", mark)).event).toEqual(event);
 	expect(await client.events("rev_1", 0)).toEqual({ events: [event], cursor: 1 });

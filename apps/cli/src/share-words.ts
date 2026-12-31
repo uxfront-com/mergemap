@@ -15,7 +15,7 @@ export const staysHere = "The review stays on this machine.";
 const always =
 	"commit and blob IDs, file modes and statuses, counts of changed lines, and what the analysis covers";
 const structure =
-	"file paths, the names of systems and subsystems, what each file imports and where, and descriptions of behavior";
+	"file paths, the names of systems and subsystems, what each file imports and where, and descriptions of behavior with the findings on them";
 
 /** What each policy lets leave the machine, beside the reviewer's own work. */
 const sentUnder: Record<DataPolicy, string> = {
@@ -130,8 +130,8 @@ const withheldFields = new Map<string, readonly [one: string, many: string]>([
 	["edge.anchors", ["import's place in its file", "places of imports in their files"]],
 	["coverage.scope.path", ["analyzed folder's path", "paths of analyzed folders"]],
 	["ownership.problem", ["problem with codespace.json", "problems with codespace.json"]],
-	["evidenceIds", ["list of evidence IDs", "lists of evidence IDs"]],
 	["behaviorChange", ["description of behavior", "descriptions of behavior"]],
+	["evidence", ["finding", "findings"]],
 ]);
 const limitedAnalysis = ["reason for limited analysis", "reasons for limited analysis"] as const;
 
@@ -214,6 +214,7 @@ const reasons: Record<Reason, string> = {
 	"not-on-pull-request": "the pull request is on other commits now",
 	"removed-before-sync": "you removed the comment before it was sent",
 	"comment-not-synced": "the service doesn't have the comment it's about",
+	"finding-not-synced": "the service doesn't have the finding it's about",
 	"too-long": "the text is too long",
 	"holds-a-private-key": secret("a private key"),
 	"holds-an-access-token": secret("an access token"),
@@ -226,6 +227,8 @@ const reasons: Record<Reason, string> = {
 	"file-not-in-snapshot": "the review doesn't list its file",
 	"newer-snapshot":
 		"the pull request has moved on, or a newer Mergemap shared it. Run `mergemap` again, and update Mergemap if this repeats",
+	"incompatible-version":
+		"this Mergemap and the service have different versions. Update the older one, and run `mergemap` again",
 	conflict: "another Mergemap is sharing the same review",
 	"no-access": "your account can't reach the review on the service",
 	refused: "the service refused it. Update Mergemap, and run it again",

@@ -138,7 +138,7 @@ test("C14: a run past its uploads completes under another operation", async () =
 		const [run] = hosted.runs.values();
 		if (path.endsWith("/runs") && hosted.runs.size === 1) {
 			for (let index = 0; index < MAX_UPLOADS; index += 1) {
-				run?.uploads.set(`sha256:${index}`, { size: 0, changes: [] });
+				run?.uploads.set(`sha256:${index}`, { size: 0, kind: "behavior-change", records: [] });
 			}
 		}
 		return response;

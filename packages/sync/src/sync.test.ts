@@ -211,7 +211,7 @@ test.each(["metadata-only", "structured-evidence", "selective-source", "full-ana
 		expect(sent?.unchangedFiles).toHaveLength(manifest.unchangedFiles.length);
 		expect(items[0]?.withheld).toEqual(replacedIn(manifest, sent));
 		if (policy === "metadata-only") {
-			expect(items[0]?.withheld).toHaveLength(21);
+			expect(items[0]?.withheld).toHaveLength(20);
 		}
 	},
 );
@@ -260,7 +260,6 @@ function replacedIn(local: SnapshotManifest, sent: SnapshotManifest | undefined)
 		}
 	}
 	compare("ownership.problem", "base", local.ownership?.base, sent?.ownership?.base);
-	compare("evidenceIds", "snapshot", local.evidenceIds, sent?.evidenceIds);
 	return found;
 }
 
@@ -912,6 +911,7 @@ test("a preview gives what a sync goes by, and asks the service nothing", async 
 		reviewId: LOCAL_REVIEW,
 		manifest,
 		behaviorChanges: [behaviorOn(manifest, { proposedText: "return total" })],
+		evidence: [],
 	};
 	const before = hosted.requests.length;
 	for (const localPolicy of [strict, "full-analysis"]) {

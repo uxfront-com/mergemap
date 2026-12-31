@@ -4,7 +4,7 @@ import type { ReviewClient } from "@mergemap/api/client";
 import { blobsOf } from "@mergemap/review";
 
 import { missing, missingAt } from "./address";
-import { NotFoundError } from "./provider";
+import { NotFoundError, NoTextError } from "./provider";
 import type { Notes, Review, ReviewProvider, SavedWork } from "./provider";
 import { withWords } from "./withheld";
 
@@ -39,7 +39,7 @@ export function reviewIn(answer: ReviewAnswer): Review {
 
 /** The viewer's own work in an answer. */
 export function workIn(
-	{ viewerId, manifest, marks, comments, decision }: ReviewAnswer,
+	{ viewerId, manifest, marks, comments, decision, resolvedFindings }: ReviewAnswer,
 	drafts: Notes["drafts"],
 ): SavedWork {
 	const { id: comparisonId, head } = manifest.comparison;
@@ -51,6 +51,7 @@ export function workIn(
 				.filter(({ actorId }) => actorId === viewerId)
 				.map(({ id, anchor, body, at }) => ({ id, anchor, body, at })),
 			drafts,
+			resolvedFindings: resolvedFindings.map((evidenceId) => ({ evidenceId })),
 			...(decision && {
 				decision: {
 					kind: decision.kind,
@@ -72,7 +73,7 @@ export function workIn(
 export const snapshotReads = (
 	client: ReviewClient,
 	answerTo: <T>(asked: Promise<T>) => Promise<T>,
-): Pick<ReviewProvider, "patch" | "anchor"> => ({
+): Pick<ReviewProvider, "patch" | "anchor" | "lines"> => ({
 	async patch({ id, manifest }, fileId) {
 		try {
 			return await answerTo(client.patch(id, manifest.snapshotId, fileId));
@@ -93,6 +94,19 @@ export const snapshotReads = (
 			const hasSide = line === undefined || blobs?.[line.side] !== null;
 			const part = blobs === undefined ? "file" : hasSide ? "line" : "side";
 			throw new NotFoundError(missingAt(part, fileId, line));
+		}
+	},
+	async lines({ id, manifest }, fileId, range) {
+		try {
+			return await answerTo(client.lines(id, manifest.snapshotId, fileId, range));
+		} catch (error) {
+			if (isRefusedAs(error, "unavailable")) {
+				throw new NoTextError(error.message, { cause: error });
+			}
+			const { side, startLine: number } = range;
+			throw isRefusedAs(error, "not_found")
+				? new NotFoundError(missingAt("line", fileId, { side, number }))
+				: error;
 		}
 	},
 });

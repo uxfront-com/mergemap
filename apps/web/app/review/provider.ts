@@ -12,7 +12,7 @@ import type {
 	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import type { BatchResult, MarkScope } from "@mergemap/review";
+import type { BatchResult, FileLines, LineRange, MarkScope } from "@mergemap/review";
 import type { Ref } from "vue";
 
 import type { FileLine } from "./address";
@@ -58,8 +58,11 @@ export interface Notes {
 		head: string;
 		at: string;
 	};
-	/** The findings the reviewer resolved, which only the whole pull request's notes hold. */
-	resolvedFindings?: Array<{ evidenceId: string; at: string }>;
+	/**
+	 * The findings the reviewer resolved, which only the whole pull request's notes hold. The review
+	 * API doesn't say when.
+	 */
+	resolvedFindings?: Array<{ evidenceId: string; at?: string }>;
 }
 
 /** What a reviewer did on one comparison. */
@@ -208,6 +211,15 @@ export interface ReviewProvider {
 	 * @throws NotFoundError for a file the review doesn't have, or a line its text doesn't have.
 	 */
 	anchor(review: Review, fileId: string, line?: FileLine): Promise<Anchor>;
+	/**
+	 * The text of some lines of a file, which can be one the review leaves as it is. A long range gives
+	 * its first `MAX_LINES` lines.
+	 *
+	 * @throws NotFoundError for a line the file doesn't have, NoTextError for a file whose text the
+	 * review doesn't have, or RestrictedError for one the viewer may not read. Any other error is a
+	 * failure.
+	 */
+	lines(review: Review, fileId: string, range: LineRange): Promise<FileLines>;
 	readonly work: ReviewWork;
 	/** Whether the files of a pattern can be marked at once. */
 	readonly marksGroups: boolean;
@@ -219,6 +231,11 @@ export interface ReviewProvider {
 	readonly problem: Readonly<Ref<string | undefined>>;
 	/** What the reviewer has to know about this run, each a sentence. */
 	readonly notices: Readonly<Ref<Array<string>>>;
+	/**
+	 * Each citation of a behavior description that has no link, in a sentence with its reason. Unset
+	 * when the provider can't tell.
+	 */
+	readonly citationProblems?: Readonly<Ref<Array<string>>>;
 	/** The review to start with, and what to call it. */
 	readonly start: Readonly<Ref<{ reviewId: string; label: string } | undefined>>;
 	/** Takes what the page has just shown for the first time, or again. */
@@ -249,6 +266,11 @@ export class OtherRevisionError extends NotFoundError {
 /** A part of a review that the viewer may not read. Its message says so. */
 export class RestrictedError extends Error {
 	override readonly name = "RestrictedError";
+}
+
+/** A file whose text the review doesn't have. */
+export class NoTextError extends Error {
+	override readonly name = "NoTextError";
 }
 
 /** Nobody is signed in, or the session has ended. */

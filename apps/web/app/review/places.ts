@@ -1,4 +1,6 @@
-import type { Anchor, FileChange } from "@mergemap/contracts";
+import type { Anchor, SnapshotManifest } from "@mergemap/contracts";
+import { blobsOf } from "@mergemap/review";
+import type { LineRange } from "@mergemap/review";
 
 import type { Selection } from "./address";
 
@@ -10,46 +12,44 @@ export interface CitedPlace {
 	anchor: Anchor;
 }
 
-/** An anchor's line in words, or nothing for a whole file. */
-export function lineText({ target }: Anchor): string | undefined {
-	if (target.kind === "file") {
-		return undefined;
-	}
-	const { side, startLine, endLine } = target;
+/** A range in words, with a word for the lines of the old side. */
+function rangeText({ side, startLine, endLine }: LineRange, old: string): string {
 	const lines = startLine === endLine ? `line ${startLine}` : `lines ${startLine} to ${endLine}`;
-	return side === "old" ? `removed ${lines}` : lines;
+	return side === "old" ? `${old} ${lines}` : lines;
 }
 
-/** Whether an anchor's lines are those of the change, and not of another revision of the file. */
-const isOnChange = ({ fileId, blob, target }: Anchor, files: Array<FileChange>): boolean =>
-	target.kind === "lines" &&
-	files.some(
-		(file) =>
-			file.fileId === fileId && file[target.side === "old" ? "oldBlob" : "newBlob"] === blob,
-	);
+/** The line in words that a comment's anchor is on, or nothing for a whole file. */
+export const lineText = ({ target }: Anchor): string | undefined =>
+	target.kind === "file" ? undefined : rangeText(target, "removed");
+
+/** Cited lines in words. One of the old side may still be there, so it isn't called removed. */
+export const citedText = (range: LineRange): string => rangeText(range, "old");
+
+/** The files of a comparison, which say what revision a line is on. */
+type Files = Pick<SnapshotManifest, "files" | "unchangedFiles">;
+
+/** An anchor's lines, when they're of a revision that the comparison has. */
+export function linesOn({ fileId, blob, target }: Anchor, on: Files): LineRange | undefined {
+	return target.kind === "lines" && blobsOf(on, fileId)?.[target.side] === blob
+		? target
+		: undefined;
+}
 
 /**
  * What selects an anchor. A record's ID alone means its first place in the file, so another one
- * goes by its line. One with no line in the change goes by its file.
+ * goes by its line. One on another revision goes by its file.
  */
-function changeTo(
-	id: string,
-	anchor: Anchor,
-	isFirst: boolean,
-	files: Array<FileChange>,
-): Partial<Selection> {
-	const { comparisonId, fileId, target } = anchor;
+function changeTo(id: string, anchor: Anchor, isFirst: boolean, on: Files): Partial<Selection> {
+	const { comparisonId, fileId } = anchor;
 	if (isFirst) {
 		return { comparisonId, fileId, anchorId: id };
 	}
+	const lines = linesOn(anchor, on);
 	return {
 		comparisonId,
 		fileId,
 		anchorId: undefined,
-		line:
-			target.kind === "lines" && isOnChange(anchor, files)
-				? { side: target.side, number: target.startLine }
-				: undefined,
+		line: lines && { side: lines.side, number: lines.startLine },
 	};
 }
 
@@ -58,21 +58,24 @@ function changeTo(
  * open ones, and a citation may be in others.
  *
  * @param names What each file goes by.
- * @param files The changed files of the record's comparison, which say what revision a line is on.
+ * @param on The manifest of the record's comparison.
  */
 export function citedPlaces(
 	{ id, anchors }: { id: string; anchors: Array<Anchor> },
 	names: Map<string, string>,
-	files: Array<FileChange>,
+	on: Files,
 ): Array<CitedPlace> {
 	return anchors.map((anchor) => ({
 		anchor,
-		label: [names.get(anchor.fileId) ?? anchor.fileId, lineText(anchor)].filter(Boolean).join(", "),
+		label: [
+			names.get(anchor.fileId) ?? anchor.fileId,
+			...(anchor.target.kind === "lines" ? [citedText(anchor.target)] : []),
+		].join(", "),
 		change: changeTo(
 			id,
 			anchor,
 			anchor === anchors.find(({ fileId }) => fileId === anchor.fileId),
-			files,
+			on,
 		),
 	}));
 }

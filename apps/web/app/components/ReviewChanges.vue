@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { PanelLeft } from "@lucide/vue";
 import type { Pattern } from "@mergemap/contracts";
+import type { LineRange } from "@mergemap/review";
 import type { TerrainPoint, View as MapView } from "@mergemap/terrain";
 import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
@@ -151,6 +152,7 @@ async function follow({ change, anchor }: CitedPlace): Promise<void> {
 }
 
 const anchorOf = (line?: FileLine) => provider.anchor(review, fileId.value ?? "", line);
+const linesOf = (range: LineRange) => provider.lines(review, fileId.value ?? "", range);
 
 const next = (marked: ReadonlySet<string>) =>
 	nextUnreviewed(orderOf(selected.view, review), marked, fileId.value);
@@ -302,6 +304,7 @@ const isDone = computed(() => reviewed.value === files.length);
 						:is-saved="work.saving"
 						:saved-where="work.savedWhere"
 						:anchor-of="anchorOf"
+						:lines-of="linesOf"
 						:keep-draft="work.keepDraft"
 						:add-comment="work.addComment"
 						@retry="loadPatch"

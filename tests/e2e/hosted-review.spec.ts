@@ -5,6 +5,7 @@ import { faults, madeUpService } from "../../apps/web/app/review/hosted-support"
 import { madeUpCommand } from "../../apps/web/app/review/live-support";
 import type { Fetch } from "../../packages/api/src/client";
 import { files, madeUpReview, movedOn } from "../../packages/api/src/made-up-review";
+import type { ApiError } from "../../packages/contracts/src";
 import { fileIdsOf, projectSnapshot } from "../../packages/sync/src/project";
 
 // The built app as the hosted service serves it: the page names the hosted provider, and a made-up
@@ -169,7 +170,7 @@ test("C2 an address opened directly shows the report and the reviewer's own work
 	await expect(next.locator(".review-decision")).toContainText("Commented at");
 	for (const [tab, text] of [
 		["Overview", "1 of 3 files reviewed"],
-		["Findings", "This review has no findings."],
+		["Findings", "1 of 1 finding"],
 		["Checks", "Mergemap doesn't know its checks"],
 		["Commits", "combined patch"],
 		["Activity", "Why 3?"],
@@ -183,23 +184,85 @@ test("C2 an address opened directly shows the report and the reviewer's own work
 	await fresh.close();
 });
 
-test("C2 a finding shows as open, with nothing to resolve it", async ({ context, page }) => {
-	const finding = {
-		id: "ev_1",
-		kind: "rule" as const,
-		revision: "0".repeat(40),
-		source: "personal-runner" as const,
-		recordedAt: "2026-01-05T10:00:00Z",
-		summary: "The number of tries has no limit.",
-		anchors: [],
-	};
-	await serve(context, await madeUpService(undefined, { evidence: [finding] }));
-	await page.goto("/reviews/rev_1/findings");
-	await page.getByRole("button", { name: finding.summary }).click();
+/** The page's finding, and what the reader says of its status. */
+function findingOn(page: Page) {
 	const detail = page.getByRole("region", { name: "Finding", exact: true });
-	await expect(detail).toContainText(finding.summary);
-	await expect(detail).toContainText("Open");
-	await expect(detail.getByRole("button", { name: /Resolve|Reopen/ })).toHaveCount(0);
+	return {
+		detail,
+		status: detail.getByRole("definition").nth(1),
+		choose: () => page.getByRole("button", { name: /cites `retries`/ }).click(),
+	};
+}
+
+test("citations: lines that can't be shown name their file and say why", async ({
+	context,
+	page,
+}) => {
+	const service = await madeUpService();
+	await serve(context, service);
+	const cited = code(page).getByRole("region", { name: "Cited lines" });
+	const failWith = (status: number, error: ApiError) =>
+		service.failing(({ path }) => (path.includes("/lines?") ? { status, error } : undefined));
+	const show = () => page.goto(`/reviews/rev_1/review-changes?file=${files.unchanged}&line=new-1`);
+
+	failWith(404, { code: "unavailable", reason: "missing", message: "It isn't here." });
+	await show();
+	await expect(cited).toContainText("The text of src/same.ts isn't in this review.");
+	failWith(403, { code: "unavailable", reason: "restricted", message: "You can't read this." });
+	await show();
+	await expect(cited).toContainText("The text of src/same.ts is restricted.");
+	failWith(503, { code: "internal_error", message: "GitHub can't be reached." });
+	await show();
+	await expect(cited.getByRole("alert")).toContainText("These lines couldn't be loaded.");
+	service.failing(undefined);
+	await cited.getByRole("button", { name: "Try again" }).click();
+	await expect(cited.locator("tr[aria-current]")).toContainText('export const name = "same";');
+});
+
+test("citations: a finding stays resolved", async ({ context, page }) => {
+	await serve(context, await madeUpService());
+	await page.goto("/reviews/rev_1/findings");
+	const { detail, status: standing, choose } = findingOn(page);
+	await choose();
+	await expect(standing).toHaveText("Open");
+	await button(page, "Resolve finding").click();
+	await expect(standing).toHaveText("Resolved");
+	await expect(detail.locator(".sync-status")).toHaveText("Synced");
+	await page.reload();
+	await expect(standing).toHaveText("Resolved");
+	await button(page, "Reopen finding").click();
+	await expect(standing).toHaveText("Open");
+	await expect(status(page)).toHaveText("Synced");
+	await page.reload();
+	await expect(standing).toHaveText("Open");
+
+	await detail.getByRole("link", { name: "changed.ts, old line 2" }).click();
+	await expect(code(page).locator("tr[data-cited]")).toContainText("export const retries = 2;");
+});
+
+test("citations: a resolve with no connection", async ({ context, page }) => {
+	const service = await madeUpService();
+	await serve(context, service);
+	await page.goto("/reviews/rev_1/findings");
+	const { detail, status: standing, choose } = findingOn(page);
+	await choose();
+	service.failing(noSends("down"));
+	await button(page, "Resolve finding").click();
+	await expect(standing).toHaveText("Resolved");
+	await expect(detail.locator(".sync-status")).toHaveText("Pending");
+	await page.reload();
+	await expect(standing).toHaveText("Resolved");
+	await expect(detail.locator(".sync-status")).toHaveText("Pending");
+	await unsent(page, 1).click();
+	await expect(dialog(page)).toContainText("A finding resolved");
+	await page.keyboard.press("Escape");
+	expect(await service.events()).toEqual([]);
+
+	service.failing(undefined);
+	await expect(detail.locator(".sync-status")).toHaveText("Synced", { timeout: 15_000 });
+	expect((await service.events()).map(({ action }) => action)).toEqual([
+		{ kind: "resolve-finding", evidenceId: "ev_1" },
+	]);
 });
 
 test("C3 each action says pending until the service has it, and then synced", async ({
@@ -266,7 +329,7 @@ test("C4 withheld names and a patch that may not be read show as restricted", as
 		files: made.manifest.files.map((file) => ({ ...file, ownerIds: ["sub_src"] })),
 	};
 	const projected = await projectSnapshot(
-		{ manifest: local, behaviorChanges: [] },
+		{ manifest: local, behaviorChanges: [], evidence: made.evidence },
 		local.comparison,
 		"metadata-only",
 		fileIdsOf(local, local.comparison),
@@ -274,8 +337,8 @@ test("C4 withheld names and a patch that may not be read show as restricted", as
 	if ("failed" in projected) {
 		throw new Error(projected.failed);
 	}
-	const { manifest } = projected;
-	const service = await madeUpService({ ...made, manifest });
+	const { manifest, evidence } = projected;
+	const service = await madeUpService({ ...made, manifest, evidence });
 	await serve(context, service);
 	const [first] = manifest.files;
 	service.failing(({ path }) =>

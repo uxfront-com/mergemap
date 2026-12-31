@@ -7,6 +7,7 @@ import { validate } from "@mergemap/contracts";
 import type {
 	BehaviorChange,
 	Comparison,
+	Evidence,
 	ReviewEvent,
 	ReviewEventRequest,
 	SnapshotManifest,
@@ -39,6 +40,8 @@ export class SyncServiceError extends Error {
 		/** The seconds the service asked to wait. */
 		readonly retryAfter?: number,
 		options?: ErrorOptions,
+		/** Whether the service reads another major version of the contract than this Mergemap. */
+		readonly isIncompatible = false,
 	) {
 		super(
 			status === undefined
@@ -54,7 +57,7 @@ export class SyncServiceError extends Error {
 	}
 
 	get isConflict(): boolean {
-		return this.status === HTTP_CONFLICT;
+		return this.status === HTTP_CONFLICT && !this.isIncompatible;
 	}
 
 	/** Whether the service found something wrong in the request itself. */
@@ -78,9 +81,11 @@ type RequestBody =
 	| { operationId: string; runner: "personal"; model: null; profile: "standard" }
 	| { lease: string; manifest: SnapshotManifest; artifacts?: Array<Artifact> };
 
+type ArtifactKind = "behavior-change" | "evidence";
+
 /** An upload that a completion names. */
 interface Artifact {
-	kind: "behavior-change";
+	kind: ArtifactKind;
 	digest: string;
 	/** In bytes. */
 	size: number;
@@ -101,6 +106,8 @@ interface Answer {
 	digest?: unknown;
 	manifest?: unknown;
 	behaviorChanges?: unknown;
+	evidence?: unknown;
+	code?: unknown;
 }
 
 /** The hosted service, as one signed-in account calls it. */
@@ -114,14 +121,14 @@ export interface SyncService {
 	reviews: ReviewClient;
 }
 
-/** Whether a text is a JSON object or list, so its fields can be asked for. */
-function isDocument(text: string): boolean {
+/** A text as a JSON object or list, so its fields can be asked for. Nothing when it isn't one. */
+function readAnswer(text: string): Answer | undefined {
 	try {
 		const document: unknown = JSON.parse(text);
-		return typeof document === "object" && document !== null;
+		return typeof document === "object" && document !== null ? document : undefined;
 	} catch {
 		// The parser's message quotes the text, so nobody gets it.
-		return false;
+		return undefined;
 	}
 }
 
@@ -166,10 +173,11 @@ export function connectSync({
 				throw new SyncServiceError(undefined, undefined, { cause: error });
 			}
 			if (!response.ok) {
-				throw new SyncServiceError(response.status, waitOf(response));
+				const isIncompatible = readAnswer(text)?.code === "incompatible_schema_version";
+				throw new SyncServiceError(response.status, waitOf(response), {}, isIncompatible);
 			}
 			// Something between here and the service can answer a page of its own.
-			if (!isDocument(text)) {
+			if (readAnswer(text) === undefined) {
 				throw new SyncServiceError();
 			}
 			return new Response(text, { status: response.status });
@@ -303,14 +311,14 @@ export async function startRun(
 	return status === "completed" ? status : { runId: textOf(runId), lease: textOf(lease) };
 }
 
-/** Uploads the behavior changes of a run, for its completion to name. */
-export async function uploadBehavior(
+/** Uploads one file of a run, for its completion to name. */
+export async function uploadArtifact(
 	service: SyncService,
 	{ runId, lease }: { runId: string; lease: string },
-	{ text, digest }: BehaviorFile,
+	{ kind, text, digest }: ArtifactFile,
 ): Promise<void> {
 	const { digest: received } = await service.put(
-		["runs", runId, "artifacts", "behavior-change", digest],
+		["runs", runId, "artifacts", kind, digest],
 		text,
 		lease,
 	);
@@ -319,47 +327,56 @@ export async function uploadBehavior(
 	}
 }
 
-/** The behavior changes of a snapshot as one file. */
-export interface BehaviorFile {
+/** All the records of one kind that go with a snapshot, as one file. */
+export interface ArtifactFile {
+	kind: ArtifactKind;
 	text: string;
 	digest: string;
 }
 
-export function behaviorFileOf(changes: Array<BehaviorChange>): BehaviorFile {
-	const text = JSON.stringify(changes);
-	return { text, digest: `sha256:${createHash("sha256").update(text).digest("hex")}` };
+export function artifactOf(
+	kind: ArtifactKind,
+	records: Array<BehaviorChange> | Array<Evidence>,
+): ArtifactFile {
+	const text = JSON.stringify(records);
+	return { kind, text, digest: `sha256:${createHash("sha256").update(text).digest("hex")}` };
 }
 
-/** What a review shows now, none of it checked. */
-export async function readShown(
-	service: SyncService,
-	reviewId: string,
-): Promise<{ manifest: unknown; behaviorChanges: unknown }> {
-	const { manifest, behaviorChanges } = await service.get(["reviews", reviewId], SNAPSHOT_LIMIT_MS);
-	return { manifest, behaviorChanges };
+/** What a review has, none of it checked yet. */
+interface Shown {
+	manifest: unknown;
+	behaviorChanges: unknown;
+	evidence: unknown;
+}
+
+/** What a review shows now. */
+export async function readShown(service: SyncService, reviewId: string): Promise<Shown> {
+	const { manifest, behaviorChanges, evidence } = await service.get(
+		["reviews", reviewId],
+		SNAPSHOT_LIMIT_MS,
+	);
+	return { manifest, behaviorChanges, evidence };
 }
 
 /**
  * Completes a run with its snapshot. Returning means that the service has it.
  *
- * @param behavior The file of its behavior changes, uploaded already. Nothing when it has none.
+ * @param files Every file of its records, uploaded already.
  */
 export async function completeRun(
 	service: SyncService,
 	{ runId, lease }: { runId: string; lease: string },
 	manifest: SnapshotManifest,
-	behavior?: BehaviorFile,
+	files: Array<ArtifactFile>,
 ): Promise<void> {
-	const artifacts = behavior && [
-		{
-			kind: "behavior-change" as const,
-			digest: behavior.digest,
-			size: Buffer.byteLength(behavior.text),
-		},
-	];
+	const artifacts = files.map(({ kind, digest, text }) => ({
+		kind,
+		digest,
+		size: Buffer.byteLength(text),
+	}));
 	const { snapshotId } = await service.post(
 		["runs", runId, "complete"],
-		{ lease, manifest, ...(artifacts && { artifacts }) },
+		{ lease, manifest, ...(artifacts.length > 0 && { artifacts }) },
 		SNAPSHOT_LIMIT_MS,
 	);
 	if (snapshotId !== manifest.snapshotId) {

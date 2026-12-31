@@ -4,7 +4,7 @@ import type { BatchResult, MarkRequest, MarkScope } from "@mergemap/review";
 import { computed } from "vue";
 
 import type { BrowserStore } from "./browser-store";
-import { anchorIn, withComment, withDraft, withoutComment } from "./notes";
+import { anchorIn, withComment, withDraft, withoutComment, withResolved } from "./notes";
 import type { Notes, Review, ReviewProvider } from "./provider";
 
 /** What one click asks for. Each has an operation of its own, so repeating a click counts. */
@@ -109,13 +109,9 @@ export function browserWork({
 				}));
 			},
 			setResolved: (review, evidenceId, isResolved) =>
-				notes.update(findingsScope(review), (saved) => {
-					const others = (saved.resolvedFindings ?? []).filter(
-						(finding) => finding.evidenceId !== evidenceId,
-					);
-					const added = isResolved ? [{ evidenceId, at: new Date().toISOString() }] : [];
-					return { ...saved, resolvedFindings: [...others, ...added] };
-				}),
+				notes.update(findingsScope(review), (saved) =>
+					withResolved(saved, { evidenceId, at: new Date().toISOString() }, isResolved),
+				),
 		},
 	};
 }

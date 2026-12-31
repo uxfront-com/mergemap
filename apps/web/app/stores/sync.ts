@@ -53,6 +53,8 @@ export const useSyncStore = defineStore("sync", () => {
 			standingOf(true, (action) => "commentId" in action && action.commentId === id),
 		ofMark: (fileId: string, isMarked: boolean) =>
 			standingOf(isMarked, (action) => "fileId" in action && action.fileId === fileId),
+		ofFinding: (id: string, isResolved: boolean) =>
+			standingOf(isResolved, (action) => "evidenceId" in action && action.evidenceId === id),
 		ofDecision: (isDecided: boolean) => standingOf(isDecided, ({ kind }) => kind === "decide"),
 		retry: async (id: string) => sync?.retry?.(id),
 		discard: async (id: string) => sync?.discard?.(id),

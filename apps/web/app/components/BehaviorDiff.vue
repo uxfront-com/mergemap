@@ -43,10 +43,10 @@ const crumbs = computed(() =>
 /** The lines a statement is about, then the evidence it rests on. */
 function placesOf({ id, anchors, evidenceIds }: BehaviorChange) {
 	return [
-		...citedPlaces({ id, anchors }, names, review.full.files),
+		...citedPlaces({ id, anchors }, names, review.full),
 		...review.evidence
 			.filter((evidence) => evidenceIds.includes(evidence.id))
-			.flatMap((evidence) => citedPlaces(evidence, names, review.full.files))
+			.flatMap((evidence) => citedPlaces(evidence, names, review.full))
 			.map((place) => ({ ...place, label: `Evidence at ${place.label}` })),
 	];
 }

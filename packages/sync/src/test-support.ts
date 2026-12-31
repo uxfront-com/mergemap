@@ -11,6 +11,7 @@ import type {
 	BehaviorChange,
 	Capabilities,
 	Comparison,
+	Evidence,
 	FileChange,
 	ReviewAction,
 	ReviewEvent,
@@ -229,7 +230,7 @@ export async function exampleManifest(
 			{ scope: { kind: "file", fileId }, capabilities },
 			{ scope: { kind: "root", path: texts.rootPath }, capabilities },
 		],
-		evidenceIds: ["ev_1"],
+		evidenceIds: [],
 	} satisfies SnapshotManifest);
 }
 
@@ -299,10 +300,11 @@ export async function act(
 interface HeldRun {
 	comparisonId: string;
 	attempt: number;
-	/** Each upload's changes, by its digest. */
-	uploads: Map<string, { size: number; changes: Array<BehaviorChange> }>;
+	/** Each upload's records, by its digest. */
+	uploads: Map<string, { kind: string; size: number; records: Array<unknown> }>;
 	manifest?: SnapshotManifest;
 	behaviorChanges?: Array<BehaviorChange>;
+	evidence?: Array<Evidence>;
 }
 
 /** How many uploads the real service takes in one run. */
@@ -324,6 +326,42 @@ export const behaviorOn = (
 	anchors: [],
 	...fields,
 });
+
+/** A finding on an old line of the example's first file. */
+export const findingOn = (
+	{ comparison, files }: SnapshotManifest,
+	fields: Partial<Evidence> = {},
+): Evidence => ({
+	id: "ev_local",
+	kind: "rule",
+	revision: comparison.head,
+	source: "personal-runner",
+	recordedAt: "2026-01-05T09:00:00.000Z",
+	summary:
+		"The section `refunds` of the subsystem `orders` cites `refund`, which the head revision doesn't have.",
+	anchors: [
+		{
+			comparisonId: comparison.id,
+			fileId: files[0]?.fileId ?? "",
+			blob: files[0]?.oldBlob ?? "",
+			state: "current",
+			target: {
+				kind: "lines",
+				side: "old",
+				startLine: 5,
+				endLine: 7,
+				contextDigest: `sha256:${"6".repeat(64)}`,
+			},
+		},
+	],
+	...fields,
+});
+
+/** The manifest with these findings. */
+export const withFindings = (
+	manifest: SnapshotManifest,
+	evidence: Array<Evidence>,
+): SnapshotManifest => ({ ...manifest, evidenceIds: evidence.map(({ id }) => id) });
 
 /** A request as the stand-in got it. */
 export interface Received {
@@ -359,11 +397,12 @@ export async function standIn({
 } = {}) {
 	const memory = memoryHost([{ ...(await madeUpReview(HOSTED_REVIEW)), title: "Hosted" }]);
 	let behaviorChanges: Array<BehaviorChange> = [];
+	let evidence: Array<Evidence> = [];
 	const host: typeof memory = {
 		...memory,
 		review: async (...asked) => {
 			const held = await memory.review(...asked);
-			return held && { ...held, behaviorChanges };
+			return held && { ...held, behaviorChanges, evidence };
 		},
 	};
 	const comparisons = new Map<string, Comparison>();
@@ -455,7 +494,7 @@ export async function standIn({
 				: { runId: operationId, status: "completed", lease: null },
 		);
 	});
-	app.put("/api/v1/runs/:id/artifacts/behavior-change/:digest", async (c) => {
+	app.put("/api/v1/runs/:id/artifacts/:kind/:digest", async (c) => {
 		const run = runs.get(c.req.param("id"));
 		if (run === undefined) {
 			return refusal(404, "not_found");
@@ -463,17 +502,18 @@ export async function standIn({
 		if (c.req.header("mergemap-lease") !== `lease_${run.attempt}` || run.manifest !== undefined) {
 			return refusal(409, "conflict");
 		}
-		const { digest } = c.req.param();
+		const { digest, kind } = c.req.param();
 		const text = await c.req.text();
 		const isKnown = run.uploads.has(digest);
 		if (
+			!["behavior-change", "evidence"].includes(kind) ||
 			digest !== `sha256:${createHash("sha256").update(text).digest("hex")}` ||
 			(!isKnown && run.uploads.size >= MAX_UPLOADS)
 		) {
 			return refusal(400, "invalid_request");
 		}
-		run.uploads.set(digest, { size: Buffer.byteLength(text), changes: JSON.parse(text) });
-		return c.json({ kind: "behavior-change", digest });
+		run.uploads.set(digest, { kind, size: Buffer.byteLength(text), records: JSON.parse(text) });
+		return c.json({ kind, digest });
 	});
 	app.post("/api/v1/runs/:id/complete", async (c) => {
 		const run = runs.get(c.req.param("id"));
@@ -507,22 +547,32 @@ export async function standIn({
 			return refusal(400, "invalid_request");
 		}
 		const changes: Array<BehaviorChange> = [];
+		const findings: Array<Evidence> = [];
 		for (const { kind, digest, size } of artifacts) {
 			const upload = run.uploads.get(digest);
-			if (kind !== "behavior-change" || upload?.size !== size) {
+			if (upload?.kind !== kind || upload.size !== size) {
 				return refusal(400, "invalid_request");
 			}
-			for (const change of upload.changes) {
-				const read = validate("behavior-change", change);
-				if (!read.ok) {
+			for (const record of upload.records) {
+				const change = validate("behavior-change", record);
+				const finding = validate("evidence", record);
+				if (kind === "behavior-change" && change.ok) {
+					changes.push(change.value);
+				} else if (kind === "evidence" && finding.ok) {
+					findings.push(finding.value);
+				} else {
 					return refusal(400, "invalid_request");
 				}
-				changes.push(read.value);
 			}
+		}
+		if (JSON.stringify(findings.map((it) => it.id)) !== JSON.stringify(manifest.evidenceIds)) {
+			return refusal(400, "invalid_request");
 		}
 		run.manifest = manifest;
 		run.behaviorChanges = changes;
+		run.evidence = findings;
 		behaviorChanges = changes;
+		evidence = findings;
 		host.move(HOSTED_REVIEW, manifest);
 		return c.json({ runId: c.req.param("id"), snapshotId: manifest.snapshotId });
 	});
@@ -573,12 +623,14 @@ export async function syncTo(
 		localPolicy = "full-analysis",
 		pinned,
 		behaviorChanges = [],
+		evidence = [],
 		sent,
 		onChange,
 	}: {
 		localPolicy?: unknown;
 		pinned?: Pinned;
 		behaviorChanges?: Array<BehaviorChange>;
+		evidence?: Array<Evidence>;
 		sent?: SentSnapshot;
 		onChange?: (item: Item) => void;
 	} = {},
@@ -589,7 +641,7 @@ export async function syncTo(
 		pinned: pinned ?? (await pinPullRequest(service, pull)),
 		localPolicy,
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges, evidence },
 		pending,
 		sent,
 		onChange,

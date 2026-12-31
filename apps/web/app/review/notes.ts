@@ -45,6 +45,18 @@ export const withComment = (notes: Notes, comment: Notes["comments"][number]): N
 	comments: [...notes.comments, comment],
 });
 
+/** The notes with a finding resolved, or open again. */
+export function withResolved(
+	notes: Notes,
+	finding: NonNullable<Notes["resolvedFindings"]>[number],
+	isResolved: boolean,
+): Notes {
+	const others = (notes.resolvedFindings ?? []).filter(
+		({ evidenceId }) => evidenceId !== finding.evidenceId,
+	);
+	return { ...notes, resolvedFindings: isResolved ? [...others, finding] : others };
+}
+
 /** The notes without a comment. */
 export const withoutComment = (notes: Notes, id: string): Notes => ({
 	...notes,

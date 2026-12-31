@@ -51,9 +51,14 @@ async function save(
 async function setup(review: MadeUpReview) {
 	const store = await temporaryStore();
 	const sources = { text: async (blob: string) => review.texts[blob] };
-	const { reviewId, title } = review;
+	const { reviewId, title, evidence } = review;
 	const openAt = (manifest: SnapshotManifest) =>
-		localHost(store, sources, { reviewId, title, manifest, behaviorChanges: [] }, () => {});
+		localHost(
+			store,
+			sources,
+			{ reviewId, title, manifest, behaviorChanges: [], evidence },
+			() => {},
+		);
 	await save(store, review, review.manifest);
 	/** The host of the latest run. */
 	let latest = openAt(review.manifest);
@@ -138,18 +143,21 @@ test("C10: the host has only the snapshot and the blobs of the review it opened"
 	expect(await held?.patch(files.lost)).toBeUndefined();
 });
 
-test("the review has the behavior changes of the snapshot the run opened", async () => {
+test("the review has the behavior changes and the findings of the snapshot the run opened", async () => {
 	const review = await madeUpReview();
 	const { store } = await setup(review);
-	const { reviewId, title, manifest } = review;
+	const { reviewId, title, manifest, evidence } = review;
 	const change = behaviorChange("The new text.");
 	const host = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest, behaviorChanges: [change] },
+		{ reviewId, title, manifest, behaviorChanges: [change], evidence },
 		() => {},
 	);
-	expect((await host.review({ id: LOCAL }, reviewId))?.behaviorChanges).toEqual([change]);
+	const held = await host.review({ id: LOCAL }, reviewId);
+	expect(held?.behaviorChanges).toEqual([change]);
+	expect(evidence).toHaveLength(1);
+	expect(held?.evidence).toEqual(evidence);
 });
 
 test("C13: a saved patch that the contract refuses is answered like one that was lost", async () => {
@@ -162,7 +170,7 @@ test("C13: a saved patch that the contract refuses is answered like one that was
 	const opened = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest: later, behaviorChanges: [] },
+		{ reviewId, title, manifest: later, behaviorChanges: [], evidence: [] },
 		(error) => reports.push(error),
 	);
 	// The control: a good patch of the same file is given.
@@ -194,7 +202,7 @@ test("tells of each saved event once it's in the log, and of nothing else", asyn
 	const host = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest, behaviorChanges: [] },
+		{ reviewId, title, manifest, behaviorChanges: [], evidence: [] },
 		() => {},
 		() => void counts.push(count()),
 	);

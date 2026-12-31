@@ -485,3 +485,29 @@ test("C3 an action that was recorded as another account's isn't settled", async 
 	await tab.until([]);
 	expect(tab.seen.settled).toEqual(["op_1"]);
 });
+
+const act = (kind: "resolve-finding" | "reopen-finding", evidenceId = "ev_1") => ({
+	kind,
+	evidenceId,
+});
+test("what was done last to a finding replaces what wasn't sent, and nothing that may have arrived", async () => {
+	const service = await madeUpService();
+	const tab = await tabOn(service, new MemoryFactory());
+	service.failing(onSends("lost"));
+	await tab.queue.add(at, "op_1", act("resolve-finding"));
+	await vi.waitFor(() => expect(sendsOf(service)).toHaveLength(1));
+	service.failing(onSends("down"));
+	await tab.queue.add(at, "op_2", act("reopen-finding"));
+	await tab.queue.add(at, "op_other", act("resolve-finding", "ev_2"));
+	await tab.queue.add(at, "op_3", act("resolve-finding"));
+	await tab.queue.add(at, "op_4", act("reopen-finding"));
+	expect((await tab.rows()).map(({ operationId }) => operationId)).toEqual([
+		"op_1",
+		"op_other",
+		"op_4",
+	]);
+	service.failing(undefined);
+	tab.queue.wake();
+	await tab.until(["refused"]);
+	expect(await operationsOf(service)).toEqual(["op_1", "op_4"]);
+});

@@ -136,6 +136,10 @@ const otherActions = [
 		action: { kind, commentId: "comment_1" },
 		paths: ["action.kind", "action.commentId"],
 	})),
+	...["resolve-finding", "reopen-finding"].map((kind) => ({
+		action: { kind, evidenceId: "ev_1" },
+		paths: ["action.kind", "action.evidenceId"],
+	})),
 	{
 		action: { kind: "decide", decision: "approve", body: "" },
 		paths: ["action.kind", "action.decision", "action.body"],

@@ -75,8 +75,18 @@ export interface ReviewQueue {
 export const isOnComment = ({ action }: ActionRow, commentId: string): boolean =>
 	"commentId" in action && action.commentId === commentId;
 
-/** Whether one action replaces what the other says: two decisions, or two marks of one file. */
+/** Whether both actions are on one finding, whose status is only what the later one says. */
+const isSameFinding = (a: ReviewAction, b: ReviewAction): boolean =>
+	"evidenceId" in a && "evidenceId" in b && a.evidenceId === b.evidenceId;
+
+/**
+ * Whether one action replaces what the other says: two decisions, or two actions on one finding or
+ * on the mark of one file.
+ */
 function isSameSubject(a: ReviewAction, b: ReviewAction): boolean {
+	if (isSameFinding(a, b)) {
+		return true;
+	}
 	return "fileId" in a && "fileId" in b
 		? a.fileId === b.fileId
 		: a.kind === "decide" && b.kind === "decide";
@@ -340,10 +350,11 @@ export function reviewQueue({
 		add: (review, operationId, action) =>
 			changeAndRun((rows) => ({
 				put: [rowOf(rows, review, operationId, action)],
-				// What the reviewer does over again takes the place of what failed before.
+				// What the reviewer does over again takes the place of what failed before, and of what
+				// was on its way to a finding.
 				remove: rows.filter(
 					(row) =>
-						row.failure !== undefined &&
+						(row.failure !== undefined || (!row.isSent && isSameFinding(row.action, action))) &&
 						row.comparisonId === review.comparisonId &&
 						isSameSubject(row.action, action),
 				),

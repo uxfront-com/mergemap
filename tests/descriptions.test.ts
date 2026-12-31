@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { cpSync, globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "../packages/api/src";
+import type { Anchor } from "../packages/contracts/src";
 import {
 	clone,
 	createRepository,
@@ -13,6 +15,8 @@ import {
 	writeProgram,
 } from "../packages/git/src/test-support";
 import type { Entry, TestRepository } from "../packages/git/src/test-support";
+import { contextDigest, splitLines } from "../packages/review/src";
+import { textProblem } from "../packages/sync/src/text";
 import { commandFolder, enter, startCommand } from "./command";
 import type { RunningCommand } from "./command";
 
@@ -53,6 +57,8 @@ function repositoryOf(before: Files, after: Files): TestRepository {
 	return repository;
 }
 
+type Launch = Record<"notices" | "citationProblems", Array<string>>;
+
 async function open(
 	{ folder: cwd }: TestRepository,
 	args = ["--target", "main"],
@@ -67,14 +73,13 @@ async function open(
 	});
 	started.push(command);
 	const { call, reviewId } = await enter(await command.link());
-	const review: ReviewAnswer = JSON.parse((await call(`/api/v1/reviews/${reviewId}`)).text);
-	const { notices }: { notices: Array<string> } = JSON.parse(
-		(await call("/api/local/launch")).text,
-	);
+	const address = `/api/v1/reviews/${reviewId}`;
+	const review: ReviewAnswer = JSON.parse((await call(address)).text);
+	const { notices, citationProblems }: Launch = JSON.parse((await call("/api/local/launch")).text);
 	await command.ended("SIGINT");
 	const { files, unchangedFiles } = review.manifest;
 	const pathById = new Map([
-		...files.map(({ fileId, newPath }) => [fileId, newPath] as const),
+		...files.map(({ fileId, newPath, oldPath }) => [fileId, newPath ?? oldPath] as const),
 		...unchangedFiles.map(({ fileId, path: at }) => [fileId, at] as const),
 	]);
 	const changes = review.behaviorChanges.map(({ entity, sectionId, baseText, proposedText }) => [
@@ -84,7 +89,24 @@ async function open(
 		baseText,
 		proposedText,
 	]);
-	return { review, changes, notices, output: command.output() };
+	/** Where anchors lead: a path, and the side and the lines when it isn't the whole file. */
+	const placesOf = (anchors: Array<Anchor> = []) =>
+		anchors.map(({ fileId, target }) =>
+			target.kind === "file"
+				? [pathById.get(fileId)]
+				: [pathById.get(fileId), target.side, target.startLine, target.endLine],
+		);
+	const placesIn = (id: string) =>
+		placesOf(review.behaviorChanges.find(({ sectionId }) => sectionId === id)?.anchors);
+	return {
+		review,
+		changes,
+		notices,
+		citationProblems,
+		placesOf,
+		placesIn,
+		output: command.output(),
+	};
 }
 
 test("P1 (C1, C3, C11): each scope shows its committed wording", limit, async () => {
@@ -297,10 +319,180 @@ test("C12: the examples of the guide give what it says", limit, async () => {
 	expect(notices.join()).not.toContain(".mergemap");
 });
 
+test("C15: the links of the guide lead where it says", limit, async () => {
+	const guide = readFileSync(join(import.meta.dirname, "../docs/behavior-descriptions.md"), "utf8");
+	const [, , example = ""] =
+		/^## Link to the code$([^]*?)^```markdown\n([^]*?)^```$/m.exec(guide) ?? [];
+	const { placesIn, citationProblems } = await open(
+		repositoryOf(
+			{},
+			{
+				[path]: record("subsystem", "jobs", example),
+				"src/jobs/retry.ts": "// Retries.\nexport function retryStep() {\n\treturn 1;\n}\n",
+				"src/jobs/runner.ts":
+					"export class Runner {\n\tstart() {}\n\tstop() {\n\t\treturn 1;\n\t}\n}\nexport const other = { stop() {} };\n",
+				"src/jobs/config.ts": "1;\n2;\n3;\n4;\n5;\n6;\n7;\n",
+				"src/jobs/queue.ts": "export const queue = [];\n",
+			},
+		),
+	);
+	expect(citationProblems).toEqual([]);
+	expect(placesIn("retries")).toEqual([
+		["src/jobs/retry.ts", "new", 2, 4],
+		["src/jobs/runner.ts", "new", 3, 5],
+		["src/jobs/config.ts", "new", 2, 5],
+		["src/jobs/config.ts", "new", 7, 7],
+		["src/jobs/queue.ts"],
+	]);
+});
+
 test("C8: a branch that is pushed has the notices too", limit, async () => {
 	const repository = repositoryOf({}, { [`${RECORDS}/bad.md`]: "x" });
 	repository.git("update-ref", "refs/remotes/origin/feature", "HEAD");
 	const { notices } = await open(repository);
 	expect(notices.join()).toContain("bad.md");
 	expect(notices.join()).not.toContain("isn't pushed");
+});
+
+const filler = (from: number) =>
+	Array.from({ length: 20 }, (_, index) => `// filler ${from + index}\n`).join("");
+const runner = (value: number, before = "") =>
+	`${before}export function start() {\n\treturn ${value};\n}\n${filler(1)}export function steady() {\n\treturn 0;\n}\n${filler(30)}`;
+const sections = (bodies: Record<string, string>, opening = "") =>
+	record(
+		"subsystem",
+		"jobs",
+		`${opening}\n${Object.entries(bodies)
+			.map(([id, body]) => `\n## ${id}\n\n${body}\n`)
+			.join("")}`,
+	);
+const linkTo = (target: string) => `See [it](../../src/jobs/${target})`;
+
+/** A change that moves, keeps, deletes and breaks what its descriptions cite. */
+function citing(opening = ""): TestRepository {
+	const drop = "export function drop() {\n\treturn 9;\n}\n";
+	const same = `${filler(1)}export const same = 1;\n${filler(30)}`;
+	return repositoryOf(
+		{
+			"src/jobs/same.ts": same,
+			"src/jobs/run.ts": runner(1) + drop,
+			"src/jobs/gone.ts": "export const gone = 1;\n",
+			"src/jobs/before.ts": "export const kept = 1;\nexport const next = 2;\n",
+			[path]: sections(
+				{
+					Moves: `${linkTo("run.ts#start")} before.`,
+					Drops: `${linkTo("run.ts#drop")} before.`,
+					Removed: `${linkTo("gone.ts#L1")} before.`,
+					Renamed: `${linkTo("before.ts#next")} before.`,
+					Breaks: `${linkTo("run.ts#drop")} always.`,
+					Plain: "Before.",
+				},
+				opening,
+			),
+		},
+		{
+			"src/jobs/same.ts": same,
+			"src/jobs/run.ts": runner(2, "// one\n// two\n"),
+			"src/jobs/after.ts": "// one\nexport const kept = 1;\nexport const next = 2;\n",
+			[path]: sections(
+				{
+					Moves: `${linkTo("run.ts#start")} after.`,
+					Drops: "Nothing is dropped.",
+					Removed: "Nothing is removed.",
+					Renamed: `${linkTo("after.ts#next")} after.`,
+					Breaks: `${linkTo("run.ts#drop")} always.`,
+					Plain: "After.",
+					Whole: `${linkTo("run.ts")} whole.`,
+					Same: `${linkTo("same.ts#L21")} same.`,
+					Missing: `${linkTo("nowhere.ts")} and ${linkTo("run.ts#L999")} and ${linkTo("run.ts#absent")}.`,
+				},
+				opening,
+			),
+		},
+	);
+}
+
+test("citations: each wording leads to the lines of its own revision", limit, async () => {
+	const repository = citing();
+	const { placesIn, review, output, citationProblems } = await open(repository);
+	expect(placesIn("moves")).toEqual([
+		["src/jobs/run.ts", "old", 1, 3],
+		["src/jobs/run.ts", "new", 3, 5],
+	]);
+	expect(placesIn("drops")).toEqual([["src/jobs/run.ts", "old", 47, 49]]);
+	expect(placesIn("removed")).toEqual([["src/jobs/gone.ts", "old", 1, 1]]);
+	expect(placesIn("renamed")).toEqual([
+		["src/jobs/after.ts", "old", 2, 2],
+		["src/jobs/after.ts", "new", 3, 3],
+	]);
+	expect(placesIn("whole")).toEqual([["src/jobs/run.ts"]]);
+	expect(placesIn("same")).toEqual([["src/jobs/same.ts", "new", 21, 21]]);
+	expect(placesIn("plain")).toEqual([]);
+
+	expect(placesIn("missing")).toEqual([]);
+	for (const part of ["nowhere.ts", "#L999", "#absent"]) {
+		expect(citationProblems.filter((problem) => problem.includes(part))).toHaveLength(1);
+	}
+	for (const problem of citationProblems) {
+		expect(output).toContain(problem);
+	}
+
+	const anchors = [...review.behaviorChanges, ...review.evidence].flatMap((it) => it.anchors);
+	for (const { blob, target } of anchors) {
+		if (target.kind === "lines") {
+			const { startLine, endLine } = target;
+			const text = execFileSync("git", ["cat-file", "-p", blob], {
+				cwd: repository.folder,
+				encoding: "utf8",
+			});
+			expect(await contextDigest(splitLines(text), startLine, endLine)).toBe(target.contextDigest);
+		}
+	}
+});
+
+test("citations: what the change broke is a finding, the same in every run", limit, async () => {
+	const opening = `${linkTo("run.ts#drop")} at first.`;
+	const repository = citing(opening);
+	const { review, placesOf } = await open(repository);
+	expect(review.evidence.map(({ kind, summary }) => [kind, summary])).toEqual([
+		[
+			"rule",
+			"The opening text of the subsystem `jobs` cites `drop`, which the head revision doesn't have.",
+		],
+		[
+			"rule",
+			"The section `breaks` of the subsystem `jobs` cites `drop`, which the head revision doesn't have.",
+		],
+	]);
+	for (const { summary, anchors } of review.evidence) {
+		expect(textProblem("behavior", summary)).toBeUndefined();
+		expect(placesOf(anchors)).toEqual([["src/jobs/run.ts", "old", 47, 49]]);
+	}
+	expect(review.manifest.evidenceIds).toEqual(review.evidence.map(({ id }) => id));
+	expect((await open(repository)).review.evidence).toEqual(review.evidence);
+	// A clone has another comparison, and the same findings.
+	const elsewhere = await open(clone(repository), ["--target", "origin/main"]);
+	const lasting = (evidence: typeof review.evidence) =>
+		evidence.map(({ id, recordedAt }) => ({ id, recordedAt }));
+	expect(lasting(elsewhere.review.evidence)).toEqual(lasting(review.evidence));
+});
+
+test("citations: the page gets every problem, beside the first 5 descriptions", limit, async () => {
+	const targets = Array.from({ length: 7 }, (_, index) => `absent${index}.ts`);
+	const { citationProblems, notices } = await open(
+		repositoryOf(
+			{},
+			{
+				[path]: sections({ Many: targets.map(linkTo).join(" ") }),
+				...Object.fromEntries(
+					Array.from({ length: 6 }, (_, index) => [`${RECORDS}/bad${index}.md`, "No owner.\n"]),
+				),
+			},
+		),
+	);
+	expect(citationProblems).toHaveLength(7);
+	for (const [index, target] of targets.entries()) {
+		expect(citationProblems[index]).toContain(target);
+	}
+	expect(notices.join()).not.toContain("absent");
 });

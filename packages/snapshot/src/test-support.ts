@@ -15,6 +15,8 @@ import { onTestFinished } from "vitest";
 import { openDraft } from "./draft";
 import type { DraftFile, SnapshotDraft } from "./draft";
 
+export { findingSummaryOf } from "./evidence";
+
 const request = { requestId: "req_1" };
 
 /** What an engine with no language adapter says of a file. */

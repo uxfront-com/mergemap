@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, SnapshotManifest } from "@mergemap/contracts";
 import { openRepository, pullRequestsAt } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { openDraft } from "@mergemap/snapshot";
@@ -71,7 +71,10 @@ async function clearCache(): Promise<number> {
 interface Opening {
 	manifest: SnapshotManifest;
 	behaviorChanges: Array<BehaviorChange>;
+	evidence: Array<Evidence>;
 	notices: Array<string>;
+	/** A sentence for each citation of a description that gives no link. */
+	citationProblems: Array<string>;
 }
 
 /** What the page says of the descriptions that aren't used. */
@@ -105,22 +108,32 @@ async function makeSnapshot(
 			`The comparison is too large to analyze whole, so ${leftOut} unchanged files were left out.`,
 		);
 	}
-	const { manifest, behaviorChanges, leftOutLinks } = await draft.finish(messages, store.snapshots);
+	const { leftOutLinks, ...found } = await draft.finish(messages, store.snapshots);
+	const { manifest, behaviorChanges, evidence, citationProblems } = found;
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
+	for (const problem of citationProblems) {
+		say(problem);
+	}
 	const notices = descriptionNotices(draft.descriptionProblems);
 	if (leftOutLinks > 0) {
 		const notice = leftOutNotice(leftOutLinks);
 		say(notice);
 		notices.unshift(notice);
 	}
-	return { manifest, behaviorChanges, notices: isPushed ? notices : [notPushed, ...notices] };
+	return {
+		manifest,
+		behaviorChanges,
+		evidence,
+		notices: isPushed ? notices : [notPushed, ...notices],
+		citationProblems,
+	};
 }
 
 /** The review's snapshot from an earlier run, or nothing when there's none this version can read. */
 async function earlierSnapshot(
 	reviewId: string,
 	store: LocalStore,
-): Promise<Omit<Opening, "notices"> | undefined> {
+): Promise<Omit<Opening, "notices" | "citationProblems"> | undefined> {
 	const snapshotId = await store.reviews.snapshotId(reviewId);
 	if (snapshotId === undefined) {
 		return undefined;
@@ -128,7 +141,8 @@ async function earlierSnapshot(
 	try {
 		const manifest = await store.snapshots.manifest(snapshotId);
 		const behaviorChanges = await store.snapshots.behaviorChanges(snapshotId);
-		return manifest && behaviorChanges && { manifest, behaviorChanges };
+		const evidence = await store.snapshots.evidence(snapshotId);
+		return manifest && behaviorChanges && evidence && { manifest, behaviorChanges, evidence };
 	} catch (error) {
 		complain(error);
 		return undefined;
@@ -149,7 +163,7 @@ const isEnded = (sharing: Sharing | NotSharing): boolean =>
 async function serveUntilEnded(
 	repository: GitRepository,
 	{ reviewId, title }: ChosenComparison,
-	{ manifest, behaviorChanges, notices }: Opening,
+	{ manifest, behaviorChanges, evidence, notices, citationProblems }: Opening,
 	sharing: Sharing | NotSharing,
 	store: LocalStore,
 	options: Options,
@@ -158,7 +172,7 @@ async function serveUntilEnded(
 ): Promise<void> {
 	const loop =
 		"service" in sharing
-			? await shareOpened(sharing, { reviewId, manifest, behaviorChanges }, store, {
+			? await shareOpened(sharing, { reviewId, manifest, behaviorChanges, evidence }, store, {
 					directory: dataFolder(),
 					say,
 					report: complain,
@@ -168,7 +182,7 @@ async function serveUntilEnded(
 		host: localHost(
 			store,
 			repository,
-			{ reviewId, title, manifest, behaviorChanges },
+			{ reviewId, title, manifest, behaviorChanges, evidence },
 			complain,
 			loop?.changed,
 		),
@@ -176,6 +190,7 @@ async function serveUntilEnded(
 			reviewId,
 			manifest,
 			notices,
+			citationProblems,
 			drafts: store.drafts,
 			reached: times.reached,
 			sync: async () =>
@@ -331,7 +346,11 @@ async function review(options: Options): Promise<number> {
 			const [base, head] = [compared.base, compared.head].map(shortCommit);
 			const earlier = `This is the earlier review, from ${base} to ${head}.`;
 			say(earlier);
-			opening = { ...saved, notices: [messageOf(made.error), earlier] };
+			opening = {
+				...saved,
+				notices: [messageOf(made.error), earlier],
+				citationProblems: [],
+			};
 		} else {
 			opening = made;
 			say(`Analysis: ${times.elapsed()}`);

@@ -11,7 +11,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { expect, test } from "vitest";
 
-import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
+import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 import type { ReviewHost } from "./host";
 import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
@@ -67,6 +67,12 @@ const comment = (commentId: string, on = anchor, body = "Why three?"): ReviewAct
 	anchor: on,
 	body,
 });
+const firstLine = "&side=new&start=1&end=1";
+const findingId = "ev_1";
+const finding = (
+	kind: "resolve-finding" | "reopen-finding",
+	evidenceId = findingId,
+): ReviewAction => ({ kind, evidenceId });
 const requestOf = (
 	operationId: string,
 	action: ReviewAction,
@@ -103,7 +109,7 @@ function callerOf<V extends { id: string }>(
 	};
 	/** Asks for a part of a file as its path has it, read through a review. */
 	const getOf =
-		(part: "patch" | "anchor") =>
+		(part: "patch" | "anchor" | "lines") =>
 		async (fileId: string, { line = "", snapshotId = "snap_1", through = reviewId } = {}) =>
 			get(
 				`/snapshots/${snapshotId}/files/${fileId}/${part}?review=${encodeURIComponent(through)}${line}`,
@@ -124,6 +130,8 @@ function callerOf<V extends { id: string }>(
 		getPatch: getOf("patch"),
 		/** `line` is the rest of the query, like `&side=new&line=1`. */
 		getAnchor: getOf("anchor"),
+		/** The same, like `&side=new&start=1&end=3`. */
+		getLines: getOf("lines"),
 		/** Each route once. */
 		everyRoute: () =>
 			Promise.all([
@@ -131,6 +139,7 @@ function callerOf<V extends { id: string }>(
 				get(`${pathOf(reviewId)}/events?after=0`),
 				getOf("patch")(files.changed),
 				getOf("anchor")(files.changed),
+				getOf("lines")(files.changed, { line: firstLine }),
 				send(requestOf("op_every", markChanged)),
 			]),
 	};
@@ -202,7 +211,7 @@ export function hostCases<V extends { id: string }>(
 	test("C11: a review answers its manifest, and nothing done on it yet", async () => {
 		const { caller, content, reviewId, reviewer } = await opened();
 
-		const { manifest, title } = content;
+		const { manifest, title, evidence } = content;
 		const answer = await caller.review();
 		expect(answer).toEqual({
 			// What a host knows of the pull request, and the workspace it names, are its own to test.
@@ -214,14 +223,90 @@ export function hostCases<V extends { id: string }>(
 			viewerId: reviewer.id,
 			manifest,
 			title,
-			evidence: [],
+			evidence,
 			behaviorChanges: [],
 			patterns: [],
 			paths: [],
 			marks: [],
 			comments: [],
+			resolvedFindings: [],
 			cursor: 0,
 		});
+	});
+
+	test("a finding that is resolved stays so until it's opened again", async () => {
+		const { caller, content, move } = await opened();
+		const resolve = requestOf("op_1", finding("resolve-finding"));
+
+		const first = await caller.apply(resolve);
+		expect(first).toMatchObject({ event: { action: finding("resolve-finding") }, marks: [] });
+		expect(validate("review-event", first.event)).toEqual({ ok: true, value: first.event });
+		expect((await caller.review()).resolvedFindings).toEqual([findingId]);
+
+		await caller.apply(requestOf("op_2", finding("reopen-finding")));
+		expect(await caller.review()).toMatchObject({ resolvedFindings: [], cursor: 2 });
+
+		await caller.apply(requestOf("op_3", finding("resolve-finding")));
+		await move(movedOn(content));
+		expect((await caller.review()).resolvedFindings).toEqual([]);
+	});
+
+	test("a finding's action that is sent again gives the first event, and writes nothing", async () => {
+		const { caller } = await opened();
+		for (const [index, kind] of (["resolve-finding", "reopen-finding"] as const).entries()) {
+			const request = requestOf(`op_${kind}`, finding(kind));
+			const first = await caller.apply(request);
+			const repeat = await caller.send(request);
+			expect(repeat.status).toBe(200);
+			expect(await repeat.json()).toEqual(first);
+			expect((await caller.events()).events).toHaveLength(index + 1);
+		}
+		const used = requestOf("op_resolve-finding", finding("reopen-finding"));
+		await expectError(await caller.send(used), 409, "conflict");
+	});
+
+	test("a finding that the review doesn't have is refused, and writes nothing", async () => {
+		const { caller } = await opened();
+		for (const kind of ["resolve-finding", "reopen-finding"] as const) {
+			for (const id of ["ev_x", files.changed, "constructor"]) {
+				const response = await caller.send(requestOf(`op_${kind}`, finding(kind, id)));
+				await expectError(response, 400, "invalid_request");
+			}
+		}
+		expect((await caller.events()).cursor).toBe(0);
+	});
+
+	test("some lines of a file are the text of that side, of an unchanged file too", async () => {
+		const { caller, content } = await opened();
+		const at = async (fileId: string, line: string): Promise<LinesAnswer> => {
+			const response = await caller.getLines(fileId, { line });
+			expect(response.status).toBe(200);
+			return response.json();
+		};
+		const linesOf = (blob: string) => content.texts[blob]?.split(/(?<=\n)/) ?? [];
+
+		expect(await at(files.changed, "&side=old&start=2&end=3")).toEqual({
+			firstLine: 2,
+			lines: linesOf(blobs.changedOld).slice(1, 3),
+		});
+		expect(await at(files.changed, "&side=new&start=2&end=99")).toEqual({
+			firstLine: 2,
+			lines: linesOf(blobs.changedNew).slice(1),
+		});
+		for (const side of ["old", "new"]) {
+			expect(await at(files.unchanged, `&side=${side}&start=1&end=1`)).toEqual({
+				firstLine: 1,
+				lines: linesOf(blobs.unchanged),
+			});
+		}
+	});
+
+	test("the lines of a file whose text isn't there are unavailable, and past its end not found", async () => {
+		const { caller } = await opened();
+		const binary = await caller.getLines(files.binary, { line: firstLine });
+		expect(JSON.parse(await expectError(binary, 404, "unavailable")).reason).toBe("missing");
+		const past = await caller.getLines(files.changed, { line: "&side=old&start=4&end=5" });
+		await expectError(past, 404, "not_found");
 	});
 
 	test("C11: a review answers the marks, comments and decision its events made", async () => {
@@ -360,6 +445,9 @@ export function hostCases<V extends { id: string }>(
 				].map((fileId) => caller.getPatch(fileId)),
 			)),
 			await caller.getAnchor("file_x"),
+			await caller.getLines("file_x", { line: firstLine }),
+			await caller.getLines(blobs.changedNew, { line: firstLine }),
+			await caller.getLines(files.changed, { snapshotId: "snap_x", line: firstLine }),
 			await caller.getAnchor(blobs.changedNew, { line: "&side=new&line=1" }),
 			await caller.getAnchor(files.changed, { line: "&side=new&line=99" }),
 		]) {
@@ -508,6 +596,8 @@ export function hostCases<V extends { id: string }>(
 					{ kind: "unmark-file", fileId: files.changed },
 					{ kind: "remove-comment", commentId: "comment_1" },
 					{ kind: "restore-comment", commentId: "comment_1" },
+					finding("resolve-finding"),
+					finding("reopen-finding"),
 					{ kind: "decide", decision: "approve", body: "" },
 				] satisfies Array<ReviewAction>
 			).map((action) => ({ sent: { ...action, ...forged }, saved: action })),
@@ -624,6 +714,21 @@ export function hostCases<V extends { id: string }>(
 			const response = await caller.getAnchor(files.changed, { line });
 			await expectError(response, 400, "invalid_request");
 		}
+		for (const line of [
+			"",
+			"&side=new",
+			"&side=new&start=1",
+			"&side=new&end=1",
+			"&start=1&end=1",
+			"&side=both&start=1&end=1",
+			"&side=new&start=0&end=1",
+			"&side=new&start=2&end=1",
+			"&side=new&start=1&end=1.5",
+			"&side=new&start=-1&end=1",
+		]) {
+			const response = await caller.getLines(files.changed, { line });
+			await expectError(response, 400, "invalid_request");
+		}
 	});
 
 	test("C13: a cursor after the last event has expired", async () => {
@@ -669,7 +774,7 @@ export function hostCases<V extends { id: string }>(
 			bodies.add(await expectError(response, 500, "internal_error"));
 		}
 		expect(bodies.size).toBe(1);
-		expect(reported).toEqual(Array.from({ length: 5 }, () => failure));
+		expect(reported).toEqual(Array.from({ length: 6 }, () => failure));
 	});
 
 	test("C18 a bad body on an unknown review gets the bytes an unknown ID gets", async () => {
@@ -691,13 +796,17 @@ export function hostCases<V extends { id: string }>(
 		const { caller } = await opened();
 		const body = await expectError(await caller.get("/reviews/rev_x"), 404, "not_found");
 
-		for (const ask of [caller.getPatch, caller.getAnchor]) {
-			expect((await ask(files.changed)).status).toBe(200);
-			const elsewhere = await ask(files.changed, { through: "rev_x" });
+		for (const [ask, line] of [
+			[caller.getPatch, ""],
+			[caller.getAnchor, ""],
+			[caller.getLines, firstLine],
+		] as const) {
+			expect((await ask(files.changed, { line })).status).toBe(200);
+			const elsewhere = await ask(files.changed, { line, through: "rev_x" });
 			expect(await expectError(elsewhere, 404, "not_found")).toBe(body);
-			await expectError(await ask(files.changed, { through: "" }), 400, "invalid_request");
+			await expectError(await ask(files.changed, { line, through: "" }), 400, "invalid_request");
 		}
-		for (const part of ["patch", "anchor"]) {
+		for (const part of ["patch", "anchor", "lines"]) {
 			const response = await caller.get(`/snapshots/snap_1/files/${files.changed}/${part}`);
 			await expectError(response, 400, "invalid_request");
 		}
@@ -794,6 +903,13 @@ export function sharedHostCases<V extends { id: string }>(
 			comments: [{ actorId: other.id }],
 		});
 		expect(seen).not.toHaveProperty("decision");
+	});
+
+	test("a finding is resolved by each reviewer for themselves", async () => {
+		const { mine, theirs } = await opened(true);
+		await mine.apply(requestOf("op_1", finding("resolve-finding")));
+		expect((await mine.review()).resolvedFindings).toEqual([findingId]);
+		expect((await theirs.review()).resolvedFindings).toEqual([]);
 	});
 
 	test("C12: an operation ID is its actor's own, so two people may use the same one", async () => {

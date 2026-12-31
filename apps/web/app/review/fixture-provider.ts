@@ -1,6 +1,6 @@
 import { fixtureNames, openFixture } from "@mergemap/replay";
 import type { FixtureName, FixtureProvider } from "@mergemap/replay";
-import { anchorAt, filePatch } from "@mergemap/review";
+import { anchorAt, blobsOf, filePatch, linesIn } from "@mergemap/review";
 import type { MarkScope } from "@mergemap/review";
 import { ref } from "vue";
 
@@ -8,7 +8,7 @@ import { missing, missingAt } from "./address";
 import { browserStore } from "./browser-store";
 import type { Lock } from "./browser-store";
 import { browserWork } from "./browser-work";
-import { NotFoundError } from "./provider";
+import { NotFoundError, NoTextError } from "./provider";
 import type { ReviewProvider } from "./provider";
 
 /** Who reviews a fixture that records no mark. */
@@ -99,6 +99,20 @@ export function fixtureReviews(
 				throw new NotFoundError(missingAt(result.missing, fileId, line));
 			}
 			return result.anchor;
+		},
+		async lines({ id, manifest }, fileId, range) {
+			const [, fixture] = await fixtureOf(id);
+			const { side, startLine: number } = range;
+			const blob = blobsOf(manifest, fileId)?.[side];
+			const text = blob ? await fixture.text(blob) : undefined;
+			if (blob && text === undefined) {
+				throw new NoTextError("This file's text isn't here.");
+			}
+			const lines = text === undefined ? undefined : linesIn(text, range);
+			if (lines === undefined) {
+				throw new NotFoundError(missingAt("line", fileId, { side, number }));
+			}
+			return lines;
 		},
 		...browserWork(store),
 		notices: ref([]),

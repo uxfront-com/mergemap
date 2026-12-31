@@ -193,7 +193,7 @@ test("resolveAnchor throws for an anchor whose endLine is before its startLine",
 });
 
 const manifest: SnapshotManifest = {
-	schemaVersion: "4.0.0",
+	schemaVersion: "5.0.0",
 	snapshotId: "snap_1",
 	comparison,
 	analyzers: [],

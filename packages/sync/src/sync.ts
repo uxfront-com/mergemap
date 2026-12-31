@@ -7,20 +7,27 @@ import type { PendingAction, PendingLog } from "@mergemap/sqlite";
 
 import { stricterPolicy } from "./policy";
 import type { DataPolicy } from "./policy";
-import { fileIdsOf, isPinned, projectEvent, projectSnapshot, PROJECTION_VERSION } from "./project";
+import {
+	evidenceIdsOf,
+	fileIdsOf,
+	isPinned,
+	projectEvent,
+	projectSnapshot,
+	PROJECTION_VERSION,
+} from "./project";
 import type { EventScope, SnapshotContent, Unsendable, Withheld } from "./project";
 import type { LocalReview } from "./read-back";
 import {
-	behaviorFileOf,
+	artifactOf,
 	completeRun,
 	readEvents,
 	readShown,
 	sendEvent,
 	startRun,
 	SyncServiceError,
-	uploadBehavior,
+	uploadArtifact,
 } from "./service";
-import type { BehaviorFile, Pinned, SyncService } from "./service";
+import type { ArtifactFile, Pinned, SyncService } from "./service";
 import type { TextProblem } from "./text";
 
 const HTTP_BAD_REQUEST = 400;
@@ -47,12 +54,16 @@ export type Reason =
 	| "removed-before-sync"
 	/** It removes or restores a comment that the service doesn't have. */
 	| "comment-not-synced"
+	/** It resolves or reopens a finding that the service doesn't have. */
+	| "finding-not-synced"
 	| TextProblem
 	| Unsendable
 	/** The service has a later snapshot of the pull request, perhaps by a newer Mergemap. */
 	| "newer-snapshot"
 	/** The service refused the run twice, or every run of the content, as in conflict. */
 	| "conflict"
+	/** The service reads another major version of the contract. */
+	| "incompatible-version"
 	/** The account can't reach the review on the service. */
 	| "no-access"
 	| "refused"
@@ -90,7 +101,12 @@ export interface SentSnapshot {
 }
 
 /** Why an answer is the end of one item, or nothing when it's the end of the whole sync for now. */
-function refusalOf(error: SyncServiceError): "conflict" | "no-access" | "refused" | undefined {
+function refusalOf(
+	error: SyncServiceError,
+): "incompatible-version" | "conflict" | "no-access" | "refused" | undefined {
+	if (error.isIncompatible) {
+		return "incompatible-version";
+	}
 	if (error.signInNeeded || error.isPassing) {
 		return undefined;
 	}
@@ -126,16 +142,25 @@ const runOperationOf = (...facts: Array<string | number>): string => `run_${dige
 async function isShown(
 	service: SyncService,
 	reviewId: string,
-	{ manifest, behaviorChanges }: SnapshotContent,
+	{ manifest, behaviorChanges, evidence }: SnapshotContent,
 ): Promise<boolean> {
-	const shown = await readShown(service, reviewId);
+	let shown: Awaited<ReturnType<typeof readShown>>;
+	try {
+		shown = await readShown(service, reviewId);
+	} catch (error) {
+		if (error instanceof SyncServiceError && error.isIncompatible) {
+			// What it shows is of another version, so it isn't this.
+			return false;
+		}
+		throw error;
+	}
 	const { comparison } = (shown.manifest ?? {}) as { comparison?: { id?: unknown } };
 	if (typeof comparison?.id !== "string") {
 		throw new SyncServiceError();
 	}
 	return (
 		comparison.id !== manifest.comparison.id ||
-		isDeepStrictEqual(shown, { manifest, behaviorChanges })
+		isDeepStrictEqual(shown, { manifest, behaviorChanges, evidence })
 	);
 }
 
@@ -148,12 +173,12 @@ async function finishRun(
 	service: SyncService,
 	first: { runId: string; lease: string },
 	startAgain: () => ReturnType<typeof startRun>,
-	{ manifest, behavior }: { manifest: SnapshotContent["manifest"]; behavior?: BehaviorFile },
+	{ manifest, files }: { manifest: SnapshotContent["manifest"]; files: Array<ArtifactFile> },
 ): Promise<boolean> {
 	const finish = async (run: typeof first): Promise<boolean> => {
-		if (behavior !== undefined) {
+		for (const file of files) {
 			try {
-				await uploadBehavior(service, run, behavior);
+				await uploadArtifact(service, run, file);
 			} catch (error) {
 				if (error instanceof SyncServiceError && error.isInvalid) {
 					return false;
@@ -161,7 +186,7 @@ async function finishRun(
 				throw error;
 			}
 		}
-		await completeRun(service, run, manifest, behavior);
+		await completeRun(service, run, manifest, files);
 		return true;
 	};
 	try {
@@ -187,8 +212,11 @@ async function sendSnapshot(
 	firstOperation: string,
 	content: SnapshotContent,
 ): Promise<void> {
-	const { manifest, behaviorChanges } = content;
-	const behavior = behaviorChanges.length === 0 ? undefined : behaviorFileOf(behaviorChanges);
+	const { manifest, behaviorChanges, evidence } = content;
+	const files = [
+		...(behaviorChanges.length > 0 ? [artifactOf("behavior-change", behaviorChanges)] : []),
+		...(evidence.length > 0 ? [artifactOf("evidence", evidence)] : []),
+	];
 	let isChecked = false;
 	let refusedUploads = 0;
 	let operationId = firstOperation;
@@ -200,7 +228,7 @@ async function sendSnapshot(
 				return;
 			}
 			isChecked = true;
-		} else if (await finishRun(service, run, start, { manifest, behavior })) {
+		} else if (await finishRun(service, run, start, { manifest, files })) {
 			return;
 		} else {
 			// The run may have all the uploads it takes, from an operation that isn't ours.
@@ -259,7 +287,7 @@ interface Projection {
 
 /** Applies the stricter of both policies to a review. */
 async function projectReview(
-	{ manifest, behaviorChanges }: LocalReview,
+	{ manifest, behaviorChanges, evidence }: LocalReview,
 	pinned: Pinned,
 	localPolicy: unknown,
 ): Promise<Projection | { failed: Unsendable | "not-on-pull-request" }> {
@@ -267,14 +295,15 @@ async function projectReview(
 		return { failed: "not-on-pull-request" };
 	}
 	const policy = stricterPolicy(pinned.policy, localPolicy);
-	const local = { manifest, behaviorChanges };
+	const local = { manifest, behaviorChanges, evidence };
 	const fileIds = fileIdsOf(manifest, pinned.comparison);
 	const projected = await projectSnapshot(local, pinned.comparison, policy, fileIds);
 	if ("failed" in projected) {
 		return projected;
 	}
 	const { withheld, ...sent } = projected;
-	return { policy, withheld, scope: { local, sent, fileIds } };
+	const evidenceIds = evidenceIdsOf(evidence, pinned.comparison, fileIds);
+	return { policy, withheld, scope: { local, sent, fileIds, evidenceIds } };
 }
 
 /**
@@ -391,7 +420,8 @@ export async function syncReview({
 		scope.sent.manifest.snapshotId,
 		policy,
 		PROJECTION_VERSION,
-		behaviorFileOf(scope.sent.behaviorChanges).digest,
+		artifactOf("behavior-change", scope.sent.behaviorChanges).digest,
+		artifactOf("evidence", scope.sent.evidence).digest,
 	);
 	let sent: SentSnapshot | undefined;
 	try {

@@ -13,7 +13,7 @@ import { liveReviews } from "./live-provider";
 import { madeUpCommand } from "./live-support";
 import type { LocalSync } from "./local-routes";
 import type { Watched } from "./local-sync";
-import { NotFoundError, NotSavedError } from "./provider";
+import { NotFoundError, NotSavedError, NoTextError } from "./provider";
 import type { ReviewProvider } from "./provider";
 
 const stopped = "Mergemap has stopped, so this wasn't saved. Run mergemap again.";
@@ -127,9 +127,13 @@ test("C14: another reviewer's comments and decision are never shown as one's own
 	const place = await other.anchor(theirs, files.changed);
 	await other.work.addComment(theirs, place, "Theirs.");
 	await other.work.decide(theirs, "approve", "");
+	await other.work.setResolved(theirs, "ev_1", true);
 	const { review, work } = await pageOn(command);
 	expect(review.scope.reviewerId).toBe("user_1");
-	expect(await work.read(review)).toEqual({ marks: [], notes: { comments: [], drafts: [] } });
+	expect(await work.read(review)).toEqual({
+		marks: [],
+		notes: { comments: [], drafts: [], resolvedFindings: [] },
+	});
 });
 
 test("C7: the review has its title, the run's notices and each file's patch", async () => {
@@ -189,6 +193,7 @@ const refusedActions: Array<
 	["a mark", ({ work, review }) => work.mark(review, files.changed, digest)],
 	["a comment", ({ work, review }, place) => work.addComment(review, place, "Why?")],
 	["a decision", ({ work, review }) => work.decide(review, "approve", "")],
+	["a resolved finding", ({ work, review }) => work.setResolved(review, "ev_1", true)],
 ];
 
 test.each(refusedActions)(
@@ -361,11 +366,63 @@ test("C14: a server that stopped before the page opened says so", async () => {
 	vi.restoreAllMocks();
 });
 
-test("C14: a local review takes no group and no finding", async () => {
+test("C14: a local review takes no group, and no finding it doesn't have", async () => {
 	const { review, work } = await pageOn(await madeUpCommand());
 	await expect(work.undoGroup(review, "batch")).rejects.toThrow("no pattern");
 	await expect(work.setResolved(review, "ev", true)).rejects.toThrow("no finding");
+	expect((await work.read(review)).notes.resolvedFindings).toEqual([]);
 	await expect(work.read(review, "cmp_2")).rejects.toBeInstanceOf(NotFoundError);
+});
+
+test("a finding resolved here is resolved on the next page, until it's opened again", async () => {
+	const command = await madeUpCommand();
+	const { review, work, provider } = await pageOn(command);
+	expect(provider.resolvesFindings).toBe(true);
+	const resolved = [{ evidenceId: "ev_1" }];
+	expect((await work.setResolved(review, "ev_1", true)).resolvedFindings).toEqual(resolved);
+	const next = await pageOn(command);
+	expect((await next.work.read(next.review)).notes.resolvedFindings).toEqual(resolved);
+	expect((await next.work.setResolved(next.review, "ev_1", false)).resolvedFindings).toEqual([]);
+	const last = await pageOn(command);
+	expect((await last.work.read(last.review)).notes.resolvedFindings).toEqual([]);
+	expect(eventsOf(command).map(({ action }) => action.kind)).toEqual([
+		"resolve-finding",
+		"reopen-finding",
+	]);
+});
+
+test("the page has every citation problem of the run, apart from its notices", async () => {
+	const command = await madeUpCommand();
+	const problems = Array.from({ length: 7 }, (_, index) => `The citation ${index} has no link.`);
+	command.launch.citationProblems = problems;
+	const { provider } = await pageOn(command);
+	const { work } = await storesOn(provider);
+	await vi.waitFor(() => expect(work.citationProblems).toEqual(problems));
+	expect(work.notices).toHaveLength(1);
+});
+
+const rangeAt = (side: "old" | "new", startLine: number, endLine = startLine) => ({
+	side,
+	startLine,
+	endLine,
+});
+test("lines of a changed and of an unchanged file are read, on the side that's asked", async () => {
+	const { provider, review } = await pageOn(await madeUpCommand());
+	expect(await provider.lines(review, files.changed, rangeAt("old", 2))).toEqual({
+		firstLine: 2,
+		lines: ["export const retries = 2;\n"],
+	});
+	expect(await provider.lines(review, files.changed, rangeAt("new", 2))).toEqual({
+		firstLine: 2,
+		lines: ["export const retries = 3;\n"],
+	});
+	expect((await provider.lines(review, files.unchanged, rangeAt("new", 1, 9))).lines).toHaveLength(
+		1,
+	);
+	const past = provider.lines(review, files.unchanged, rangeAt("new", 2));
+	await expect(past).rejects.toThrow(new NotFoundError("This review has no line “new-2”."));
+	const binary = provider.lines(review, files.binary, rangeAt("new", 1));
+	await expect(binary).rejects.toBeInstanceOf(NoTextError);
 });
 
 async function storesOn(provider: ReviewProvider) {

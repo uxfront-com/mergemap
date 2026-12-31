@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { readSnapshotManifest } from "@mergemap/contracts";
+import { readSnapshotManifest, validate } from "@mergemap/contracts";
 import type { BehaviorChange, ReviewAction, ReviewEvent } from "@mergemap/contracts";
 import { openRepository } from "@mergemap/git";
 import { useHome, write } from "@mergemap/git/test-support";
@@ -9,7 +9,7 @@ import { behaviorDigest } from "@mergemap/review";
 import type { LocalStore } from "@mergemap/sqlite";
 import { pinPullRequest, previewSync } from "@mergemap/sync";
 import type { LocalReview } from "@mergemap/sync";
-import { connectTo, standIn } from "@mergemap/sync/test-support";
+import { connectTo, findingOn, standIn, withFindings } from "@mergemap/sync/test-support";
 import { beforeEach, expect, test, vi } from "vitest";
 
 import { removeBindings } from "./bindings";
@@ -238,16 +238,18 @@ test("C5: MERGEMAP_SERVICE with another address than the sign-in's keeps the rev
 	expect([...service.requests, ...other.requests]).toEqual([]);
 });
 
+const readRecord = (name: string) =>
+	JSON.parse(
+		readFileSync(join(import.meta.dirname, "../../../fixtures/pr-482", `${name}.json`), "utf8"),
+	);
+
 /** The recorded review, pinned by a service, with a store of its own. */
 async function recordedReview(policy: string) {
-	const manifest = readSnapshotManifest(
-		JSON.parse(
-			readFileSync(
-				join(import.meta.dirname, "../../../fixtures/pr-482/snapshot-manifest.json"),
-				"utf8",
-			),
-		),
-	);
+	const manifest = readSnapshotManifest(readRecord("snapshot-manifest"));
+	const evidence = manifest.evidenceIds.flatMap((id) => {
+		const read = validate("evidence", readRecord(`evidence/${id}`));
+		return read.ok ? [read.value] : [];
+	});
 	const hosted = await standIn({ policy, readPull: () => manifest.comparison });
 	const there = await setUp();
 	await there.signIn();
@@ -256,7 +258,7 @@ async function recordedReview(policy: string) {
 		throw new Error("Nobody is signed in.");
 	}
 	const { store } = await openCurrentStore(there.directory, () => {});
-	const review = { reviewId: "rev_recorded", manifest, behaviorChanges: [] };
+	const review = { reviewId: "rev_recorded", manifest, behaviorChanges: [], evidence };
 	const service = connectTo(hosted);
 	const pull = { projectId: "project_1", projectRepositoryId: "binding_1", pullNumber: 482 };
 	const pinned = await pinPullRequest(service, pull);
@@ -275,7 +277,7 @@ async function recordedReview(policy: string) {
 	return { hosted, loop, lines, preview, directory: there.directory, review, store };
 }
 
-const FULL_LIST = 89;
+const FULL_LIST = 91;
 
 test("C6: the policy, the summary and the list's path are there before anything is sent", async () => {
 	const { hosted, loop, lines, preview, directory, review, store } =
@@ -364,6 +366,30 @@ test("C6: an item that a check withholds has its own line in the terminal", asyn
 		"  description of behavior, behavior_2: it looks like it holds a secret",
 	);
 	expect(done.output()).not.toMatch(/hunter2|return total/);
+});
+
+test("a finding that is withheld is counted, and has its own line when a check withholds it", async () => {
+	const { run, open, reviewOf } = await setUp();
+	const done = await run({ answers: firstRun });
+	const review = await reviewOf(done);
+	const evidence = [
+		findingOn(review.manifest),
+		findingOn(review.manifest, { id: "ev_2", summary: "return total" }),
+		findingOn(review.manifest, { id: "ev_3", kind: "hypothesis" }),
+		findingOn(review.manifest, { id: "ev_4", kind: "hypothesis" }),
+	];
+	const { loop } = await open(done, {
+		...review,
+		manifest: withFindings(review.manifest, evidence),
+		evidence,
+	});
+	loop?.start();
+	await loop?.stop();
+	expect(done.lines).toContain(
+		"  finding, finding_2 in src/orders/refund.ts: it reads like source code",
+	);
+	expect(done.lines).toContain("  2 findings: the policy");
+	expect(done.output()).not.toContain("return total");
 });
 
 test("C6: a path with a line end in it stays one line of the list", async () => {

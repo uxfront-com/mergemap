@@ -295,6 +295,34 @@
 					}
 				},
 				{
+					"title": "ResolveFindingAction",
+					"description": "Says that the reviewer is done with a finding of the snapshot. It's their own status.",
+					"type": "object",
+					"required": ["kind", "evidenceId"],
+					"properties": {
+						"kind": {
+							"const": "resolve-finding"
+						},
+						"evidenceId": {
+							"$ref": "common.schema.json#/$defs/Id"
+						}
+					}
+				},
+				{
+					"title": "ReopenFindingAction",
+					"description": "Opens a finding again that the reviewer resolved.",
+					"type": "object",
+					"required": ["kind", "evidenceId"],
+					"properties": {
+						"kind": {
+							"const": "reopen-finding"
+						},
+						"evidenceId": {
+							"$ref": "common.schema.json#/$defs/Id"
+						}
+					}
+				},
+				{
 					"title": "DecideAction",
 					"type": "object",
 					"required": ["kind", "decision", "body"],

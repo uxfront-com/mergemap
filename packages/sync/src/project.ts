@@ -8,6 +8,7 @@ import type {
 	Comparison,
 	Coverage,
 	DependencyEdge,
+	Evidence,
 	FileChange,
 	OwnershipSource,
 	Producer,
@@ -27,10 +28,10 @@ import type { TextKind, TextProblem } from "./text";
 // So a field that isn't named below stays, one that a later contract adds included.
 
 /** Goes up when a rule changes what is sent, so the same snapshot is sent again. */
-export const PROJECTION_VERSION = 2;
+export const PROJECTION_VERSION = 3;
 
-/** The most bytes of behavior changes that the service takes with one snapshot. */
-export const MAX_BEHAVIOR_BYTES = 10 * 1024 * 1024;
+/** The most bytes that the service takes in one file beside a snapshot. */
+export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
 
 /** What a mark carries when it was outdated here already. No behavior has this digest. */
 const OUTDATED_DIGEST = `sha256:${"0".repeat(64)}`;
@@ -47,21 +48,23 @@ export interface Withheld {
 	field: string;
 	/**
 	 * The record. A file has its local ID. Any other one has a name for its place in the manifest,
-	 * like `edge_2`, `behavior_1`, `withheld-system-1` or `withheld/root-1`, since its own can hold
+	 * like `edge_2`, `behavior_1`, `finding_1`, `withheld-system-1` or `withheld/root-1`, since its own can hold
 	 * the text.
 	 */
 	id: string;
-	/** `not-in-snapshot` is for behavior of a file that the snapshot doesn't list. */
+	/** `not-in-snapshot` is for behavior or a finding on a file that the snapshot doesn't list. */
 	reason: "policy" | "secret" | "shape" | "too-long" | "not-in-snapshot";
 }
 
 /** Why a record can't be sent at all. */
 export type Unsendable = "unusable-snapshot" | "unusable-id" | "file-not-in-snapshot";
 
-/** A snapshot and what changed in the descriptions of its behavior. */
+/** A snapshot, what changed in the descriptions of its behavior, and its findings. */
 export interface SnapshotContent {
 	manifest: SnapshotManifest;
 	behaviorChanges: Array<BehaviorChange>;
+	/** The record of each ID in the manifest's `evidenceIds`. */
+	evidence: Array<Evidence>;
 }
 
 export interface ProjectedSnapshot extends SnapshotContent {
@@ -91,10 +94,29 @@ function valueIn<T>(map: Map<string, T>, key: string, reason: Unsendable): T {
 	return value;
 }
 
-/** Each file's ID here and on the service, both ways. */
-export interface FileIds {
+/** The ID of each file, or of each finding, here and on the service, both ways. */
+export interface SentIds {
 	sent: Map<string, string>;
 	local: Map<string, string>;
+}
+
+/** Makes IDs from what is sent beside them. */
+function sentIdsOf(prefix: string, pinned: Pick<Comparison, "id">) {
+	const counts = new Map<string, number>();
+	const ids: SentIds = { sent: new Map(), local: new Map() };
+	const add = (id: string, ...facts: Array<string | null>) => {
+		const key = JSON.stringify([pinned.id, ...facts]);
+		// Tells identical records apart.
+		const count = (counts.get(key) ?? 0) + 1;
+		counts.set(key, count);
+		const digest = createHash("sha256")
+			.update(JSON.stringify([key, count]))
+			.digest("hex");
+		const sent = `${prefix}_${digest.slice(0, ID_DIGITS)}`;
+		ids.sent.set(id, sent);
+		ids.local.set(sent, id);
+	};
+	return { ids, add };
 }
 
 /**
@@ -105,21 +127,8 @@ export interface FileIds {
 export function fileIdsOf(
 	{ files, unchangedFiles }: Pick<SnapshotManifest, "files" | "unchangedFiles">,
 	pinned: Pick<Comparison, "id">,
-): FileIds {
-	const counts = new Map<string, number>();
-	const ids: FileIds = { sent: new Map(), local: new Map() };
-	const add = (fileId: string, ...facts: Array<string | null>) => {
-		const key = JSON.stringify([pinned.id, ...facts]);
-		// Tells identical files apart.
-		const count = (counts.get(key) ?? 0) + 1;
-		counts.set(key, count);
-		const digest = createHash("sha256")
-			.update(JSON.stringify([key, count]))
-			.digest("hex");
-		const sent = `file_${digest.slice(0, ID_DIGITS)}`;
-		ids.sent.set(fileId, sent);
-		ids.local.set(sent, fileId);
-	};
+): SentIds {
+	const { ids, add } = sentIdsOf("file", pinned);
 	for (const { fileId, oldBlob, newBlob, oldMode, newMode, status } of files) {
 		add(fileId, "changed", oldBlob, newBlob, oldMode, newMode, status);
 	}
@@ -167,6 +176,28 @@ function projectAnchor(
 	}
 	const { side, startLine, endLine, contextDigest } = target;
 	return { ...on, target: { kind: "lines", side, startLine, endLine, contextDigest } };
+}
+
+/**
+ * The ID each finding has on the service. The local one is a digest of names and of a path, which a
+ * guess would confirm. This one is made from its places, over every finding here, so one that a
+ * policy keeps here changes no other one's.
+ */
+export function evidenceIdsOf(
+	evidence: Array<Evidence>,
+	pinned: Pick<Comparison, "id">,
+	fileIds: SentIds,
+): SentIds {
+	const { ids, add } = sentIdsOf("ev", pinned);
+	for (const { id, anchors } of evidence) {
+		add(
+			id,
+			...anchors.map((anchor) =>
+				JSON.stringify(projectAnchor(anchor, pinned.id, fileIds.sent.get(anchor.fileId) ?? "")),
+			),
+		);
+	}
+	return ids;
 }
 
 /** The ID the service knows a snapshot by. */
@@ -293,14 +324,100 @@ interface BehaviorScope {
 	comparisonId: string;
 	/** The sent ID of each file, system and subsystem of the manifest. */
 	sentIds: Record<BehaviorEntity["kind"], Map<string, string>>;
+	/** The sent ID of each finding here. */
+	evidenceIds: Map<string, string>;
+	/** The sent IDs of the findings that are sent. */
+	sentEvidence: Set<string>;
+}
+
+/** A record as it's sent, or why it isn't. */
+type Projected<T> = { sent: T } | { problem: Withheld["reason"] };
+
+/** The anchors as they're sent, or nothing when one is on a file that the snapshot doesn't list. */
+function projectAnchors(
+	anchors: Array<Anchor>,
+	comparisonId: string,
+	fileIds: Map<string, string>,
+): Array<Anchor> | undefined {
+	const on: Array<Anchor> = [];
+	for (const anchor of anchors) {
+		const fileId = fileIds.get(anchor.fileId);
+		if (fileId === undefined) {
+			return undefined;
+		}
+		on.push(projectAnchor(anchor, comparisonId, fileId));
+	}
+	return on;
+}
+
+/**
+ * The records that may leave, in one file that the service takes. One that can't is left out whole,
+ * and listed by its place.
+ */
+function projectRecords<T>(
+	records: Array<T>,
+	project: (record: T) => Projected<T>,
+	{ withhold }: Keeper,
+	[field, place]: [field: string, place: string],
+): Array<T> {
+	const sent: Array<T> = [];
+	// The brackets of the list, then each record with its comma.
+	let bytes = 2;
+	for (const [index, record] of records.entries()) {
+		const projected = project(record);
+		const size = "sent" in projected ? Buffer.byteLength(JSON.stringify(projected.sent)) + 1 : 0;
+		const isTooMuch = bytes + size > MAX_ARTIFACT_BYTES;
+		if ("problem" in projected || isTooMuch) {
+			const reason = "problem" in projected ? projected.problem : "too-long";
+			withhold(field, `${place}_${index + 1}`, reason);
+			continue;
+		}
+		bytes += size;
+		sent.push(projected.sent);
+	}
+	return sent;
+}
+
+/** One finding as it's sent, or why it isn't. */
+function projectEvidence(
+	{ id, kind, revision, source, recordedAt, summary, anchors }: Evidence,
+	{ comparison, fileIds, ids }: { comparison: Comparison; fileIds: SentIds; ids: SentIds },
+	{ problemOf }: Keeper,
+): Projected<Evidence> {
+	if (kind !== "rule") {
+		return { problem: "policy" };
+	}
+	const time = new Date(recordedAt);
+	const isPlain =
+		[comparison.base, comparison.head].includes(revision) && !Number.isNaN(time.getTime());
+	const problem = problemOf("behavior", summary) ?? (isPlain ? undefined : "shape");
+	if (problem !== undefined) {
+		return { problem };
+	}
+	const on = projectAnchors(anchors, comparison.id, fileIds.sent);
+	if (on === undefined) {
+		return { problem: "not-in-snapshot" };
+	}
+	return {
+		sent: {
+			id: valueIn(ids.sent, id, "unusable-snapshot"),
+			kind,
+			revision,
+			source,
+			// Written again, so it's a time and nothing else.
+			recordedAt: time.toISOString(),
+			summary,
+			anchors: on,
+		},
+	};
 }
 
 /** One behavior change as it's sent, or why it isn't. */
 function projectBehavior(
 	{ entity, sectionId, baseText, proposedText, ...rest }: BehaviorChange,
-	{ comparisonId, sentIds }: BehaviorScope,
+	{ comparisonId, sentIds, evidenceIds: sentEvidenceIds, sentEvidence }: BehaviorScope,
 	{ problemOf }: Keeper,
-): { sent: BehaviorChange } | { problem: Withheld["reason"] } {
+): Projected<BehaviorChange> {
 	const { origin, evidenceIds, verification, anchors } = rest;
 	if (origin !== "authored") {
 		return { problem: "policy" };
@@ -316,17 +433,13 @@ function projectBehavior(
 		[baseText, proposedText]
 			.map((text) => (text === null ? undefined : problemOf("behavior", text)))
 			.find((it) => it !== undefined) ??
-		(evidenceIds.every(isPlainId) ? undefined : "shape");
+		(evidenceIds.every((id) => sentEvidenceIds.has(id)) ? undefined : "shape");
 	if (problem !== undefined) {
 		return { problem };
 	}
-	const on: Array<Anchor> = [];
-	for (const anchor of anchors) {
-		const fileId = sentIds.file.get(anchor.fileId);
-		if (fileId === undefined) {
-			return { problem: "not-in-snapshot" };
-		}
-		on.push(projectAnchor(anchor, comparisonId, fileId));
+	const on = projectAnchors(anchors, comparisonId, sentIds.file);
+	if (on === undefined) {
+		return { problem: "not-in-snapshot" };
 	}
 	const owner = { kind: entity.kind, id: known ?? entity.id };
 	return {
@@ -337,46 +450,26 @@ function projectBehavior(
 			baseText,
 			proposedText,
 			origin,
-			evidenceIds: [...evidenceIds],
+			evidenceIds: evidenceIds
+				.map((id) => valueIn(sentEvidenceIds, id, "unusable-snapshot"))
+				.filter((id) => sentEvidence.has(id)),
 			verification,
 			anchors: on,
 		},
 	};
 }
 
-/**
- * The behavior changes that may leave. One that can't is left out whole: with an empty text it
- * would read as undocumented, which it isn't.
- */
-function projectBehaviors(
-	changes: Array<BehaviorChange>,
-	scope: BehaviorScope,
-	keeper: Keeper,
-): Array<BehaviorChange> {
-	const sent: Array<BehaviorChange> = [];
-	// The brackets of the list, then each change with its comma.
-	let bytes = 2;
-	for (const [index, change] of changes.entries()) {
-		const projected = projectBehavior(change, scope, keeper);
-		const size = "sent" in projected ? Buffer.byteLength(JSON.stringify(projected.sent)) + 1 : 0;
-		const isTooMuch = bytes + size > MAX_BEHAVIOR_BYTES;
-		if ("problem" in projected || isTooMuch) {
-			const reason = "problem" in projected ? projected.problem : "too-long";
-			keeper.withhold("behaviorChange", `behavior_${index + 1}`, reason);
-			continue;
-		}
-		bytes += size;
-		sent.push(projected.sent);
-	}
-	return sent;
-}
-
 async function buildSnapshot(
-	{ manifest, behaviorChanges }: SnapshotContent,
+	{ manifest, behaviorChanges, evidence }: SnapshotContent,
 	pinned: Comparison,
 	policy: DataPolicy,
-	{ sent }: FileIds,
+	fileIds: SentIds,
 ): Promise<ProjectedSnapshot> {
+	const { sent } = fileIds;
+	const recorded = new Set(evidence.map(({ id }) => id));
+	if (!manifest.evidenceIds.every((id) => recorded.has(id))) {
+		throw new RefusalError("unusable-snapshot");
+	}
 	const keeper = keeperOf(policy);
 	const comparison = projectComparison(manifest.comparison, pinned);
 	const analyzers = manifest.analyzers.map(projectProducer);
@@ -515,16 +608,28 @@ async function buildSnapshot(
 	});
 
 	const { ownership } = manifest;
-	const behavior = projectBehaviors(
-		behaviorChanges,
-		{
-			comparisonId: comparison.id,
-			sentIds: { system: systemIds, subsystem: subsystemIds, file: sent },
-		},
+	const ids = evidenceIdsOf(evidence, pinned, fileIds);
+	const findings = projectRecords(
+		evidence,
+		(record) => projectEvidence(record, { comparison, fileIds, ids }, keeper),
 		keeper,
+		["evidence", "finding"],
 	);
+	const scope: BehaviorScope = {
+		comparisonId: comparison.id,
+		sentIds: { system: systemIds, subsystem: subsystemIds, file: sent },
+		evidenceIds: ids.sent,
+		sentEvidence: new Set(findings.map(({ id }) => id)),
+	};
 	return {
-		behaviorChanges: behavior,
+		// With an empty text in place of a withheld one, it would read as undocumented.
+		behaviorChanges: projectRecords(
+			behaviorChanges,
+			(change) => projectBehavior(change, scope, keeper),
+			keeper,
+			["behaviorChange", "behavior"],
+		),
+		evidence: findings,
 		manifest: {
 			schemaVersion: plain(manifest.schemaVersion),
 			snapshotId: snapshotIdOf(comparison, analyzers),
@@ -542,7 +647,7 @@ async function buildSnapshot(
 			unchangedFiles,
 			edges,
 			coverage,
-			evidenceIds: keeper.list(manifest.evidenceIds, plain, "evidenceIds", "snapshot"),
+			evidenceIds: findings.map(({ id }) => id),
 		},
 		withheld: keeper.withheld,
 	};
@@ -558,7 +663,7 @@ export async function projectSnapshot(
 	content: SnapshotContent,
 	pinned: Comparison,
 	policy: DataPolicy,
-	fileIds: FileIds,
+	fileIds: SentIds,
 ): Promise<ProjectedSnapshot | { failed: Unsendable }> {
 	try {
 		return await buildSnapshot(content, pinned, policy, fileIds);
@@ -574,7 +679,8 @@ export async function projectSnapshot(
 export interface EventScope {
 	local: SnapshotContent;
 	sent: SnapshotContent;
-	fileIds: FileIds;
+	fileIds: SentIds;
+	evidenceIds: SentIds;
 }
 
 /** The digest of the behavior around a file, or nothing when the snapshot doesn't list it. */
@@ -602,7 +708,18 @@ async function sentContextDigest(
 		: OUTDATED_DIGEST;
 }
 
-async function projectAction(action: ReviewAction, scope: EventScope): Promise<ReviewAction> {
+type FindingAction = Extract<ReviewAction, { evidenceId: string }>;
+
+/** The ID the service has a finding under, or nothing for one that stays here. */
+function sentFindingOf({ evidenceId }: FindingAction, scope: EventScope): string | undefined {
+	const id = scope.evidenceIds.sent.get(evidenceId);
+	return id !== undefined && scope.sent.manifest.evidenceIds.includes(id) ? id : undefined;
+}
+
+async function projectAction(
+	action: Exclude<ReviewAction, FindingAction>,
+	scope: EventScope,
+): Promise<ReviewAction> {
 	const fileIdOf = (fileId: string) => valueIn(scope.fileIds.sent, fileId, "file-not-in-snapshot");
 	switch (action.kind) {
 		case "mark-file":
@@ -635,7 +752,7 @@ async function projectAction(action: ReviewAction, scope: EventScope): Promise<R
 /** An event as a request, or why it stays: its text may not leave, or it can't be sent at all. */
 export type ProjectedEvent =
 	| { request: ReviewEventRequest }
-	| { restricted: TextProblem }
+	| { restricted: TextProblem | "finding-not-synced" }
 	| { failed: Unsendable };
 
 /** An event as a request to the service, which sets who did it and when. */
@@ -648,11 +765,21 @@ export async function projectEvent(
 		return { restricted: problem };
 	}
 	try {
+		let sent: ReviewAction;
+		if ("evidenceId" in action) {
+			const evidenceId = sentFindingOf(action, scope);
+			if (evidenceId === undefined) {
+				return { restricted: "finding-not-synced" };
+			}
+			sent = { kind: action.kind, evidenceId };
+		} else {
+			sent = await projectAction(action, scope);
+		}
 		return {
 			request: {
 				operationId: plain(operationId),
 				snapshotId: scope.sent.manifest.snapshotId,
-				action: await projectAction(action, scope),
+				action: sent,
 			},
 		};
 	} catch (error) {

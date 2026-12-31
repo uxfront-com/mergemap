@@ -1,5 +1,5 @@
 import type { ReviewEvent, ReviewMark } from "@mergemap/contracts";
-import type { ReviewComment, ReviewDecision } from "@mergemap/review";
+import type { FileLines, ReviewComment, ReviewDecision } from "@mergemap/review";
 
 import type { ReviewContent } from "./host";
 
@@ -13,9 +13,14 @@ export interface ReviewAnswer extends ReviewContent {
 	comments: Array<ReviewComment>;
 	/** The viewer's own decision. */
 	decision?: ReviewDecision;
+	/** The IDs of the evidence that the viewer resolved, and didn't open again. */
+	resolvedFindings: Array<string>;
 	/** The sequence of the review's last event, or 0. */
 	cursor: number;
 }
+
+/** What `GET /snapshots/{id}/files/{id}/lines` answers. */
+export type LinesAnswer = FileLines;
 
 /** What `POST /reviews/{id}/events` answers, to a repeat too. */
 export interface EventAnswer {

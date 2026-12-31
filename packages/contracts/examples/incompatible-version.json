@@ -1,10 +1,10 @@
 {
 	"newer": {
-		"schemaVersion": "5.0.0",
-		"message": "This snapshot uses contract version 5.0.0, and this Mergemap reads version 4.x. Update Mergemap to open it."
+		"schemaVersion": "6.0.0",
+		"message": "This snapshot uses contract version 6.0.0, and this Mergemap reads version 5.x. Update Mergemap to open it."
 	},
 	"older": {
 		"schemaVersion": "1.0.0",
-		"message": "This snapshot uses contract version 1.0.0, and this Mergemap reads version 4.x. Run the analysis again to write a snapshot this version can read."
+		"message": "This snapshot uses contract version 1.0.0, and this Mergemap reads version 5.x. Run the analysis again to write a snapshot this version can read."
 	}
 }
