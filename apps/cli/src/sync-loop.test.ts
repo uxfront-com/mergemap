@@ -33,7 +33,8 @@ const SECOND = 1000;
 async function loopOn({
 	manifest,
 	isPinned = true,
-}: { manifest?: SnapshotManifest; isPinned?: boolean } = {}) {
+	isKnown = true,
+}: { manifest?: SnapshotManifest; isPinned?: boolean; isKnown?: boolean } = {}) {
 	const hosted = await standIn();
 	const example = manifest ?? (await exampleManifest());
 	const store = await openStore(locationIn(temporaryFolder()));
@@ -47,6 +48,7 @@ async function loopOn({
 		service,
 		pinned,
 		pin,
+		isKnown,
 		localPolicy: "full-analysis",
 		accountId: "user_1",
 		review: { reviewId: LOCAL_REVIEW, manifest: example, behaviorChanges: [] },
@@ -256,6 +258,45 @@ test("without a pinned pull request it pins first, and announces before it sends
 	await until(() => expect(lines).toContain(sharedLine));
 	expect(lines.filter((line) => line === "ANNOUNCED")).toHaveLength(1);
 	expect(lines.indexOf("ANNOUNCED")).toBeLessThan(lines.indexOf(sharedLine));
+});
+
+test("nothing is promised of a pull request that was never pinned on these commits", async () => {
+	const { hosted, loop, lines, act: work } = await loopOn({ isPinned: false, isKnown: false });
+	hosted.before = () => answer(503);
+	await work(decide("Looks right."));
+	loop.start();
+	await until(() => expect(vi.getTimerCount()).toBe(1));
+	await loop.stop();
+	expect(lines.slice(-2)).toEqual([
+		"The review itself wasn't shared yet. The next run shares it if the pull request has the same base and head.",
+		"1 action waits on this machine. The next run sends it if the pull request has the same base and head.",
+	]);
+});
+
+test("a pin settles what the end says of later work, whatever was known before", async () => {
+	const example = await exampleManifest();
+	const elsewhere = {
+		...example,
+		comparison: { ...example.comparison, base: "e".repeat(40) },
+	};
+	const moved = await loopOn({ manifest: elsewhere, isPinned: false });
+	moved.loop.start();
+	await until(() =>
+		expect(moved.lines.join()).toContain("the pull request is on other commits now"),
+	);
+	await moved.act(decide("Too late."), decide("And again."));
+	await moved.loop.stop();
+	expect(moved.lines.at(-1)).toBe(
+		"2 actions wait on this machine. The next run sends them if the pull request has the same base and head.",
+	);
+
+	const same = await loopOn({ isPinned: false, isKnown: false });
+	same.hosted.before = ({ path }) => (path.endsWith("/events") ? answer(503) : undefined);
+	await same.act(decide("Looks right."));
+	same.loop.start();
+	await until(() => expect(same.lines).toContain(sharedLine));
+	await same.loop.stop();
+	expect(same.lines.at(-1)).toBe("1 action waits on this machine for the next run.");
 });
 
 test("an error nobody expected is reported, and tried again", async () => {

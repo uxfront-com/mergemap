@@ -12,3 +12,4 @@ export type {
 	PinnedComparison,
 	PinnedRevisions,
 } from "./revisions";
+export { objectIdPattern } from "./revisions";

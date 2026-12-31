@@ -1,6 +1,5 @@
 import { dirname } from "node:path";
 
-import type { Comparison } from "@mergemap/contracts";
 import type { GitRepository, PinnedRevisions } from "@mergemap/git";
 
 import { CommandError } from "./error";
@@ -121,7 +120,7 @@ export async function describeReview(
 /**
  * Settles which commits to compare, and prints them. It asks for the base when there are several.
  *
- * @param pinned The comparison of a pull request as its provider has it, which is taken as it is.
+ * @param pinned The commits of a pull request as its provider has them, which are taken as they are.
  * @param signal Ends the question.
  * @throws GitError or CommandError when the comparison can't be settled.
  */
@@ -132,14 +131,11 @@ export async function chooseComparison(
 		review,
 		pinned,
 		signal = new AbortController().signal,
-	}: { review?: DescribedReview; pinned?: Comparison; signal?: AbortSignal } = {},
+	}: { review?: DescribedReview; pinned?: PinnedRevisions; signal?: AbortSignal } = {},
 ): Promise<ChosenComparison> {
 	const described = review ?? (await describeReview(repository, options));
 	const { target, targetRef, repositoryId, reviewId, title, isBranch } = described;
-	const revisions =
-		pinned === undefined
-			? await compareHere(repository, { ...options, target }, signal)
-			: revisionsOf(pinned);
+	const revisions = pinned ?? (await compareHere(repository, { ...options, target }, signal));
 
 	const baseNames: Partial<Record<PinnedRevisions["method"], string>> = {
 		"merge-base": "the merge base",
@@ -157,13 +153,6 @@ export async function chooseComparison(
 		isPushed: pinned !== undefined || (await repository.isPushed(revisions.head)),
 	};
 }
-
-const revisionsOf = ({ targetTip, base, head, method }: Comparison): PinnedRevisions => ({
-	targetTip,
-	base,
-	head,
-	method,
-});
 
 /** The revisions as this repository has them. */
 async function compareHere(

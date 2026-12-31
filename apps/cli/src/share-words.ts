@@ -97,9 +97,15 @@ export const because = {
 		`The service can't reach pull request #${pull} of ${repository}. Check the number. If it's right, either your own GitHub account has no access to the repository any more, or the Mergemap GitHub App isn't installed on it.`,
 };
 
-/** The first pin failed on the way, so the review opens before anything is known of it. */
-export const waitsFor = (service: string): string =>
-	`${service} can't be reached. The review opens here, and is shared once the service answers.`;
+/**
+ * The first pin failed on the way, so the review opens before the service has answered.
+ *
+ * @param isKnown Whether the service has pinned the pull request on this head before.
+ */
+export const waitsFor = (service: string, pull: number, isKnown: boolean): string =>
+	isKnown
+		? `${service} can't be reached. The review opens here, and is shared once the service answers.`
+		: `${service} can't be reached. The review opens here. Once the service answers, it's shared if pull request #${pull} has the same base and head.`;
 
 export const widerQuestion = (policy: DataPolicy): string => `Share under ${policy} from now on?`;
 export const widerLine = (confirmed: DataPolicy): string =>
@@ -168,18 +174,28 @@ export const withheldHeading = (policy: DataPolicy, count: number): string =>
 export const withheldPath = (path: string): string => `Each one with its reason: ${path}`;
 export const withheldUnsaved = "The list couldn't be saved, so here is each one:";
 
+/** Ends a sentence on what is sent, while nobody knows which commits the pull request is on. */
+const ifSame = " if the pull request has the same base and head";
+
 /** What happens to the work from before this run. */
 export function earlierWorkLines({
 	sent,
+	isKnown,
 	kept,
 	drafts,
 }: {
 	sent: number;
+	/** Whether the pull request is known to be on these commits. */
+	isKnown: boolean;
 	kept: number;
 	drafts: number;
 }): Array<string> {
 	return [
-		...(sent > 0 ? [`${counted(sent, "earlier action")} on these commits will be sent.`] : []),
+		...(sent > 0
+			? [
+					`${counted(sent, "earlier action")} on these commits will be sent${isKnown ? "" : ifSame}.`,
+				]
+			: []),
 		...(kept > 0
 			? [
 					`${counted(kept, "earlier action")} on other commits ${kept === 1 ? "stays" : "stay"} on this machine.`,
@@ -195,7 +211,7 @@ const secret = (kind: string) => `the text looks like it holds ${kind}`;
 
 /** Why something is restricted or failed, after `stays on this machine` or `couldn't be sent`. */
 const reasons: Record<Reason, string> = {
-	"not-on-pull-request": "it isn't on the commits that the pull request has now",
+	"not-on-pull-request": "the pull request is on other commits now",
 	"removed-before-sync": "you removed the comment before it was sent",
 	"comment-not-synced": "the service doesn't have the comment it's about",
 	"too-long": "the text is too long",
@@ -213,8 +229,8 @@ const reasons: Record<Reason, string> = {
 	conflict: "another Mergemap is sharing the same review",
 	"no-access": "your account can't reach the review on the service",
 	refused: "the service refused it. Update Mergemap, and run it again",
-	"marks-only": "it was made by an older Mergemap",
-	unreadable: "its entry on this machine can't be read",
+	"marks-only": "made by an older Mergemap",
+	unreadable: "the entry on this machine can't be read",
 };
 
 /** Why the rest waits. */
@@ -256,6 +272,11 @@ export function problemLines(items: Array<Item>, wait: Wait): Array<string> {
 
 export const sharedLine = "The review is shared. What you submit from now on is sent by itself.";
 export const caughtUpLine = "Everything that can be sent is on the service now.";
-export const waitingAtTheEnd = (count: number): string =>
-	`${counted(count, "action")} ${count === 1 ? "waits" : "wait"} on this machine for the next run.`;
-export const unsharedAtTheEnd = "The review itself wasn't shared yet. The next run shares it.";
+export function waitingAtTheEnd(count: number, isKnown: boolean): string {
+	const waiting = `${counted(count, "action")} ${count === 1 ? "waits" : "wait"} on this machine`;
+	return isKnown
+		? `${waiting} for the next run.`
+		: `${waiting}. The next run sends ${count === 1 ? "it" : "them"}${ifSame}.`;
+}
+export const unsharedAtTheEnd = (isKnown: boolean): string =>
+	`The review itself wasn't shared yet. The next run shares it${isKnown ? "" : ifSame}.`;

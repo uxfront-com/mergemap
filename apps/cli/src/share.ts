@@ -1,9 +1,10 @@
-import type { GitRepository } from "@mergemap/git";
+import type { GitRepository, PinnedRevisions } from "@mergemap/git";
 import type { LocalStore } from "@mergemap/sqlite";
 import {
 	bindRepository,
 	connectSync,
 	createProject,
+	isPinned,
 	isWider,
 	listProjects,
 	pinPullRequest,
@@ -14,7 +15,7 @@ import {
 import type { DataPolicy, LocalReview, Pinned, SyncService } from "@mergemap/sync";
 
 import { readBinding, saveBinding } from "./bindings";
-import type { Binding, BindingScope } from "./bindings";
+import type { Binding, BindingScope, SavedPull } from "./bindings";
 import { choosePull, chooseProject, NotSharedError } from "./destination";
 import type { Questions } from "./destination";
 import { aborted } from "./ending";
@@ -87,6 +88,10 @@ export interface Sharing {
 	pull: { projectId: string; projectRepositoryId: string; pullNumber: number };
 	/** Nothing while the service can't be reached. */
 	pinned?: Pinned;
+	/** The pull request's commits, as pinned now or before. Nothing when it never was on this head. */
+	revisions?: PinnedRevisions;
+	/** Keeps a pin that came after the review opened, for a later run that can't reach the service. */
+	remember?(pinned: Pinned): void;
 	/** The widest policy the reviewer agreed to. */
 	policy: DataPolicy;
 }
@@ -191,6 +196,7 @@ async function share(
 				options,
 				tools,
 				access: { service, origin, session, credential },
+				read: () => readBinding(directory, commonFolder, scope),
 				save: (made: Binding) => saveBinding(directory, commonFolder, made),
 			};
 			try {
@@ -239,6 +245,8 @@ interface Setup {
 	options: ShareOptions;
 	tools: ShareTools;
 	access: Access;
+	/** The binding as it is now, which another run may have changed. */
+	read(): Binding | undefined;
 	save(binding: Binding): void;
 }
 
@@ -317,7 +325,7 @@ const findPull = ({ gitHub, review, tools }: Setup): Promise<number> =>
 async function checkPinned(
 	{ repository, review, options }: Setup,
 	pull: number,
-	{ comparison: { base, head } }: Pinned,
+	{ base, head }: Pick<PinnedRevisions, "base" | "head">,
 ): Promise<void> {
 	if (head !== review.head) {
 		throw new NotSharedError(because.otherHead(pull, shortCommit(head), shortCommit(review.head)));
@@ -342,6 +350,19 @@ async function checkPinned(
 		throw new NotSharedError(because.otherBase(pull, shortCommit(base)));
 	}
 }
+
+const revisionsOf = ({ targetTip, base, head, method }: PinnedRevisions): PinnedRevisions => ({
+	targetTip,
+	base,
+	head,
+	method,
+});
+
+/** What a binding keeps of a pull request, for a run that can't ask the service. */
+const savedPull = (
+	number: number,
+	{ comparison: { targetTip, base, head } }: Pinned,
+): SavedPull => ({ number, pinned: { targetTip, base, head } });
 
 /** Everything a first run asks, up to the one yes. */
 async function confirm(setup: Setup, scope: BindingScope): Promise<Sharing> {
@@ -376,7 +397,7 @@ async function confirm(setup: Setup, scope: BindingScope): Promise<Sharing> {
 		pinPullRequest(service, pull),
 		because.noSuchPull(gitHub.name, pullNumber),
 	);
-	await checkPinned(setup, pullNumber, pinned);
+	await checkPinned(setup, pullNumber, pinned.comparison);
 
 	const offered = stricterPolicy(pinned.policy, NO_LIMIT);
 	const policy = stricterPolicy(offered, options.policy ?? NO_LIMIT);
@@ -405,9 +426,9 @@ async function confirm(setup: Setup, scope: BindingScope): Promise<Sharing> {
 		repository: gitHub.name,
 		policy,
 		offered,
-		pulls: { [review.reviewId]: pullNumber },
+		pulls: { [review.reviewId]: savedPull(pullNumber, pinned) },
 	});
-	return { service, session, pull, pinned, policy };
+	return { service, session, pull, pinned, revisions: revisionsOf(pinned.comparison), policy };
 }
 
 /** Pins the pull request of a saved binding, which needs no question unless something changed. */
@@ -415,7 +436,8 @@ async function resume(setup: Setup, saved: Binding): Promise<Sharing> {
 	const { access, options, review, tools } = setup;
 	const { service, session } = access;
 	const { projectId, projectRepositoryId, repository } = saved;
-	const known = options.pull ?? saved.pulls[review.reviewId];
+	const last = saved.pulls[review.reviewId];
+	const known = options.pull ?? last?.number;
 	const pin = async (pullNumber: number) => {
 		const pull = { projectId, projectRepositoryId, pullNumber };
 		const pinned = await asked(
@@ -447,15 +469,29 @@ async function resume(setup: Setup, saved: Binding): Promise<Sharing> {
 		if (!(error instanceof UnreachableError)) {
 			throw error;
 		}
-		tools.say(waitsFor(access.origin));
+		// Without the commits it was on, nobody can say whether this is what the pull request shows.
+		const before = last?.number === pullNumber ? last : { number: pullNumber };
+		const revisions: PinnedRevisions | undefined =
+			before.pinned?.head === review.head ? { ...before.pinned, method: "provider" } : undefined;
+		if (revisions !== undefined) {
+			await checkPinned(setup, pullNumber, revisions);
+		}
+		tools.say(waitsFor(access.origin, pullNumber, revisions !== undefined));
 		const pull = { projectId, projectRepositoryId, pullNumber };
 		// Only a stricter policy needs no word from the service.
 		const policy = stricterPolicy(saved.policy, options.policy ?? NO_LIMIT);
-		setup.save({ ...saved, policy, pulls: { ...saved.pulls, [review.reviewId]: pullNumber } });
-		return { service, session, pull, policy };
+		setup.save({ ...saved, policy, pulls: { ...saved.pulls, [review.reviewId]: before } });
+		const remember = (late: Pinned) => {
+			const now = setup.read();
+			if (now !== undefined && late.comparison.head === review.head) {
+				const pulls = { ...now.pulls, [review.reviewId]: savedPull(pullNumber, late) };
+				setup.save({ ...now, pulls });
+			}
+		};
+		return { service, session, pull, revisions, remember, policy };
 	}
 	const { pull, pinned } = found;
-	await checkPinned(setup, pullNumber, pinned);
+	await checkPinned(setup, pullNumber, pinned.comparison);
 	tools.say(
 		sharingLine({
 			account: session.name,
@@ -469,9 +505,10 @@ async function resume(setup: Setup, saved: Binding): Promise<Sharing> {
 	setup.save({
 		...saved,
 		...agreed,
-		pulls: { ...saved.pulls, [review.reviewId]: pullNumber },
+		pulls: { ...saved.pulls, [review.reviewId]: savedPull(pullNumber, pinned) },
 	});
-	return { service, session, pull, pinned, policy: agreed.policy };
+	const revisions = revisionsOf(pinned.comparison);
+	return { service, session, pull, pinned, revisions, policy: agreed.policy };
 }
 
 /**
@@ -563,7 +600,11 @@ export async function shareOpened(
 	tools: Pick<ShareTools, "directory" | "say" | "report">,
 ): Promise<SyncLoop> {
 	const { reviewId, manifest } = review;
-	const { service, session, pull, pinned, policy } = sharing;
+	const { service, session, pull, pinned, revisions, remember, policy } = sharing;
+	// A failed analysis opens an earlier review, which can be on other commits.
+	const isKnown =
+		revisions !== undefined &&
+		isPinned(manifest.comparison, { ...manifest.comparison, ...revisions });
 	const comparisonId = manifest.comparison.id;
 	const { actions } = await pending.list();
 	const events = actions.flatMap((action) =>
@@ -573,6 +614,7 @@ export async function shareOpened(
 	const drafted = await drafts.list({ reviewId, reviewerId: LOCAL, comparisonId });
 	for (const line of earlierWorkLines({
 		sent,
+		isKnown,
 		kept: events.length - sent,
 		drafts: drafted.length,
 	})) {
@@ -581,7 +623,12 @@ export async function shareOpened(
 	return syncLoop({
 		service,
 		pinned,
-		pin: () => pinPullRequest(service, pull),
+		async pin() {
+			const late = await pinPullRequest(service, pull);
+			remember?.(late);
+			return late;
+		},
+		isKnown,
 		localPolicy: policy,
 		accountId: session.accountId,
 		review,

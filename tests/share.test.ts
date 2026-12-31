@@ -384,3 +384,36 @@ test(
 		await local.ended("SIGINT");
 	},
 );
+
+test(
+	"C12: work done offline on a pull request into another branch is sent by the next run",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		// Pull request 13 starts at `head`, one commit after `origin/main`.
+		const parent = head;
+		const top = commitAll("export const a = 3;\n");
+		const gitHub = createRepository();
+		gitHub.git("fetch", "--quiet", checkout.folder, `${top}:refs/pull/13/head`);
+		writeProgram(ssh, "ssh", `exec git upload-pack "${gitHub.folder}"`);
+		const pull = { repositoryId: "repo_there", targetTip: parent, base: parent, head: top };
+		hosted = await standIn({ readPull: (number) => (number === 13 ? pull : "none") });
+		service = await startService({ hosted });
+		service.approveAll(ada);
+
+		const first = await shareFirst();
+		await first.command.printed(/The review is shared\./);
+		await first.command.stop();
+		await service.stop();
+
+		const alone = runSilent();
+		await (await openPage(alone)).comment("Said while alone.");
+		const { output } = await alone.ended("SIGINT");
+		expect(output).toContain("1 action waits on this machine for the next run.");
+
+		await service.restart();
+		const back = runSilent();
+		await back.printed(/The review is shared\./);
+		await until(async () => expect(await kindsThere()).toEqual(["add-comment"]));
+		await back.ended("SIGINT");
+	},
+);

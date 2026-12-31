@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { readSnapshotManifest } from "@mergemap/contracts";
@@ -12,12 +12,14 @@ import type { LocalReview } from "@mergemap/sync";
 import { connectTo, standIn } from "@mergemap/sync/test-support";
 import { beforeEach, expect, test, vi } from "vitest";
 
+import { removeBindings } from "./bindings";
 import { findKeychain } from "./keychain";
 import { chooseComparison } from "./revisions";
 import { openCurrentStore, readSession } from "./session";
 import { shareOpened } from "./share";
 import { firstRun, PULL, REPOSITORY, setUp } from "./share-support";
 import type { Run, SetUp } from "./share-support";
+import { sharedLine } from "./share-words";
 import { signOut } from "./sign-out";
 import { ada, CODE_PATH, eve, ME_PATH, startService } from "./test-support";
 import { withheldLines } from "./withheld-list";
@@ -82,7 +84,7 @@ async function workOn({ manifest }: LocalReview): Promise<Array<ReviewAction>> {
 }
 
 /** Lets a loop do its first sync, and ends it. */
-async function syncOnce({ loop }: Awaited<ReturnType<SetUp["open"]>>): Promise<void> {
+async function syncOnce({ loop }: Pick<Awaited<ReturnType<SetUp["open"]>>, "loop">): Promise<void> {
 	loop?.start();
 	await loop?.stop();
 }
@@ -454,7 +456,7 @@ test("C7: --policy is held to the workspace's own, on a first run too", async ()
 test("C8: the printed SHAs are the pinned ones, though the local origin/main is older", async () => {
 	const { run, open, checkout, base, head, older, hosted } = await setUp();
 	const done = await run({ answers: firstRun });
-	if (!("pinned" in done.sharing) || done.sharing.pinned === undefined) {
+	if (!("revisions" in done.sharing) || done.sharing.revisions === undefined) {
 		throw new Error("The pull request isn't pinned.");
 	}
 	const printed: Array<string> = [];
@@ -465,7 +467,7 @@ test("C8: the printed SHAs are the pinned ones, though the local origin/main is 
 	const { revisions, isPushed } = await chooseComparison(
 		await openRepository(checkout.folder),
 		{ head: "HEAD" },
-		{ review: done.described, pinned: done.sharing.pinned.comparison },
+		{ review: done.described, pinned: done.sharing.revisions },
 	);
 	write.mockRestore();
 
@@ -655,7 +657,7 @@ test("C18: a 401 with a working account says to sign in with GitHub in the brows
 	expect(done.sharing).toEqual({ signInNeeded: false });
 });
 
-test("an unreachable service shares nothing new, and leaves a saved binding to wait", async () => {
+test("an unreachable service leaves a saved binding to wait, under no wider policy", async () => {
 	const { run, service, open } = await setUp();
 	await run({ answers: firstRun });
 	await service.stop();
@@ -668,13 +670,134 @@ test("an unreachable service shares nothing new, and leaves a saved binding to w
 	// Nobody can say yes to a wider one before the service has answered.
 	const wider = await run({ policy: "full-analysis", answers: [] });
 	expect(wider.sharing).toMatchObject({ policy: "metadata-only" });
+});
 
-	const { run: fresh, service: other, signIn } = await setUp();
+test("an unreachable service shares nothing with no saved binding", async () => {
+	const { run, service, signIn } = await setUp();
 	await signIn();
-	await other.stop();
-	const done = await fresh({ answers: [] });
+	await service.stop();
+	const done = await run({ answers: [] });
 	expect(done.output()).toContain(`can't be reached. ${stays}`);
 	expect(isShared(done)).toBe(false);
+});
+
+test("an unreachable service leaves the commits that were pinned on this head", async () => {
+	const { run, service, pulls, older, base, head, commit } = await setUp();
+	// Not what the local Git resolves, which is `older`.
+	const revisions = { targetTip: head, base, head, method: "provider" };
+	pulls.set(PULL, { repositoryId: "repo_there", targetTip: head, base, head });
+	await run({ answers: firstRun });
+	await service.stop();
+	const known = await run();
+	expect(known.sharing).toMatchObject({ revisions });
+	expect(known.output()).toContain("is shared once the service answers.");
+
+	const other = await run({ base: older });
+	expect(isShared(other)).toBe(false);
+	expect(other.output()).toContain("this review was given another base");
+	expect(other.output()).not.toContain("once the service answers");
+
+	const unknown = `Once the service answers, it's shared if pull request #${PULL} has the same base and head.`;
+	commit("export const a = 3;\n");
+	const moved = await run();
+	expect(moved.sharing).toMatchObject({ pull: { pullNumber: PULL }, revisions: undefined });
+	expect(moved.output()).toContain(unknown);
+});
+
+test("the commits of one head outlast a run on another, and never serve another pull request", async () => {
+	const { run, service, checkout, base, head, commit } = await setUp();
+	await run({ answers: firstRun });
+	await service.stop();
+	commit("export const a = 3;\n");
+	await run();
+	checkout.git("reset", "--quiet", "--hard", head);
+	expect((await run()).sharing).toMatchObject({ revisions: { base, head } });
+
+	const named = await run({ pull: 13 });
+	expect(named.sharing).toMatchObject({ pull: { pullNumber: 13 }, revisions: undefined });
+	expect(named.output()).toContain("it's shared if pull request #13 has the same base and head");
+	// The number stays, with no commits, so the next run promises nothing either.
+	expect((await run()).sharing).toMatchObject({ pull: { pullNumber: 13 }, revisions: undefined });
+});
+
+test("earlier work is promised only for commits that were pinned", async () => {
+	const { run, open, reviewOf, service, commit } = await setUp();
+	await run({ answers: firstRun });
+	await service.stop();
+	const known = await run();
+	const review = await reviewOf(known);
+	const { store } = await open(known);
+	await act(store, review, await workOn(review));
+	await open(known, review);
+	expect(known.output()).toContain("3 earlier actions on these commits will be sent.");
+
+	commit("export const a = 3;\n");
+	const moved = await run();
+	await open(moved, review);
+	expect(moved.output()).toContain(
+		"3 earlier actions on these commits will be sent if the pull request has the same base and head.",
+	);
+});
+
+test("a pin that comes after the review opened is kept for the next run", async () => {
+	const { run, open, service, pulls, base, commit } = await setUp();
+	await run({ answers: firstRun });
+	const head = commit("export const a = 3;\n");
+	const pinned = { repositoryId: "repo_there", targetTip: base, base, head };
+	pulls.set(PULL, pinned);
+	await service.stop();
+	const waiting = await run();
+	expect(waiting.sharing).toMatchObject({ revisions: undefined });
+	const { loop } = await open(waiting);
+	// Another run has made the policy stricter meanwhile.
+	await run({ policy: "metadata-only" });
+	await service.restart();
+	await syncOnce({ loop });
+	await service.stop();
+	const known = await run();
+	expect(known.sharing).toMatchObject({ revisions: { base, head }, policy: "metadata-only" });
+
+	// The pull request moves on, which says nothing new of this head.
+	const { loop: later } = await open(known);
+	pulls.set(PULL, { ...pinned, head: "e".repeat(40) });
+	await service.restart();
+	await syncOnce({ loop: later });
+	await service.stop();
+	expect((await run()).sharing).toMatchObject({ revisions: { base, head } });
+});
+
+test("a late pin doesn't bring back a binding that was removed", async () => {
+	const { run, open, service, directory } = await setUp();
+	await run({ answers: firstRun });
+	await service.stop();
+	const waiting = await run();
+	const { loop } = await open(waiting);
+	removeBindings(directory);
+	await service.restart();
+	await syncOnce({ loop });
+	expect(waiting.lines).toContain(sharedLine);
+	expect(existsSync(join(directory, "bindings"))).toBe(false);
+});
+
+test("an earlier review on other commits is promised nothing", async () => {
+	const { run, open, reviewOf, service, older } = await setUp();
+	await run({ answers: firstRun });
+	await service.stop();
+	const done = await run();
+	const review = await reviewOf(done);
+	const { manifest } = review;
+	const earlier = {
+		...review,
+		manifest: { ...manifest, comparison: { ...manifest.comparison, base: older } },
+	};
+	const { store } = await open(done, earlier);
+	await act(store, earlier, await workOn(earlier));
+	const { loop } = await open(done, earlier);
+	await loop?.stop();
+	expect(done.output()).toContain(
+		"3 earlier actions on these commits will be sent if the pull request has the same base and head.",
+	);
+	expect(done.lines.at(-1)).toContain("The next run sends them if the pull request has");
 });
 
 test("a slow service gets a reason for the wait", async () => {

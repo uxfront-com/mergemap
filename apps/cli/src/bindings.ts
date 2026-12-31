@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { objectIdPattern } from "@mergemap/git";
+import type { PinnedRevisions } from "@mergemap/git";
 import { isDataPolicy } from "@mergemap/sync";
 import type { DataPolicy } from "@mergemap/sync";
 
@@ -17,6 +19,13 @@ export interface BindingScope {
 	remote: string;
 }
 
+/** A pull request, with the commits the service last pinned it on. */
+export interface SavedPull {
+	number: number;
+	/** Nothing while the service has never answered. */
+	pinned?: Omit<PinnedRevisions, "method">;
+}
+
 /** Where a checkout's reviews go, as its reviewer confirmed it. */
 export interface Binding extends BindingScope {
 	projectId: string;
@@ -30,7 +39,7 @@ export interface Binding extends BindingScope {
 	/** The widest policy of the workspace they were asked about. */
 	offered: DataPolicy;
 	/** The pull request of each local review, by the review's ID. */
-	pulls: Record<string, number>;
+	pulls: Record<string, SavedPull>;
 }
 
 /** Which clone a binding is on. A new one at the same path is another. */
@@ -65,13 +74,23 @@ const texts = [
 	"repository",
 ] as const;
 
+/** The commits go to Git, so nothing else may stand in their place. */
+const isSavedPull = (value: Partial<SavedPull> | null): value is SavedPull =>
+	Number.isSafeInteger(value?.number) &&
+	Number(value?.number) > 0 &&
+	(value?.pinned === undefined ||
+		(value.pinned !== null &&
+			[value.pinned.targetTip, value.pinned.base, value.pinned.head].every(
+				(id) => typeof id === "string" && objectIdPattern.test(id),
+			)));
+
 const isBinding = (value: Partial<Binding & Clone> | null): value is Binding & Clone =>
 	texts.every((name) => typeof value?.[name] === "string") &&
 	isDataPolicy(value?.policy) &&
 	isDataPolicy(value.offered) &&
 	typeof value.pulls === "object" &&
 	value.pulls !== null &&
-	Object.values(value.pulls).every((number) => Number.isSafeInteger(number) && number > 0);
+	Object.values(value.pulls).every(isSavedPull);
 
 /** The binding of a checkout, or nothing when it has none for this scope. A damaged one is none. */
 export function readBinding(

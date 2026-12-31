@@ -1,5 +1,6 @@
 export { isDataPolicy, isWider, policies, stricterPolicy } from "./policy";
 export type { DataPolicy } from "./policy";
+export { isPinned } from "./project";
 export type { Withheld } from "./project";
 export { readBack } from "./read-back";
 export type { LocalReview } from "./read-back";

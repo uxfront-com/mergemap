@@ -69,6 +69,7 @@ test("C4: a new clone at the same path has no binding", async () => {
 	expect(silent.output()).toContain("no confirmed destination");
 });
 
+const commits = { targetTip: "a".repeat(40), base: "b".repeat(40), head: "c".repeat(64) };
 const binding: Binding = {
 	service: "https://service.test",
 	accountId: "user_1",
@@ -81,7 +82,7 @@ const binding: Binding = {
 	repository: REPOSITORY,
 	policy: "metadata-only",
 	offered: "structured-evidence",
-	pulls: { rev_1: 12 },
+	pulls: { rev_1: { number: 12, pinned: commits }, rev_2: { number: 13 } },
 };
 
 /** A saved binding, and the file it's in. */
@@ -121,8 +122,26 @@ test.each([
 	["no policy that was offered", { offered: undefined }],
 	["an ID that is no text", { projectId: 1 }],
 	["no pull requests", { pulls: null }],
-	["a pull request with a made-up number", { pulls: { rev_1: "12" } }],
-	["a negative pull request", { pulls: { rev_1: -1 } }],
+	["a pull request with a made-up number", { pulls: { rev_1: { number: "12" } } }],
+	["a negative pull request", { pulls: { rev_1: { number: -1 } } }],
+	["a number in the place of a pull request", { pulls: { rev_1: 12 } }],
+	["null for a pull request", { pulls: { rev_1: null } }],
+	["null for the commits", { pulls: { rev_1: { number: 12, pinned: null } } }],
+	["no base", { pulls: { rev_1: { number: 12, pinned: { ...commits, base: undefined } } } }],
+	[
+		"an option for a base",
+		{ pulls: { rev_1: { number: 12, pinned: { ...commits, base: "--all" } } } },
+	],
+	[
+		"a branch for a head",
+		{ pulls: { rev_1: { number: 12, pinned: { ...commits, head: "main" } } } },
+	],
+	[
+		"a short target",
+		{ pulls: { rev_1: { number: 12, pinned: { ...commits, targetTip: "abc" } } } },
+	],
+	["another folder's inode", { inode: "1" }],
+	["another folder's time", { created: "1" }],
 ])("a file that holds %s is no binding", (_, content) => {
 	const { directory, commonFolder, path } = saved();
 	const held = JSON.parse(readFileSync(path, "utf8"));

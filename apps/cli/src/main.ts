@@ -224,7 +224,7 @@ async function prepare(
 		report: complain,
 		signal,
 	});
-	const pinned = "pinned" in sharing ? sharing.pinned?.comparison : undefined;
+	const pinned = "revisions" in sharing ? sharing.revisions : undefined;
 	const comparison = await chooseComparison(repository, options, {
 		review: described,
 		pinned,

@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { PendingLog } from "@mergemap/sqlite";
-import { pendingItems, syncReview, SyncServiceError } from "@mergemap/sync";
+import { isPinned, pendingItems, syncReview, SyncServiceError } from "@mergemap/sync";
 import type {
 	DataPolicy,
 	Item,
@@ -50,6 +50,8 @@ export interface SyncLoopOptions {
 	/** The pull request as it's pinned already. Without it, the loop pins it first. */
 	pinned?: Pinned;
 	pin(): Promise<Pinned>;
+	/** Whether the pull request was on this review's commits when it was last pinned. */
+	isKnown: boolean;
 	localPolicy: DataPolicy;
 	accountId: string;
 	review: LocalReview;
@@ -81,6 +83,7 @@ export function syncLoop({
 	service,
 	pinned: given,
 	pin,
+	isKnown: wasKnown,
 	localPolicy,
 	accountId,
 	review,
@@ -244,12 +247,14 @@ export function syncLoop({
 			isOver = true;
 			clearTimeout(retry);
 			const [first, ...actions] = await itemsNow();
+			const isKnown =
+				pinned === undefined ? wasKnown : isPinned(review.manifest.comparison, pinned.comparison);
 			const left = actions.filter(({ state }) => state === "pending").length;
 			if (first?.state === "pending") {
-				say(unsharedAtTheEnd);
+				say(unsharedAtTheEnd(isKnown));
 			}
 			if (left > 0) {
-				say(waitingAtTheEnd(left));
+				say(waitingAtTheEnd(left, isKnown));
 			}
 		},
 	};
