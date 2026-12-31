@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { Anchor, FileChange } from "../packages/contracts/src/index";
-import { aggregateEdges, resolveOwnership } from "../packages/graph/src/index";
+import { aggregateEdges, changedEdges, resolveOwnership } from "../packages/graph/src/index";
 import type { AggregateEdge, Ownership } from "../packages/graph/src/index";
 import { openFixture } from "../packages/replay/src/index";
 import type { FixtureName, FixtureProvider } from "../packages/replay/src/index";
@@ -78,7 +78,8 @@ test("T2: a finding of #482 is on a line with text, on the new side of a changed
 
 test("T3: every edge of #482 is in one row at each level, in its own direction", async () => {
 	const provider = await openFixture("pr-482");
-	const { edges, systems, subsystems } = provider.review.manifest;
+	const { systems, subsystems } = provider.review.manifest;
+	const edges = changedEdges(provider.review.manifest);
 	const owners = await ownershipOf(provider);
 	// With no ownership, each file is its own endpoint.
 	const alone = resolveOwnership({ systems, subsystems, files: [] });

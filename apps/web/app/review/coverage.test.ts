@@ -1,7 +1,14 @@
 import type { Coverage, SnapshotManifest } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { dependenciesNote, guessedOwners, unanalyzed, undrawnNote } from "./coverage";
+import {
+	coverageLine,
+	dependenciesNote,
+	guessedOwners,
+	rootCoverages,
+	unanalyzed,
+	undrawnNote,
+} from "./coverage";
 import { countsOf } from "./impact";
 import { madeUpReview } from "./test-support";
 
@@ -100,6 +107,50 @@ test("C3: a file whose text isn't all here is still unresolved, and counts once"
 		file.fileId === "file_shared" ? file : { ...file, coverage: "partial" as const },
 	);
 	expect(countIn({ ...manifest, files: partial })).toBe(2);
+});
+
+test("a file is in its deepest root, whatever the order, and one in none is named so", () => {
+	const [file] = files;
+	const at = (fileId: string, newPath: string) => ({ ...file!, fileId, newPath });
+	const roots = ["apps", "apps/web", "apps/we"].map((path) =>
+		coverageOf({ kind: "root", path }, available),
+	);
+	for (const coverage of [roots, [...roots].reverse()]) {
+		const manifest = {
+			...made.manifest,
+			files: [at("one", "apps/web/a.ts"), at("two", "apps/b.ts"), at("three", "c.ts")],
+			coverage,
+		};
+		expect(rootCoverages(manifest)).toEqual([
+			{ name: "apps", line: "1 changed file · 1 parsed" },
+			{ name: "apps/web", line: "1 changed file · 1 parsed" },
+			{ name: "No known project root", line: "1 changed file · 1 file-only" },
+		]);
+	}
+});
+
+const reference = (id: string, ...sides: Array<"old" | "new">) => ({
+	id,
+	kind: "imports" as const,
+	sourceFileId: "file_a",
+	target: { kind: "unresolved" as const, reference: id },
+	status: "unresolved" as const,
+	producer: { id: "typescript", version: "0.1.0" },
+	anchors: sides.map((side) => ({
+		comparisonId: "cmp_1",
+		fileId: "file_a",
+		blob: "1".repeat(40),
+		state: "current" as const,
+		target: { kind: "lines" as const, side, startLine: 1, endLine: 1, contextDigest: "" },
+	})),
+});
+test("a reference with no side counts once, and one on the base alone doesn't count", () => {
+	const edges = [
+		reference("bare"),
+		reference("gone", "old"),
+		reference("both", "old", "new", "new"),
+	];
+	expect(coverageLine({ ...without([]), edges })).toMatch(/ · 3 unresolved references$/);
 });
 
 test("C3: owners read from the folders are called a guess, with the problem when there is one", () => {

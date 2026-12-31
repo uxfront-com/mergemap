@@ -22,6 +22,7 @@ test("aggregateEdges projects one import as Execution → Storage at subsystem l
 				target: subsystem("sub_storage"),
 				kind: "imports",
 				status: "resolved",
+				change: "kept",
 				pairs: [pair],
 			},
 		],
@@ -37,6 +38,7 @@ test("aggregateEdges projects one import as Core Engine → Data Layer at system
 				target: system("sys_data"),
 				kind: "imports",
 				status: "resolved",
+				change: "kept",
 				pairs: [pair],
 			},
 		],
@@ -70,6 +72,19 @@ test("aggregateEdges keeps edges of different evidence status apart", () => {
 	]);
 });
 
+test("aggregateEdges keeps edges the change treats differently apart", () => {
+	const edges = [
+		edge("edge_1", "file_scheduler", "file_database", { change: "added" }),
+		edge("edge_2", "file_worker", "file_database", { change: "removed" }),
+		edge("edge_3", "file_worker", "file_database", { change: "added" }),
+	];
+
+	expect(aggregateEdges(edges, ownership, "system").edges).toMatchObject([
+		{ change: "added", pairs: [{ edgeId: "edge_1" }, { edgeId: "edge_3" }] },
+		{ change: "removed", pairs: [{ edgeId: "edge_2" }] },
+	]);
+});
+
 test("aggregateEdges keeps an edge inside one subsystem", () => {
 	const edges = [edge("edge_1", "file_scheduler", "file_worker")];
 
@@ -79,6 +94,7 @@ test("aggregateEdges keeps an edge inside one subsystem", () => {
 			target: subsystem("sub_execution"),
 			kind: "imports",
 			status: "resolved",
+			change: "kept",
 			pairs: [{ edgeId: "edge_1", sourceFileId: "file_scheduler", targetFileId: "file_worker" }],
 		},
 	]);

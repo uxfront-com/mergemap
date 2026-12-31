@@ -1,4 +1,5 @@
-import type { DependencyEdge, FileChange, UnchangedFile } from "@mergemap/contracts";
+import type { FileChange, UnchangedFile } from "@mergemap/contracts";
+import type { ReviewEdge } from "@mergemap/graph";
 
 import type { DrawContext, TerrainPalette } from "./draw";
 import type { TerrainInput, TerrainLayout } from "./layout";
@@ -32,12 +33,12 @@ export const unchangedFile = (fileId: string, ownerIds: Array<string>): Unchange
 	ownerIds,
 });
 
-/** A resolved import from one file to another, named after both. */
+/** A resolved import from one file to another that the change kept, named after both. */
 export const edge = (
 	sourceFileId: string,
 	targetFileId: string,
-	fields: Partial<DependencyEdge> = {},
-): DependencyEdge => ({
+	fields: Partial<ReviewEdge> = {},
+): ReviewEdge => ({
 	id: `${sourceFileId}>${targetFileId}`,
 	kind: "imports",
 	sourceFileId,
@@ -45,6 +46,7 @@ export const edge = (
 	status: "resolved",
 	producer: { id: "typescript", version: "0.1.0" },
 	anchors: [],
+	change: "kept",
 	...fields,
 });
 
@@ -151,6 +153,9 @@ export const palette: TerrainPalette = {
 	pointActive: "the active point",
 	edge: "the edge",
 	edgeActive: "the active edge",
+	edgeAdded: "the added edge",
+	edgeRemoved: "the removed edge",
+	edgeEvidence: "the edge with changed evidence",
 };
 
 export interface Call {
@@ -162,6 +167,8 @@ export interface Call {
 	alpha?: number;
 	/** How wide a stroke's line was. */
 	lineWidth?: number;
+	/** A stroke's dashes, empty for a solid line. */
+	dash?: Array<number>;
 }
 
 interface Recorder {
@@ -172,6 +179,8 @@ interface Recorder {
 /** A context that writes down each call and draws nothing. */
 export function recorder(): Recorder {
 	const calls: Array<Call> = [];
+	// Left over from another drawing, like the settings below.
+	let dash = [99];
 	const record =
 		(name: string) =>
 		(...args: Array<unknown>): void => {
@@ -179,7 +188,7 @@ export function recorder(): Recorder {
 		};
 	const paint = (name: string, color: DrawContext["fillStyle"], ...args: Array<number>): void => {
 		const { globalAlpha: alpha, lineWidth } = context;
-		calls.push({ name, args, color: String(color), alpha, lineWidth });
+		calls.push({ name, args, color: String(color), alpha, lineWidth, dash });
 	};
 	const context: DrawContext = {
 		fillStyle: "unset",
@@ -195,6 +204,10 @@ export function recorder(): Recorder {
 		moveTo: record("moveTo"),
 		restore: record("restore"),
 		save: record("save"),
+		setLineDash: (segments) => {
+			dash = [...segments];
+			calls.push({ name: "setLineDash", args: dash });
+		},
 		setTransform: record("setTransform"),
 		fill: () => paint("fill", context.fillStyle),
 		fillRect: (...args) => paint("fillRect", context.fillStyle, ...args),

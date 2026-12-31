@@ -1,6 +1,8 @@
 import "@vitest/web-worker";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { changedEdges } from "../packages/graph/src/index";
+import type { ReviewEdge } from "../packages/graph/src/index";
 import { fixtureNames, openFixture } from "../packages/replay/src/index";
 import type { FixtureName } from "../packages/replay/src/index";
 import {
@@ -48,9 +50,16 @@ const desktop: Viewport = { width: 1280, height: 800, pixelRatio: 2 };
 const phone: Viewport = { width: 390, height: 700, pixelRatio: 3 };
 const radians = (degrees: number): number => (degrees * Math.PI) / 180;
 
-async function open(name: FixtureName): Promise<{ input: TerrainInput; layout: TerrainLayout }> {
+interface Opened {
+	input: TerrainInput;
+	layout: TerrainLayout;
+	/** What the change did to each of the input's edges. */
+	reviewEdges: Array<ReviewEdge>;
+}
+
+async function open(name: FixtureName): Promise<Opened> {
 	const input = (await openFixture(name)).review.manifest;
-	return { input, layout: layoutTerrain(input) };
+	return { input, layout: layoutTerrain(input), reviewEdges: changedEdges(input) };
 }
 
 function positionOf(layout: TerrainLayout, id: string): WorldPoint {
@@ -63,14 +72,14 @@ function positionOf(layout: TerrainLayout, id: string): WorldPoint {
 
 /** Everything one drawing calls. */
 function drawingOf(
-	{ input, layout }: { input: TerrainInput; layout: TerrainLayout },
+	{ layout, reviewEdges }: Pick<Opened, "layout" | "reviewEdges">,
 	level: Level,
 	view: View = initialView(layout),
 	selectedFileId?: string,
 	selectedAreaId?: string,
 ): Array<Call> {
 	const { context, calls } = recorder();
-	const edges = edgesAt(layout, input.edges, level, selectedFileId);
+	const edges = edgesAt(layout, reviewEdges, level, selectedFileId);
 	const scene = { layout, view, viewport: desktop, level, edges, palette };
 	draw(context, {
 		...scene,
@@ -78,6 +87,17 @@ function drawingOf(
 		...(selectedAreaId !== undefined && { selectedAreaId }),
 	});
 	return calls;
+}
+
+/** How many connections the drawing has in a color. */
+function curvesIn(calls: Array<Call>, color: string): number {
+	let curves = 0;
+	let total = 0;
+	for (const { name, color: drawn } of calls) {
+		curves = name === "beginPath" ? 0 : curves + (name === "bezierCurveTo" ? 1 : 0);
+		total += name === "stroke" && drawn === color ? curves : 0;
+	}
+	return total;
 }
 
 /** The points each path drawn in a color goes through. */
@@ -120,6 +140,7 @@ test("Drawing: every call reaches the context it was given", async () => {
 		"moveTo",
 		"restore",
 		"save",
+		"setLineDash",
 		"setTransform",
 		"stroke",
 	]);
@@ -250,8 +271,8 @@ test.each(levels)(
 	"T4: each %s edge stays on its peaks through orbit, zoom and pan",
 	async (level) => {
 		const review = await open("pr-482");
-		const { input, layout } = review;
-		const { edges } = edgesAt(layout, input.edges, level);
+		const { layout, reviewEdges } = review;
+		const { edges } = edgesAt(layout, reviewEdges, level);
 		const first = structuredClone(edges);
 		const places = new Map(pointsAt(layout, level).map(({ id, position }) => [id, position]));
 		const start = initialView(layout);
@@ -281,7 +302,7 @@ test.each(levels)(
 				);
 				expectAt(projection.point(to), curve.to[4] ?? Number.NaN, curve.to[5] ?? Number.NaN);
 			}
-			expect(edgesAt(layout, input.edges, level).edges).toEqual(first);
+			expect(edgesAt(layout, reviewEdges, level).edges).toEqual(first);
 		}
 	},
 );
@@ -291,8 +312,8 @@ test.each([
 	["subsystem", "sub_execution", "sub_storage"],
 	["file", "file_scheduler", "file_database"],
 ] as const)("Scheduler to database: readable at %s level", async (level, source, target) => {
-	const { input, layout } = await open("pr-482");
-	const { edges } = edgesAt(layout, input.edges, level);
+	const { layout, reviewEdges } = await open("pr-482");
+	const { edges } = edgesAt(layout, reviewEdges, level);
 	const holding = edges.filter(({ pairs }) =>
 		pairs.some(
 			(pair) => pair.sourceFileId === "file_scheduler" && pair.targetFileId === "file_database",
@@ -304,7 +325,7 @@ test.each([
 });
 
 test("Scheduler to database: one connection holds the pair at every zoom, in and out", async () => {
-	const { input, layout } = await open("pr-482");
+	const { layout, reviewEdges } = await open("pr-482");
 	const steps = 60;
 	const inward = Array.from(
 		{ length: steps + 1 },
@@ -316,7 +337,7 @@ test("Scheduler to database: one connection holds the pair at every zoom, in and
 		for (const zoom of [...inward, ...[...inward].reverse()]) {
 			level = levelAt(layout, { ...initialView(layout), zoom }, size, level);
 			seen.add(level);
-			const holding = edgesAt(layout, input.edges, level).edges.filter(({ pairs }) =>
+			const holding = edgesAt(layout, reviewEdges, level).edges.filter(({ pairs }) =>
 				pairs.some(({ edgeId }) => edgeId === "edge_scheduler_database"),
 			);
 			expect(holding, `zoom ${zoom}`).toHaveLength(1);
@@ -327,7 +348,7 @@ test("Scheduler to database: one connection holds the pair at every zoom, in and
 });
 
 test("C4: every area of pr-482 is centered at its level, and fits with its connections", async () => {
-	const { input, layout } = await open("pr-482");
+	const { layout, reviewEdges } = await open("pr-482");
 	const margin = 48;
 	const start = orbit(initialView(layout), { yaw: 0.7, pitch: 0.2 });
 	expect(layout.regions).toHaveLength(27);
@@ -346,9 +367,9 @@ test("C4: every area of pr-482 is centered at its level, and fits with its conne
 				);
 			}
 
-			const fitted = fitArea(layout, start, size, input.edges, id, margin);
+			const fitted = fitArea(layout, start, size, reviewEdges, id, margin);
 			expect(fitted, id).not.toEqual(start);
-			const curves = edgesAt(layout, input.edges, kind)
+			const curves = edgesAt(layout, reviewEdges, kind)
 				.edges.filter(({ source, target }) => source.id === id || target.id === id)
 				.flatMap(({ curve }) => curve);
 			if (curves.length === 0) {
@@ -371,13 +392,13 @@ test("C4: every area of pr-482 is centered at its level, and fits with its conne
 });
 
 test("an area the map doesn't have, or an empty viewport, leaves the view as it is", async () => {
-	const { input, layout } = await open("pr-482");
+	const { layout, reviewEdges } = await open("pr-482");
 	const view = initialView(layout);
 	const empty = { width: 0, height: 0, pixelRatio: 1 };
 	expect(frameArea(layout, view, desktop, "sub_x")).toBe(view);
-	expect(fitArea(layout, view, desktop, input.edges, "sub_x", 0)).toBe(view);
+	expect(fitArea(layout, view, desktop, reviewEdges, "sub_x", 0)).toBe(view);
 	expect(frameArea(layout, view, empty, "sub_cache")).toBe(view);
-	expect(fitArea(layout, view, empty, input.edges, "sub_execution", 0)).toBe(view);
+	expect(fitArea(layout, view, empty, reviewEdges, "sub_execution", 0)).toBe(view);
 	expect(filesInArea(layout, "sub_x")).toEqual(new Set());
 });
 
@@ -400,10 +421,10 @@ test.each([
 });
 
 test("T19: every connected file fits with its neighbors at both pitch limits", async () => {
-	const { input, layout } = await open("pr-482");
+	const { layout, reviewEdges } = await open("pr-482");
 	const margin = 40;
 	const connected = layout.files.filter(({ fileId }) =>
-		input.edges.some(
+		reviewEdges.some(
 			({ sourceFileId, target }) =>
 				sourceFileId === fileId || (target.kind === "file" && target.fileId === fileId),
 		),
@@ -411,7 +432,7 @@ test("T19: every connected file fits with its neighbors at both pitch limits", a
 	expect(connected).toHaveLength(18);
 
 	for (const { fileId, position } of connected) {
-		const curves = edgesAt(layout, input.edges, "file", fileId)
+		const curves = edgesAt(layout, reviewEdges, "file", fileId)
 			.edges.filter(({ source, target }) => source.id === fileId || target.id === fileId)
 			.flatMap(({ curve }) => curve);
 		expect(curves.length).toBeGreaterThan(0);
@@ -421,7 +442,7 @@ test("T19: every connected file fits with its neighbors at both pitch limits", a
 					layout,
 					{ ...initialView(layout), pitch },
 					size,
-					input.edges,
+					reviewEdges,
 					fileId,
 					margin,
 				);
@@ -534,7 +555,14 @@ test("a review the layout refuses rejects by name, and the worker goes on", asyn
 test("Palette: every color of a drawing is one the caller passed", async () => {
 	const review = await open("pr-482");
 	const view = frame(review.layout, initialView(review.layout), desktop, "file_scheduler", "file");
+	// The recorded review has no edge that its change is known to have touched.
+	const changes = ["added", "removed", "evidence-changed"] as const;
+	const changed = review.reviewEdges.map((edge, index) => {
+		const change = changes[index];
+		return change === undefined ? edge : { ...edge, change };
+	});
 	const calls = [
+		...drawingOf({ ...review, reviewEdges: changed }, "file"),
 		...drawingOf(review, "file", undefined, "file_scheduler"),
 		...drawingOf(review, "file", view, "file_scheduler"),
 	];
@@ -547,20 +575,19 @@ test("the selected file's parents, edges and point are drawn active", async () =
 	const review = await open("pr-482");
 	const calls = drawingOf(review, "file", undefined, "file_scheduler");
 	const activeFills = calls.filter(({ color }) => color === palette.pointActive);
-	const activeEdges = pathsIn(calls, palette.edgeActive);
 
 	expect(pathsIn(calls, palette.borderActive)).toHaveLength(2);
 	expect(activeFills).toHaveLength(1);
 	// The executor imports the scheduler, which imports the database and the pending query.
-	expect(activeEdges).toHaveLength(1);
-	expect(activeEdges[0]).toHaveLength(3);
+	expect(curvesIn(calls, palette.edgeActive)).toBe(3);
 });
 
 test.each([
-	// Execution uses Storage, Queries and Observability, and Routing and Webhooks use it.
+	// Execution uses Storage, Queries and Observability, and Routing and Webhooks use it. Storage and
+	// Queries are one system, which it uses twice: one of the two may be on the base too.
 	["subsystem", "sub_execution", 5],
-	["system", "sub_execution", 4],
-	["system", "sys_core", 4],
+	["system", "sub_execution", 5],
+	["system", "sys_core", 5],
 	["subsystem", "sub_cache", 0],
 ] as const)("at %s level, %s is drawn active with %i connections", async (level, id, count) => {
 	const review = await open("pr-482");
@@ -570,7 +597,7 @@ test.each([
 
 	expect(pathsIn(calls, palette.borderActive)).toHaveLength(1);
 	expect(calls.filter(({ color }) => color === palette.pointActive)).toHaveLength(isShown ? 1 : 0);
-	expect(pathsIn(calls, palette.edgeActive).flat()).toHaveLength(count);
+	expect(curvesIn(calls, palette.edgeActive)).toBe(count);
 });
 
 test("contours are traced on the ground's plane, in canvas pixels", async () => {
@@ -655,9 +682,9 @@ test("a ring outside the viewport is not drawn", async () => {
 });
 
 test("an empty viewport draws nothing", async () => {
-	const { input, layout } = await open("pr-482");
+	const { layout, reviewEdges } = await open("pr-482");
 	const { context, calls } = recorder();
-	const edges = edgesAt(layout, input.edges, "file");
+	const edges = edgesAt(layout, reviewEdges, "file");
 	const viewport = { width: 0, height: 800, pixelRatio: 2 };
 	draw(context, { layout, view: initialView(layout), viewport, level: "file", edges, palette });
 
@@ -755,8 +782,9 @@ test("each contour is traced through every point of its rings", async () => {
 	expect(paths.map((path) => path.flat())).toEqual(
 		major.map((contour) => contour.rings.flatMap(({ points }) => [...points])),
 	);
-	// Each region closes a path for its fill and one for its border.
-	expect(closed).toHaveLength(rings.length + 2 * review.layout.regions.length);
+	const arrows = edgesAt(review.layout, review.reviewEdges, "file").edges;
+	// Each region closes a path for its fill and one for its border, and each connection its arrow's.
+	expect(closed).toHaveLength(rings.length + 2 * review.layout.regions.length + arrows.length);
 });
 
 test("a point with no changed file is dim, and every other one is bright", async () => {

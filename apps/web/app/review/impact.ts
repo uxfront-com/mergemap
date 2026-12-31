@@ -1,5 +1,5 @@
 import type { Evidence } from "@mergemap/contracts";
-import { aggregateEdges } from "@mergemap/graph";
+import { aggregateEdges, changedEdges } from "@mergemap/graph";
 import type { Endpoint, FileOwnership } from "@mergemap/graph";
 
 import type { BehaviorDocument } from "./behavior";
@@ -116,7 +116,7 @@ export function impactOf(review: Review, place: Place): Impact {
 
 	const isHere = ({ kind, id }: Endpoint): boolean => kind === place.kind && id === place.id;
 	const { edges, unresolved } = aggregateEdges(
-		manifest.edges,
+		changedEdges(manifest),
 		{ files: ownersIn(review) },
 		place.kind,
 	);
