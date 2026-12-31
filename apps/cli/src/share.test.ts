@@ -20,6 +20,7 @@ import { firstRun, PULL, REPOSITORY, setUp } from "./share-support";
 import type { Run, SetUp } from "./share-support";
 import { signOut } from "./sign-out";
 import { ada, CODE_PATH, eve, ME_PATH, startService } from "./test-support";
+import { withheldLines } from "./withheld-list";
 
 beforeEach(() => {
 	useHome();
@@ -363,6 +364,19 @@ test("C6: an item that a check withholds has its own line in the terminal", asyn
 	expect(done.output()).not.toMatch(/hunter2|return total/);
 });
 
+test("C6: a path with a line end in it stays one line of the list", async () => {
+	const { run, reviewOf } = await setUp();
+	const review = await reviewOf(await run({ answers: firstRun }));
+	const [file] = review.manifest.files;
+	if (file === undefined) {
+		throw new Error("The review changes nothing.");
+	}
+	file.newPath = "a\nfile path, b\u001B[2J";
+	expect(
+		withheldLines([{ field: "file.newPath", id: file.fileId, reason: "policy" }], review),
+	).toEqual(["file path, a�file path, b�[2J: the policy"]);
+});
+
 /** A binding that was confirmed while the workspace allowed `metadata-only`, and allows more now. */
 async function widened() {
 	const there = await setUp({ policy: "metadata-only" });
@@ -651,6 +665,9 @@ test("an unreachable service shares nothing new, and leaves a saved binding to w
 	expect(waiting.output()).toContain("is shared once the service answers");
 	const { loop } = await open(waiting);
 	expect(await loop?.state()).toMatchObject({ isSharing: true, items: [{ state: "pending" }] });
+	// Nobody can say yes to a wider one before the service has answered.
+	const wider = await run({ policy: "full-analysis", answers: [] });
+	expect(wider.sharing).toMatchObject({ policy: "metadata-only" });
 
 	const { run: fresh, service: other, signIn } = await setUp();
 	await signIn();

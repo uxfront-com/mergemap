@@ -147,6 +147,11 @@ test("C15: a description of every fixture is sent", async () => {
 const PROSE = "A refund is paid within a day.\n\nIt is never paid twice.";
 
 const sourceLines = [
+	"SELECT name FROM users WHERE id is known",
+	"delete from orders where total is known",
+	'("Order Desk" "Refund Desk")',
+	"if isOpen then return the order",
+	"while order.total is under the limit",
 	"if (isOpen) return null",
 	"if (order.isPaid) return order.total",
 	"if (retries > 3) break",
