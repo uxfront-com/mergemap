@@ -70,6 +70,40 @@ test("C10 the map hides the tests until they're asked for, and keeps the choice"
 	await expect(toggle).toHaveAttribute("aria-pressed", "true");
 });
 
+declare global {
+	interface Window {
+		/** How many dots the map's last drawing has. */
+		mapDots: number;
+	}
+}
+
+test("C10 the canvas itself has a dot for each point shown, and none for a hidden test", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		window.mapDots = 0;
+		const { prototype } = CanvasRenderingContext2D;
+		const { fillRect, arc } = prototype;
+		// Each drawing fills its background once, first.
+		prototype.fillRect = function firstOfDrawing(...given) {
+			window.mapDots = 0;
+			fillRect.apply(this, given);
+		};
+		prototype.arc = function countedDot(...given) {
+			window.mapDots += 1;
+			arc.apply(this, given);
+		};
+	});
+	const dots = () => page.evaluate(() => window.mapDots);
+	await open(page, `${changes}?file=file_executor`);
+	await tool(page, "Center selection").click();
+	for (const count of [17, 18, 17]) {
+		await expect(points(page)).toHaveCount(count);
+		await expect.poll(dots).toBe(count);
+		await tool(page, "Show test files").click();
+	}
+});
+
 test("C11 the tests come and go on the same layout, and nothing else moves", async ({ page }) => {
 	const workers: Array<string> = [];
 	page.on("worker", (worker) => workers.push(worker.url()));
@@ -125,6 +159,7 @@ test("C13 an open test that's hidden is named, and the map goes to its closest o
 	};
 	await tool(page, "Center selection").click();
 	await expect.poll(isInMiddle).toBe(true);
+	await expect(owner).toHaveAttribute("aria-current", "true");
 	expect(new URL(page.url()).searchParams.get("file")).toBe(testFile);
 
 	await status(page).getByRole("button", { name: "Show test files" }).press("Enter");

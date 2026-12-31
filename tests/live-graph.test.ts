@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { beforeEach, expect, test, vi } from "vitest";
 
 import {
 	coverageLine,
@@ -11,17 +11,12 @@ import { impactOf } from "../apps/web/app/review/impact";
 import { connectionText, fileNames, undrawnConnections } from "../apps/web/app/review/map-text";
 import { edgesByShown, isTestPath, testFiles } from "../apps/web/app/review/test-files";
 import { madeUpReview } from "../apps/web/app/review/test-support";
-import { analyze } from "../packages/analyzer/src/index";
 import type { DependencyEdge, SnapshotManifest } from "../packages/contracts/src/index";
-import { openRepository } from "../packages/git/src/index";
-import { createRepository, useHome } from "../packages/git/src/test-support";
+import { useHome } from "../packages/git/src/test-support";
 import { aggregateEdges, changedEdges, UNCHANGED_LIMIT } from "../packages/graph/src/index";
 import type { EdgeChange, ReviewEdge } from "../packages/graph/src/index";
 import { openFixture } from "../packages/replay/src/index";
 import type { FixtureName } from "../packages/replay/src/index";
-import { openDraft } from "../packages/snapshot/src/index";
-import type { DraftFile } from "../packages/snapshot/src/index";
-import { temporaryStore } from "../packages/snapshot/src/test-support";
 import {
 	draw,
 	edgesAt,
@@ -45,40 +40,18 @@ import type {
 	View,
 	Viewport,
 } from "../packages/terrain/src/index";
-import { edge, palette, recorder } from "../packages/terrain/src/test-support";
+import { edge, isInside, palette, recorder } from "../packages/terrain/src/test-support";
 import type { Call } from "../packages/terrain/src/test-support";
+import { buildTime, snapshotOf } from "./engine";
 
 // What the map, its lists and Overview say of a graph that the real engine read. A number is the
 // criterion's, and the browser's share of them is in `e2e/live-graph.spec.ts`.
 
-type Files = Record<string, string>;
+beforeEach(() => void useHome());
+vi.setConfig({ testTimeout: buildTime });
 
 const levels: Array<Level> = ["system", "subsystem", "file"];
 const desktop: Viewport = { width: 1280, height: 800, pixelRatio: 2 };
-
-/** What the engine that ships finds between two commits, as the command stores it. */
-async function snapshotOf(before: Files, after: Files): Promise<SnapshotManifest> {
-	useHome();
-	const repository = createRepository();
-	const base = repository.commit(before);
-	const head = repository.commit(after, base);
-	const opened = await openRepository(repository.folder);
-	const draft = await openDraft(opened, {
-		repositoryId: "repo_1",
-		revisions: { targetTip: base, base, head, method: "merge-base" },
-	});
-	const { messages } = await analyze({
-		base,
-		head,
-		changed: draft.files.filter(({ changed }) => changed),
-		unchanged: draft.files.filter(({ changed }) => !changed),
-		async read({ blob }: Pick<DraftFile, "blob">) {
-			const text = await opened.text(blob);
-			return text === undefined ? { content: "binary" } : { content: "text", text };
-		},
-	});
-	return (await draft.finish(messages, (await temporaryStore()).snapshots)).manifest;
-}
 
 const recorded = async (name: FixtureName): Promise<SnapshotManifest> =>
 	(await openFixture(name)).review.manifest;
@@ -118,7 +91,7 @@ const twoFolders = {
 };
 
 test("C1 an import added, one removed and one kept say so at each level", async () => {
-	const manifest = await snapshotOf(
+	const { manifest } = await snapshotOf(
 		{ ...twoFolders, "app/a.ts": 'import "../lib/kept";\nimport "../lib/gone";\n' },
 		{ ...twoFolders, "app/a.ts": 'import "../lib/kept";\nimport "../lib/fresh";\n' },
 	);
@@ -213,7 +186,7 @@ test("C4 a package that left the repository is unknown on the head, and never re
 		"package.json": '{ "name": "root", "private": true, "workspaces": ["packages/*"] }',
 	};
 	const a = { "packages/a/a.ts": 'import { b } from "b";\nb();\n' };
-	const manifest = await snapshotOf(
+	const { manifest } = await snapshotOf(
 		{
 			...root,
 			...a,
@@ -268,13 +241,13 @@ test("C5 an edge the base may have had unseen is called neither added nor new", 
 		{ ...b, "a.ts": "export {};\n", "tsconfig.json": alias },
 		{ ...b, "a.ts": 'import "@/b";\n', "tsconfig.json": "{ ((" },
 	);
-	expect(changedEdges(alone).map(({ change }) => change)).toEqual(["base-unknown"]);
-	expect(changedEdges(config).map(({ change }) => change)).toEqual(["base-unknown"]);
-	for (const manifest of [broken, alone, config]) {
+	expect(changedEdges(alone.manifest).map(({ change }) => change)).toEqual(["base-unknown"]);
+	expect(changedEdges(config.manifest).map(({ change }) => change)).toEqual(["base-unknown"]);
+	for (const { manifest } of [broken, alone, config]) {
 		expect(sentencesOf(manifest)).toHaveLength(1);
 		expect(sentencesOf(manifest)[0]).not.toMatch(/added|new/);
 	}
-	expect(sentencesOf(alone)).toEqual(["a.ts imports b.ts (may be on the base too)"]);
+	expect(sentencesOf(alone.manifest)).toEqual(["a.ts imports b.ts (may be on the base too)"]);
 });
 
 const changesOf = (manifest: SnapshotManifest, change: EdgeChange) =>
@@ -399,6 +372,44 @@ test("C7 each connection has an arrow at its target, at every level and from eve
 	expect(shortest).toBeLessThan(10);
 });
 
+test("C7 an arrow's tip is on the rim of the point it ends at, which would cover it", async () => {
+	const patterns = await recorded("scale/patterns");
+	const layout = layoutTerrain(patterns);
+	const [group] = layout.groups;
+	const [alone] = layout.files.filter(
+		({ fileId }) => !layout.groups.some(({ fileIds }) => fileIds.includes(fileId)),
+	);
+	const [inGroup, onItsOwn] = [group!.fileIds[0]!, alone!.fileId];
+	for (const [source, end, radius] of [
+		[inGroup, onItsOwn, 3],
+		[onItsOwn, inGroup, 6],
+	] as const) {
+		const calls = drawingOf(layout, [edge(source, end)], "file");
+		const [[tip] = []] = arrowsOf(calls);
+		const [{ to } = {}] = curvesOf(calls);
+		const dot = calls.find(
+			({ name, args }) => name === "arc" && apart(to!, pointOf({ name, args })) < 1e-6,
+		);
+		expect(dot?.args[2]).toBe(radius);
+		expect(apart(tip!, to!)).toBeCloseTo(radius, 6);
+	}
+});
+
+test("C7 an arrow between two files at one place on screen still has a direction", async () => {
+	const layout = layoutTerrain(await recorded("pr-482"));
+	const { position } = layout.files.find(({ fileId }) => fileId === "file_database")!;
+	// Two files at the very same place have no curve, so these stand a hair apart.
+	const beside = { ...position, x: position.x + 1e-5 };
+	const files = layout.files.map((file) =>
+		file.fileId === "file_scheduler" ? { ...file, position: beside } : file,
+	);
+	const calls = drawingOf({ ...layout, files }, [edge("file_scheduler", "file_database")], "file");
+	const [[tip, left, right] = []] = arrowsOf(calls);
+	expect(apart(tip!, left!)).toBeGreaterThan(4);
+	expect(apart(tip!, right!)).toBeGreaterThan(4);
+	expect(apart(left!, right!)).toBeGreaterThan(3);
+});
+
 test("C8 connections between the same places that differ have curves that stand apart", async () => {
 	const manifest = await recorded("pr-482");
 	const layout = layoutTerrain(manifest);
@@ -491,14 +502,55 @@ test("C9 an unconfirmed connection is dashed, and each change has a mark of its 
 	]);
 });
 
+test("C9 a mark stands on free ground, so its line never runs through it", async () => {
+	const layout = layoutTerrain(await recorded("pr-482"));
+	const partsOf = (change: EdgeChange) => {
+		const calls = drawingOf(layout, [edge("file_scheduler", "file_database", { change })], "file");
+		const [line, mark] = pathsOf(calls, "stroke", edgeColors);
+		const at = (path: Path | undefined) => calls.indexOf(path!.at(-1)!);
+		const grounds = pathsOf(calls, "fill", [palette.background]);
+		return { line, mark, grounds, at };
+	};
+	expect(partsOf("kept").grounds).toEqual([]);
+	for (const change of ["added", "removed", "evidence-changed"] as const) {
+		const { line, mark, grounds, at } = partsOf(change);
+		expect(grounds, change).toHaveLength(1);
+		const [ground] = grounds;
+		expect(ground?.at(-1)?.alpha).toBe(1);
+		// Over the line, and under the mark.
+		expect(at(ground)).toBeGreaterThan(at(line));
+		expect(at(ground)).toBeLessThan(at(mark));
+		const cornersOf = (path: Path | undefined) =>
+			path!.filter(({ name }) => name === "moveTo" || name === "lineTo").map(pointOf);
+		for (const corner of cornersOf(mark)) {
+			expect(isInside(cornersOf(ground), corner), change).toBe(true);
+		}
+	}
+});
+
+test("C9 a line that the change touched is drawn over one it kept, and added comes last", async () => {
+	const layout = layoutTerrain(await recorded("pr-482"));
+	const edges = (["added", "removed", "evidence-changed", "kept"] as const).map((change) =>
+		edge("file_scheduler", "file_database", { change, id: change }),
+	);
+	const strokes = pathsOf(drawingOf(layout, edges, "file"), "stroke", edgeColors);
+	expect([...new Set(strokes.map((path) => path.at(-1)?.color))]).toEqual([
+		palette.edge,
+		palette.edgeEvidence,
+		palette.edgeRemoved,
+		palette.edgeAdded,
+	]);
+});
+
 /** The review of the plan: one changed file, and two that use it, of which one is a test. */
-const oneApi = () => {
+const oneApi = async () => {
 	const using = 'import { api } from "../src/api";\napi();\n';
 	const kept = { "src/use.ts": using.replace("../src", "."), "tests/api.test.ts": using };
-	return snapshotOf(
+	const { manifest } = await snapshotOf(
 		{ ...kept, "src/api.ts": "export const api = () => 1;\n" },
 		{ ...kept, "src/api.ts": "export const api = () => 2;\n" },
 	);
+	return manifest;
 };
 
 const drawnIn = (review: SnapshotManifest, hidden: ReadonlySet<string>, level: Level) => {
@@ -588,6 +640,27 @@ test("C13 a hidden test's nearest owner on the map is its subsystem, its system 
 	expect(visibleOwner(layout, "file_unknown", new Set())).toBeUndefined();
 });
 
+test("C13 the dot of a hidden test's owner is drawn as the selected one", async () => {
+	const layout = layoutTerrain(await recorded("pr-482"));
+	const { context, calls } = recorder();
+	const [view, level] = [initialView(layout), "subsystem"] as const;
+	draw(context, {
+		layout,
+		view,
+		viewport: desktop,
+		level,
+		edges: edgesAt(layout, [], level),
+		palette,
+		selectedFileId: "file_executor_test",
+		hiddenFileIds: new Set(["file_executor_test"]),
+	});
+	const [dot, ...others] = pathsOf(calls, "fill", [palette.pointActive]);
+	const owner = pointsAt(layout, level).find(({ id }) => id === "sub_execution");
+	const place = projectionOf(layout, view, desktop).point(owner!.position);
+	expect(others).toEqual([]);
+	expect(apart(pointOf(dot![0]!), place)).toBeCloseTo(0, 6);
+});
+
 test("C15 a path alone says whether a file is a test", () => {
 	const tests = [
 		"foo.test.ts",
@@ -613,7 +686,7 @@ test("C16 at every zoom an edge keeps its two ends, and no file counts twice", a
 		"app/web/tests/page.test.ts": 'import "../page";\n',
 		"lib/core/data.ts": "export const data = 1;\n",
 	};
-	const manifest = await snapshotOf(
+	const { manifest } = await snapshotOf(
 		{ ...kept, "app/web/page.ts": "export {};\n", "app/web/tests/page.test.ts": "export {};\n" },
 		{
 			...kept,
@@ -673,7 +746,7 @@ test("C17 the change, each root and each file say how much of them was analyzed"
 		"two/cut.ts": "export {};\n",
 		"two/data.json": "{}\n",
 	};
-	const manifest = await snapshotOf(before, {
+	const { manifest } = await snapshotOf(before, {
 		...before,
 		"one/a.ts": 'import "./gone";\nimport "./also";\n',
 		"two/cut.ts": "function (((\n",
@@ -701,7 +774,7 @@ test("C17 the change, each root and each file say how much of them was analyzed"
 
 test("C18 a place that was partly analyzed isn't said to have been left alone", async () => {
 	const before = { "a.ts": "export {};\n", "b.ts": "export {};\n", "data.json": "{}\n" };
-	const manifest = await snapshotOf(before, {
+	const { manifest } = await snapshotOf(before, {
 		"a.ts": "function (((\n",
 		"b.ts": "export const b = 1;\n",
 		"data.json": '{ "a": 1 }\n',

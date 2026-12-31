@@ -66,8 +66,9 @@ function byGroup(a: AggregateEdge, b: AggregateEdge): number {
 
 /**
  * Groups file edges by the endpoints a reviewer sees at a level, by kind, by evidence status and by
- * what the change did to them. Each group lists its file pairs. An edge inside one endpoint is kept, and direction is never
- * reversed. An edge with an unresolved target is returned apart, untouched.
+ * what the change did to them. Each group lists its file pairs. An edge inside one endpoint is
+ * kept, and direction is never reversed. An edge with an unresolved target is returned apart,
+ * untouched.
  */
 export function aggregateEdges(
 	edges: Array<ReviewEdge>,

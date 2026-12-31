@@ -584,6 +584,64 @@ test("C14: only tests changed, so the map says so, and shows them once it's aske
 	await expect(point(page, /a\.test\.ts/)).toHaveAttribute("aria-current", "true");
 });
 
+test("C10: fitting the connections makes no room for a test the map hides", async ({ page }) => {
+	const repository = checkout(
+		{
+			"app/web/page.ts": 'import "./part";\n',
+			"app/web/part.ts": "export {};\n",
+			"tests/web/page.test.ts": 'import "../../app/web/page";\n',
+		},
+		() => ({
+			"app/web/page.ts": 'import "./part";\n// More.\n',
+			"app/web/part.ts": "export {};\n// More.\n",
+			"tests/web/page.test.ts": 'import "../../app/web/page";\n// More.\n',
+		}),
+	);
+	const manifest = await open(page, await start(repository).link());
+	const file = manifest.files.find(({ newPath }) => newPath === "app/web/page.ts");
+	const toggle = button(page, "Show test files");
+	for (const [tab, query, test] of [
+		["review-changes", `?file=${file?.fileId}&scope=file`, /^page\.test\.ts$/],
+		["overview", `?area=${file?.ownerIds[0]}`, /^tests?\b/],
+	] as const) {
+		await at(page, tab, query);
+		await expect(point(page, /./).first()).toBeAttached();
+		await button(page, "Fit connections").click();
+		// The camera stays as the tests come back, so it tells what the fit made room for.
+		await toggle.click();
+		await expect(point(page, test)).toHaveClass(/is-outside/);
+		await button(page, "Fit connections").click();
+		await expect(map(page).locator(".impact-map-point.is-outside")).toHaveCount(0);
+		await toggle.click();
+	}
+});
+
+test("C14: a place where only hidden tests changed says so, and offers to show them", async ({
+	page,
+}) => {
+	const kept = { "lib/core/b.ts": "export const b = 1;\n" };
+	const repository = checkout(
+		{
+			...kept,
+			"app/web/page.ts": 'import "../../lib/core/b";\n',
+			"lib/core/b.test.ts": 'import "./b";\n',
+		},
+		() => ({
+			"app/web/page.ts": 'import "../../lib/core/b";\n// More.\n',
+			"lib/core/b.test.ts": 'import "./b";\n// More.\n',
+		}),
+	);
+	await open(page, await start(repository).link());
+	const status = map(page).getByRole("status");
+	const place = point(page, /1 test hidden/).first();
+	const name = (await place.getAttribute("aria-label"))?.split(",")[0];
+	await place.press("Enter");
+	await expect(status).toContainText(`Only hidden tests changed in ${name}.`);
+	await status.getByRole("button", { name: "Show test files" }).click();
+	await expect(status).toHaveText("");
+	await expect(point(page, new RegExp(`^${name}, 1 file$`))).toBeAttached();
+});
+
 test("C17: coverage of the change, of a root and of a file can be read on Overview", async ({
 	page,
 }) => {
