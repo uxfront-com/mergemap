@@ -129,29 +129,6 @@ function withEngine(script: string) {
 		},
 	};
 }
-/** PROBE, temporary: follows an engine from the command's end until it's gone. */
-function probe(label: string, pid: number): void {
-	const endedAt = performance.now();
-	const seen: Array<string> = [];
-	while (isRunning(pid) && performance.now() - endedAt < 5000) {
-		let now = "no /proc entry";
-		try {
-			const status = readFileSync(`/proc/${pid}/status`, "utf8");
-			const field = (name: string) => new RegExp(`^${name}:\\s*(.*)$`, "m").exec(status)?.[1];
-			now = `${field("Name")} ${field("State")} parent ${field("PPid")} pending ${field("ShdPnd")}`;
-		} catch {
-			// It went while it was read.
-		}
-		if (!seen.at(-1)?.endsWith(now)) {
-			seen.push(`${(performance.now() - endedAt).toFixed(2)} ms: ${now}`);
-		}
-	}
-	const took = (performance.now() - endedAt).toFixed(2);
-	process.stdout.write(
-		`PROBE ${label}: ${seen.length === 0 ? "gone at once" : `there for ${took} ms [${seen.join("; ")}]`}\n`,
-	);
-}
-
 const hangs = "exec /bin/sleep 600";
 const stopsHalfway = "ENGINE | /usr/bin/head -n 2";
 
@@ -749,7 +726,6 @@ test.each(["SIGINT", "SIGTERM"] as const)(
 		expect(leftovers()).not.toEqual([]);
 
 		const { code, output } = await command.ended(signal);
-		probe(`in place, ${signal}`, pid);
 
 		expect(code).toBe(130);
 		expect(output).toContain("The analysis was stopped.");
@@ -1015,21 +991,40 @@ test(
 	},
 );
 
-test.runIf(process.platform === "linux")(
-	"PROBE, temporary: with the page cache dropped",
+test(
+	"PROBE, temporary: how long a killed engine is still there",
 	{ timeout: 300_000 },
 	async () => {
 		const { checkout } = pushedBranch();
-		for (let index = 0; index < 20; index++) {
+		const states: Array<string> = [];
+		let longest = 0;
+		const runs = 60;
+		for (let index = 0; index < runs; index++) {
 			const engine = withEngine(hangs);
-			const isCold = index % 2 === 0;
-			if (isCold) {
-				execFileSync("sudo", ["sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"]);
-			}
 			const command = start(checkout, [], { folder: engine.folder });
 			const pid = await engine.pid();
-			await command.ended("SIGINT");
-			probe(isCold ? "cold" : "warm", pid);
+			await command.ended(index % 2 === 0 ? "SIGINT" : "SIGTERM");
+			const endedAt = performance.now();
+			if (isRunning(pid)) {
+				while (isRunning(pid) && performance.now() - endedAt < 5000) {
+					if (process.platform === "linux") {
+						try {
+							states.push(
+								/^State:\s*(.*)$/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? "?",
+							);
+						} catch {
+							states.push("gone while reading");
+						}
+					}
+				}
+				longest = Math.max(longest, performance.now() - endedAt);
+				process.stdout.write(
+					`PROBE run ${index}: there for ${(performance.now() - endedAt).toFixed(2)} ms, ${[...new Set(states.splice(0))].join(" then ")}\n`,
+				);
+			}
 		}
+		process.stdout.write(
+			`PROBE ${runs} runs on ${process.platform}, longest ${longest.toFixed(2)} ms\n`,
+		);
 	},
 );
