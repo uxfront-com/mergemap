@@ -46,7 +46,7 @@ export const useFindingsStore = defineStore("findings", () => {
 			while (on !== undefined && review.value === on && before !== changes) {
 				before = changes;
 				const notes = await notesOf(on).catch(() => undefined);
-				if (notes !== undefined && review.value === on && before === changes) {
+				if (notes !== undefined && before === changes) {
 					read.value = { review: on, notes };
 				}
 			}

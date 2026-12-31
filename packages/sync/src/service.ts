@@ -62,7 +62,7 @@ export class SyncServiceError extends Error {
 
 	/** Whether the service found something wrong in the request itself. */
 	get isInvalid(): boolean {
-		return this.status === HTTP_BAD_REQUEST && !this.isIncompatible;
+		return this.status === HTTP_BAD_REQUEST;
 	}
 
 	/** Whether the same request can work later, with nothing wrong in it. */
