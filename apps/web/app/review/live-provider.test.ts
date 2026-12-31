@@ -4,12 +4,14 @@ import type { Anchor, ReviewEventRequest } from "@mergemap/contracts";
 import { isActive } from "@mergemap/review";
 import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
-import { createApp } from "vue";
+import { createApp, watch } from "vue";
 
 import { reviewProviderKey, useReviewStore } from "../stores/review";
 import { useWorkStore } from "../stores/work";
 import { liveReviews } from "./live-provider";
 import { madeUpCommand } from "./live-support";
+import type { LocalSync } from "./local-routes";
+import type { Watched } from "./local-sync";
 import { NotFoundError, NotSavedError } from "./provider";
 import type { ReviewProvider } from "./provider";
 
@@ -416,4 +418,244 @@ test("C14: the store holds a draft's last text until it's saved, on its own revi
 	expect(held()).toEqual(["Why 3?"]);
 	expect(await work.addComment(place, "Why 3?")).toBe(true);
 	expect(held()).toEqual([]);
+});
+
+const shares = { isSharing: true, signInNeeded: false };
+type Items = LocalSync["items"];
+const pending = { kind: "snapshot", id: "snap_1", state: "pending" } as const;
+
+/** A page on a command that syncs, with what the page's own surroundings are. */
+async function syncedPage(items: Items = [], page?: Watched) {
+	const command = await madeUpCommand();
+	command.setSync(() => ({ ...shares, items }));
+	const forward = command.fetchAs("user_1");
+	/** Holds the sync's answers back while it's set. */
+	let gate: Promise<void> | undefined;
+	const provider = liveReviews(async (url, init) => {
+		const answer = await forward(url, init);
+		if (url.endsWith("/sync")) {
+			await gate;
+		}
+		return answer;
+	}, page);
+	const review = await provider.open("rev_1");
+	await vi.waitFor(() => expect(provider.sync?.items.value).toBeDefined());
+	const asked = () => command.received.filter(({ path }) => path.endsWith("/sync")).length;
+	return {
+		command,
+		provider,
+		review,
+		asked,
+		items: () => provider.sync?.items.value,
+		hold(until: Promise<void> | undefined) {
+			gate = until;
+		},
+	};
+}
+
+test("C21 the report shows the state that the command gives, with its reason", async () => {
+	const { review, items } = await syncedPage([
+		{ kind: "snapshot", id: "snap_1", state: "failed", reason: "not-on-pull-request" },
+	]);
+	expect(items()).toEqual([
+		{
+			id: "snap_1",
+			about: { kind: "report" },
+			state: "failed",
+			reason:
+				"The base and the head of this review aren't the pull request's. Push your commits, then run mergemap again.",
+			isElsewhere: review.manifest.snapshotId !== "snap_1",
+			canRetry: false,
+			canDiscard: false,
+		},
+	]);
+});
+
+test("C21 an action is pending until the command says it's synced", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		const { command, provider, review, items, asked } = await syncedPage();
+		expect(items()).toEqual([]);
+		await provider.work.mark(review, files.changed, digest);
+		const [event] = eventsOf(command);
+		const id = event?.operationId ?? "";
+		// Before the command's sync has seen it, too.
+		expect(items()).toMatchObject([{ id, state: "pending", about: { action: event?.action } }]);
+		command.setSync(() => ({ ...shares, items: [{ kind: "event", id, state: "pending" }] }));
+		await provider.work.unmark(review, files.changed);
+		await vi.waitFor(() => expect(items()).toHaveLength(1));
+		command.setSync(() => ({ ...shares, items: [] }));
+		const before = asked();
+		await vi.advanceTimersByTimeAsync(4900);
+		expect(asked()).toBe(before);
+		await vi.advanceTimersByTimeAsync(200);
+		await vi.waitFor(() => expect(items()).toEqual([]));
+		// Nothing is pending, so nothing asks.
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(asked()).toBe(before + 1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("C21 an answer from before an action never calls it synced", async () => {
+	const { provider, review, items, hold, asked } = await syncedPage();
+	const { promise, resolve: release } = Promise.withResolvers<void>();
+	hold(promise);
+	await provider.work.mark(review, files.changed, digest);
+	await vi.waitFor(() => expect(asked()).toBe(2));
+	await provider.work.decide(review, "approve", "");
+	expect(items()).toHaveLength(2);
+	const states: Array<number | undefined> = [];
+	const { stop } = watch(items, (now) => states.push(now?.length), { flush: "sync" });
+	hold(undefined);
+	release();
+	await vi.waitFor(() => expect(items()).toEqual([]));
+	stop();
+	// The first answer was asked for before the decision, so only the second one counts.
+	expect(asked()).toBe(3);
+	expect(states).toEqual([0]);
+});
+
+test("C21 what an earlier page did shows as restricted or failed, with its reason", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	const place = await first.provider.anchor(first.review, files.changed, line);
+	await first.work.addComment(first.review, place, "Why 3?");
+	await first.work.decide(first.review, "approve", "");
+	const [comment, decision] = eventsOf(command).map(({ operationId }) => operationId);
+	command.setSync(() => ({
+		...shares,
+		items: [
+			{ kind: "event", id: comment ?? "", state: "restricted", reason: "holds-an-access-token" },
+			{ kind: "event", id: decision ?? "", state: "failed", reason: "no-access" },
+			{ kind: "event", id: "unreadable-1", state: "failed", reason: "unreadable" },
+			{ kind: "event", id: "op_sent", state: "synced" },
+		],
+	}));
+	const { provider } = await pageOn(command);
+	await vi.waitFor(() => expect(provider.sync?.items.value).toHaveLength(3));
+	expect(provider.sync?.items.value).toMatchObject([
+		{
+			about: { action: { kind: "add-comment", body: "Why 3?" } },
+			state: "restricted",
+			reason: "The text looks like it holds an access token, so it stays on this machine.",
+			isElsewhere: false,
+		},
+		{
+			about: { action: { kind: "decide" } },
+			state: "failed",
+			reason: "Your account can't reach this review on Mergemap.",
+			isElsewhere: false,
+		},
+		{ about: { kind: "unknown" }, state: "failed", isElsewhere: true },
+	]);
+	const { reviews } = await storesOn(provider);
+	expect(reviews.state.status).toBe("ready");
+	// Only what isn't known yet is looked up, after the last event that was read.
+	const looks = () =>
+		command.received.flatMap(({ path }) => path.match(/events\?after=(\d+)/)?.[1] ?? []);
+	expect(looks()).toEqual(["0"]);
+	await provider.open("rev_1");
+	await first.work.mark(first.review, files.changed, digest);
+	const mark = eventsOf(command).at(-1)?.operationId ?? "";
+	command.setSync(() => ({
+		...shares,
+		items: [
+			{ kind: "event", id: "unreadable-1", state: "failed", reason: "unreadable" },
+			{ kind: "event", id: mark, state: "failed", reason: "refused" },
+		],
+	}));
+	await provider.open("rev_1");
+	await vi.waitFor(() => expect(provider.sync?.items.value).toHaveLength(2));
+	expect(provider.sync?.items.value?.[1]?.about).toMatchObject({ action: { kind: "mark-file" } });
+	expect(looks()).toEqual(["0", "2"]);
+});
+
+test("C21 a command that doesn't sync is asked once, and one that doesn't share shows none", async () => {
+	const older = await madeUpCommand();
+	const { provider, review } = await pageOn(older);
+	const asked = () => older.received.filter(({ path }) => path.endsWith("/sync"));
+	await vi.waitFor(() => expect(asked()).toHaveLength(1));
+	await provider.work.mark(review, files.changed, digest);
+	await provider.work.unmark(review, files.changed);
+	expect(provider.sync?.items.value).toBeUndefined();
+	expect(provider.problem.value).toBeUndefined();
+	expect(asked()).toHaveLength(1);
+
+	const command = await madeUpCommand();
+	command.setSync(() => ({
+		isSharing: false,
+		signInNeeded: true,
+		items: [{ kind: "snapshot", id: "snap_1", state: "pending" }],
+	}));
+	const alone = await pageOn(command);
+	await alone.work.mark(alone.review, files.changed, digest);
+	await vi.waitFor(() =>
+		expect(command.received.filter(({ path }) => path.endsWith("/sync"))).toHaveLength(2),
+	);
+	expect(alone.provider.sync?.items.value).toBeUndefined();
+	expect(alone.provider.sync?.signInNeeded.value).toBe(false);
+});
+
+test("C21 the page asks when someone comes back to it, and not while nobody looks", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		const onWake = vi.fn<Watched["onWake"]>();
+		let isVisible = false;
+		const { command, provider, asked } = await syncedPage([pending], {
+			isVisible: () => isVisible,
+			onWake,
+		});
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(asked()).toBe(1);
+		isVisible = true;
+		command.setSync(() => ({ ...shares, signInNeeded: true, items: [pending] }));
+		onWake.mock.calls[0]?.[0]();
+		await vi.waitFor(() => expect(provider.sync?.signInNeeded.value).toBe(true));
+		expect(asked()).toBe(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("C21 a question that fails keeps what was pending, and is asked again", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		const command = await madeUpCommand();
+		command.setSync(() => ({ ...shares, items: [pending] }));
+		const { provider, set } = await pageOn(command);
+		await vi.waitFor(() => expect(provider.sync?.items.value).toHaveLength(1));
+		set("down");
+		await vi.advanceTimersByTimeAsync(5100);
+		expect(provider.sync?.items.value).toHaveLength(1);
+		expect(provider.problem.value).toBeUndefined();
+		set("up");
+		command.setSync(() => ({ ...shares, items: [] }));
+		await vi.advanceTimersByTimeAsync(5100);
+		await vi.waitFor(() => expect(provider.sync?.items.value).toEqual([]));
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("C21 an item whose action can't be looked up still shows where it stands", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	await first.work.decide(first.review, "approve", "");
+	const id = eventsOf(command)[0]?.operationId ?? "";
+	command.setSync(() => ({
+		...shares,
+		items: [{ kind: "event", id, state: "failed", reason: "refused" }],
+	}));
+	const forward = command.fetchAs("user_1");
+	const provider = liveReviews(async (url, init) =>
+		url.includes("/events?") ? Response.json({}, { status: 404 }) : forward(url, init),
+	);
+	await provider.open("rev_1");
+	await vi.waitFor(() =>
+		expect(provider.sync?.items.value).toMatchObject([
+			{ about: { kind: "unknown" }, state: "failed", reason: "Mergemap refused it." },
+		]),
+	);
 });

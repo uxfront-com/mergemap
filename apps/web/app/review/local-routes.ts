@@ -1,5 +1,6 @@
 import { requestsTo } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
+import type { Item } from "@mergemap/sync";
 
 import type { Milestone, Notes } from "./provider";
 
@@ -8,6 +9,15 @@ export interface Launch {
 	reviewId: string;
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
+}
+
+/** Where the review that this run opened stands with the service. */
+export interface LocalSync {
+	/** Whether this checkout shares its reviews. When it doesn't, the page shows no state. */
+	isSharing: boolean;
+	signInNeeded: boolean;
+	/** The snapshot, and every action still in the pending log. Any other action is synced. */
+	items: Array<Pick<Item, "kind" | "id" | "state" | "reason">>;
 }
 
 /** An unsent comment at its place. */
@@ -34,6 +44,8 @@ export function localRoutes(fetch: Fetch, base = "/api/local") {
 		async keepDraft(reviewId: string, draft: Draft): Promise<void> {
 			await request(["reviews", reviewId, "drafts"], "", json("PUT", draft));
 		},
+		/** @throws ReviewApiError `not_found` from a command that doesn't sync. */
+		sync: async (): Promise<LocalSync> => (await request(["sync"])).json(),
 		/** Says what the page has shown. The command counts the first of each. */
 		async reached(name: Milestone): Promise<void> {
 			await request(["milestones"], "", json("POST", { name }));

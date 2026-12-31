@@ -7,6 +7,8 @@ import { missing } from "./address";
 import { isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
 import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
+import { localSync } from "./local-sync";
+import type { Watched } from "./local-sync";
 import { anchorIn, spotKey, spotOf, withComment, withDraft, withoutComment } from "./notes";
 import { NotFoundError, NotSavedError } from "./provider";
 import type { Milestone, Notes, Place, Review, ReviewProvider, SavedWork } from "./provider";
@@ -45,8 +47,13 @@ const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
 /**
  * Serves the review a run of the `mergemap` command opened, and saves the reviewer's work through
  * it. A local review has one comparison, no pattern and no finding.
+ *
+ * @param page Whether someone looks at the page, for how often it asks what's synced.
  */
-export function liveReviews(fetch: Fetch): ReviewProvider {
+export function liveReviews(
+	fetch: Fetch,
+	page: Watched = { isVisible: () => true, onWake() {} },
+): ReviewProvider {
 	const client = reviewClient(fetch);
 	const local = localRoutes(fetch);
 	/** Why each thing that isn't saved wasn't, with the last failure last. */
@@ -85,6 +92,14 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 				: new StoppedError("Mergemap has stopped. Run mergemap again.", { cause: error });
 		}
 	}
+
+	const syncing = localSync(
+		{
+			sync: () => answerTo(local.sync()),
+			events: (reviewId, after) => answerTo(client.events(reviewId, after)),
+		},
+		page,
+	);
 
 	const workOn = ({ manifest }: Review): SavedWork => {
 		const work = held.get(manifest.snapshotId);
@@ -148,6 +163,7 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 		const request = isRetry ? lost : requestAs(crypto.randomUUID());
 		unanswered.set(key, request);
 		const answer = await answerTo(client.send(id, request));
+		syncing.saved(request);
 		await then();
 		unanswered.delete(key);
 		return answer;
@@ -195,6 +211,7 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 		savedWhere: "on this machine",
 		marksGroups: false,
 		resolvesFindings: false,
+		sync: syncing.sync,
 		async open(reviewId, comparisonId) {
 			try {
 				const answer = await answerTo(client.review(reviewId));
@@ -204,6 +221,7 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 					throw new NotFoundError(missing("comparison", comparisonId));
 				}
 				held.set(manifest.snapshotId, workIn(answer, await answerTo(local.drafts(reviewId))));
+				syncing.opened(answer);
 				return reviewIn(answer);
 			} catch (error) {
 				throw isRefusedAs(error, "not_found")

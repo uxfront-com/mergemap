@@ -475,3 +475,79 @@ test("on a phone, a header that would hide half the page goes with it instead", 
 	await scrollTo(600);
 	await expect(tabBar).toBeInViewport();
 });
+
+const states = (page: Page) => page.locator(".sync-status");
+const shares = { isSharing: true, signInNeeded: false, items: [] };
+
+test("C21 each action and the report show the state that the command gives", async ({ page }) => {
+	const { command, review } = await serve(page);
+	const { snapshotId } = review.manifest;
+	const report = { kind: "snapshot", id: snapshotId } as const;
+	// The command has an action in its log before any sync has seen it.
+	command.setSync((operationIds) => ({
+		...shares,
+		items: [
+			{ ...report, state: "pending" },
+			...operationIds.map((id) => ({ kind: "event", id, state: "pending" }) as const),
+		],
+	}));
+	await page.goto(changes);
+	const open = button(page, "Unsent work: 1");
+	await open.click();
+	const dialog = page.getByRole("dialog", { name: "Unsent work" });
+	const items = dialog.getByRole("listitem");
+	await expect(items).toHaveText(/The report\s*Pending/);
+	await page.keyboard.press("Escape");
+
+	await code(page).getByRole("button", { name: "Reviewed", exact: true }).click();
+	await expect(code(page).locator(".sync-status")).toHaveText("Pending");
+	await expect(button(page, "Unsent work: 2")).toBeVisible();
+	command.setSync(() => shares);
+	// The page asks again 5 seconds after the last answer.
+	await expect(code(page).locator(".sync-status")).toHaveText("Synced", { timeout: 10_000 });
+	await expect(page.locator(".top > .sync-status")).toHaveText("Synced");
+
+	command.setSync(([mark = ""]) => ({
+		...shares,
+		items: [
+			{ ...report, state: "failed", reason: "not-on-pull-request" },
+			{ kind: "event", id: mark, state: "restricted", reason: "file-not-in-snapshot" },
+		],
+	}));
+	await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	await expect(code(page).locator(".sync-status")).toContainText("Restricted");
+	await expect(code(page).locator(".sync-status")).toContainText("a file that this review doesn't");
+	await button(page, "Unsent work: 2").click();
+	await expect(items.first()).toContainText("Failed");
+	await expect(items.first()).toContainText("Push your commits, then run mergemap again.");
+	// The command sends by itself.
+	await expect(dialog.getByRole("button", { name: /Try again|Discard/ })).toHaveCount(0);
+});
+
+test("C21 work that waits for a sign-in says which command to run", async ({ page }) => {
+	const { command } = await serve(page);
+	command.setSync(() => ({ ...shares, signInNeeded: true }));
+	await page.goto(changes);
+	await expect(alert(page, "aren't signed in to Mergemap")).toContainText("mergemap sign-in");
+	await expect(button(page, "Sign in")).toHaveCount(0);
+});
+
+for (const [name, isSharing] of [
+	["doesn't sync", undefined],
+	["doesn't share this checkout", false],
+] as const) {
+	test(`C21 a command that ${name} shows no state`, async ({ page }) => {
+		const { command } = await serve(page);
+		if (isSharing !== undefined) {
+			command.setSync(() => ({ ...shares, isSharing }));
+		}
+		const answered = page.waitForResponse((answer) => answer.url().endsWith("/api/local/sync"));
+		await page.goto(changes);
+		await answered;
+		const mark = code(page).getByRole("button", { name: "Reviewed", exact: true });
+		await mark.click();
+		await expect(mark).toHaveAttribute("aria-pressed", "true");
+		await expect(states(page)).toHaveCount(0);
+		await expect(page.getByRole("button", { name: /^Unsent work/ })).toHaveCount(0);
+	});
+}

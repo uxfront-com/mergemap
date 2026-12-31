@@ -3,6 +3,14 @@ import { defineNuxtPlugin } from "nuxt/app";
 import type { ReviewProvider } from "../review/provider";
 import { reviewProviderKey } from "../stores/review";
 
+const isVisible = (): boolean => document.visibilityState === "visible";
+const onVisible = (wake: () => void): void =>
+	document.addEventListener("visibilitychange", () => {
+		if (isVisible()) {
+			wake();
+		}
+	});
+
 /** Each place the reviews can come from, loaded only when it's the one. */
 const providers = {
 	async recorded() {
@@ -15,7 +23,13 @@ const providers = {
 	},
 	async local() {
 		const { liveReviews } = await import("../review/live-provider");
-		return liveReviews((url, init) => fetch(url, init));
+		return liveReviews((url, init) => fetch(url, init), {
+			isVisible,
+			onWake(wake) {
+				window.addEventListener("focus", wake);
+				onVisible(wake);
+			},
+		});
 	},
 	async hosted() {
 		const [{ hostedReviews }, { browserLock }, { gitHubSignIn }] = await Promise.all([
@@ -39,11 +53,7 @@ const providers = {
 			},
 			onWake(wake) {
 				window.addEventListener("online", wake);
-				document.addEventListener("visibilitychange", () => {
-					if (document.visibilityState === "visible") {
-						wake();
-					}
-				});
+				onVisible(wake);
 			},
 		});
 	},
