@@ -9,6 +9,7 @@ import { temporaryFolder } from "@mergemap/git/test-support";
 import { markFile } from "@mergemap/review";
 import { expect, test, vi } from "vitest";
 
+import { PROJECTION_VERSION } from "./project";
 import { connectSync, pinPullRequest, SyncServiceError } from "./service";
 import { temporaryStore } from "./store-support";
 import type { Item } from "./sync";
@@ -144,6 +145,25 @@ test("C7 a request refuses redirects, sends no cookie and has a time limit", asy
 	}
 });
 
+test("only the request that carries the manifest may take a minute", async () => {
+	const { hosted, store, manifest } = await setUp();
+	await act(store, manifest, decide("Looks right."));
+	const timeout = vi.spyOn(AbortSignal, "timeout");
+
+	await syncTo(hosted, store, manifest);
+	const limits = timeout.mock.calls.map(([limit]) => limit);
+	timeout.mockRestore();
+
+	expect(hosted.requests.map(({ path }, index) => [path.split("/").at(-1), limits[index]])).toEqual(
+		[
+			["comparisons", 10_000],
+			["runs", 10_000],
+			["complete", 60_000],
+			["events", 10_000],
+		],
+	);
+});
+
 test.each(["metadata-only", "structured-evidence", "selective-source", "full-analysis"])(
 	"C8 under %s nothing is dropped in silence",
 	async (policy) => {
@@ -265,6 +285,42 @@ test("C8 an entry with only marks and one that can't be read each have an item",
 	expect((await operationsIn(hosted)).join()).toBe("op_2");
 });
 
+test("C8 marks that name no review have an item, and marks on another review have none", async () => {
+	const { hosted, store, manifest } = await setUp();
+	const [file] = manifest.files;
+	if (file === undefined) {
+		throw new Error("The example has no file.");
+	}
+	await markFile(
+		{
+			reviewId: "rev_other",
+			reviewerId: "local",
+			actorId: "local",
+			operationId: "op_other",
+			at: "2026-01-05T10:00:00Z",
+			contextDigest: `sha256:${"5".repeat(64)}`,
+		},
+		file,
+		manifest.comparison.id,
+		store.marks,
+	);
+	const [other] = (await store.pending.list()).actions;
+	if (other?.kind !== "marks") {
+		throw new Error("The mark isn't in the log.");
+	}
+	const pending = {
+		...store.pending,
+		list: async () => ({
+			actions: [other, { ...other, operationId: "op_empty", marks: [] }],
+			unreadable: [],
+		}),
+	};
+
+	const { items } = await syncTo(hosted, { pending }, manifest);
+
+	expect(summaryOf(items)).toEqual(["snap_local synced", "op_empty failed marks-only"]);
+});
+
 test("C8 another review's actions are neither sent nor listed", async () => {
 	const { hosted, store, manifest } = await setUp();
 	await store.reviews.transaction("rev_other", (held) =>
@@ -337,6 +393,24 @@ test("C10 each state is reached, and synced only once the service has answered",
 	]);
 });
 
+test("C10 a reported item stays as it was, and names nothing withheld when nothing is", async () => {
+	const { hosted, store, manifest } = await setUp({ policy: "full-analysis" });
+	const { ownership: _ownership, ...rest } = manifest;
+	const reported: Array<Item> = [];
+
+	await syncTo(
+		hosted,
+		store,
+		{ ...rest, coverage: [] },
+		{ onChange: (item) => reported.push(item) },
+	);
+
+	expect(reported).toEqual([
+		{ kind: "snapshot", id: "snap_local", state: "pending" },
+		{ kind: "snapshot", id: "snap_local", state: "synced" },
+	]);
+});
+
 /** Every row of both files of a store. */
 function rowsIn(directory: string) {
 	return globSync("*/*.sqlite", { cwd: directory })
@@ -390,6 +464,7 @@ test.each([
 test.each<[string, () => Response, { retryAfter?: number }]>([
 	["a 429 with a wait", () => answer(429, { "retry-after": "30" }), { retryAfter: 30 }],
 	["a 429 with a date", () => answer(429, { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" }), {}],
+	["a 429 with part of a second", () => answer(429, { "retry-after": "1.5" }), {}],
 	["a 429 with no wait", () => answer(429, { "retry-after": "0" }), {}],
 	["a 429 with a wait of years", () => answer(429, { "retry-after": "99999999" }), {}],
 	["a 503", () => answer(503), {}],
@@ -544,6 +619,21 @@ test("a removed comment that an earlier send got through is acknowledged, and it
 	expect(hosted.requests.filter((it) => isEvent(it) && it.body.includes("op_1"))).toHaveLength(1);
 });
 
+test("a refused removal holds back no later action on the comment", async () => {
+	const { hosted, store, manifest } = await setUp();
+	await act(store, manifest, commentOn(manifest, "Mind this."));
+	await syncTo(hosted, store, manifest);
+	await act(store, manifest, remove(), restore());
+	hosted.before = (request) =>
+		isEvent(request) && request.body.includes("op_2") ? answer(413) : undefined;
+
+	expect(summaryOf((await syncTo(hosted, store, manifest)).items)).toEqual([
+		"snap_local synced",
+		"op_2 failed refused",
+		"op_3 synced",
+	]);
+});
+
 test("a second sync starts the same run and sends no event again, and another policy a new run", async () => {
 	const { hosted, store, manifest } = await setUp();
 	await act(store, manifest, decide("One."));
@@ -556,6 +646,38 @@ test("a second sync starts the same run and sends no event again, and another po
 	await syncTo(hosted, store, manifest, { localPolicy: "metadata-only" });
 	expect(hosted.runs.size).toBe(2);
 	expect(hosted.manifests()[1]?.files[0]?.newPath).toBe("withheld/file-1");
+});
+
+/** The operation of each run that a stand-in was asked to start. */
+const startsOn = (hosted: StandIn): Array<unknown> =>
+	hosted.to(/\/runs$/).map(({ body }) => JSON.parse(body).operationId);
+
+test("one snapshot on two pinned comparisons is two operations", async () => {
+	const { hosted, store, manifest } = await setUp();
+	const pinned = await pinPullRequest(connectTo(hosted), pull);
+	await syncTo(hosted, store, manifest, { pinned });
+	await syncTo(hosted, store, manifest, { pinned: { ...pinned, id: "pinned_again" } });
+
+	expect(startsOn(hosted)).toHaveLength(2);
+	expect(new Set(startsOn(hosted)).size).toBe(2);
+});
+
+test("a snapshot is sent again once the rules of the projection have changed", async () => {
+	const { hosted, store, manifest } = await setUp();
+	await syncTo(hosted, store, manifest);
+	expect(hosted.to(/complete$/)).toHaveLength(1);
+
+	vi.resetModules();
+	vi.doMock("./project", async (original) => ({
+		...(await original<object>()),
+		PROJECTION_VERSION: PROJECTION_VERSION + 1,
+	}));
+	const later = await import("./test-support");
+	vi.doUnmock("./project");
+	await later.syncTo(hosted, store, manifest);
+
+	expect(new Set(startsOn(hosted)).size).toBe(2);
+	expect(hosted.to(/complete$/)).toHaveLength(2);
 });
 
 test("two syncs at once apply each event once", async () => {
@@ -592,6 +714,16 @@ test.each<[string, Response]>([
 	hosted.before = () => response;
 	await expect(pinPullRequest(connectTo(hosted), pull)).rejects.toBeInstanceOf(SyncServiceError);
 });
+
+test.each([{ id: "" }, { id: 1 }, { reviewId: "" }, { reviewId: null }])(
+	"a pin with %j is an error, not a pinned comparison",
+	async (fields) => {
+		const hosted = await standIn();
+		hosted.after = async (_request, response) =>
+			Response.json({ ...(await response.json()), ...fields });
+		await expect(pinPullRequest(connectTo(hosted), pull)).rejects.toBeInstanceOf(SyncServiceError);
+	},
+);
 
 test.each([undefined, null, {}, { data: null }])(
 	"a service whose policy is %j shares under the strictest one",

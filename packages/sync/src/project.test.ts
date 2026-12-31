@@ -431,6 +431,26 @@ test("a file has one ID under every policy, and identical files have two", async
 	expect(strict.manifest.comparison.head).toBe(examplePull.head);
 });
 
+test("the same change in another comparison has another ID", async () => {
+	const local = await exampleManifest();
+	const elsewhere = await exampleManifest({}, { ...examplePull, head: "e".repeat(40) });
+	const here = new Set(fileIdsOf(local).local.keys());
+	expect(here.size).toBe(6);
+	expect([...fileIdsOf(elsewhere).local.keys()].filter((id) => here.has(id))).toEqual([]);
+});
+
+test("a comment keeps the state of its anchor", async () => {
+	const local = await exampleManifest();
+	const comment = commentOn(local, "Fine.");
+	if (comment.kind !== "add-comment") {
+		throw new Error("The example isn't a comment.");
+	}
+	const outdated = { ...comment, anchor: { ...comment.anchor, state: "outdated" as const } };
+	expect(await sentEvents(local, [eventOf(local, outdated)])).toMatchObject([
+		{ request: { action: { anchor: { state: "outdated" } } } },
+	]);
+});
+
 test("a stand-in shows a rename, and never one to the same path", async () => {
 	const { manifest } = await project(await exampleManifest(), "metadata-only");
 
@@ -477,6 +497,61 @@ test.each(["", "0.1.0 beta", "secret\nline", "a".repeat(201)])(
 		).toEqual({ failed: "unusable-id" });
 	},
 );
+
+/** A text that no pattern takes for a secret, so only the check on an ID can stop it. */
+const TEXT_ID = "a line of text";
+
+test.each<[string, (local: SnapshotManifest) => Partial<SnapshotManifest>]>([
+	["comparison.id", ({ comparison }) => ({ comparison: { ...comparison, id: TEXT_ID } })],
+	[
+		"comparison.repositoryId",
+		({ comparison }) => ({ comparison: { ...comparison, repositoryId: TEXT_ID } }),
+	],
+	[
+		"comparison.engineVersion",
+		({ comparison }) => ({ comparison: { ...comparison, engineVersion: TEXT_ID } }),
+	],
+	[
+		"comparison.configurationVersion",
+		({ comparison }) => ({ comparison: { ...comparison, configurationVersion: TEXT_ID } }),
+	],
+	[
+		"comparison.schemaVersion",
+		({ comparison }) => ({ comparison: { ...comparison, schemaVersion: TEXT_ID } }),
+	],
+	["schemaVersion", () => ({ schemaVersion: TEXT_ID })],
+	["analyzers[].id", () => ({ analyzers: [{ id: TEXT_ID, version: "0.1.0" }] })],
+	[
+		"edges[].producer.id",
+		({ edges }) => ({
+			edges: edges.map((edge) => ({ ...edge, producer: { id: TEXT_ID, version: "0.1.0" } })),
+		}),
+	],
+	["evidenceIds[]", () => ({ evidenceIds: ["ev_1", TEXT_ID] })],
+])("a snapshot with a text in %s isn't sent", async (_, change) => {
+	const example = await exampleManifest();
+	const local = { ...example, ...change(example) };
+	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
+	expect(
+		await projectSnapshot(local, pinned.comparison, "full-analysis", fileIdsOf(local)),
+	).toEqual({ failed: "unusable-id" });
+});
+
+test.each<[string, (local: SnapshotManifest) => ReviewEvent]>([
+	["operationId", (local) => ({ ...eventOf(local, decide("Fine.")), operationId: TEXT_ID })],
+	["the commentId it adds", (local) => eventOf(local, commentOn(local, "Fine.", TEXT_ID))],
+	[
+		"the commentId it removes",
+		(local) => eventOf(local, { kind: "remove-comment", commentId: TEXT_ID }),
+	],
+	[
+		"the commentId it restores",
+		(local) => eventOf(local, { kind: "restore-comment", commentId: TEXT_ID }),
+	],
+])("an event with a text in %s isn't sent", async (_, eventIn) => {
+	const local = await exampleManifest();
+	expect(await sentEvents(local, [eventIn(local)])).toEqual([{ failed: "unusable-id" }]);
+});
 
 test.each([
 	["ID", { id: "cmp_other" }],
