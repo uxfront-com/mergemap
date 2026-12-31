@@ -41,11 +41,10 @@ interface Received {
 	at: number;
 }
 
-const refusal = (error: string, status = 400): Reply => ({
+export const refusal = (error: string, status = 400): Reply => ({
 	status,
 	body: { error, error_description: "Made up." },
 });
-export { refusal };
 
 /** A service on this machine that signs in whoever a test approves. It stops when the test ends. */
 export async function startService({ interval = 1, expiresIn = 600 } = {}) {
