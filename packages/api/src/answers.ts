@@ -1,5 +1,5 @@
 import type { ReviewEvent, ReviewMark } from "@mergemap/contracts";
-import type { ReviewComment, ReviewDecision } from "@mergemap/review";
+import type { FileLines, ReviewComment, ReviewDecision } from "@mergemap/review";
 
 import type { ReviewContent } from "./host";
 
@@ -20,12 +20,7 @@ export interface ReviewAnswer extends ReviewContent {
 }
 
 /** What `GET /snapshots/{id}/files/{id}/lines` answers. */
-export interface LinesAnswer {
-	/** The number of the first one, from 1. */
-	firstLine: number;
-	/** Each with the `\n` it ends in, as a patch has them. */
-	lines: Array<string>;
-}
+export type LinesAnswer = FileLines;
 
 /** What `POST /reviews/{id}/events` answers, to a repeat too. */
 export interface EventAnswer {

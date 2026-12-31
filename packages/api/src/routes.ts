@@ -1,6 +1,6 @@
 import { IncompatibleSchemaVersionError, validate } from "@mergemap/contracts";
 import type { ApiError, ReviewEventRequest } from "@mergemap/contracts";
-import { anchorAt, blobsOf, filePatch, notesOf, splitLines } from "@mergemap/review";
+import { anchorAt, blobsOf, filePatch, linesIn, notesOf } from "@mergemap/review";
 import type { FileLine } from "@mergemap/review";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -13,9 +13,6 @@ import type { ReviewHost } from "./host";
 
 /** The largest body of a request. A comment is the longest thing a reviewer sends. */
 const MAX_BODY_BYTES = 256 * 1024;
-
-/** The most lines of a file in one answer. */
-const MAX_LINES = 200;
 
 const answerError = (
 	c: Context,
@@ -264,10 +261,8 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			const message = "This file's text isn't here.";
 			return answerError(c, 404, { code: "unavailable", message, reason: "missing" });
 		}
-		const firstLine = Number(start);
-		const last = Math.min(Number(end), firstLine + MAX_LINES - 1);
-		const lines = splitLines(text).slice(firstLine - 1, last);
-		return lines.length === 0 ? notFound(c) : c.json({ firstLine, lines } satisfies LinesAnswer);
+		const lines = linesIn(text, { startLine: Number(start), endLine: Number(end) });
+		return lines === undefined ? notFound(c) : c.json(lines satisfies LinesAnswer);
 	});
 
 	return app;
