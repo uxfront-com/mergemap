@@ -19,18 +19,23 @@ const pathsOf = ({ files, unchangedFiles }: SnapshotManifest): Map<string, strin
 	]);
 
 /** The file that an item's place in the review names, where it names one. */
-function fileOf(id: string, { manifest, behaviorChanges }: LocalReview): string | undefined {
-	const [, kind, position] = /^(edge|behavior)_(\d+)$/.exec(id) ?? [];
+function fileOf(
+	id: string,
+	{ manifest, behaviorChanges, evidence }: LocalReview,
+): string | undefined {
+	const [, kind, position] = /^(edge|behavior|finding)_(\d+)$/.exec(id) ?? [];
 	if (kind === undefined) {
 		return id;
 	}
 	const index = Number(position) - 1;
+	if (kind === "edge") {
+		return manifest.edges[index]?.sourceFileId;
+	}
+	if (kind === "finding") {
+		return evidence[index]?.anchors[0]?.fileId;
+	}
 	const entity = behaviorChanges[index]?.entity;
-	return kind === "edge"
-		? manifest.edges[index]?.sourceFileId
-		: entity?.kind === "file"
-			? entity.id
-			: undefined;
+	return entity?.kind === "file" ? entity.id : undefined;
 }
 
 /**

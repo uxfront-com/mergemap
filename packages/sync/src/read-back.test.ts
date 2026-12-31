@@ -26,7 +26,7 @@ const read = async (hosted: Awaited<ReturnType<typeof standIn>>, after = 0) => {
 		service,
 		pinned: await pinPullRequest(service, pull),
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest: await exampleManifest() },
+		review: { reviewId: LOCAL_REVIEW, manifest: await exampleManifest(), evidence: [] },
 		after,
 	});
 };
@@ -85,7 +85,7 @@ test("events come back under the local IDs of a comparison that is called otherw
 		service,
 		pinned: await pinPullRequest(service, pull),
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest },
+		review: { reviewId: LOCAL_REVIEW, manifest, evidence: [] },
 		after: 0,
 	});
 

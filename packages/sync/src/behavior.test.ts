@@ -2,16 +2,24 @@ import { globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { readSnapshotManifest, validate } from "@mergemap/contracts";
-import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, SnapshotManifest } from "@mergemap/contracts";
 import { behaviorAround, behaviorDigest } from "@mergemap/review";
 import { behaviorChangeIdOf } from "@mergemap/snapshot";
 import { describe, expect, test } from "vitest";
 
-import { fileIdsOf, MAX_BEHAVIOR_BYTES, projectSnapshot } from "./project";
+import { fileIdsOf, MAX_ARTIFACT_BYTES, projectSnapshot } from "./project";
 import type { SnapshotContent } from "./project";
 import { holdsSource } from "./prose";
 import { temporaryStore } from "./store-support";
-import { act, behaviorOn, exampleManifest, standIn, summaryOf, syncTo } from "./test-support";
+import {
+	act,
+	behaviorOn,
+	exampleManifest,
+	findingOn,
+	standIn,
+	summaryOf,
+	syncTo,
+} from "./test-support";
 import { textProblem } from "./text";
 
 const FIXTURES = join(import.meta.dirname, "../../../fixtures");
@@ -43,16 +51,17 @@ function recorded(name: string): SnapshotContent {
 	const behaviorChanges = described
 		.filter(({ entity }) => ids.has(entity.id))
 		.map((change) => ({ ...change, origin: "authored" as const, evidenceIds: [], anchors: [] }));
-	return { manifest, behaviorChanges };
+	return { manifest: { ...manifest, evidenceIds: [] }, behaviorChanges, evidence: [] };
 }
 
 const projectionOf = async (
 	manifest: SnapshotManifest,
 	behaviorChanges: Array<BehaviorChange>,
 	policy: "metadata-only" | "structured-evidence" = "structured-evidence",
+	evidence: Array<Evidence> = [],
 ) => {
 	const projected = await projectSnapshot(
-		{ manifest, behaviorChanges },
+		{ manifest, behaviorChanges, evidence },
 		manifest.comparison,
 		policy,
 		fileIdsOf(manifest, manifest.comparison),
@@ -343,7 +352,7 @@ describe("C15: what else keeps a change here", () => {
 			state: "current",
 			target: { kind: "file" },
 		} as const;
-		const projected = await projectionOf(manifest, [
+		const changes = [
 			behaviorOn(manifest, { origin: "model" }),
 			behaviorOn(manifest, { entity: { kind: "file", id: "file_gone" } }),
 			behaviorOn(manifest, { entity: { kind: "system", id: "const total = 1" } }),
@@ -352,9 +361,10 @@ describe("C15: what else keeps a change here", () => {
 			behaviorOn(manifest, { sectionId: "a".repeat(201) }),
 			behaviorOn(manifest, { evidenceIds: ["a line of text"] }),
 			behaviorOn(manifest, { anchors: [{ ...anchor, fileId: "file_gone" }] }),
-			behaviorOn(manifest, { anchors: [{ ...anchor, fileId }], evidenceIds: ["ev_1"] }),
+			behaviorOn(manifest, { anchors: [{ ...anchor, fileId }], evidenceIds: ["ev_local"] }),
 			behaviorOn(manifest, { entity: { kind: "subsystem", id: "src/billing" } }),
-		]);
+		];
+		const projected = await projectionOf(manifest, changes, undefined, [findingOn(manifest)]);
 
 		expect(withheldOf(projected)).toEqual([
 			"behavior_1 policy",
@@ -370,7 +380,7 @@ describe("C15: what else keeps a change here", () => {
 		const sentFile = projected.manifest.files[0]?.fileId;
 		expect(anchored).toMatchObject({
 			entity: { kind: "file", id: sentFile },
-			evidenceIds: ["ev_1"],
+			evidenceIds: [projected.evidence[0]?.id],
 			anchors: [{ fileId: sentFile }],
 		});
 		expect(unknownOwner?.entity).toEqual({ kind: "subsystem", id: "src/billing" });
@@ -399,8 +409,8 @@ describe("C15: what else keeps a change here", () => {
 		const projected = await projectionOf(manifest, changes);
 		const size = Buffer.byteLength(JSON.stringify(projected.behaviorChanges));
 
-		expect(size).toBeLessThanOrEqual(MAX_BEHAVIOR_BYTES);
-		expect(size).toBeGreaterThan(MAX_BEHAVIOR_BYTES - 200_000);
+		expect(size).toBeLessThanOrEqual(MAX_ARTIFACT_BYTES);
+		expect(size).toBeGreaterThan(MAX_ARTIFACT_BYTES - 200_000);
 		expect(new Set(withheldOf(projected).map((it) => it.split(" ")[1]))).toEqual(
 			new Set(["too-long"]),
 		);

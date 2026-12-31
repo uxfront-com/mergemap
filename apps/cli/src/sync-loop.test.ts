@@ -51,7 +51,7 @@ async function loopOn({
 		isKnown,
 		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest: example, behaviorChanges: [] },
+		review: { reviewId: LOCAL_REVIEW, manifest: example, behaviorChanges: [], evidence: [] },
 		pending: store.pending,
 		say: (line) => void lines.push(line),
 		report: (error) => void problems.push(error),

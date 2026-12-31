@@ -11,7 +11,7 @@ import { behaviorDigest, patchDigest } from "@mergemap/review";
 import { expect, test } from "vitest";
 
 import type { DataPolicy } from "./policy";
-import { fileIdsOf, isPinned, projectEvent, projectSnapshot } from "./project";
+import { evidenceIdsOf, fileIdsOf, isPinned, projectEvent, projectSnapshot } from "./project";
 import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
 import {
@@ -74,7 +74,7 @@ const project = async (
 ) => {
 	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
 	const projected = await projectSnapshot(
-		{ manifest, behaviorChanges },
+		{ manifest, behaviorChanges, evidence: [] },
 		pinned.comparison,
 		policy,
 		fileIdsOf(manifest, pinned.comparison),
@@ -106,10 +106,12 @@ const actionsOn = (manifest: SnapshotManifest): Array<ReviewAction> => [
 ];
 
 async function sentEvents(manifest: SnapshotManifest, events: Array<ReviewEvent>) {
+	const fileIds = fileIdsOf(manifest, manifest.comparison);
 	const scope = {
-		local: { manifest, behaviorChanges: [] },
+		local: { manifest, behaviorChanges: [], evidence: [] },
 		sent: await project(manifest, "full-analysis"),
-		fileIds: fileIdsOf(manifest, manifest.comparison),
+		fileIds,
+		evidenceIds: evidenceIdsOf([], manifest.comparison, fileIds),
 	};
 	return Promise.all(events.map((event) => projectEvent(event, scope)));
 }
@@ -183,8 +185,8 @@ const always = [
 	"unchangedFiles[].path",
 ];
 
-/** What evidence adds: where each edge is in its file, and the evidence's IDs. */
-const evidence = [
+/** What the wider policies add: where each edge is in its file. */
+const places = [
 	"edges[].anchors[].blob",
 	"edges[].anchors[].comparisonId",
 	"edges[].anchors[].fileId",
@@ -194,7 +196,6 @@ const evidence = [
 	"edges[].anchors[].target.kind",
 	"edges[].anchors[].target.side",
 	"edges[].anchors[].target.startLine",
-	"evidenceIds[]",
 ];
 
 /** What is sent with another value than the local one, under every policy. */
@@ -255,13 +256,9 @@ const eventFields = [
 
 test.each<[DataPolicy, Array<string>, Array<string>]>([
 	["metadata-only", always, [...alwaysReplaced, ...names]],
-	[
-		"structured-evidence",
-		[...always, ...evidence],
-		[...alwaysReplaced, "edges[].anchors[].fileId"],
-	],
-	["selective-source", [...always, ...evidence], [...alwaysReplaced, "edges[].anchors[].fileId"]],
-	["full-analysis", [...always, ...evidence], [...alwaysReplaced, "edges[].anchors[].fileId"]],
+	["structured-evidence", [...always, ...places], [...alwaysReplaced, "edges[].anchors[].fileId"]],
+	["selective-source", [...always, ...places], [...alwaysReplaced, "edges[].anchors[].fileId"]],
+	["full-analysis", [...always, ...places], [...alwaysReplaced, "edges[].anchors[].fileId"]],
 ])("C1 %s sends these fields and no other", async (policy, sent, replaced) => {
 	const store = await temporaryStore();
 	const hosted = await standIn({ policy });
@@ -491,6 +488,7 @@ test("a stand-in shows a rename, and never one to the same path", async () => {
 test.each([
 	["an owner nobody defines", { subsystems: [] }],
 	["an edge on a file it doesn't list", { unchangedFiles: [] }],
+	["a finding that has no record", { evidenceIds: ["ev_1"] }],
 ])("a manifest with %s isn't sent", async (_, fields) => {
 	const local = { ...(await exampleManifest()), ...fields };
 	const store = await temporaryStore();
@@ -512,7 +510,7 @@ test.each(["", "0.1.0 beta", "secret\nline", "a".repeat(201)])(
 		const analyzers = [{ id: "typescript", version }];
 		expect(
 			await projectSnapshot(
-				{ manifest: { ...local, analyzers }, behaviorChanges: [] },
+				{ manifest: { ...local, analyzers }, behaviorChanges: [], evidence: [] },
 				pinned.comparison,
 				"full-analysis",
 				fileIdsOf(local, pinned.comparison),
@@ -545,14 +543,13 @@ test.each<[string, (local: SnapshotManifest) => Partial<SnapshotManifest>]>([
 			edges: edges.map((edge) => ({ ...edge, producer: { id: TEXT_ID, version: "0.1.0" } })),
 		}),
 	],
-	["evidenceIds[]", () => ({ evidenceIds: ["ev_1", TEXT_ID] })],
 ])("a snapshot with a text in %s isn't sent", async (_, change) => {
 	const example = await exampleManifest();
 	const local = { ...example, ...change(example) };
 	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
 	expect(
 		await projectSnapshot(
-			{ manifest: local, behaviorChanges: [] },
+			{ manifest: local, behaviorChanges: [], evidence: [] },
 			pinned.comparison,
 			"full-analysis",
 			fileIdsOf(local, pinned.comparison),

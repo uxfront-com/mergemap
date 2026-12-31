@@ -89,7 +89,7 @@ test("C14 the command's own manifest is a valid one under every policy", async (
 		"full-analysis",
 	] as const) {
 		const projected = await projectSnapshot(
-			{ manifest: local, behaviorChanges: [] },
+			{ manifest: local, behaviorChanges: [], evidence: [] },
 			pinned,
 			policy,
 			fileIdsOf(local, pinned),

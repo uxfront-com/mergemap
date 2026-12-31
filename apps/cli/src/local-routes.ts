@@ -20,6 +20,8 @@ export interface LocalRun {
 	manifest: SnapshotManifest;
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
+	/** Why a citation of a description gives no link, a sentence for each. */
+	citationProblems: Array<string>;
 	drafts: LocalStore["drafts"];
 	reached(milestone: Milestone): void;
 	/** Whether the run shares its review, and where each item stands. */
@@ -66,6 +68,7 @@ export function localRoutes({
 	reviewId,
 	manifest,
 	notices,
+	citationProblems,
 	drafts,
 	reached,
 	sync,
@@ -79,7 +82,7 @@ export function localRoutes({
 				refuse(c, 413, { code: "invalid_request", message: "The request is too large." }),
 		}),
 	);
-	app.get("/launch", (c) => c.json({ reviewId, notices }));
+	app.get("/launch", (c) => c.json({ reviewId, notices, citationProblems }));
 	app.get("/sync", async (c) => c.json(await sync()));
 	app.get("/reviews/:reviewId/drafts", async (c) =>
 		c.req.param("reviewId") === reviewId ? c.json(await drafts.list(scope)) : notFound(c),

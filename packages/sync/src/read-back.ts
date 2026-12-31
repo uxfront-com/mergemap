@@ -1,8 +1,8 @@
 import type { EventsAnswer } from "@mergemap/api";
 import type { ReviewAction } from "@mergemap/contracts";
 
-import { fileIdsOf, isPinned, sentSnapshotIdOf } from "./project";
-import type { SnapshotContent } from "./project";
+import { evidenceIdsOf, fileIdsOf, isPinned, sentSnapshotIdOf } from "./project";
+import type { SentIds, SnapshotContent } from "./project";
 import { readEvents } from "./service";
 import type { Pinned, SyncService } from "./service";
 
@@ -14,13 +14,13 @@ export interface LocalReview extends SnapshotContent {
 	reviewId: string;
 }
 
-/** An action with the local IDs of its comparison and its file, where this machine knows the file. */
+/** An action with the local IDs of its comparison, its file and its finding, where they're known. */
 function withLocalIds(
 	action: ReviewAction,
 	comparisonId: string,
-	localIds: Map<string, string>,
+	{ files, evidence }: Record<"files" | "evidence", SentIds>,
 ): ReviewAction {
-	const idOf = (fileId: string) => localIds.get(fileId) ?? fileId;
+	const idOf = (fileId: string) => files.local.get(fileId) ?? fileId;
 	switch (action.kind) {
 		case "mark-file":
 		case "unmark-file":
@@ -30,6 +30,9 @@ function withLocalIds(
 				...action,
 				anchor: { ...action.anchor, comparisonId, fileId: idOf(action.anchor.fileId) },
 			};
+		case "resolve-finding":
+		case "reopen-finding":
+			return { ...action, evidenceId: evidence.local.get(action.evidenceId) ?? action.evidenceId };
 		default:
 			return action;
 	}
@@ -38,7 +41,7 @@ function withLocalIds(
 /**
  * Reads the review's events from the service, with the IDs this machine knows them by: the
  * account's own events are `local`, and everybody else's keep their ID. An event on another
- * comparison keeps its snapshot and file IDs.
+ * comparison keeps its snapshot, file and finding IDs.
  *
  * @param after The cursor to read on from, which starts at 0.
  * @throws SyncServiceError when the service can't be reached or refuses.
@@ -47,18 +50,19 @@ export async function readBack({
 	service,
 	pinned,
 	accountId,
-	review: { reviewId, manifest },
+	review: { reviewId, manifest, evidence },
 	after,
 }: {
 	service: SyncService;
 	pinned: Pinned;
 	accountId: string;
-	review: Pick<LocalReview, "reviewId" | "manifest">;
+	review: Pick<LocalReview, "reviewId" | "manifest" | "evidence">;
 	after: number;
 }): Promise<EventsAnswer> {
 	const { events, cursor } = await readEvents(service, pinned.reviewId, after);
 	const { comparison } = manifest;
-	const { local } = fileIdsOf(manifest, pinned.comparison);
+	const files = fileIdsOf(manifest, pinned.comparison);
+	const ids = { files, evidence: evidenceIdsOf(evidence, pinned.comparison, files) };
 	const sentSnapshotId = sentSnapshotIdOf(manifest, pinned.comparison);
 	return {
 		events: events.map((event) => {
@@ -74,7 +78,7 @@ export async function readBack({
 				...known,
 				comparisonId: comparison.id,
 				snapshotId: event.snapshotId === sentSnapshotId ? manifest.snapshotId : event.snapshotId,
-				action: withLocalIds(event.action, comparison.id, local),
+				action: withLocalIds(event.action, comparison.id, ids),
 			};
 		}),
 		cursor,

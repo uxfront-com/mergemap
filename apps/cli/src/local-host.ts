@@ -1,6 +1,6 @@
 import type { ReviewHost } from "@mergemap/api";
 import { validate } from "@mergemap/contracts";
-import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, SnapshotManifest } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
 import type { LocalStore } from "@mergemap/sqlite";
 
@@ -16,6 +16,7 @@ export interface OpenedReview {
 	title: string;
 	manifest: SnapshotManifest;
 	behaviorChanges: Array<BehaviorChange>;
+	evidence: Array<Evidence>;
 }
 
 /** An ID no request can name, since the contract refuses an empty one. */
@@ -37,7 +38,7 @@ const blobsIn = ({ files, unchangedFiles }: SnapshotManifest): Set<string> =>
 export function localHost(
 	store: Pick<LocalStore, "reviews" | "snapshots">,
 	repository: Pick<GitRepository, "text">,
-	{ reviewId, title, manifest, behaviorChanges }: OpenedReview,
+	{ reviewId, title, manifest, behaviorChanges, evidence }: OpenedReview,
 	report: (error: unknown) => void,
 	onEvent: () => void = () => {},
 ): ReviewHost<{ id: typeof LOCAL }> {
@@ -62,7 +63,7 @@ export function localHost(
 				title,
 				checks: null,
 				commits: null,
-				evidence: [],
+				evidence,
 				behaviorChanges,
 				patterns: [],
 				paths: [],
