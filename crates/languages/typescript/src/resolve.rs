@@ -33,8 +33,8 @@ const ROOT_FILES: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
 /// The most files one after another that `extends` leads through.
 const LONGEST_CHAIN: usize = 32;
 
-/// The longest name or target to look for, in bytes: no system takes a longer path.
-const LONGEST_NAME: usize = 4096;
+/// The longest target to look for once its `*` is filled, in bytes: no system takes a longer path.
+const LONGEST_TARGET: usize = 4096;
 
 /// What an import can leave out at the end of a path, the first choice first.
 const ADDED: [&str; 7] = [".ts", ".tsx", ".d.ts", ".js", ".jsx", ".json", ".vue"];
@@ -496,18 +496,20 @@ impl<'p> Project<'p> {
     /// setting wins, so the last file of an `extends` comes before the others.
     fn chain_of(&self, path: &'p str) -> Vec<(&'p str, &Config)> {
         let mut chain = Vec::new();
-        let mut seen = HashSet::from([path]);
+        let mut seen = HashSet::new();
         let mut waiting = vec![(path, 0)];
         while let Some((path, depth)) = waiting.pop() {
+            // What a file sets counts where it's first met, and a file can extend itself.
+            if !seen.insert(path) {
+                continue;
+            }
             let config = &self.configs[path];
             let folder = folder_of(path);
             chain.push((folder, config));
             if depth < LONGEST_CHAIN {
-                for name in &config.extends {
-                    let next = self.extended(folder, name);
-                    let next = next.filter(|next| seen.insert(next));
-                    waiting.extend(next.map(|next| (next, depth + 1)));
-                }
+                let names = config.extends.iter();
+                let extended = names.filter_map(|name| self.extended(folder, name));
+                waiting.extend(extended.map(|next| (next, depth + 1)));
             }
         }
         chain
@@ -583,9 +585,6 @@ impl<'p> Project<'p> {
     }
 
     fn lead(&self, around: &Surroundings<'p>, config: Option<&Settings>, name: &str) -> Lead {
-        if name.len() > LONGEST_NAME {
-            return Lead::Nowhere;
-        }
         // A bundler reads what follows a `?`, as in `./logo.svg?url`.
         let bare = name.split_once('?').map_or(name, |(bare, _)| bare);
         let found = self
@@ -611,8 +610,7 @@ impl<'p> Project<'p> {
         let by_config = config.and_then(|config| {
             let alias = config.paths.find(name).and_then(|(targets, taken)| {
                 let mut targets = targets.iter();
-                targets
-                    .find_map(|(folder, target)| self.at(folder, &target.replacen('*', taken, 1)))
+                targets.find_map(|(folder, target)| self.at(folder, &filled(target, 1, taken)?))
             });
             alias.or_else(|| self.at(config.base_url.as_deref()?, name))
         });
@@ -721,8 +719,10 @@ impl<'p> Project<'p> {
         name: &str,
     ) -> Option<usize> {
         let (targets, taken) = entries.find(name)?;
-        let mut targets = targets.iter().filter(|it| it.len() <= LONGEST_NAME);
-        targets.find_map(|target| self.at_or_source(package.folder, &target.replace('*', taken)))
+        let mut targets = targets.iter();
+        targets.find_map(|target| {
+            self.at_or_source(package.folder, &filled(target, usize::MAX, taken)?)
+        })
     }
 
     fn at_or_source(&self, folder: &str, name: &str) -> Option<usize> {
@@ -842,6 +842,16 @@ pub fn is_json(name: &str) -> bool {
     ending.is_some_and(|ending| ending.eq_ignore_ascii_case(JSON))
 }
 
+/// A target with its first `*`s filled with what the name's took. A target can hold thousands, so
+/// one too long to be a path is never built.
+fn filled(target: &str, most: usize, taken: &str) -> Option<String> {
+    let is_short = |length: &usize| *length <= LONGEST_TARGET;
+    Some(target.len()).filter(is_short)?;
+    let stars = target.matches('*').take(most).count();
+    Some(target.len() - stars + stars * taken.len()).filter(is_short)?;
+    Some(target.replacen('*', taken, most))
+}
+
 fn is_relative(name: &str) -> bool {
     matches!(name, "." | "..") || name.starts_with("./") || name.starts_with("../")
 }
@@ -858,4 +868,19 @@ fn split_package(name: &str) -> Option<(&str, &str)> {
     };
     let end = name[scope..].find('/').map(|end| scope + end);
     Some(end.map_or((name, ""), |end| (&name[..end], &name[end + 1..])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fills_no_target_past_the_longest_path() {
+        assert_eq!(filled("./*/*", 1, "a").as_deref(), Some("./a/*"));
+        assert_eq!(filled("./*/*", usize::MAX, "").as_deref(), Some(".//"));
+        let (half, whole) = ("a".repeat(LONGEST_TARGET / 2), "a".repeat(LONGEST_TARGET));
+        assert_eq!(filled("**", 2, &half).as_deref(), Some(whole.as_str()));
+        assert_eq!(filled("**b", 2, &half), None);
+        assert_eq!(filled(&format!("{whole}*"), 1, ""), None);
+    }
 }

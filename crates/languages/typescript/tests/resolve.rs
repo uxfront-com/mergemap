@@ -278,6 +278,11 @@ fn links_aliases() {
         ),
         (alias("src/*"), String::new(), "config/src/two.ts"),
         (alias("${configDir}/src/*"), String::new(), "src/two.ts"),
+        (
+            format!(r#""baseUrl": "${{configDir}}/src", {}"#, alias("*")),
+            String::new(),
+            "src/two.ts",
+        ),
     ] {
         let base = format!("{{ {} }}", options(&base));
         let own = format!(r#"{{ "extends": "./config/base", {} }}"#, options(&own));
@@ -298,6 +303,15 @@ fn links_aliases() {
     let list = r#"{ "extends": ["./one.json", "./two.json", "./gone.json"] }"#;
     let last = [&files[..], &[("tsconfig.json", list)]].concat();
     assert_leads(&last, "a.ts", &[("@/x", "two/x.ts")]);
+    // A file extended twice counts at the place that comes first.
+    let again = r#"{ "extends": ["./one.json", "./two.json", "./three.json"] }"#;
+    let three = r#"{ "extends": "./one.json" }"#;
+    let last = [
+        &files[..],
+        &[("tsconfig.json", again), ("three.json", three)],
+    ]
+    .concat();
+    assert_leads(&last, "a.ts", &[("@/x", "one/x.ts")]);
     // A `jsconfig.json` counts only without a `tsconfig.json` beside it.
     let first = [&files[..], &[("jsconfig.json", one.as_str())]].concat();
     assert_leads(&first, "a.js", &[("@/x", "one/x.ts")]);
@@ -340,6 +354,19 @@ fn a_config_with_too_many_settings_reads_as_one_that_is_not_valid() {
         let config = config(count);
         let files = [("src/a.ts", EMPTY), ("tsconfig.json", config.as_str())];
         assert_leads(&files, "b.ts", &[("7/a", expected)]);
+    }
+
+    // The same goes for the patterns of a package's `exports`.
+    for (count, expected) in [(1000, "src/a.ts"), (1001, "?")] {
+        let exports: Vec<_> = (0..count)
+            .map(|at| format!(r#""./{at}/*": "./src/*""#))
+            .collect();
+        let package = format!(
+            r#"{{ "name": "app", "exports": {{ {} }} }}"#,
+            exports.join(",")
+        );
+        let files = [("src/a.ts", EMPTY), ("package.json", package.as_str())];
+        assert_leads(&files, "b.ts", &[("app/7/a", expected)]);
     }
 }
 
@@ -502,7 +529,9 @@ fn links_packages_of_the_repository() {
         &[("by-version", "packages/by-version/lib/index.js")],
     );
     assert_leads(&files, "packages/out/b.ts", &[("by-version", "?")]);
-    assert_leads(&files, "other/bare/b.ts", &[("conditions", "?")]);
+    // A package finds itself by its name, wherever it is.
+    let expected = [("conditions", "?"), ("bare/sub", "other/bare/sub/index.ts")];
+    assert_leads(&files, "other/bare/b.ts", &expected);
 
     // A config can extend one that a package of the repository holds.
     for (name, import) in [
@@ -710,4 +739,23 @@ fn hostile_settings_cost_no_more_than_their_import() {
         ("?", "?"),
     ];
     assert_leads(&files, "b.ts", &expected);
+
+    // Each config extends the next one twice, and the last one the first.
+    let configs: Vec<_> = (0..30)
+        .map(|at| {
+            let next = (at + 1) % 30;
+            let config =
+                format!(r#"{{ "extends": ["./tsconfig.{next}.json", "./tsconfig.{next}.json"] }}"#);
+            (format!("tsconfig.{at}.json"), config)
+        })
+        .collect();
+    let mut files: Vec<_> = configs
+        .iter()
+        .map(|(path, config)| (path.as_str(), config.as_str()))
+        .collect();
+    files.extend([
+        ("tsconfig.json", r#"{ "extends": "./tsconfig.0.json" }"#),
+        ("a.ts", EMPTY),
+    ]);
+    assert_leads(&files, "b.ts", &[("./a", "a.ts")]);
 }
