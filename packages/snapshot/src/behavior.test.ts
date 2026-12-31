@@ -658,3 +658,115 @@ describe("a description's sections", () => {
 		);
 	});
 });
+
+test("C8 a description past the 16 MiB total never passes for a removed one", async () => {
+	const names = Array.from({ length: 80 }, (_, index) => String(100 + index));
+	const repository = createRepository();
+	const [big, small, code] = ["a ".repeat(2 ** 17 - 8), "Small.\n", "code\n"].map((content) => ({
+		id: repository.blob(content),
+	}));
+	const files = (document = small) => ({
+		...owned,
+		[MAPPING]: mapping(
+			...names.map((name): [string, string, string] => [
+				`docs/${name}.md`,
+				"file",
+				`src/${name}.ts`,
+			]),
+		),
+		...Object.fromEntries(names.map((name) => [`docs/${name}.md`, document ?? ""])),
+		...Object.fromEntries(names.map((name) => [`src/${name}.ts`, code ?? ""])),
+	});
+	const base = repository.commit(files());
+	const head = repository.commit(files(big), base);
+	const { changes, problems } = await findIn(repository, base, head);
+	expect(problems.at(-1)).toContain("16 MiB");
+	expect(changes.filter((change) => change.at(-1) === null)).toEqual([]);
+});
+
+test("a heading ends the list before it, so an indented fence below it hides its lines", () => {
+	const read = JSON.stringify(
+		readDescription("## a\n\n- item\n## b\n  ```\n## not a heading\n  ```\n"),
+	);
+	expect(read).toContain('"b"');
+	expect(read).not.toContain('"not-a-heading"');
+});
+
+test.each([
+	["null", "null"],
+	["no list", '{"version":1,"documents":{}}'],
+	["an unknown scope", mapping(["docs/a.md", "module", "core"])],
+	["an empty owner", mapping(["docs/a.md", "system", ""])],
+])("C8 a mapping with %s is told and removes nothing", async (_, text) => {
+	const { changes, problems } = await compare({ [path]: jobs() }, { [MAPPING]: text });
+	expect(changes).toEqual([]);
+	expect(problems).toEqual([expect.stringContaining(MAPPING)]);
+	expect(problems[0]).toContain("isn't used");
+});
+
+test("C8 a link in the records folder holds back every owner, also where its path was mapped", async () => {
+	const notes = `${RECORDS}/notes`;
+	const documents = { [MAPPING]: mapping([notes, "subsystem", "jobs"]) };
+	const { changes } = await compare(
+		{ ...documents, [notes]: "Text.", ...other },
+		{ ...documents, [notes]: link("elsewhere") },
+	);
+	expect(changes).toEqual([]);
+});
+
+test("C8 two opening texts of an owner are told apart from two equal headings", async () => {
+	const { changes, problems } = await compare(
+		{},
+		{ [path]: jobs("One."), [`${RECORDS}/more.md`]: jobs("Two.") },
+	);
+	expect(changes).toEqual([]);
+	expect(problems).toEqual([expect.stringContaining("Put one under a `##` heading")]);
+});
+
+test("C8 the same sentence is said once, and a long list of lines is cut", async () => {
+	const missing: [string, string, string] = ["docs/none.md", "system", "core"];
+	const unnamed = jobs("## !\n\nText.\n\n".repeat(7));
+	const { problems } = await compare({}, { [MAPPING]: mapping(missing, missing), [path]: unnamed });
+	expect(problems).toHaveLength(2);
+	expect(problems.join("\n")).toContain("lines 6, 10, 14, 18, 22 and 2 more");
+});
+
+test("C4 a system and a subsystem with the same ID have changes of their own", async () => {
+	const files = {
+		"codespace.json": JSON.stringify({
+			version: 1,
+			systems: [
+				{ id: "core", name: "Core", subsystems: [{ id: "core", name: "Core", paths: [] }] },
+			],
+		}),
+		[`${RECORDS}/system.md`]: record("system", "core", "Whole."),
+		[`${RECORDS}/subsystem.md`]: record("subsystem", "core", "Part."),
+	};
+	const { repository, base, head } = commitBoth({}, files);
+	const draft = await draftOf(repository, base, head);
+	const { behaviorChanges } = await draft.finish(answerTo(draft), { save: async () => {} });
+	expect(behaviorChanges).toHaveLength(2);
+	expect(new Set(behaviorChanges.map(({ id }) => id)).size).toBe(2);
+});
+
+test("front matter allows spaces, and takes off only a whole pair of quotes", () => {
+	const { frontMatter } = readDescription(`--- \nscope : file\nowner: "a\nother: '\n---\t\n`);
+	expect(frontMatter).toEqual(
+		new Map([
+			["scope", "file"],
+			["owner", '"a'],
+			["other", "'"],
+		]),
+	);
+});
+
+test("a heading that is only an ID leaves the body as the text", () => {
+	expect(readDescription("## {#a}\n\nText.").sections).toEqual([
+		{ id: "a", text: "Text.", line: 1 },
+	]);
+});
+
+test("a comment under a list item ends with the list, and a paragraph ends the list too", () => {
+	expect(idsOf("## A\n\n- a\n  <!-- open\n\n## B\n\nb")).toEqual(["a", "b"]);
+	expect(idsOf("## A\n\n- a\n\nText.\n   ```\na\n## No\n   ```\n\n## B\n\nb")).toEqual(["a", "b"]);
+});

@@ -136,8 +136,8 @@ export async function openDraft(
 			head: { files: headTree, owners: owners.head },
 		},
 		new Map(
-			changes.flatMap(({ status, oldPath, newPath }) =>
-				status === "renamed" && oldPath !== null && newPath !== null ? [[oldPath, newPath]] : [],
+			changes.flatMap(({ oldPath, newPath }) =>
+				oldPath !== null && newPath !== null ? [[oldPath, newPath]] : [],
 			),
 		),
 	);

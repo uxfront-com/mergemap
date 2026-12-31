@@ -226,14 +226,21 @@ test(
 	},
 );
 
-test("C8: the page has the first 5 problems, and the terminal has them all", limit, async () => {
-	const broken = Array.from({ length: 7 }, (_, index) => `${RECORDS}/${index}.md`);
-	const files = Object.fromEntries(broken.map((at) => [at, "No front matter.\n"]));
-	const { notices, output } = await open(repositoryOf({}, files));
-	expect(broken.filter((at) => output.includes(at))).toEqual(broken);
-	expect(broken.filter((at) => notices.join().includes(at))).toEqual(broken.slice(0, 5));
-	expect(notices.at(-1)).toBe("2 more problems with descriptions: see the terminal.");
-});
+test.each([
+	[6, "1 more problem with descriptions: see the terminal."],
+	[7, "2 more problems with descriptions: see the terminal."],
+])(
+	"C8: of %i problems, the page has the first 5 and the terminal all",
+	limit,
+	async (count, more) => {
+		const broken = Array.from({ length: count }, (_, index) => `${RECORDS}/${index}.md`);
+		const files = Object.fromEntries(broken.map((at) => [at, "No front matter.\n"]));
+		const { notices, output } = await open(repositoryOf({}, files));
+		expect(broken.filter((at) => output.includes(at))).toEqual(broken);
+		expect(broken.filter((at) => notices.join().includes(at))).toEqual(broken.slice(0, 5));
+		expect(notices.at(-1)).toBe(more);
+	},
+);
 
 test("an earlier review keeps its own wording, and none of the new problems", limit, async () => {
 	const repository = repositoryOf({}, { [path]: good });
@@ -288,4 +295,12 @@ test("C12: the examples of the guide give what it says", limit, async () => {
 		["subsystem", "queues", "a-failed-step", null, "A failed step\n\nWaits."],
 	]);
 	expect(notices.join()).not.toContain(".mergemap");
+});
+
+test("C8: a branch that is pushed has the notices too", limit, async () => {
+	const repository = repositoryOf({}, { [`${RECORDS}/bad.md`]: "x" });
+	repository.git("update-ref", "refs/remotes/origin/feature", "HEAD");
+	const { notices } = await open(repository);
+	expect(notices.join()).toContain("bad.md");
+	expect(notices.join()).not.toContain("isn't pushed");
 });
