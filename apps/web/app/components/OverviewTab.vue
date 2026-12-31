@@ -5,6 +5,7 @@ import { computed, nextTick, ref, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
 import type { Selection } from "../review/address";
+import { coverageLine, rootCoverages } from "../review/coverage";
 import { countsOf, filesIn, findingsOn } from "../review/impact";
 import type { Place } from "../review/impact";
 import { reviewNames } from "../review/map-text";
@@ -55,6 +56,8 @@ const countTexts = [
 	counted(counts.findings, "finding"),
 	`${counted(counts.unresolved, "file")} with unresolved coverage`,
 ];
+const analyzed = coverageLine(review.manifest);
+const roots = rootCoverages(review.manifest);
 const opened = computed(() => {
 	const { pullRequest } = review;
 	return (
@@ -93,8 +96,9 @@ async function openPoint({ kind, id }: TerrainPoint): Promise<void> {
 
 const markerOf = computed(() => {
 	const { resolved } = findings;
-	return ({ kind, id, fileIds }: TerrainPoint): string | undefined => {
-		const held = kind === "group" ? new Set(fileIds) : filesIn(review, { kind, id });
+	return ({ kind, id, fileIds, hiddenFileIds }: TerrainPoint): string | undefined => {
+		const held =
+			kind === "group" ? new Set([...fileIds, ...hiddenFileIds]) : filesIn(review, { kind, id });
 		const on = findingsOn(review, held);
 		const done = on.filter((finding) => resolved.has(finding.id)).length;
 		return findingsText(on.length - done, done);
@@ -147,6 +151,27 @@ const nextFile = computed(() => {
 		<ul class="overview-counts">
 			<li v-for="text in countTexts" :key="text">{{ text }}</li>
 		</ul>
+		<details class="overview-coverage">
+			<summary>{{ analyzed }}</summary>
+			<dl>
+				<dt>Parsed</dt>
+				<dd>The file's code was read, and so were its links to other files.</dd>
+				<dt>Partly parsed</dt>
+				<dd>Some of the file's code couldn't be read, so some of its links may be missing.</dd>
+				<dt>File-only</dt>
+				<dd>The file is listed and its diff is here, but none of its links were read.</dd>
+				<dt>Unresolved reference</dt>
+				<dd>Something a file uses that the analysis couldn't find.</dd>
+			</dl>
+			<h4>By project root</h4>
+			<ul>
+				<li v-for="{ name, line, reason } in roots" :key="name">
+					<strong>{{ name }}</strong>
+					<span>{{ line }}</span>
+					<span v-if="reason" class="overview-reason">{{ reason }}</span>
+				</li>
+			</ul>
+		</details>
 		<div class="overview-columns">
 			<ImpactMap
 				v-model:view="mapView"
@@ -224,6 +249,63 @@ const nextFile = computed(() => {
 	padding: var(--ui--spacing--md) 0;
 	border-block: 1px solid var(--ui--base--line);
 	list-style: none;
+}
+
+.overview-coverage {
+	margin-block-start: calc(-1 * var(--ui--spacing--sm));
+	color: var(--ui--base--muted);
+}
+
+.overview-coverage > summary {
+	inline-size: fit-content;
+	padding-block: var(--ui--spacing--xs);
+	border-radius: 0.3125rem;
+	cursor: pointer;
+}
+
+.overview-coverage > dl {
+	display: grid;
+	grid-template-columns: max-content minmax(0, 1fr);
+	gap: var(--ui--spacing--xs) var(--ui--spacing--lg);
+	max-inline-size: 70ch;
+	margin: var(--ui--spacing--sm) 0 var(--ui--spacing--lg);
+}
+
+.overview-coverage dt,
+.overview-coverage strong,
+.overview-coverage > h4 {
+	color: var(--ui--base--text);
+	font-size: inherit;
+	font-weight: 500;
+}
+
+.overview-coverage dd {
+	margin: 0;
+}
+
+.overview-coverage > ul {
+	display: grid;
+	gap: var(--ui--spacing--sm);
+	margin: var(--ui--spacing--sm) 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.overview-coverage li {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--ui--spacing--lg);
+	overflow-wrap: anywhere;
+}
+
+.overview-reason {
+	flex-basis: 100%;
+}
+
+@media (pointer: coarse) {
+	.overview-coverage > summary {
+		padding-block: var(--ui--spacing--md);
+	}
 }
 
 .overview-columns {

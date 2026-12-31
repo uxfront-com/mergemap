@@ -7,7 +7,7 @@ import type {
 	Reference,
 } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
-import { byCodePoint } from "@mergemap/graph";
+import { byCodePoint, UNCHANGED_LIMIT } from "@mergemap/graph";
 
 import { anchorsOf, lineTable } from "./anchors";
 import { SnapshotError } from "./error";
@@ -49,12 +49,6 @@ export interface AssembledEdges {
 	/** How many more links between unchanged files the change affects. */
 	leftOut: number;
 }
-
-/**
- * How many edges between unchanged files a review holds at most. One changed configuration can move
- * the links of a whole repository, and the manifest has to stay small enough to send.
- */
-const UNCHANGED_LIMIT = 2000;
 
 /** How many texts are in memory at once. */
 const TEXTS_AT_ONCE = 200;
@@ -267,8 +261,8 @@ async function anchorsBySighting(
  * two unchanged files is here only when the two sides are known to differ on it.
  *
  * An edge on both sides is one, with the head's ID and status, and `oldStatus` where the base's
- * status differs. Its anchors say which sides it's on. An edge with no anchor on the new side is
- * unknown on the head when its `status` is `unresolved`, and removed otherwise.
+ * status differs. Its anchors say which sides it's on, and `changedEdges` in `@mergemap/graph` reads
+ * from them what the change did to it.
  *
  * @throws SnapshotError `invalid-evidence` for an edge that names a file or a place its side
  * doesn't have, and `missing-text` when the text it points into can't be read.

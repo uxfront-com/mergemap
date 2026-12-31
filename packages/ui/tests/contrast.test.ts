@@ -47,6 +47,11 @@ test.each<Pair>([
 	{ pair: "muted on the map", colors: [base.muted, terrain.background], minimum: text },
 	{ pair: "focus ring on the map", colors: [focus.ring, terrain.background], minimum: nonText },
 	{ pair: "point on the map", colors: [terrain.point, terrain.background], minimum: nonText },
+	...(["edge", "edgeActive", "edgeAdded", "edgeRemoved", "edgeEvidence"] as const).map((name) => ({
+		pair: `${name} on the map`,
+		colors: [terrain[name], terrain.background] as [string, string],
+		minimum: nonText,
+	})),
 	{
 		pair: "selected label's edge on the map",
 		colors: [terrain.borderActive, terrain.background],

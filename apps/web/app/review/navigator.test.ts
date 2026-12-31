@@ -5,7 +5,6 @@ import { mapSelection } from "./map-selection";
 import {
 	contextOf,
 	filterFiles,
-	isTestPath,
 	nextUnreviewed,
 	noFilter,
 	orderOf,
@@ -142,21 +141,6 @@ test("C12: a search keeps the filters that are on, and a match's parents", () =>
 		"subsystem sub_3",
 		"file file_test",
 	]);
-});
-
-test.each([
-	["src/execution/executor.test.ts", true],
-	["src/feed.spec.tsx", true],
-	["pkg/plan_test.go", true],
-	["tools/test_plan.py", true],
-	["tests/plan.ts", true],
-	["src/__tests__/plan.js", true],
-	["src/latest.ts", false],
-	["src/testing.ts", false],
-	["docs/specification.md", false],
-	["src/contest/plan.ts", false],
-])("a test's path says so: %s, %s", (path, expected) => {
-	expect(isTestPath(path)).toBe(expected);
 });
 
 const stop = (fileId: string) => ({ fileId, anchor: anchorAt(fileId), reason: "Why." });

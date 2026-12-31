@@ -48,6 +48,9 @@ const drawsOn = (page: Page) => page.evaluate(() => window.canvasUse.draws);
 const mapOn = (page: Page) => page.getByRole("region", { name: "Impact map" });
 const pointsOn = (page: Page) => mapOn(page).locator(".impact-map-point");
 const tool = (page: Page, name: string) => mapOn(page).getByRole("button", { name, exact: true });
+/** The list of the connections the map doesn't draw. */
+const undrawnOn = (page: Page) =>
+	mapOn(page).getByRole("group").filter({ hasText: "Connections not drawn" });
 const fileParameter = (page: Page) => new URL(page.url()).searchParams.get("file");
 const scopeParameter = (page: Page) => new URL(page.url()).searchParams.get("scope");
 
@@ -565,13 +568,13 @@ test.describe("on a phone", () => {
 		await page.route(/worker[^/]*\.js/, (route) => void held.push(route));
 		await page.goto(changes);
 		await expect(mapOn(page).getByRole("status")).toHaveText("Drawing the map…");
-		await expect(mapOn(page).locator("summary")).toBeHidden();
+		await expect(undrawnOn(page).locator("summary")).toBeHidden();
 		const below = page.locator(".review-columns");
 		const before = await below.boundingBox();
 		expect(held).toHaveLength(1);
 		await held[0]?.continue();
 		await expect(pointsOn(page).first()).toBeAttached();
-		await expect(mapOn(page).locator("summary")).toBeVisible();
+		await expect(undrawnOn(page).locator("summary")).toBeVisible();
 		expect(await below.boundingBox()).toEqual(before);
 	});
 
@@ -674,13 +677,13 @@ test("Tab reaches every point, and brings one past the edge into view", async ({
 	await open(page, `${changes}?file=file_scheduler`);
 	await tool(page, "Center selection").click();
 	const points = pointsOn(page);
-	await expect(points).toHaveCount(18);
+	await expect(points).toHaveCount(17);
 	await expect(mapOn(page).locator(".is-outside")).not.toHaveCount(0);
 	const stage = await mapOn(page).locator(".impact-map-stage").boundingBox();
 
 	await tool(page, "Reset the map").focus();
 	const names: Array<string | null> = [];
-	for (let index = 0; index < 18; index += 1) {
+	for (let index = 0; index < 17; index += 1) {
 		await page.keyboard.press("Tab");
 		const point = points.nth(index);
 		await expect(point).toBeFocused();
@@ -693,11 +696,11 @@ test("Tab reaches every point, and brings one past the edge into view", async ({
 		expect(y).toBeLessThanOrEqual((stage?.y ?? 0) + (stage?.height ?? 0));
 		names.push(await point.getAttribute("aria-label"));
 	}
-	expect(new Set(names).size).toBe(18);
+	expect(new Set(names).size).toBe(17);
 	expect(await page.evaluate(() => window.scrollY)).toBe(0);
 	await page.keyboard.press("Enter");
-	await expect(points.nth(17)).toHaveAttribute("aria-current", "true");
-	await expect(points.nth(17)).toBeFocused();
+	await expect(points.nth(16)).toHaveAttribute("aria-current", "true");
+	await expect(points.nth(16)).toBeFocused();
 });
 
 test("the buttons center the open file, fit its connections and reset the map", async ({
@@ -770,7 +773,7 @@ for (const { owners, ids } of [
 
 test("a closed list names each connection the map doesn't draw", async ({ page }) => {
 	await open(page, changes);
-	const list = mapOn(page).getByRole("group");
+	const list = undrawnOn(page);
 	const summary = list.locator("summary");
 	await expect(list).not.toHaveAttribute("open");
 	const count = Number((await summary.textContent())?.match(/\d+$/)?.[0]);
@@ -830,11 +833,13 @@ for (const { name, spoil } of [
 	});
 }
 
-test("the map has no axe violation, with a file open and its list open", async ({ page }) => {
+test("the map has no axe violation, with a file open and its lists open", async ({ page }) => {
 	await open(page, `${changes}?file=file_scheduler`);
 	await tool(page, "Center selection").click();
 	await tool(page, "Zoom out").click();
-	await mapOn(page).locator("summary").click();
+	for (const summary of await mapOn(page).locator("summary").all()) {
+		await summary.click();
+	}
 	const { violations } = await new AxeBuilder({ page }).analyze();
 	expect(violations.map(({ id, nodes }) => [id, nodes.map(({ html }) => html)])).toEqual([]);
 });

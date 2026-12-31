@@ -9,6 +9,7 @@ import type { Page } from "@playwright/test";
 import type { SnapshotManifest } from "../../packages/contracts/src/index";
 import { repositoryIn, write, writeProgram } from "../../packages/git/src/made-repository";
 import type { TestRepository } from "../../packages/git/src/made-repository";
+import { countDraws } from "../benchmark/route";
 import { commandFolder, startCommand } from "../command";
 import type { RunningCommand } from "../command";
 
@@ -247,8 +248,10 @@ test("C3: no tab says that dependencies are absent or complete, and the groups a
 	for (const tab of tabs) {
 		await at(page, tab);
 		await expect(page).toHaveURL(/[?&]comparison=/);
-		for (const list of await page.locator("main details:not([open]) > summary").all()) {
-			await list.click();
+		const closed = page.locator("main details:not([open]) > summary");
+		for (let left = await closed.count(); left > 0; left -= 1) {
+			await closed.first().click();
+			await expect(closed).toHaveCount(left - 1);
 		}
 		await expect(page.locator("main")).not.toContainText("No dependencies");
 		await expect(page.locator("main")).not.toContainText(
@@ -496,3 +499,180 @@ for (const { name, files } of [
 		expect(output).not.toContain("not reached");
 	});
 }
+
+const map = (page: Page) => page.getByRole("region", { name: "Impact map" });
+const point = (page: Page, name: RegExp) =>
+	map(page).locator(".impact-map-point").and(page.getByRole("button", { name }));
+
+/** A page in one folder and what it imports in another. The change adds an import and drops one. */
+const connected = () =>
+	checkout(
+		{
+			"app/web/page.ts": 'import "../../lib/core/kept";\nimport "../../lib/core/gone";\n',
+			"lib/core/kept.ts": "export const kept = 1;\n",
+			"lib/core/gone.ts": "export const gone = 1;\n",
+			"lib/core/fresh.ts": "export const fresh = 1;\n",
+		},
+		() => ({
+			"app/web/page.ts": 'import "../../lib/core/kept";\nimport "../../lib/core/fresh";\n',
+			"lib/core/kept.ts": "export const kept = 2;\n",
+		}),
+	);
+
+test("C20: a connection of a real repository is on the map at each level, and in words beside it", async ({
+	page,
+}) => {
+	await countDraws(page, 0);
+	const manifest = await open(page, await start(connected()).link());
+	await at(page, "overview");
+	/** How many connections one drawing of the map has. */
+	const curves = async () => {
+		const before = await page.evaluate(() => ({ ...window.mapDraws }));
+		await button(page, "Zoom in").press("ArrowLeft");
+		await expect
+			.poll(() => page.evaluate(() => window.mapDraws.draws))
+			.toBeGreaterThan(before.draws);
+		const after = await page.evaluate(() => ({ ...window.mapDraws }));
+		return (after.edges - before.edges) / (after.draws - before.draws);
+	};
+	const importer = manifest.files.find(({ newPath }) => newPath === "app/web/page.ts");
+	const subsystem = manifest.subsystems.find(({ id }) => id === importer?.ownerIds[0]);
+	const system = manifest.systems.find(({ id }) => id === subsystem?.systemId);
+	const places: Array<[string, string | undefined, RegExp]> = [
+		["system", system?.name, new RegExp(`^${system?.name}, 1 file$`)],
+		["subsystem", subsystem?.name, new RegExp(`^${subsystem?.name}, 1 file$`)],
+		["file", "page.ts", /^page\.ts$/],
+	];
+	expect(system?.name).not.toBe(subsystem?.name);
+	for (const [level, name, title] of places) {
+		await expect(async () => {
+			if ((await point(page, title).count()) === 0) {
+				await button(page, "Zoom in").click();
+			}
+			await expect(point(page, title)).toBeAttached({ timeout: 200 });
+		}).toPass({ timeout: 5000 });
+		// One for each thing the change did: it kept an import, added one and removed one.
+		expect(await curves(), level).toBe(3);
+		await point(page, title).press("Enter");
+		await expect(details(page).getByRole("heading", { level: 4 })).toHaveText(name ?? "");
+		for (const sentence of [
+			"page.ts imports kept.ts",
+			"page.ts imports fresh.ts (added)",
+			"page.ts imports gone.ts (removed)",
+		]) {
+			await expect(details(page).getByText(sentence, { exact: true }), level).toBeAttached();
+		}
+	}
+});
+
+test("C14: only tests changed, so the map says so, and shows them once it's asked", async ({
+	page,
+}) => {
+	const repository = checkout(
+		{ "src/a.ts": "export const a = 1;\n", "src/a.test.ts": 'import "./a";\n' },
+		() => ({ "src/a.test.ts": 'import "./a";\n// More.\n' }),
+	);
+	await open(page, await start(repository).link());
+	const status = map(page).getByRole("status");
+	await expect(status).toContainText(
+		"This change only touches test files, and the map hides them.",
+	);
+	await expect(point(page, /a\.test\.ts/)).toHaveCount(0);
+	await status.getByRole("button", { name: "Show test files" }).click();
+	await expect(status).toHaveText("");
+	await expect(button(page, "Show test files")).toBeFocused();
+	await expect(point(page, /a\.test\.ts/)).toHaveAttribute("aria-current", "true");
+});
+
+test("C10: fitting the connections makes no room for a test the map hides", async ({ page }) => {
+	const repository = checkout(
+		{
+			"app/web/page.ts": 'import "./part";\n',
+			"app/web/part.ts": "export {};\n",
+			"tests/web/page.test.ts": 'import "../../app/web/page";\n',
+		},
+		() => ({
+			"app/web/page.ts": 'import "./part";\n// More.\n',
+			"app/web/part.ts": "export {};\n// More.\n",
+			"tests/web/page.test.ts": 'import "../../app/web/page";\n// More.\n',
+		}),
+	);
+	const manifest = await open(page, await start(repository).link());
+	const file = manifest.files.find(({ newPath }) => newPath === "app/web/page.ts");
+	const toggle = button(page, "Show test files");
+	for (const [tab, query, test] of [
+		["review-changes", `?file=${file?.fileId}&scope=file`, /^page\.test\.ts$/],
+		["overview", `?area=${file?.ownerIds[0]}`, /^tests?\b/],
+	] as const) {
+		await at(page, tab, query);
+		await expect(point(page, /./).first()).toBeAttached();
+		await button(page, "Fit connections").click();
+		// The camera stays as the tests come back, so it tells what the fit made room for.
+		await toggle.click();
+		await expect(point(page, test)).toHaveClass(/is-outside/);
+		await button(page, "Fit connections").click();
+		await expect(map(page).locator(".impact-map-point.is-outside")).toHaveCount(0);
+		await toggle.click();
+	}
+});
+
+test("C14: a place where only hidden tests changed says so, and offers to show them", async ({
+	page,
+}) => {
+	const kept = { "lib/core/b.ts": "export const b = 1;\n" };
+	const repository = checkout(
+		{
+			...kept,
+			"app/web/page.ts": 'import "../../lib/core/b";\n',
+			"lib/core/b.test.ts": 'import "./b";\n',
+		},
+		() => ({
+			"app/web/page.ts": 'import "../../lib/core/b";\n// More.\n',
+			"lib/core/b.test.ts": 'import "./b";\n// More.\n',
+		}),
+	);
+	await open(page, await start(repository).link());
+	const status = map(page).getByRole("status");
+	const place = point(page, /1 test hidden/).first();
+	const name = (await place.getAttribute("aria-label"))?.split(",")[0];
+	await place.press("Enter");
+	await expect(status).toContainText(`Only hidden tests changed in ${name}.`);
+	await status.getByRole("button", { name: "Show test files" }).click();
+	await expect(status).toHaveText("");
+	await expect(point(page, new RegExp(`^${name}, 1 file$`))).toBeAttached();
+});
+
+test("C17: coverage of the change, of a root and of a file can be read on Overview", async ({
+	page,
+}) => {
+	const repository = checkout(
+		{
+			"one/package.json": '{ "name": "one" }\n',
+			"one/tsconfig.json": "{}\n",
+			"one/a.ts": "export {};\n",
+			"two/package.json": '{ "name": "two" }\n',
+			"two/tsconfig.json": "{}\n",
+			"two/cut.ts": "export {};\n",
+			"two/data.json": "{}\n",
+		},
+		() => ({
+			"one/a.ts": 'import "./gone";\nimport "./also";\n',
+			"two/cut.ts": "function (((\n",
+			"two/data.json": '{ "a": 1 }\n',
+		}),
+	);
+	const manifest = await open(page, await start(repository).link());
+	const file = manifest.files.find(({ newPath }) => newPath === "one/a.ts");
+	await at(page, "overview");
+	const coverage = page.locator(".overview-coverage");
+	const line = coverage.locator("summary");
+	await expect(line).toHaveText(
+		"3 changed files · 1 parsed · 1 partly parsed · 1 file-only · 2 unresolved references",
+	);
+	await line.press("Enter");
+	const roots = coverage.getByRole("listitem");
+	await expect(roots.nth(0)).toContainText("1 changed file · 1 parsed · 2 unresolved references");
+	await expect(roots.nth(1)).toContainText("2 changed files · 1 partly parsed · 1 file-only");
+	await at(page, "overview", `?file=${file?.fileId}&scope=file`);
+	await expect(details(page)).toContainText("Parsed · 2 unresolved references");
+});

@@ -1,6 +1,6 @@
 import type { Anchor, FileChange, Pattern, ReviewMark } from "../packages/contracts/src/index";
-import { aggregateEdges, resolveOwnership } from "../packages/graph/src/index";
-import type { AggregateEdge, Ownership } from "../packages/graph/src/index";
+import { aggregateEdges, changedEdges, resolveOwnership } from "../packages/graph/src/index";
+import type { Level, Ownership } from "../packages/graph/src/index";
 import type { FixtureProvider } from "../packages/replay/src/index";
 import {
 	applyBatch,
@@ -64,13 +64,30 @@ export const requestOf = (
 	at: "2026-01-05T10:01:00Z",
 });
 
-const rowOf = ({ source, target, kind, status, pairs }: AggregateEdge): ExpectedEdge => ({
-	sourceId: source.id,
-	targetId: target.id,
-	kind,
-	status,
-	fileEdgeIds: pairs.map((pair) => pair.edgeId),
-});
+/** The connections of a level, as `expected.json` lists them: by ends, kind and status alone. */
+function rowsOf(
+	manifest: Parameters<typeof changedEdges>[0],
+	owners: Ownership,
+	level: Level,
+): Array<ExpectedEdge> {
+	const rows = new Map<string, ExpectedEdge>();
+	for (const edge of aggregateEdges(changedEdges(manifest), owners, level).edges) {
+		const { source, target, kind, status } = edge;
+		const key = [source.id, target.id, kind, status].join(" ");
+		const row = rows.get(key) ?? {
+			sourceId: source.id,
+			targetId: target.id,
+			kind,
+			status,
+			fileEdgeIds: [],
+		};
+		row.fileEdgeIds = [...row.fileEdgeIds, ...edge.pairs.map(({ edgeId }) => edgeId)].sort(
+			byCodePoint,
+		);
+		rows.set(key, row);
+	}
+	return [...rows.values()];
+}
 
 async function anchorsOf(provider: FixtureProvider): Promise<Expected["anchors"]> {
 	const { manifest, evidence, behaviorChanges } = provider.review;
@@ -167,8 +184,8 @@ export async function replay(provider: FixtureProvider): Promise<Expected> {
 		},
 		findings,
 		edges: {
-			subsystem: aggregateEdges(manifest.edges, owners, "subsystem").edges.map(rowOf),
-			system: aggregateEdges(manifest.edges, owners, "system").edges.map(rowOf),
+			subsystem: rowsOf(manifest, owners, "subsystem"),
+			system: rowsOf(manifest, owners, "system"),
 		},
 		anchors: await anchorsOf(provider),
 		patterns: patterns.map(({ id, matches, exceptions }) => ({

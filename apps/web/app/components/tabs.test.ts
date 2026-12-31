@@ -1,6 +1,7 @@
-import type { CheckRun, PullRequest } from "@mergemap/contracts";
+import type { CheckRun, Coverage, PullRequest } from "@mergemap/contracts";
+import type { TerrainPoint } from "@mergemap/terrain";
 import { createPinia } from "pinia";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createSSRApp } from "vue";
 import type { Component } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -8,12 +9,28 @@ import { renderToString } from "vue/server-renderer";
 
 import { activityOf } from "../review/activity";
 import type { Review } from "../review/provider";
+import type { Selected } from "../review/selection";
 import { inMemory, madeUpReview } from "../review/test-support";
 import { reviewProviderKey } from "../stores/review";
 import ActivityTab from "./ActivityTab.vue";
 import ChecksTab from "./ChecksTab.vue";
 import FindingsTab from "./FindingsTab.vue";
+import OverviewTab from "./OverviewTab.vue";
 import type { FindingFilter } from "./tabs";
+
+/** What Overview gives its map, which only a browser can draw. */
+const onMap = vi.hoisted(() => ({
+	markerOf: (_: TerrainPoint): string | undefined => "never given",
+}));
+vi.mock("./ImpactMap.vue", () => ({
+	default: {
+		props: ["markerOf"],
+		setup: ({ markerOf }: typeof onMap) => {
+			onMap.markerOf = markerOf;
+			return () => null;
+		},
+	},
+}));
 
 const pullRequest: PullRequest = {
 	id: "pr_7",
@@ -39,14 +56,15 @@ const noPullRequest =
 const unread = "Mergemap can't read this pull request's checks yet.";
 const noneRan = "No check has run on this review.";
 
-/** What Findings takes besides the review. */
-interface FindingChoice {
+/** What Findings and Overview take besides the review. */
+interface Choice {
 	chosenId?: string;
 	filter?: FindingFilter;
+	selected?: Selected;
 }
 
 /** A tab's first HTML on a review, before the page is there to mount it. */
-async function htmlOf(tab: Component, about: Partial<Review>, chosen: FindingChoice = {}) {
+async function htmlOf(tab: Component, about: Partial<Review>, chosen: Choice = {}) {
 	const review = { ...madeUpReview(), ...about };
 	const router = createRouter({
 		history: createMemoryHistory(),
@@ -81,7 +99,7 @@ test("C17 the Checks tab lists the checks that ran", async () => {
 });
 
 test("C17 Findings opens with checks nobody could read, and names none", async () => {
-	const chosen: FindingChoice = { chosenId: "ev_two", filter: { kind: "", status: "" } };
+	const chosen: Choice = { chosenId: "ev_two", filter: { kind: "", status: "" } };
 
 	expect(await htmlOf(FindingsTab, { checks: [check] }, chosen)).toContain("Unit tests");
 	const html = await htmlOf(FindingsTab, { checks: null }, chosen);
@@ -102,4 +120,37 @@ test("C17 Activity opens with checks nobody could read, and lists what else happ
 	expect(activityOf(notes, [check]).map(({ kind }) => kind)).toEqual(["decision", "check"]);
 	expect(activityOf(notes, null).map(({ kind }) => kind)).toEqual(["decision"]);
 	expect(activityOf([], null)).toEqual([]);
+});
+
+const selected: Selected = { scope: "system", view: "tree" };
+
+test("C10 a group's marker on Overview counts the findings on the tests the map hides", async () => {
+	await htmlOf(OverviewTab, {}, { selected });
+	const group = { kind: "group", id: "sub_1", position: { x: 0, y: 0, z: 0 } } as const;
+
+	const marker = (fileIds: Array<string>, hiddenFileIds: Array<string>) =>
+		onMap.markerOf({ ...group, fileIds, hiddenFileIds });
+	expect(marker(["file_free"], ["file_shared"])).toBe("1 open finding");
+	expect(marker(["file_shared"], [])).toBe("1 open finding");
+	expect(marker(["file_free"], [])).toBeFalsy();
+});
+
+test("C17 Overview says why a project root wasn't analyzed whole", async () => {
+	const available = { status: "available" } as const;
+	const reason = "Its settings can't be read.";
+	const record: Coverage = {
+		scope: { kind: "root", path: "." },
+		capabilities: {
+			repository: available,
+			syntax: available,
+			semantics: { status: "partial", reason },
+			framework: available,
+			verification: available,
+		},
+	};
+	const manifest = { ...madeUpReview().manifest, coverage: [record] };
+	const html = await htmlOf(OverviewTab, { manifest }, { selected });
+
+	expect(html).toContain("The repository's own root");
+	expect(html).toContain(reason);
 });

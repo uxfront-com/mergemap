@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 
 import { layoutTerrain } from "./layout";
-import { edgesAt, pointsAt } from "./scene";
+import { edgesAt, pointsAt, visibleOwner } from "./scene";
+import type { EdgeCurve } from "./scene";
 import { edge, fileChange, reviewOf, unchangedFile } from "./test-support";
 import type { WorldPoint } from "./types";
 
@@ -49,7 +50,91 @@ test("an empty subsystem has a point with no file", () => {
 		id: "b0",
 		position: anchorOf("b0"),
 		fileIds: [],
+		hiddenFileIds: [],
 	});
+});
+
+test("a hidden file leaves every point's shown files, and moves no point", () => {
+	const hidden = new Set(["a1-07", "a0-00", "shared", "notes", "still"]);
+	for (const level of levels) {
+		for (const selected of [undefined, "a1-07", "a1-08"]) {
+			const all = pointsAt(layout, level, selected);
+			const points = pointsAt(layout, level, selected, hidden);
+			const shown = input.files.map(({ fileId }) => fileId).filter((id) => !hidden.has(id));
+			expect(points.flatMap(({ fileIds }) => fileIds).sort()).toEqual(shown.sort());
+			for (const { kind, id, position, hiddenFileIds } of points) {
+				expect(all.find((point) => point.kind === kind && point.id === id)?.position).toEqual(
+					position,
+				);
+				expect(hiddenFileIds.every((fileId) => hidden.has(fileId))).toBe(true);
+			}
+		}
+	}
+	// A hidden file that's selected stays counted in its group, and gets no point of its own.
+	const group = pointsAt(layout, "file", "a1-07", hidden).find(({ kind }) => kind === "group");
+	expect(group?.hiddenFileIds).toEqual(["a1-07"]);
+});
+
+const idsAt = (level: "system" | "subsystem", ...hidden: Array<string>) =>
+	pointsAt(layout, level, undefined, new Set(hidden)).map(({ id }) => id);
+
+test("an area goes away when all it owns is hidden, and an empty one stays", () => {
+	// `b0` owns one unchanged file, `b1` owns none, and `b2` one changed file.
+	expect(idsAt("subsystem", "still", "b2-00")).not.toContain("b0");
+	expect(idsAt("subsystem", "still", "b2-00")).not.toContain("b2");
+	expect(idsAt("subsystem", "still", "b2-00")).toContain("b1");
+	expect(idsAt("system", "b2-00")).toContain("b");
+	expect(idsAt("system", "still", "b2-00")).not.toContain("b");
+});
+
+test("a hidden file's closest area on the map is its subsystem, and then its system", () => {
+	expect(visibleOwner(layout, "a0-00", new Set(["a0-00"]))).toBe("a0");
+	expect(visibleOwner(layout, "a0-00", new Set(["a0-00", "a0-01"]))).toBe("a");
+	expect(visibleOwner(layout, "still", new Set(["still", "b2-00"]))).toBeUndefined();
+	expect(visibleOwner(layout, "notes", new Set(["notes"]))).toBeUndefined();
+});
+
+/** How far a curve bows to its side, for each unit between its ends. */
+const bowOf = ([from, first, , to]: EdgeCurve): number => {
+	const [x, z] = [to.x - from.x, to.z - from.z];
+	return ((first.z - from.z) * x - (first.x - from.x) * z) / (x * x + z * z);
+};
+
+const close = (values: Array<number>) => values.map((value) => Number(value.toFixed(6)));
+
+test("each kind of edge between the same two places has a curve of its own", () => {
+	const kinds = [
+		"imports",
+		"calls",
+		"implements",
+		"extends",
+		"publishes",
+		"subscribes",
+		"http",
+		"grpc",
+	] as const;
+	const bows = (count: number) =>
+		edgesAt(
+			layout,
+			kinds.slice(0, count).map((kind) => edge("a0-00", "b2-00", { kind, id: kind })),
+			"file",
+		).edges.map(({ curve }) => bowOf(curve));
+	expect(close(bows(1))).toEqual([0.1]);
+	expect(close(bows(3)).sort()).toEqual([0.1, 0.18, 0.26]);
+	// More than five share the room that five have.
+	const many = close(bows(8)).sort();
+	expect(new Set(many).size).toBe(8);
+	expect(many[0]).toBe(0.1);
+	expect(many.at(-1)).toBe(0.42);
+});
+
+test("edges that look alike between the same two places share a curve", () => {
+	const given = ["a1-03", "a1-04", "a1-05"].map((id) => edge("b2-00", id));
+	const { edges } = edgesAt(layout, given, "file");
+	expect(edges).toHaveLength(3);
+	expect(new Set(edges.map(({ curve }) => bowOf(curve))).size).toBe(1);
+	const apart = edgesAt(layout, [...given, edge("b2-00", "a1-06", { change: "added" })], "file");
+	expect(new Set(apart.edges.map(({ curve }) => bowOf(curve).toFixed(6))).size).toBe(2);
 });
 
 test("an edge to an unchanged file ends at its owner and still names the file", () => {
