@@ -1,14 +1,14 @@
 import type { PullRequest, ReviewEventRequest } from "@mergemap/contracts";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
 import { hostCases, sharedHostCases } from "./host-cases";
 import { madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { headersOf, memoryHost } from "./memory-host";
-import type { MemoryReview } from "./memory-host";
+import type { MemoryReview, MemoryUser } from "./memory-host";
 import { reviewRoutes } from "./routes";
 
 const reviewer = { id: "user_1", headers: headersOf("user_1") };
@@ -27,6 +27,29 @@ async function setup(review: MadeUpReview, viewerIds?: MemoryReview["viewerIds"]
 
 hostCases((review) => setup(review));
 sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["user_1"]));
+
+describe("C18 a review under the host's own ID, behind what a program puts in front", () => {
+	hostCases<MemoryUser>(async (review) => {
+		const opened = await setup({ ...review, reviewId: "team/rev 7" });
+		/** Who called, as only the program in front of the routes knows. */
+		const callers = new WeakMap<Request, MemoryUser>();
+		const { host } = opened;
+		return {
+			...opened,
+			host: { ...host, viewer: async (context) => callers.get(context.req.raw) },
+			serve: (served) =>
+				new Hono()
+					.use(async (c, next) => {
+						const user = await host.viewer(c);
+						if (user !== undefined) {
+							callers.set(c.req.raw, user);
+						}
+						await next();
+					})
+					.route("/api/v1", reviewRoutes(served)),
+		};
+	});
+});
 
 test("C9: a request with no session is refused on every route, before its body is read", async () => {
 	const app = new Hono().route("/api/v1", reviewRoutes(memoryHost([await madeUpReview()])));
@@ -173,11 +196,17 @@ test("C18 a host that asks to sign in again is heard before any route", async ()
 			throw new HTTPException(401, { res: Response.json(refusal) });
 		},
 	};
-	const app = new Hono().route("/api/v1", reviewRoutes(refusing));
+	const app = new Hono()
+		.use((c, next) => {
+			c.header("x-request-id", "request_1");
+			return next();
+		})
+		.route("/api/v1", reviewRoutes(refusing));
 
 	const response = await app.request("/api/v1/reviews/rev_1");
 
 	expect(response.status).toBe(401);
 	expect(await response.json()).toEqual(refusal);
+	expect(response.headers.get("x-request-id")).toBe("request_1");
 	expect(host.reported).toEqual([]);
 });
