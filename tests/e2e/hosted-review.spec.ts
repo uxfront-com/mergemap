@@ -754,3 +754,32 @@ test("C11 a sign-in that gets no answer says so", async ({ context, page }) => {
 	await button(page, "Sign in with GitHub").click();
 	await expect(page.getByRole("alert")).toBeVisible({ timeout: 15_000 });
 });
+
+test("C3 the dialog follows a decision of another tab, until something is typed in it", async ({
+	context,
+	page,
+}) => {
+	const service = await madeUpService();
+	await serve(context, service);
+	const other = await context.newPage();
+	for (const tab of [page, other]) {
+		await tab.goto(reader);
+		await expect(button(tab, "Finish review")).toBeVisible();
+	}
+	await decide(other, "From the other tab.");
+	await button(page, "Update decision").first().click();
+	const box = dialog(page).getByRole("textbox");
+	await expect(box).toHaveValue("From the other tab.");
+	await box.fill("Typed here.");
+	await button(other, "Update decision").first().click();
+	await dialog(other).getByRole("textbox").fill("Changed again.");
+	await dialog(other).getByRole("button", { name: "Update decision" }).click();
+	await expect.poll(async () => (await service.events()).length).toBe(2);
+	await expect(status(page)).toHaveText("Synced");
+	await page.keyboard.press("Escape");
+	await page.getByRole("navigation").getByRole("link", { name: "Activity" }).click();
+	await expect(page.getByRole("main")).toContainText("Changed again.");
+	await page.getByRole("navigation").getByRole("link", { name: "Review changes" }).click();
+	await button(page, "Update decision").first().click();
+	await expect(box).toHaveValue("Typed here.");
+});
