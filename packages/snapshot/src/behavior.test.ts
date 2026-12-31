@@ -770,3 +770,22 @@ test("a comment under a list item ends with the list, and a paragraph ends the l
 	expect(idsOf("## A\n\n- a\n  <!-- open\n\n## B\n\nb")).toEqual(["a", "b"]);
 	expect(idsOf("## A\n\n- a\n\nText.\n   ```\na\n## No\n   ```\n\n## B\n\nb")).toEqual(["a", "b"]);
 });
+
+const movedSubmodule: Entry = { mode: SUBMODULE, id: "2".repeat(40) };
+
+test.each([
+	["submodule whose commit moves", { vendor: submodule }, { vendor: movedSubmodule }, "head"],
+	["file that becomes a submodule", { vendor: "Text.\n" }, { vendor: submodule }, "head"],
+	["submodule that becomes a file", { vendor: submodule }, { vendor: "Text.\n" }, "base"],
+] satisfies Array<[string, Files, Files, "base" | "head"]>)(
+	"C8 a %s isn't said to be renamed",
+	async (_, before, after, revision) => {
+		const described = { [path]: record("file", "vendor", "Text.") };
+		const { changes, problems } = await compare(
+			revision === "base" ? { ...before, ...described } : before,
+			revision === "head" ? { ...after, ...described } : after,
+		);
+		expect(changes).toEqual([]);
+		expect(problems).toEqual([expect.stringContaining("which isn't a file there")]);
+	},
+);

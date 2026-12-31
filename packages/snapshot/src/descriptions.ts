@@ -178,7 +178,7 @@ interface FoundOwner {
 function describe(
 	revision: Revision,
 	{ files, owners }: DescribedRevision,
-	headPaths: ReadonlyMap<string, string>,
+	renamedTo: ReadonlyMap<string, string>,
 	mapping: Reading<Array<Mapped>>,
 	textOf: (blob: string) => Reading<Description>,
 ): RevisionDescriptions {
@@ -217,7 +217,7 @@ function describe(
 			return { described, reason: `it names the ${scope} ${quoted(owner)}, ${why}` };
 		}
 		const isThere = byPath.has(owner) && byPath.get(owner)?.mode !== SUBMODULE_MODE;
-		const moved = headPaths.get(owner);
+		const moved = renamedTo.get(owner);
 		// Both sides of a renamed file have the ID of its new path.
 		const path = isThere && revision === "head" ? owner : (moved ?? owner);
 		const described = { scope, owner, entity: { kind: scope, id: fileIdOf(path) } };
@@ -327,7 +327,7 @@ function describe(
 			continue;
 		}
 		const above = links.find((folder) => path.startsWith(folder));
-		const moved = headPaths.get(path);
+		const moved = renamedTo.get(path);
 		if (above !== undefined) {
 			unused(path, `${quoted(above.slice(0, -1))} above it is a link or a submodule`, held);
 		} else if (moved !== undefined) {
@@ -345,13 +345,12 @@ function describe(
  * `.mergemap/behavior/`, and the documents that `.mergemap/documents.json` maps. One that can't be
  * used never throws, and is a problem in the result.
  *
- * @param headPaths The head's path of each changed file that both revisions have, by its path in
- * the base. The two differ for a renamed file.
+ * @param renamedTo The head's path of each renamed file, by its path in the base.
  */
 export async function readDescriptions(
 	repository: Pick<GitRepository, "texts">,
 	revisions: Record<Revision, DescribedRevision>,
-	headPaths: ReadonlyMap<string, string>,
+	renamedTo: ReadonlyMap<string, string>,
 ): Promise<Record<Revision, RevisionDescriptions>> {
 	/** Reads many blobs at once, and keeps only what `read` makes of each. */
 	const readAll = async <T>(
@@ -400,7 +399,7 @@ export async function readDescriptions(
 		(text) => ({ ok: true, value: readDescription(text) }),
 	);
 	return {
-		base: describe("base", base, headPaths, mappings.base, textOf),
-		head: describe("head", head, headPaths, mappings.head, textOf),
+		base: describe("base", base, renamedTo, mappings.base, textOf),
+		head: describe("head", head, renamedTo, mappings.head, textOf),
 	};
 }
