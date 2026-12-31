@@ -27,9 +27,10 @@ export class ReviewApiError extends Error {
  */
 export interface ReviewClient {
 	review(reviewId: string): Promise<ReviewAnswer>;
-	patch(snapshotId: string, fileId: string): Promise<FilePatch>;
+	/** A changed file's patch, in a snapshot that the review has or had. */
+	patch(reviewId: string, snapshotId: string, fileId: string): Promise<FilePatch>;
 	/** The anchor of a line, or of the whole file with no line. */
-	anchor(snapshotId: string, fileId: string, line?: FileLine): Promise<Anchor>;
+	anchor(reviewId: string, snapshotId: string, fileId: string, line?: FileLine): Promise<Anchor>;
 	/** Sends what a reviewer did. A retry sends the same request, and it counts once. */
 	send(reviewId: string, request: ReviewEventRequest): Promise<EventAnswer>;
 	/** The events after a cursor, which starts at 0. */
@@ -71,6 +72,9 @@ export const requestsTo =
 		return response;
 	};
 
+/** The query that names the review a snapshot is read through. */
+const through = (reviewId: string): string => `?review=${encodeURIComponent(reviewId)}`;
+
 /**
  * Calls the review API.
  *
@@ -84,11 +88,12 @@ export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
 		(await request(...asked)).json();
 	return {
 		review: (reviewId) => call(["reviews", reviewId]),
-		patch: (snapshotId, fileId) => call(["snapshots", snapshotId, "files", fileId, "patch"]),
-		anchor: (snapshotId, fileId, line) =>
+		patch: (reviewId, snapshotId, fileId) =>
+			call(["snapshots", snapshotId, "files", fileId, "patch"], through(reviewId)),
+		anchor: (reviewId, snapshotId, fileId, line) =>
 			call(
 				["snapshots", snapshotId, "files", fileId, "anchor"],
-				line === undefined ? "" : `?side=${line.side}&line=${line.number}`,
+				through(reviewId) + (line === undefined ? "" : `&side=${line.side}&line=${line.number}`),
 			),
 		send: (reviewId, request) =>
 			call(["reviews", reviewId, "events"], "", {

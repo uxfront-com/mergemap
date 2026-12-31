@@ -1,7 +1,13 @@
 [workspace]
 resolver = "3"
 # By name, since `crates/languages` and `crates/parsers` hold crates and are none themselves.
-members = ["crates/cli", "crates/contracts", "crates/engine", "crates/languages/*", "crates/parsers/*"]
+members = [
+	"crates/cli",
+	"crates/contracts",
+	"crates/engine",
+	"crates/languages/*",
+	"crates/parsers/*",
+]
 
 # The engine's standard output holds protocol messages only. Its standard error goes through
 # `crates/cli/src/log.rs`, since `eprintln!` panics or waits when nobody reads it.

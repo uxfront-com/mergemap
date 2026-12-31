@@ -17,7 +17,12 @@ const byHand = (operationId: string): MarkRequest & { contextDigest: string } =>
 	contextDigest: digestOf("5"),
 });
 
-markStoreCases(async () => memoryMarkStore());
+markStoreCases(async () => ({
+	store: memoryMarkStore(),
+	reviewId: "rev_1",
+	reviewerId: "user_1",
+	otherId: "user_2",
+}));
 
 test("a store in memory starts from the marks it is given, each in its own scope", async () => {
 	const earlier = memoryMarkStore();

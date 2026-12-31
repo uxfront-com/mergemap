@@ -258,6 +258,22 @@ test("C3: no tab says that dependencies are absent or complete, and the groups a
 	).toBeVisible();
 });
 
+test("C17 Findings, Checks and Activity open on a review whose checks nobody could read", async ({
+	page,
+}) => {
+	const problems = problemsOf(page);
+	await open(page, await start(oneChange()).link());
+	for (const [tab, text] of [
+		["findings", "This review has no findings."],
+		["checks", "This comparison has no pull request here, so Mergemap doesn't know its checks."],
+		["activity", "Nothing has happened here yet."],
+	] as const) {
+		await at(page, tab);
+		await expect(page.getByText(text)).toBeVisible();
+	}
+	expect(problems).toEqual([]);
+});
+
 test("C7: after a failed analysis the earlier review opens, and says why it's that one", async ({
 	page,
 }) => {

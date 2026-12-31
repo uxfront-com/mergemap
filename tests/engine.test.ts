@@ -74,20 +74,24 @@ test("the engine answers a request in messages of the contract", { timeout: buil
 	]);
 });
 
-test("the versions of the engine and its adapter follow their sources", { timeout: buildTime }, () => {
-	const { results } = answerTo(messages);
-	expect(results.at(-1)).toEqual({
-		ok: true,
-		value: {
-			type: "complete",
-			...request,
-			analyzers: [
-				{ id: "mergemap-engine", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
-				{ id: "typescript", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
-			],
-		},
-	});
-});
+test(
+	"the versions of the engine and its adapter follow their sources",
+	{ timeout: buildTime },
+	() => {
+		const { results } = answerTo(messages);
+		expect(results.at(-1)).toEqual({
+			ok: true,
+			value: {
+				type: "complete",
+				...request,
+				analyzers: [
+					{ id: "mergemap-engine", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
+					{ id: "typescript", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
+				],
+			},
+		});
+	},
+);
 
 test(
 	"the engine refuses a cut request in a message of the contract",
