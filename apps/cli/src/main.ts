@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
 import { openRepository } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { openDraft } from "@mergemap/snapshot";
@@ -30,6 +30,9 @@ import type { Times } from "./times";
 
 /** How long the store may take to open before the wait needs a reason. */
 const QUIET_WAIT_MS = 1000;
+
+/** How many problems with descriptions the page shows. The terminal has them all. */
+const SHOWN_PROBLEMS = 5;
 
 const notPushed = "This head isn't on any remote-tracking branch, so it isn't pushed.";
 
@@ -62,7 +65,19 @@ async function clearCache(): Promise<number> {
 /** A snapshot to open, and what the reviewer has to know about it. */
 interface Opening {
 	manifest: SnapshotManifest;
+	behaviorChanges: Array<BehaviorChange>;
 	notices: Array<string>;
+}
+
+/** What the page says of the descriptions that aren't used. */
+function descriptionNotices(problems: Array<string>): Array<string> {
+	const more = problems.length - SHOWN_PROBLEMS;
+	return [
+		...problems.slice(0, SHOWN_PROBLEMS),
+		...(more > 0
+			? [`${more} more ${more === 1 ? "problem" : "problems"} with descriptions: see the terminal.`]
+			: []),
+	];
 }
 
 /** Analyzes the draft, saves it and makes it the review's current snapshot. */
@@ -79,19 +94,25 @@ async function makeSnapshot(
 			`The comparison is too large to analyze whole, so ${leftOut} unchanged files were left out.`,
 		);
 	}
-	const { manifest } = await draft.finish(messages, store.snapshots);
+	const { manifest, behaviorChanges } = await draft.finish(messages, store.snapshots);
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
-	return { manifest, notices: isPushed ? [] : [notPushed] };
+	const notices = descriptionNotices(draft.descriptionProblems);
+	return { manifest, behaviorChanges, notices: isPushed ? notices : [notPushed, ...notices] };
 }
 
 /** The review's snapshot from an earlier run, or nothing when there's none this version can read. */
 async function earlierSnapshot(
 	reviewId: string,
 	store: LocalStore,
-): Promise<SnapshotManifest | undefined> {
+): Promise<Omit<Opening, "notices"> | undefined> {
 	const snapshotId = await store.reviews.snapshotId(reviewId);
+	if (snapshotId === undefined) {
+		return undefined;
+	}
 	try {
-		return snapshotId === undefined ? undefined : await store.snapshots.manifest(snapshotId);
+		const manifest = await store.snapshots.manifest(snapshotId);
+		const behaviorChanges = await store.snapshots.behaviorChanges(snapshotId);
+		return manifest && behaviorChanges && { manifest, behaviorChanges };
 	} catch (error) {
 		complain(error);
 		return undefined;
@@ -109,14 +130,14 @@ function firstPage(reviewId: string, { files }: SnapshotManifest): string {
 async function serveUntilEnded(
 	repository: GitRepository,
 	{ reviewId, title }: ChosenComparison,
-	{ manifest, notices }: Opening,
+	{ manifest, behaviorChanges, notices }: Opening,
 	store: LocalStore,
 	options: Options,
 	times: Times,
 	signal: AbortSignal,
 ): Promise<void> {
 	const server = await serve({
-		host: localHost(store, repository, { reviewId, title, manifest }, complain),
+		host: localHost(store, repository, { reviewId, title, manifest, behaviorChanges }, complain),
 		run: { reviewId, manifest, notices, drafts: store.drafts, reached: times.reached },
 		files: readAppFiles(appFolder),
 		page: firstPage(reviewId, manifest),
@@ -154,6 +175,10 @@ async function review(options: Options): Promise<number> {
 		return 0;
 	}
 
+	for (const problem of draft.descriptionProblems) {
+		say(problem);
+	}
+
 	const { store, session } = await openStoreHere();
 	if (session !== undefined) {
 		say(`Signed in as ${session.name}.`);
@@ -174,14 +199,15 @@ async function review(options: Options): Promise<number> {
 		if ("error" in made) {
 			complain(made.error);
 			say(`The analysis failed after ${times.elapsed()}.`);
-			const manifest = await earlierSnapshot(reviewId, store);
-			if (manifest === undefined) {
+			const saved = await earlierSnapshot(reviewId, store);
+			if (saved === undefined) {
 				return 1;
 			}
-			const [base, head] = [manifest.comparison.base, manifest.comparison.head].map(shortCommit);
+			const { comparison: compared } = saved.manifest;
+			const [base, head] = [compared.base, compared.head].map(shortCommit);
 			const earlier = `This is the earlier review, from ${base} to ${head}.`;
 			say(earlier);
-			opening = { manifest, notices: [messageOf(made.error), earlier] };
+			opening = { ...saved, notices: [messageOf(made.error), earlier] };
 		} else {
 			opening = made;
 			say(`Analysis: ${times.elapsed()}`);

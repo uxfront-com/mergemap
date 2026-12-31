@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 
-import type { Comparison, Producer } from "@mergemap/contracts";
+import type { BehaviorEntity, Comparison, Producer } from "@mergemap/contracts";
 
 /**
  * Goes up when the rules for owners, renames or assembly give another result for the same input,
  * so an old snapshot and a new one never share an ID.
  */
-const RULES_VERSION = 1;
+const RULES_VERSION = 2;
 
 /** 128 bits, which no two inputs share by chance. */
 const ID_DIGITS = 32;
@@ -16,6 +16,10 @@ const digest = (text: string): string =>
 
 /** The ID of the file at a path: the head's path, or the base's for a removed file. */
 export const fileIdOf = (path: string): string => `file_${digest(path)}`;
+
+/** The ID of the change of an owner's section, the same in every comparison and every clone. */
+export const behaviorChangeIdOf = ({ kind, id }: BehaviorEntity, sectionId: string): string =>
+	`bc_${digest(JSON.stringify([kind, id, sectionId]))}`;
 
 /** What the ownership was read from: the blob ID of each side's `codespace.json`, or null. */
 export const configurationVersionOf = (base: string | null, head: string | null): string =>

@@ -66,7 +66,7 @@ export interface GitRepository extends Pick<ChangeProvider, "changes">, SourcePr
 const isId = (blob: string): boolean => objectIdPattern.test(blob);
 
 /** Whether a tree could hold the path. Git refuses the others, or reads them from a folder. */
-const isTreePath = (path: string): boolean =>
+export const isTreePath = (path: string): boolean =>
 	!path.includes("\0") && !path.split("/").some((name) => ["", ".", ".."].includes(name));
 
 async function findBlob(git: Git, commit: string, path: string): Promise<string | undefined> {

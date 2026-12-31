@@ -120,3 +120,35 @@ test("a file with several owners, or none, is in no area, and is listed on its o
 	expect(filesOf("system", "sys_b")).toEqual([]);
 	expect(sharedFiles(review)).toEqual(["file_shared", "file_free"]);
 });
+
+const unchanged = (fileId: string, ownerIds: Array<string>) => ({
+	fileId,
+	path: `${fileId}.ts`,
+	blob: "1".repeat(40),
+	ownerIds,
+});
+
+test("C1: a file whose code stays the same is listed when its behavior changed and no one owns it", () => {
+	const review = madeUpReview();
+	const { manifest } = review;
+	const [change] = review.behaviorChanges;
+	if (change === undefined) {
+		throw new Error("The made-up review has no behavior change.");
+	}
+	const shared = sharedFiles({
+		manifest: {
+			...manifest,
+			unchangedFiles: [
+				unchanged("file_loose", []),
+				unchanged("file_quiet", []),
+				unchanged("file_owned", ["sub_1"]),
+			],
+		},
+		full: manifest,
+		behaviorChanges: ["file_loose", "file_owned"].map((id) => ({
+			...change,
+			entity: { kind: "file", id },
+		})),
+	});
+	expect(shared).toEqual(["file_shared", "file_free", "file_loose"]);
+});

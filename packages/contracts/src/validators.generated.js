@@ -16037,7 +16037,7 @@ const schema210 = {
 		files: { type: "array", items: { $ref: "file-change.schema.json" } },
 		unchangedFiles: {
 			description:
-				"The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.",
+				"The files the comparison leaves as they are that an edge, an anchor or a behavior change refers to. A file is in files or here, never in both.",
 			type: "array",
 			items: { $ref: "common.schema.json#/$defs/UnchangedFile" },
 		},

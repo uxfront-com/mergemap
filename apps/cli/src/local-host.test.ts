@@ -7,7 +7,7 @@ import type { ReviewHost } from "@mergemap/api";
 import { hostCases } from "@mergemap/api/host-cases";
 import { blobs, files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
 import type { MadeUpReview } from "@mergemap/api/made-up-review";
-import type { SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
 import { openStore } from "@mergemap/sqlite";
 import type { LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
@@ -25,6 +25,18 @@ async function temporaryStore(): Promise<LocalStore> {
 	return store;
 }
 
+const behaviorChange = (proposedText: string): BehaviorChange => ({
+	id: "bc_1",
+	entity: { kind: "file", id: files.changed },
+	sectionId: ":intro",
+	baseText: null,
+	proposedText,
+	origin: "authored",
+	evidenceIds: [],
+	verification: "unverified",
+	anchors: [],
+});
+
 /** Saves a snapshot and makes it the review's current one, as a run does. */
 async function save(
 	store: LocalStore,
@@ -41,7 +53,7 @@ async function setup(review: MadeUpReview) {
 	const sources = { text: async (blob: string) => review.texts[blob] };
 	const { reviewId, title } = review;
 	const openAt = (manifest: SnapshotManifest) =>
-		localHost(store, sources, { reviewId, title, manifest }, () => {});
+		localHost(store, sources, { reviewId, title, manifest, behaviorChanges: [] }, () => {});
 	await save(store, review, review.manifest);
 	/** The host of the latest run. */
 	let latest = openAt(review.manifest);
@@ -126,6 +138,20 @@ test("C10: the host has only the snapshot and the blobs of the review it opened"
 	expect(await held?.patch(files.lost)).toBeUndefined();
 });
 
+test("the review has the behavior changes of the snapshot the run opened", async () => {
+	const review = await madeUpReview();
+	const { store } = await setup(review);
+	const { reviewId, title, manifest } = review;
+	const change = behaviorChange("The new text.");
+	const host = localHost(
+		store,
+		{ text: async () => undefined },
+		{ reviewId, title, manifest, behaviorChanges: [change] },
+		() => {},
+	);
+	expect((await host.review({ id: LOCAL }, reviewId))?.behaviorChanges).toEqual([change]);
+});
+
 test("C13: a saved patch that the contract refuses is answered like one that was lost", async () => {
 	const review = await madeUpReview();
 	const { host, store } = await setup(review);
@@ -136,7 +162,7 @@ test("C13: a saved patch that the contract refuses is answered like one that was
 	const opened = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest: later },
+		{ reviewId, title, manifest: later, behaviorChanges: [] },
 		(error) => reports.push(error),
 	);
 	// The control: a good patch of the same file is given.
