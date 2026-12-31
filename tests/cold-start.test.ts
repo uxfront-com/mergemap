@@ -1,3 +1,4 @@
+import { globSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, test } from "vitest";
@@ -69,8 +70,10 @@ describe("C1: the settings", () => {
 		});
 		expect(pinned).toEqual({ ...cases.excalidraw, repository: "acme/copy", pull: 3 });
 	});
+	test("a missing service is asked for in a sentence", () => {
+		expect(() => readSettings({})).toThrow(/^Set MERGEMAP_SERVICE to the address of the service/);
+	});
 	test.each([
-		["MERGEMAP_SERVICE", { MERGEMAP_SERVICE: "" }],
 		["MERGEMAP_SERVICE", { MERGEMAP_SERVICE: "nowhere" }],
 		["MERGEMAP_COLD_RUNS", { MERGEMAP_COLD_RUNS: "0" }],
 		["MERGEMAP_COLD_RUNS", { MERGEMAP_COLD_RUNS: "2.5" }],
@@ -122,6 +125,10 @@ describe("C2: the pin", () => {
 		expect(read("rev-parse", "origin/HEAD")).toBe(base);
 		expect(read("remote", "get-url", "origin")).toBe("https://github.com/acme/widgets.git");
 		expect(read("status", "--porcelain")).toBe("");
+		// It has files of its own, so nothing of the source is part of a run.
+		const objects = globSync(join(checkout, ".git/objects/*/*"));
+		expect(objects.map((path) => statSync(path).nlink)).toEqual(objects.map(() => 1));
+		expect(objects).not.toEqual([]);
 	});
 });
 
