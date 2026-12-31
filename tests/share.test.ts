@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -25,14 +24,13 @@ import {
 import type { TestRepository } from "../packages/git/src/test-support";
 import { standIn } from "../packages/sync/src/test-support";
 import type { StandIn } from "../packages/sync/src/test-support";
-import { commandFolder, enter, follow, startCommand } from "./command";
+import { enter, startCommand, startInTerminal } from "./command";
 import type { RunningCommand } from "./command";
 
 // The built command shares a review, with a service, a keychain and a GitHub that are all made up.
 
 const TIME_LIMIT = 60_000;
 const PULL = 12;
-const program = join(commandFolder, "main.mjs");
 const DRAFT = "MARKED-DRAFT";
 const shareQuestion = /Share this review, and later ones from this checkout\? \[y\/N\] /;
 
@@ -103,33 +101,13 @@ function runSilent(env?: NodeJS.ProcessEnv, args = ["--no-open"]): RunningComman
 
 /** Runs the command in a terminal of its own, and types into it. */
 function runInTerminal(...args: Array<string>) {
-	const line = [process.execPath, program, "--no-open", ...args];
-	// `script` makes the terminal, and takes what is typed from a pipe.
-	const script =
-		process.platform === "linux"
-			? ["-qec", line.map((part) => `'${part}'`).join(" "), "/dev/null"]
-			: ["-q", "/dev/null", ...line];
-	const child = spawn("/bin/sh", ["-c", `/bin/cat | exec script "$@"`, "sh", ...script], {
+	const command = startInTerminal({
 		cwd: checkout.folder,
+		args: ["--no-open", ...args],
 		env: environment(),
-		stdio: "pipe",
 	});
-	const command = follow(child);
 	started.push(command);
-	return {
-		...command,
-		/** Answers a question once it's there. */
-		async answer(question: RegExp, typed: string) {
-			await command.printed(question);
-			child.stdin.write(`${typed}\n`);
-		},
-		/** Types Ctrl+C, and waits for the end. */
-		async stop() {
-			child.stdin.write("\u0003");
-			child.stdin.end();
-			await command.ended();
-		},
-	};
+	return command;
 }
 
 /** The first run, which signs in, creates a project and says yes. */

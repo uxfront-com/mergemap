@@ -30,9 +30,9 @@ export interface RunningCommand {
 	/** Everything it has printed, in the order it came. */
 	output(): string;
 	/** Waits until its output has a match, and gives it. It fails once the command has ended. */
-	printed(pattern: RegExp): Promise<RegExpExecArray>;
+	printed(pattern: RegExp, patience?: number): Promise<RegExpExecArray>;
 	/** Waits for the link that opens the review. */
-	link(): Promise<string>;
+	link(patience?: number): Promise<string>;
 	/** Sends a signal, if one is given, and waits for the end. */
 	ended(signal?: NodeJS.Signals): Promise<{ code: number | null; output: string }>;
 }
@@ -46,8 +46,8 @@ export function follow(child: ChildProcess): RunningCommand {
 	const closed = once(child, "close");
 	let isOver = false;
 	void closed.then(() => (isOver = true));
-	const printed = async (pattern: RegExp): Promise<RegExpExecArray> => {
-		const deadline = performance.now() + PATIENCE_MS;
+	const printed = async (pattern: RegExp, patience = PATIENCE_MS): Promise<RegExpExecArray> => {
+		const deadline = performance.now() + patience;
 		for (;;) {
 			// Read first, so what came just before the end still counts.
 			const wasOver = isOver;
@@ -65,7 +65,7 @@ export function follow(child: ChildProcess): RunningCommand {
 		child,
 		output: () => output,
 		printed,
-		link: async () => (await printed(/http:\/\/\S+\/launch\/\S+(?=\r?\n)/))[0],
+		link: async (patience) => (await printed(/http:\/\/\S+\/launch\/\S+(?=\r?\n)/, patience))[0],
 		async ended(signal) {
 			if (signal !== undefined) {
 				child.kill(signal);
@@ -85,6 +85,62 @@ export const startCommand = ({ cwd, args = [], env, folder = commandFolder }: Co
 			stdio: ["ignore", "pipe", "pipe"],
 		}),
 	);
+
+/**
+ * Starts the command in a terminal of its own, so a test can type into it.
+ *
+ * @param nodeOptions What Node gets before the program, like a module to load first.
+ */
+export function startInTerminal({
+	cwd,
+	args = [],
+	env,
+	folder = commandFolder,
+	nodeOptions = [],
+}: CommandOptions & { nodeOptions?: Array<string> }) {
+	const line = [process.execPath, ...nodeOptions, join(folder, "main.mjs"), ...args];
+	// `script` makes the terminal, and takes what is typed from a pipe.
+	const script =
+		process.platform === "linux"
+			? ["-qec", line.map((part) => `'${part}'`).join(" "), "/dev/null"]
+			: ["-q", "/dev/null", ...line];
+	const child = spawn("/bin/sh", ["-c", `/bin/cat | exec script "$@"`, "sh", ...script], {
+		cwd,
+		env,
+		stdio: "pipe",
+		// A group of its own, so a Ctrl+C meant for the test leaves what carries the typing alive.
+		detached: true,
+	});
+	const command = follow(child);
+	return {
+		...command,
+		/** Answers a question once it's there. */
+		async answer(question: RegExp, typed: string) {
+			await command.printed(question);
+			child.stdin.write(`${typed}\n`);
+		},
+		/** Types Ctrl+C, and waits for the end. */
+		async stop() {
+			child.stdin.write("\u0003");
+			child.stdin.end();
+			await command.ended();
+		},
+		/** Ends the terminal at once, and with it the command. It does nothing once both have ended. */
+		kill() {
+			if (child.pid === undefined) {
+				return;
+			}
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch (error) {
+				const isGone = error instanceof Error && "code" in error && error.code === "ESRCH";
+				if (!isGone) {
+					throw error;
+				}
+			}
+		},
+	};
+}
 
 /** An answer, as it came over the wire. */
 export interface Answer {
