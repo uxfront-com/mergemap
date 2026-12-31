@@ -409,6 +409,17 @@ fn a_file_has_the_first_config_that_includes_it() {
     let inherits = alias("one", r#""include": ["nothing"]"#);
     files.push(("tsconfig.json", &inherits));
     assert_leads(&files, "other.ts", &[("@/x", "one/x.ts")]);
+
+    // With no `exclude`, a config leaves out what its build writes.
+    let all = alias("one", r#""references": [{ "path": "./node" }]"#);
+    let all = all.replacen(r#""paths""#, r#""outDir": "./out", "paths""#, 1);
+    let node = alias("two", r#""include": ["../out"]"#);
+    files.extend([
+        ("tsconfig.json", all.as_str()),
+        ("node/tsconfig.json", &node),
+    ]);
+    assert_leads(&files, "other.ts", &[("@/x", "one/x.ts")]);
+    assert_leads(&files, "out/a.ts", &[("@/x", "node/two/x.ts")]);
 }
 
 #[test]
@@ -886,4 +897,128 @@ fn a_build_output_leads_to_a_source_beside_the_package() {
     ];
     let files = [&files[2..], &shared].concat();
     assert_leads(&files, "q/a.ts", &[("p", "p/lib/i.ts")]);
+}
+
+/// Links to the first of these files, then to the next once that one is gone, and so on.
+fn assert_first_wins(others: &[(&str, &str)], from: &str, name: &str, paths: &[&str]) {
+    for at in 0..paths.len() {
+        let files = [others, &empty(&paths[at..])].concat();
+        assert_leads(&files, from, &[(name, paths[at])]);
+    }
+}
+
+#[test]
+fn endings_have_an_order() {
+    let added = [
+        "x.ts", "x.tsx", "x.d.ts", "x.js", "x.jsx", "x.json", "x.vue",
+    ];
+    assert_first_wins(&[], "a.ts", "./x", &added);
+    assert_first_wins(&[], "a.ts", "./x.js", &["x.ts", "x.tsx", "x.d.ts", "x.js"]);
+    assert_first_wins(
+        &[],
+        "a.ts",
+        "./x.jsx",
+        &["x.tsx", "x.ts", "x.d.ts", "x.jsx"],
+    );
+    assert_first_wins(&[], "a.ts", "./x.mjs", &["x.mts", "x.d.mts", "x.mjs"]);
+    assert_first_wins(&[], "a.ts", "./x.cjs", &["x.cts", "x.d.cts", "x.cjs"]);
+}
+
+/// A package that `q/a.ts` can import.
+fn package(settings: &str) -> [(String, String); 2] {
+    let user = r#"{ "devDependencies": { "p": "workspace:*" } }"#;
+    let package = format!(r#"{{ "name": "p", {settings} }}"#);
+    [("q/package.json", user), ("p/package.json", &package)]
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+}
+
+fn assert_package_leads(settings: &str, files: &[(&str, &str)], name: &str, expected: &str) {
+    let package = package(settings);
+    let package = package.each_ref().map(|(path, text)| (&**path, &**text));
+    assert_leads(&[&package, files].concat(), "q/a.ts", &[(name, expected)]);
+}
+
+#[test]
+fn a_package_has_one_main_file() {
+    let settings = r#""main": "main.ts", "module": "module.ts", "source": "source.ts",
+        "typings": "typings.ts", "types": "types.ts""#;
+    let package = package(settings);
+    let package = package.each_ref().map(|(path, text)| (&**path, &**text));
+    let paths = [
+        "p/types.ts",
+        "p/typings.ts",
+        "p/source.ts",
+        "p/module.ts",
+        "p/main.ts",
+        "p/index.ts",
+    ];
+    assert_first_wins(&package, "q/a.ts", "p", &paths);
+}
+
+#[test]
+fn exports_lead_through_the_conditions_of_a_source() {
+    let files = empty(&["p/right.ts", "p/wrong.ts", "p/src/m.mts", "p/src/c.cts"]);
+    for condition in [
+        "types",
+        "source",
+        "import",
+        "require",
+        "node",
+        "module",
+        "development",
+        "default",
+    ] {
+        let exports =
+            format!(r#""exports": {{ "browser": "./wrong.ts", "{condition}": "./right.ts" }}"#);
+        assert_package_leads(&exports, &files, "p", "p/right.ts");
+    }
+    // A target with no `./` is another package.
+    assert_package_leads(r#""exports": "right.ts""#, &files, "p", "?");
+
+    let built = r#""exports": { "./m": "./dist/m.d.mts", "./c": "./dist/c.d.cts" }"#;
+    let config = r#"{ "compilerOptions": { "outDir": "dist" } }"#;
+    let files = [&files[..], &[("p/tsconfig.json", config)]].concat();
+    assert_package_leads(built, &files, "p/m", "p/src/m.mts");
+    assert_package_leads(built, &files, "p/c", "p/src/c.cts");
+
+    // Only the first 100 targets of an entry count.
+    for (gone, expected) in [(99, "p/right.ts"), (100, "?")] {
+        let gone = r#""./gone.ts", "#.repeat(gone);
+        let exports = format!(r#""exports": [{gone}"./right.ts"]"#);
+        assert_package_leads(&exports, &files, "p", expected);
+    }
+}
+
+#[test]
+fn a_package_is_found_by_every_way_to_declare_it() {
+    let files = empty(&["p/index.ts", "p/esm/b.ts"]);
+    let with = |package: &str| {
+        let own = [("p/package.json", r#"{ "name": "p" }"#)];
+        let user = [("q/package.json", package)];
+        assert_leads(
+            &[&files[..], &own, &user].concat(),
+            "q/a.ts",
+            &[("p", "p/index.ts")],
+        );
+    };
+    // One list can name a range that another list says is here.
+    with(r#"{ "dependencies": { "p": "workspace:*" }, "peerDependencies": { "p": "^1.0.0" } }"#);
+    with(r#"{ "dependencies": { "p": "^1.0.0" }, "devDependencies": { "p": "workspace:*" } }"#);
+
+    // `workspaces` can be an object, and one with over 1,000 patterns reads as missing.
+    let members = [
+        ("p/package.json", r#"{ "name": "p" }"#),
+        ("q/package.json", r#"{ "name": "q" }"#),
+    ];
+    for (gone, expected) in [(0, "p/index.ts"), (998, "p/index.ts"), (999, "?")] {
+        let gone = r#""gone", "#.repeat(gone);
+        let root = format!(r#"{{ "workspaces": {{ "packages": [{gone}"p", "q"] }} }}"#);
+        let files = [&files[..], &members, &[("package.json", root.as_str())]].concat();
+        assert_leads(&files, "q/a.ts", &[("p", expected)]);
+    }
+
+    // A `package.json` with no name, as beside a build, is no package of its own.
+    let nested = [("p/esm/package.json", r#"{ "type": "module" }"#)];
+    let files = [&files[..], &members, &nested].concat();
+    assert_leads(&files, "p/esm/a.ts", &[("p", "p/index.ts")]);
 }
