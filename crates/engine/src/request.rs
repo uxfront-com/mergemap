@@ -6,7 +6,7 @@ use std::{
 };
 
 use mergemap_contracts::{
-    AnalyzerMessage, AnalyzerMessageContent, Id, PROTOCOL_VERSION, Side, Text,
+    AnalyzerMessage, AnalyzerMessageContent, Id, ObjectId, PROTOCOL_VERSION, Side, Text,
 };
 use serde_json::{Value, error::Category};
 
@@ -29,11 +29,14 @@ pub struct Limits {
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
 
+/// The bytes of one line, without its line end, in a request and in an answer.
+pub(crate) const LINE_LIMIT: usize = MIB;
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
             // JSON can write one byte as six, so a line has room for any full chunk.
-            line: MIB,
+            line: LINE_LIMIT,
             chunk: 128 * KIB,
             file: 10 * MIB,
             request: 512 * MIB,
@@ -47,6 +50,8 @@ pub(crate) struct SentFile {
     pub id: Id,
     pub side: Side,
     pub path: Text,
+    /// Which text it is: two files with the same blob have the same one.
+    pub blob: ObjectId,
     pub content: Content,
 }
 
@@ -152,6 +157,7 @@ impl<R: BufRead> RequestReader<R> {
                 file_id,
                 side,
                 path,
+                blob,
                 content,
                 ..
             } => {
@@ -166,6 +172,7 @@ impl<R: BufRead> RequestReader<R> {
                     id: file_id,
                     side,
                     path,
+                    blob,
                     content,
                 }))
             }

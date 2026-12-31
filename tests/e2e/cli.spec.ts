@@ -15,7 +15,7 @@ import type { RunningCommand } from "../command";
 // The built `mergemap` command on real repositories, from its link to what the reader shows.
 
 const tabs = ["overview", "review-changes", "findings", "checks", "commits", "activity"];
-const notAnalyzed = "No adapter reads this file.";
+const notAnalyzed = "This file's references aren't linked to other files yet.";
 
 let folders: Array<string> = [];
 let started: Array<RunningCommand> = [];
@@ -161,7 +161,7 @@ function rawDiff({ git, base, head }: Checkout): Array<string> {
 }
 
 test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) => {
-	const moved = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+	const moved = Array.from({ length: 20 }, (_, index) => `line(${index});\n`).join("");
 	const owners = {
 		version: 1,
 		systems: [
@@ -190,7 +190,7 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 			return {
 				"src/added.ts": "added\n",
 				"src/new näme.ts": `${moved}more\n`,
-				"shared.ts": "shared by two\n",
+				"shared.ts": "shared.by(two);\n",
 				"assets/logo.bin": Buffer.from([0, 1, 3]),
 				"notes/plan.unknown": "no adapter\n",
 			};
@@ -217,7 +217,11 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 		const file = files.find(({ fileId }) => fileId === id);
 		const path = file?.newPath ?? file?.oldPath ?? "";
 		await expect(code(page).locator(".diff-path")).toHaveAttribute("title", path);
-		const reason = path === "assets/logo.bin" ? "This file is binary." : notAnalyzed;
+		const reason =
+			{
+				"assets/logo.bin": "This file is binary.",
+				"notes/plan.unknown": "No adapter reads this file.",
+			}[path] ?? notAnalyzed;
 		await expect(code(page)).toContainText(`Not analyzed. ${reason}`);
 		const from = code(page).locator(".diff-moves dd");
 		const paths = file?.status === "renamed" ? [await from.innerText(), path] : [path];

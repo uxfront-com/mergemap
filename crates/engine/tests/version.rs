@@ -1,11 +1,14 @@
 //! The engine's version follows the sources that decide its answers.
 
+#[path = "../../languages/core/fingerprint.rs"]
+mod fingerprint;
 #[path = "../version.rs"]
 mod version;
 
 use std::{fs, path::PathBuf};
 
-use version::{digest, fingerprint};
+use fingerprint::{digest, fingerprint};
+use version::CRATES;
 
 /// A folder with the inputs of the fingerprint, removed when the test ends.
 struct Sources(PathBuf);
@@ -32,7 +35,7 @@ impl Sources {
     }
 
     fn fingerprint(&self) -> String {
-        fingerprint(&self.0).unwrap()
+        fingerprint(&self.0, &CRATES).unwrap()
     }
 }
 
@@ -114,5 +117,5 @@ fn a_file_that_decides_no_answer_leaves_the_fingerprint_alone() {
 fn a_missing_input_is_an_error() {
     let sources = Sources::new("missing");
     fs::remove_file(sources.0.join("Cargo.lock")).unwrap();
-    assert!(fingerprint(&sources.0).is_err());
+    assert!(fingerprint(&sources.0, &CRATES).is_err());
 }

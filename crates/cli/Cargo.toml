@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 mergemap-engine = { path = "../engine" }
 mergemap-language-core = { path = "../languages/core" }
+mergemap-language-typescript = { path = "../languages/typescript" }
 
 [dev-dependencies]
 mergemap-contracts = { path = "../contracts" }

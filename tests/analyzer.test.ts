@@ -120,7 +120,7 @@ test(
 		);
 		expect(analysis.messages.at(-1)).toMatchObject({
 			type: "complete",
-			analyzers: [{ id: "mergemap-engine" }],
+			analyzers: [{ id: "mergemap-engine" }, { id: "typescript" }],
 		});
 		expect(analysis).toMatchObject({ leftOut: 0, log: "" });
 	},
@@ -156,6 +156,21 @@ test(
 	},
 );
 
+test("the line limit: facts over 1 MiB come whole", { timeout: TIME_LIMIT }, async () => {
+	const calls = 50_000;
+	const analysis = await analyze({
+		...requestOf(1),
+		read: async () => ({ content: "text", text: "f();\n".repeat(calls) }),
+	});
+	const facts = analysis.messages.filter((message) => message.type === "facts");
+	expect(JSON.stringify(facts).length).toBeGreaterThan(MIB);
+	expect(facts.flatMap(({ references }) => references.map(({ span }) => span.start))).toEqual(
+		Array.from({ length: calls }, (_, index) => index * "f();\n".length),
+	);
+	expect(covered(analysis)).toEqual([{ file: "new file_0", reason: "" }]);
+	expect(analysis.messages.at(-1)?.type).toBe("complete");
+});
+
 test("the file limit: 200,000 files each get an answer", { timeout: TIME_LIMIT }, async () => {
 	const files = Array.from({ length: 200_001 }, (_, index) => fileAt(index));
 	const analysis = await analyze({
@@ -165,7 +180,8 @@ test("the file limit: 200,000 files each get an answer", { timeout: TIME_LIMIT }
 		read: async () => ({ content: "text", text: "" }),
 	});
 	expect(analysis.leftOut).toBe(1);
-	expect(analysis.messages).toHaveLength(200_001);
+	// The facts and the coverage of each file, then the end.
+	expect(analysis.messages).toHaveLength(400_001);
 });
 
 test.each([

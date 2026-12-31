@@ -35,7 +35,13 @@ export function dependenciesNote(
 			? "Dependencies weren't analyzed."
 			: "Some files weren't analyzed, so there may be more dependencies.";
 	}
-	return shown === 0 ? "No dependencies" : undefined;
+	if (shown > 0) {
+		return undefined;
+	}
+	// A file that wasn't analyzed may use this place, wherever it is.
+	return missing.size > 0
+		? "No dependencies found in the files that were analyzed."
+		: "No dependencies";
 }
 
 /**

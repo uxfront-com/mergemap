@@ -1,7 +1,8 @@
 //! Answering one request over a pair of streams, and stopping when it's cancelled.
 //!
-//! One thread reads and one analyzes, so a `cancel` is read at once, whatever an adapter does.
-//! The caller's thread waits for whichever ends the request first.
+//! One thread reads the request and another analyzes it, with a few helpers of its own, so a
+//! `cancel` is read at once, whatever an adapter does. The caller's thread waits for whichever ends
+//! the request first.
 
 use std::{
     fmt,

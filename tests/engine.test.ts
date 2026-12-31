@@ -59,24 +59,39 @@ test("the engine answers a request in messages of the contract", { timeout: buil
 	expect(stderr).toBe("");
 	expect(status).toBe(0);
 	expect(results).toEqual([
+		{
+			ok: true,
+			value: expect.objectContaining({
+				type: "facts",
+				...request,
+				...file,
+				// The accent takes two bytes.
+				declarations: [{ name: "a", kind: "value", span: { start: 13, end: 21 } }],
+			}),
+		},
 		{ ok: true, value: expect.objectContaining({ type: "coverage", ...request, side: "new" }) },
 		{ ok: true, value: expect.objectContaining({ type: "complete", ...request }) },
 	]);
 });
 
-test("the engine's version follows its sources", { timeout: buildTime }, () => {
-	const { results } = answerTo(messages);
-	expect(results.at(-1)).toEqual({
-		ok: true,
-		value: {
-			type: "complete",
-			...request,
-			analyzers: [
-				{ id: "mergemap-engine", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
-			],
-		},
-	});
-});
+test(
+	"the versions of the engine and its adapter follow their sources",
+	{ timeout: buildTime },
+	() => {
+		const { results } = answerTo(messages);
+		expect(results.at(-1)).toEqual({
+			ok: true,
+			value: {
+				type: "complete",
+				...request,
+				analyzers: [
+					{ id: "mergemap-engine", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
+					{ id: "typescript", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
+				],
+			},
+		});
+	},
+);
 
 test(
 	"the engine refuses a cut request in a message of the contract",

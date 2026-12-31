@@ -1,6 +1,7 @@
 //! What a language adapter implements, and the types that cross between it and the engine.
 //!
-//! The engine calls [`LanguageAnalyzer::extract`] once for each file an adapter claims, then
+//! The engine calls [`LanguageAnalyzer::extract`] once for each text of the files an adapter
+//! claims, and shares the result between files with the same blob and kind. Then it calls
 //! [`LanguageAnalyzer::resolve`] once for each side of the comparison. An adapter reads only what
 //! it's handed. It opens no file, starts no process and writes nothing to standard output.
 
