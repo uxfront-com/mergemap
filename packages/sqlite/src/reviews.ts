@@ -43,6 +43,8 @@ export interface DraftStore {
 	list(scope: MarkScope): Promise<Array<CommentDraft>>;
 	/** Keeps the draft of its place, over the one that was there. A blank body removes it. */
 	keep(scope: MarkScope, draft: CommentDraft): Promise<void>;
+	/** How many drafts there are, on every review. */
+	count(): Promise<number>;
 }
 
 /** The reviews kept in an open `log.sqlite`. */
@@ -166,5 +168,9 @@ export function draftStore(file: DatabaseFile): DraftStore {
 					.run(reviewId, reviewerId, comparisonId, place, JSON.stringify({ anchor, body }));
 			});
 		},
+		count: () =>
+			file.run((database) =>
+				Number(database.prepare("SELECT count(*) AS drafts FROM drafts").get()?.drafts),
+			),
 	};
 }

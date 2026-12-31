@@ -9,6 +9,13 @@ const SHORTEST_MS = 100;
 const inSeconds = (ms: number): string =>
 	ms < SHORTEST_MS ? "less than 0.1 s" : `${(ms / MS_PER_SECOND).toFixed(1)} s`;
 
+/** The moment a number of seconds after `now`, as a person reads it. */
+export const untilWhen = (now: number, seconds: number): string =>
+	new Date(now + seconds * MS_PER_SECOND).toLocaleString("en", {
+		dateStyle: "long",
+		timeStyle: "short",
+	});
+
 /**
  * Times one run, from the moment it's called. What the page reports leaves out the wait between
  * the link and its first use, which is the reviewer's and not the command's.

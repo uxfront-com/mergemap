@@ -242,3 +242,11 @@ test("C14: clearing the snapshots leaves the reviews, and erase removes them and
 	const bytes = Object.values(filesIn(workspaceFolder(directory)));
 	expect(bytes.some((content) => content.includes(SECRET))).toBe(false);
 });
+
+test("C14: counts the drafts of every review", async () => {
+	const { drafts } = await open();
+	expect(await drafts.count()).toBe(0);
+	await drafts.keep(scope, { anchor: wholeFile, body: "Why?" });
+	await drafts.keep({ ...scope, reviewId: "rev_2" }, { anchor: wholeFile, body: "How?" });
+	expect(await drafts.count()).toBe(2);
+});

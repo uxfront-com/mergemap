@@ -4,7 +4,10 @@ import type { SnapshotManifest } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
 import type { LocalStore } from "@mergemap/sqlite";
 
-/** The one person who calls the host. Their account and workspace go by this name too. */
+/**
+ * The one person who calls the host: whoever the store's folder belongs to. While nobody is signed
+ * in, the account and the workspace go by this name too.
+ */
 export const LOCAL = "local";
 
 /** The review a run opened, at the snapshot it opened. */

@@ -232,6 +232,14 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 	};
 }
 
+/** Whether an open `log.sqlite` has a row in any of its tables. */
+export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
+	file.run((database) =>
+		["operations", "marks", "events", "drafts", "reviews"].some(
+			(table) => database.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() !== undefined,
+		),
+	);
+
 /**
  * Removes every mark, event, draft and action, and which snapshot each review is at. Their text stays on the disk until the file is scrubbed.
  *

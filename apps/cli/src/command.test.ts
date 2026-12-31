@@ -12,7 +12,7 @@ import { findOpener, openBrowser } from "./browser";
 import { dataFolder } from "./data-folder";
 import { CommandError, messageOf } from "./error";
 import { isOwn, isPrefetch, isSecret, newSecret } from "./guard";
-import { readOptions } from "./options";
+import { readCommand, readOptions } from "./options";
 import { complain, printable, say } from "./terminal";
 import { startTimes } from "./times";
 
@@ -30,6 +30,24 @@ test("C1: reads the arguments, and says how to use the ones it takes", () => {
 	for (const wrong of [["--targt", "main"], ["main"], ["--target"], ["--no-open=1"]]) {
 		expect(() => readOptions(wrong)).toThrow(CommandError);
 		expect(() => readOptions(wrong)).toThrow("Usage: mergemap");
+	}
+});
+
+test("C1: reads the two account commands, and leaves every other line to a review", () => {
+	expect(readCommand([])).toEqual({ name: "review", options: readOptions([]) });
+	expect(readCommand(["sign-in"])).toEqual({ name: "sign-in", open: true });
+	expect(readCommand(["sign-in", "--no-open"])).toEqual({ name: "sign-in", open: false });
+	expect(readCommand(["sign-out"])).toEqual({ name: "sign-out", discardUnsent: false });
+	const discarding = ["sign-out", "--discard-unsent"];
+	expect(readCommand(discarding)).toEqual({ name: "sign-out", discardUnsent: true });
+	for (const wrong of [
+		["sign-in", "--discard-unsent"],
+		["sign-in", "ada"],
+		["sign-out", "--no-open"],
+		["--no-open", "sign-in"],
+		["signin"],
+	]) {
+		expect(() => readCommand(wrong)).toThrow("mergemap sign-out [--discard-unsent]");
 	}
 });
 

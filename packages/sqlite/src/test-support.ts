@@ -26,6 +26,13 @@ export const locationIn = (directory: string): StoreLocation => ({
 	workspaceId: "workspace_1",
 });
 
+/** Where a test moves the store of `locationIn` to. */
+export const movedLocationIn = (directory: string): StoreLocation => ({
+	directory,
+	accountId: "account_2",
+	workspaceId: "workspace_2",
+});
+
 /** The folder of the only workspace under a directory. */
 export function workspaceFolder(directory: string): string {
 	const [name = ""] = readdirSync(directory);
