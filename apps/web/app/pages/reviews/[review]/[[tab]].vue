@@ -191,9 +191,9 @@ watch(
 				<RouterLink class="home" to="/" @focus="onHomeFocus">Mergemap</RouterLink>
 				<div ref="title" class="top-title">
 					<h1>{{ review?.title ?? selection.address.reviewId }}</h1>
-					<span ref="opener">
+					<!-- Hidden, it keeps its room, so the title never wraps anew as the header folds. -->
+					<span ref="opener" class="top-opener" :class="{ 'is-offered': isFolded }">
 						<UiButton
-							v-if="isFolded"
 							label="Show the full header"
 							title="Show the full header"
 							variant="quiet"

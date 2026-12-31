@@ -69,6 +69,11 @@ a {
 	min-inline-size: 0;
 }
 
+/* Only a header that folds offers to open again. */
+.top-opener {
+	display: none;
+}
+
 .top h1 {
 	color: var(--ui--base--text);
 	font-size: 1rem;
@@ -325,6 +330,15 @@ dialog {
 		flex-basis: 100%;
 		order: 1;
 		justify-content: space-between;
+	}
+
+	.top-opener {
+		display: block;
+		flex-shrink: 0;
+	}
+
+	.top-opener:not(.is-offered) {
+		visibility: hidden;
 	}
 }
 
