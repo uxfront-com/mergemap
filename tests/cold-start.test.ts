@@ -118,6 +118,12 @@ describe("C2: the pin", () => {
 			);
 		}
 
+		// Merged with its own commits, it's in its target, and still starts at the same commit.
+		const merge = there.commit({ "a.ts": "2\n", "b.ts": "3\n" }, later, head);
+		there.git("update-ref", "refs/heads/main", there.commit({ "a.ts": "4\n" }, merge));
+		const merged = join(temporaryFolder(), "merged.git");
+		expect(() => fetchSource(merged, pinned, there.folder)).not.toThrow();
+
 		const checkout = join(temporaryFolder(), "checkout");
 		checkOut(folder, checkout, pinned);
 		const read = (...args: Array<string>) => there.git("-C", checkout, ...args);

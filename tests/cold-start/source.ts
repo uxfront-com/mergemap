@@ -17,6 +17,21 @@ export const git = (folder: string, ...args: Array<string>): string =>
 		maxBuffer: 2 ** 28,
 	}).toString();
 
+/** The commit that the fetched pull request starts from. */
+function baseOf(folder: string): string {
+	// A pull request merged with its own commits is part of its target now, so it's compared with
+	// the target from before the merge.
+	const since = git(
+		folder,
+		"rev-list",
+		"--first-parent",
+		"--ancestry-path",
+		`${HEAD_REF}..${TARGET_REF}`,
+	);
+	const merge = since.trim().split("\n").at(-1);
+	return git(folder, "merge-base", merge ? `${merge}^1` : TARGET_REF, HEAD_REF).trim();
+}
+
 /**
  * Fetches the pull request into a bare repository, once, and holds it to the pin each time.
  *
@@ -39,7 +54,7 @@ export function fetchSource(folder: string, pinned: Case, address: string): void
 		);
 	}
 	const problems = pinProblems(pinned, {
-		base: git(folder, "merge-base", TARGET_REF, HEAD_REF).trim(),
+		base: baseOf(folder),
 		head: git(folder, "rev-parse", HEAD_REF).trim(),
 	});
 	if (problems.length > 0) {

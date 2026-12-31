@@ -266,6 +266,8 @@ const linesOf = (path: string): Array<string> =>
 /** Each host once, with this machine's own under one name. */
 const hostsIn = (reached: Array<string>): Array<string> =>
 	[...new Set(reached.map((host) => (host === "::1" ? "localhost" : host)))].sort();
+const messageOf = (error: unknown): string =>
+	error instanceof Error ? error.message : String(error);
 const equalOr = (problems: Array<string>) => (problems.length === 0 ? "equal" : problems);
 
 /** Everything on the page once the clock has stopped, each part held to what Git says. */
@@ -452,13 +454,18 @@ export async function playRun(stage: Stage, number: number, video?: string): Pro
 			...errors,
 		);
 	} catch (error) {
-		run.failures.push(error instanceof Error ? error.message : String(error));
+		run.failures.push(messageOf(error));
 		run.hosts.command = hostsIn(linesOf(hosts));
 	} finally {
-		const recording = video === undefined ? undefined : context?.pages()[0]?.video();
-		await context?.close();
-		if (video !== undefined && recording) {
-			await recording.saveAs(video);
+		try {
+			// The file is whole only once the context is closed.
+			const recording = context?.pages()[0]?.video();
+			await context?.close();
+			if (video !== undefined && recording) {
+				copyFileSync(await recording.path(), video);
+			}
+		} catch (error) {
+			run.failures.push(messageOf(error));
 		}
 		if (command !== undefined) {
 			await endCommand(command);
