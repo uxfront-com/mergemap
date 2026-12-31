@@ -121,6 +121,12 @@ function linksOf(old: Map<string, Sighting>, new_: Map<string, Sighting>): Array
 	return [...links, ...[...unmatched.values()].flat().map((sighting) => ({ old: sighting }))];
 }
 
+const placeOf = ({ start, end }: ByteSpan): string => `${start}:${end}`;
+const nameOf = ({ kind, name }: Reference): string => `${kind} ${name}`;
+/** What one adapter's facts of a file are found by. */
+const factsKey = (producerId: string, fileId: string): string =>
+	JSON.stringify([producerId, fileId]);
+
 /** Whether an adapter linked a file's references, at least in part. */
 const isLinked = (file: Capabilities | undefined): file is Capabilities =>
 	file !== undefined && file.semantics.status !== "unavailable";
@@ -136,19 +142,16 @@ function headConfirms(
 	baseOnly: Array<Sighting>,
 ): (sighting: Sighting) => boolean {
 	const sources = new Set(baseOnly.map(({ edge }) => edge.sourceFileId));
-	const keyOf = (producerId: string, fileId: string) => JSON.stringify([producerId, fileId]);
 	const factsOf = {
 		old: new Map<string, Array<FactsMessage>>(),
 		new: new Map<string, Array<FactsMessage>>(),
 	};
 	for (const message of facts.filter(({ fileId }) => sources.has(fileId))) {
-		const key = keyOf(message.producer.id, message.fileId);
+		const key = factsKey(message.producer.id, message.fileId);
 		const known = factsOf[message.side].get(key) ?? [];
 		factsOf[message.side].set(key, known);
 		known.push(message);
 	}
-	const placeOf = ({ start, end }: ByteSpan) => `${start}:${end}`;
-	const nameOf = ({ kind, name }: Reference) => `${kind} ${name}`;
 
 	return ({ edge, spans }) => {
 		if (findFile("new", edge.sourceFileId) === undefined) {
@@ -158,7 +161,7 @@ function headConfirms(
 		if (!isLinked(head)) {
 			return false;
 		}
-		const key = keyOf(edge.producer.id, edge.sourceFileId);
+		const key = factsKey(edge.producer.id, edge.sourceFileId);
 		const places = new Set(spans.map(placeOf));
 		const names = new Set(
 			(factsOf.old.get(key) ?? []).flatMap(({ references }) =>
