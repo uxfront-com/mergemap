@@ -109,7 +109,7 @@ function declarationsBy(declarations: Array<Declaration>): (name: string) => Loo
 	}
 
 	/** The declarations of a name right in a scope, or else the ones in a single place below it. */
-	const lookUp = (name: string, scope?: Declared): Lookup => {
+	const scan = (name: string, scope: Declared | undefined): Lookup => {
 		const outermost: Array<Declared> = [];
 		for (const declared of byName.get(name) ?? []) {
 			const last = outermost.at(-1);
@@ -129,6 +129,15 @@ function declarationsBy(declarations: Array<Declaration>): (name: string) => Loo
 			return "several";
 		}
 		return found.length > MAX_DECLARATIONS ? "too-many" : found;
+	};
+	/** What was found in each scope, so many citations of one name scan its declarations once. */
+	const known = new Map<Declared | undefined, Map<string, Lookup>>();
+	const lookUp = (name: string, scope?: Declared): Lookup => {
+		const inScope = known.get(scope) ?? new Map<string, Lookup>();
+		known.set(scope, inScope);
+		const found = inScope.get(name) ?? scan(name, scope);
+		inScope.set(name, found);
+		return found;
 	};
 
 	return (name) => {

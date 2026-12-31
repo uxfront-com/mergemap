@@ -525,6 +525,26 @@ test("2,000 citations are read in a revision, and each description past that is 
 	);
 });
 
+test("many citations of a name with many declarations stay quick to look up", async () => {
+	const file = "x".repeat(1_000_500);
+	const text = Array.from({ length: 1999 }, (_, index) => `[x](/a.ts#a.b.c${index})`).join("\n\n");
+	const names: Declares["names"] = [
+		...Array.from({ length: 20 }, (_, n) => ["a", n * 10, n * 10 + 5] as [string, number, number]),
+		...Array.from(
+			{ length: 100_000 },
+			(_, n) => ["b", 500 + n * 10, 505 + n * 10] as [string, number, number],
+		),
+	];
+	const start = performance.now();
+	const { problems } = await compare(
+		{ "a.ts": file },
+		{ "a.ts": file, [path]: jobs(text) },
+		{ at: "a.ts", side: "new", names },
+	);
+	expect(performance.now() - start).toBeLessThan(3000);
+	expect(problems).toHaveLength(1999);
+}, 60_000);
+
 const section = (fields: Partial<DescribedSection>) => ({
 	id: "retries",
 	scope: "subsystem" as const,
