@@ -3,7 +3,7 @@
 //! They visit every node once with a cursor, and never recurse: a tree can be as deep as its file
 //! is long. A Tree-sitter query would leave matches out of a deep file without a word.
 
-use std::{cmp::Reverse, ops::Range};
+use std::ops::Range;
 
 use mergemap_language_core::{
     ByteSpan, Declaration, DeclarationKind, Reference, ReferenceKind, Text,
@@ -54,13 +54,12 @@ impl Findings {
         }
     }
 
-    /// Puts everything in the order of its place in the file, and what holds another before it.
+    /// Puts everything in the order it starts in, since a call's name can come after the calls in its
+    /// callee, and a component's own gap is found before its scripts are read.
     pub fn sort(&mut self) {
-        // A span's own order compares the ends first.
-        let place = |span: ByteSpan| (span.start, Reverse(span.end));
-        self.declarations.sort_by_key(|it| place(it.span));
-        self.references.sort_by_key(|it| place(it.span));
-        self.unread.sort_by_key(|span| place(*span));
+        self.declarations.sort_by_key(|it| it.span.start);
+        self.references.sort_by_key(|it| it.span.start);
+        self.unread.sort_by_key(|span| span.start);
     }
 }
 

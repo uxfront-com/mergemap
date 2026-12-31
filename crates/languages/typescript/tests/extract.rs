@@ -120,6 +120,7 @@ const one = 1, two = 2;
 let empty: string;
 declare let declared: string;
 const { a: renamed, b, c: { d }, ...rest } = one;
+const { length } = () => {};
 const [first, , [second = 1], { third = 2 }, ...others] = [];
 if (one) { const block = 1; }
 for (const loop of []) {}
@@ -205,6 +206,7 @@ export default () => {};
         (Value, "b", "{ a: renamed, b, c: { d }, ...rest } = one"),
         (Value, "d", "{ a: renamed, b, c: { d }, ...rest } = one"),
         (Value, "rest", "{ a: renamed, b, c: { d }, ...rest } = one"),
+        (Value, "length", "{ length } = () => {}"),
         (
             Value,
             "first",
@@ -576,7 +578,7 @@ fn reads_both_scripts_of_a_component() {
   <div title=\"</template>\" :class=\"a > b\"><template #slot><p>é</p></template></div>\r
   <script>inTemplate()</script>\r
 </template>\r
-<docs><script>inDocs()</script></docs>\r
+<docs></docsy><script>inDocs()</script></docs>\r
 <script lang=\"ts\">\r
 import first from \"./first\";\r
 export const shared: string = first(\"é🦀\");\r
@@ -731,6 +733,14 @@ fn a_file_with_an_error_keeps_the_facts_around_it() {
         "The parser couldn't read 2 parts of this file. This is the first."
     );
     assert_eq!(twice.diagnostics[0].span, Some(place));
+}
+
+#[test]
+fn a_file_that_ends_too_early_is_never_available() {
+    // The parser makes up the brace, so the tree has no error in it.
+    let extraction = extract("ts", "function a() { one();").unwrap();
+    assert_eq!(extraction.facts.references.len(), 1);
+    assert!(matches!(syntax(&extraction), Capability::Partial(_)));
 }
 
 #[test]
