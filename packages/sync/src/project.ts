@@ -14,7 +14,7 @@ import type {
 	ReviewEventRequest,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { behaviorDigest, patchDigest } from "@mergemap/review";
+import { behaviorDigest, patchDigest, standIns } from "@mergemap/review";
 import { snapshotIdOf } from "@mergemap/snapshot";
 
 import type { DataPolicy } from "./policy";
@@ -212,7 +212,7 @@ function projectPaths(
 	if (reason === undefined) {
 		return { oldPath, newPath };
 	}
-	const standIn = `withheld/file-${position}`;
+	const standIn = standIns.file(position);
 	const isMoved = oldPath !== null && newPath !== null && oldPath !== newPath;
 	const replace = (path: string | null, field: string, by: string): string | null => {
 		if (path === null) {
@@ -222,7 +222,7 @@ function projectPaths(
 		return by;
 	};
 	return {
-		oldPath: replace(oldPath, "file.oldPath", isMoved ? `${standIn}-old` : standIn),
+		oldPath: replace(oldPath, "file.oldPath", isMoved ? standIns.file(position, "old") : standIn),
 		newPath: replace(newPath, "file.newPath", standIn),
 	};
 }
@@ -274,22 +274,22 @@ async function buildManifest(
 	// An ID holds a folder or a name of `codespace.json`, so it's checked as a name is.
 	const systemIds = new Map<string, string>();
 	const systems = manifest.systems.map(({ id, name }, index) => {
-		const standIn = `withheld-system-${index + 1}`;
+		const standIn = standIns.systemId(index + 1);
 		const sentId = keeper.text("name", id, standIn, "system.id", standIn);
 		systemIds.set(id, sentId);
 		return {
 			id: sentId,
-			name: keeper.text("name", name, `Withheld system ${index + 1}`, "system.name", standIn),
+			name: keeper.text("name", name, standIns.systemName(index + 1), "system.name", standIn),
 		};
 	});
 	const subsystemIds = new Map<string, string>();
 	const subsystems = manifest.subsystems.map(({ id, name, systemId }, index) => {
-		const standIn = `withheld-subsystem-${index + 1}`;
+		const standIn = standIns.subsystemId(index + 1);
 		const sentId = keeper.text("name", id, standIn, "subsystem.id", standIn);
 		subsystemIds.set(id, sentId);
 		return {
 			id: sentId,
-			name: keeper.text("name", name, `Withheld subsystem ${index + 1}`, "subsystem.name", standIn),
+			name: keeper.text("name", name, standIns.subsystemName(index + 1), "subsystem.name", standIn),
 			systemId: valueIn(systemIds, systemId, "unusable-snapshot"),
 		};
 	});
@@ -326,7 +326,7 @@ async function buildManifest(
 		path: keeper.text(
 			"path",
 			path,
-			`withheld/file-${files.length + index + 1}`,
+			standIns.file(files.length + index + 1),
 			"unchangedFile.path",
 			fileId,
 		),
@@ -350,7 +350,7 @@ async function buildManifest(
 							reference: keeper.text(
 								"reference",
 								target.reference,
-								"withheld-reference",
+								standIns.reference,
 								"edge.target.reference",
 								id,
 							),
@@ -376,7 +376,7 @@ async function buildManifest(
 			};
 		}
 		roots += 1;
-		const standIn = `withheld/root-${roots}`;
+		const standIn = standIns.root(roots);
 		return {
 			scope: {
 				kind: "root",

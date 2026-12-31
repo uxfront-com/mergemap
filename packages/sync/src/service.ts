@@ -1,5 +1,5 @@
 import type { EventsAnswer } from "@mergemap/api";
-import { requestsTo, reviewClient } from "@mergemap/api/client";
+import { requestsTo, reviewClient, waitOf } from "@mergemap/api/client";
 import type { Fetch, ReviewClient } from "@mergemap/api/client";
 import { validate } from "@mergemap/contracts";
 import type {
@@ -14,8 +14,6 @@ const API = "/api/v1";
 const TIME_LIMIT_MS = 10_000;
 /** A completion carries the whole manifest, which can be some megabytes. */
 const COMPLETION_LIMIT_MS = 60_000;
-/** The longest wait the service can ask for, about 23 days. A timer takes no longer one. */
-const LONGEST_WAIT_S = 2_000_000;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_CONFLICT = 409;
 const HTTP_TOO_MANY = 429;
@@ -86,12 +84,6 @@ export interface SyncService {
 	/** Posts a document, and gives the answer's. */
 	post(path: Array<string>, body: RequestBody, timeLimit?: number): Promise<Answer>;
 	reviews: ReviewClient;
-}
-
-/** The wait an answer asks for, or nothing when it asks for none in seconds. */
-function waitOf(response: Response): number | undefined {
-	const wait = Number(response.headers.get("retry-after") ?? undefined);
-	return Number.isInteger(wait) && wait > 0 && wait <= LONGEST_WAIT_S ? wait : undefined;
 }
 
 /** Whether a text is a JSON object or list, so its fields can be asked for. */

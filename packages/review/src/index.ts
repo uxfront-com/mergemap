@@ -20,5 +20,7 @@ export type {
 	MarkTransaction,
 	SourceProvider,
 } from "./ports";
+export { readStandIn, standIns } from "./stand-ins";
+export type { StandIn } from "./stand-ins";
 export { traceOrder } from "./trace";
 export type { Trace, TraceInput } from "./trace";

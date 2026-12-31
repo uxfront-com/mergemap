@@ -2,7 +2,7 @@ import { readSnapshotManifest } from "@mergemap/contracts";
 import type { ReviewEvent, ReviewMark } from "@mergemap/contracts";
 import type { MarkScope, MarkStore } from "@mergemap/review";
 
-import type { ReviewHost, ReviewTransaction } from "./host";
+import type { ReviewBinding, ReviewHost, ReviewTransaction } from "./host";
 import type { MadeUpReview } from "./made-up-review";
 
 /** One of the two users of the made-up host. A request names its user in the `x-user` header. */
@@ -19,6 +19,8 @@ export const headersOf = (id: MemoryUser["id"]) => ({ "x-user": id });
 export interface MemoryReview extends Omit<MadeUpReview, "manifest"> {
 	/** Read as a saved document is, so it may be one of another version of the contract. */
 	manifest: { snapshotId: string };
+	/** What the review is under, for a host that stands for a shared service. */
+	binding?: ReviewBinding;
 	/** Who may see the review. Everyone, by default. */
 	viewerIds?: Array<MemoryUser["id"]>;
 }
@@ -97,6 +99,7 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 			const scope = { reviewId, reviewerId: viewer.id, comparisonId: manifest.comparison.id };
 			return {
 				manifest,
+				binding: review.binding,
 				title: review.title,
 				checks: [],
 				commits: null,
