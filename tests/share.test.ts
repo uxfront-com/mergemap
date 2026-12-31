@@ -208,7 +208,7 @@ test("C1: one run in a terminal signs in and shares", { timeout: TIME_LIMIT }, a
 		"Never sent: source files",
 		"Share this review",
 		"Open the review:",
-		"Under structured-evidence, 3 items of this review are withheld:",
+		"Under structured-evidence, 4 items of this review are withheld:",
 		"The review is shared.",
 	].map((text) => command.output().indexOf(text));
 	expect(places, command.output()).toEqual([...places].sort((a, b) => a - b));
