@@ -39,7 +39,6 @@ export interface DraftRequest {
 /** A file on one side of the comparison. */
 export interface DraftFile extends SideFile {
 	side: Side;
-	changed: boolean;
 	/** Whether a changed file's text is all here, or why it isn't. Nothing for an unchanged file. */
 	patch?: FileChange["patch"];
 }
@@ -47,8 +46,10 @@ export interface DraftFile extends SideFile {
 /** A comparison that is read and waits for its analysis. */
 export interface SnapshotDraft {
 	/**
-	 * Every file of both revisions, changed ones first: what the engine is asked about. A renamed
-	 * file has the ID of its new path on both sides. An unchanged submodule isn't here.
+	 * Every file of both revisions: what the engine is asked about. The changed ones come first,
+	 * then the others from the smallest on, since a request can be too small for every text and a
+	 * file that configures many others is small. A renamed file has the ID of its new path on both
+	 * sides. An unchanged submodule isn't here.
 	 */
 	files: Array<DraftFile>;
 	/** Each behavior description that isn't used, in one sentence with its path and the reason. */
@@ -56,7 +57,8 @@ export interface SnapshotDraft {
 	/**
 	 * Assembles the snapshot from the engine's answer and saves it with its patches and its behavior
 	 * changes. An error leaves what was saved before as it was. The changes and the diagnostics come
-	 * back apart, since the manifest has no place for them.
+	 * back apart, since the manifest has no place for them. So does `leftOutLinks`: how many links
+	 * between unchanged files the change affects beyond those the manifest holds.
 	 *
 	 * @throws SnapshotError when the answer isn't whole, or points where the comparison has nothing.
 	 */
@@ -67,6 +69,7 @@ export interface SnapshotDraft {
 		manifest: SnapshotManifest;
 		behaviorChanges: Array<BehaviorChange>;
 		diagnostics: Array<DiagnosticMessage>;
+		leftOutLinks: number;
 	}>;
 }
 
@@ -161,6 +164,7 @@ export async function openDraft(
 		// A file of the head that didn't change is the same file on the base.
 		...headTree
 			.filter(({ path, mode }) => mode !== SUBMODULE_MODE && !changedPaths.has(path))
+			.sort((a, b) => a.size - b.size)
 			.flatMap(({ path, blob }) => {
 				const shared = { fileId: fileIdOf(path), path, blob, changed: false };
 				return [
@@ -178,7 +182,8 @@ export async function openDraft(
 		files,
 		descriptionProblems: behavior.problems,
 		async finish(messages, snapshots) {
-			const { facts, coverage, diagnostics, analyzers } = await readAnswer(messages);
+			const answer = await readAnswer(messages);
+			const { coverage, diagnostics, analyzers } = answer;
 			const comparison: Comparison = {
 				id: comparisonIdOf(repositoryId, revisions),
 				repositoryId,
@@ -192,8 +197,11 @@ export async function openDraft(
 				configurationVersion: configurationVersionOf(owners.base.blob, owners.head.blob),
 				schemaVersion: SCHEMA_VERSION,
 			};
-			const edges = await assembleEdges(repository, comparison.id, facts, (side, fileId) =>
-				bySide[side].get(fileId),
+			const { edges, leftOut } = await assembleEdges(
+				repository,
+				comparison.id,
+				answer,
+				(side, fileId) => bySide[side].get(fileId),
 			);
 
 			// An anchor's file is the source of its edge, so the two ends are all an edge refers to.
@@ -244,7 +252,12 @@ export async function openDraft(
 				evidenceIds: [],
 			};
 			await snapshots.save(manifest, patches.texts, behavior.changes);
-			return { manifest, behaviorChanges: behavior.changes, diagnostics };
+			return {
+				manifest,
+				behaviorChanges: behavior.changes,
+				diagnostics,
+				leftOutLinks: leftOut,
+			};
 		},
 	};
 }

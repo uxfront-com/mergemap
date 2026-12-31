@@ -51,11 +51,21 @@ export const failed: AnalyzerMessage = {
 	message: "It ran out of memory.",
 };
 
-/** A whole answer about a draft: coverage of every file, and what a test adds. */
-export const answerTo = (
+/** A whole answer about a draft: what a test adds, and coverage of every other file. */
+export function answerTo(
 	{ files }: SnapshotDraft,
 	...found: Array<AnalyzerMessage>
-): Array<AnalyzerMessage> => [...found, ...files.map((file) => coverageOf(file)), complete()];
+): Array<AnalyzerMessage> {
+	const covered = new Set(
+		found.flatMap((message) =>
+			message.type === "coverage" && message.coverage.scope.kind === "file"
+				? [`${message.side} ${message.coverage.scope.fileId}`]
+				: [],
+		),
+	);
+	const others = files.filter(({ side, fileId }) => !covered.has(`${side} ${fileId}`));
+	return [...found, ...others.map((file) => coverageOf(file)), complete()];
+}
 
 /** The one file at a path of a side. */
 export function fileAt(draft: SnapshotDraft, side: DraftFile["side"], path: string): DraftFile {
