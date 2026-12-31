@@ -1,0 +1,471 @@
+import { createHash } from "node:crypto";
+
+import { reviewRoutes } from "@mergemap/api";
+import type { Fetch } from "@mergemap/api/client";
+import { madeUpReview } from "@mergemap/api/made-up-review";
+import { headersOf, memoryHost } from "@mergemap/api/memory-host";
+import type { MemoryUser } from "@mergemap/api/memory-host";
+import { readSnapshotManifest, SCHEMA_VERSION } from "@mergemap/contracts";
+import type {
+	Anchor,
+	Capabilities,
+	Comparison,
+	FileChange,
+	ReviewAction,
+	ReviewEvent,
+	SnapshotManifest,
+} from "@mergemap/contracts";
+import { patchDigest } from "@mergemap/review";
+import type { LocalStore, StoreLocation } from "@mergemap/sqlite";
+import { Hono } from "hono";
+
+import { connectSync, pinPullRequest } from "./service";
+import type { Pinned, SyncService } from "./service";
+import { syncReview } from "./sync";
+import type { Item } from "./sync";
+
+// The part of the test support that needs no Vitest, so a child process can use it too.
+
+export const ORIGIN = "https://service.test";
+export const LOCAL_REVIEW = "rev_local";
+export const HOSTED_REVIEW = "hosted_1";
+export const credentials = { user_1: "credential.one", user_2: "credential.two" };
+export const pull = { projectId: "project_1", projectRepositoryId: "binding_1", pullNumber: 1 };
+
+/** The store of one account in a folder. */
+export const locationIn = (directory: string): StoreLocation => ({
+	directory,
+	accountId: "user_1",
+	workspaceId: "workspace_1",
+});
+
+const digits = (text: string): string =>
+	createHash("sha256").update(text).digest("hex").slice(0, 32);
+const sha = (name: string): string => createHash("sha1").update(name).digest("hex");
+
+/** The ID of the file at a path, as `packages/snapshot` makes it. */
+export const localFileId = (path: string): string => `file_${digits(path)}`;
+
+/** A comparison's ID, which the service and the command both make like this. */
+const comparisonIdOf = (repositoryId: string, base: string, head: string): string =>
+	`cmp_${digits(JSON.stringify([repositoryId, base, head]))}`;
+
+/** A pull request as the provider sees it. */
+export interface PullRequest {
+	repositoryId: string;
+	targetTip: string;
+	base: string;
+	head: string;
+}
+
+export const examplePull: PullRequest = {
+	repositoryId: "repo_1",
+	targetTip: sha("tip"),
+	base: sha("base"),
+	head: sha("head"),
+};
+
+const comparisonOf = ({ repositoryId, targetTip, base, head }: PullRequest): Comparison => ({
+	id: comparisonIdOf(repositoryId, base, head),
+	repositoryId,
+	targetTip,
+	base,
+	head,
+	method: "provider",
+	permissions: { base: "full", head: "full" },
+	engineVersion: "unpinned",
+	configurationVersion: "unpinned",
+	schemaVersion: SCHEMA_VERSION,
+});
+
+/** The texts of the example, each of which a test can replace. */
+export const exampleTexts = {
+	path: "src/orders/refund.ts",
+	oldPath: "src/orders/return.ts",
+	addedPath: "src/orders/added.ts",
+	removedPath: "src/orders/removed.ts",
+	unchangedPath: "src/orders/same.ts",
+	rootPath: "src/orders",
+	reference: "./chargeCard",
+	systemId: "sys_orders",
+	systemName: "Order Desk",
+	subsystemId: "sub_refunds",
+	subsystemName: "Refund Desk",
+	reason: "Two imports point nowhere.",
+	problem: "The codespace.json of the base revision isn't valid JSON.",
+};
+export type ExampleTexts = typeof exampleTexts;
+
+const producer = { id: "typescript", version: "0.1.0" };
+
+/** A manifest with every field of the contract, and files that differ in every way a change can. */
+export async function exampleManifest(
+	given: Partial<ExampleTexts> = {},
+	pullRequest = examplePull,
+): Promise<SnapshotManifest> {
+	const texts = { ...exampleTexts, ...given };
+	const comparison: Comparison = {
+		...comparisonOf(pullRequest),
+		// The command asks no provider, so these three differ from the pinned comparison's.
+		targetTip: sha("an older tip"),
+		method: "merge-base",
+		permissions: { base: "full", head: "metadata" },
+		engineVersion: "0.1.0+1",
+		configurationVersion: "cfg_1",
+	};
+	const changed = async (
+		sides: Pick<FileChange, "oldPath" | "newPath" | "oldBlob" | "newBlob">,
+		status: FileChange["status"],
+	): Promise<FileChange> => {
+		const all = {
+			...sides,
+			oldMode: sides.oldPath === null ? null : "100644",
+			newMode: sides.newPath === null ? null : "100644",
+		};
+		return {
+			fileId: localFileId(sides.newPath ?? sides.oldPath ?? ""),
+			...all,
+			status,
+			patch: "complete",
+			patchDigest: await patchDigest(all),
+			ownerIds: [texts.subsystemId],
+			coverage: "partial",
+			changedLines: { added: 2, removed: 1 },
+		};
+	};
+	const files = [
+		await changed(
+			{ oldPath: texts.path, newPath: texts.path, oldBlob: sha("a1"), newBlob: sha("a2") },
+			"modified",
+		),
+		await changed(
+			{
+				oldPath: texts.oldPath,
+				newPath: `${texts.oldPath}x`,
+				oldBlob: sha("b1"),
+				newBlob: sha("b1"),
+			},
+			"renamed",
+		),
+		await changed(
+			{ oldPath: null, newPath: texts.addedPath, oldBlob: null, newBlob: sha("c") },
+			"added",
+		),
+		await changed(
+			{ oldPath: null, newPath: `${texts.addedPath}x`, oldBlob: null, newBlob: sha("c") },
+			"added",
+		),
+		await changed(
+			{ oldPath: texts.removedPath, newPath: null, oldBlob: sha("d"), newBlob: null },
+			"removed",
+		),
+	];
+	const [first] = files;
+	const fileId = first?.fileId ?? "";
+	const unchangedId = localFileId(texts.unchangedPath);
+	const anchor: Anchor = {
+		comparisonId: comparison.id,
+		fileId,
+		blob: sha("a2"),
+		state: "current",
+		target: {
+			kind: "lines",
+			side: "new",
+			startLine: 3,
+			endLine: 4,
+			contextDigest: `sha256:${"3".repeat(64)}`,
+		},
+	};
+	const capabilities: Capabilities = {
+		repository: { status: "available" },
+		syntax: { status: "available" },
+		semantics: { status: "partial", reason: texts.reason },
+		framework: { status: "unavailable", reason: texts.reason },
+		verification: { status: "available" },
+	};
+	return readSnapshotManifest({
+		schemaVersion: SCHEMA_VERSION,
+		snapshotId: "snap_local",
+		comparison,
+		analyzers: [producer],
+		systems: [{ id: texts.systemId, name: texts.systemName }],
+		subsystems: [{ id: texts.subsystemId, name: texts.subsystemName, systemId: texts.systemId }],
+		ownership: {
+			base: { source: "directories", problem: texts.problem },
+			head: { source: "codespace" },
+		},
+		files,
+		unchangedFiles: [
+			{
+				fileId: unchangedId,
+				path: texts.unchangedPath,
+				blob: sha("e"),
+				ownerIds: [texts.subsystemId],
+			},
+		],
+		edges: [
+			{
+				id: JSON.stringify([fileId, unchangedId]),
+				kind: "imports",
+				sourceFileId: fileId,
+				target: { kind: "file", fileId: unchangedId },
+				status: "resolved",
+				oldStatus: "candidate",
+				producer,
+				anchors: [anchor, { ...anchor, target: { kind: "file" } }],
+			},
+			{
+				id: JSON.stringify([fileId, texts.reference]),
+				kind: "calls",
+				sourceFileId: fileId,
+				target: { kind: "unresolved", reference: texts.reference },
+				status: "unresolved",
+				producer,
+				anchors: [],
+			},
+		],
+		coverage: [
+			{ scope: { kind: "file", fileId }, capabilities },
+			{ scope: { kind: "root", path: texts.rootPath }, capabilities },
+		],
+		evidenceIds: ["ev_1"],
+	} satisfies SnapshotManifest);
+}
+
+/** A comment on the first line of the first changed file, or of another one. */
+export const commentOn = (
+	{ comparison, files }: SnapshotManifest,
+	body: string,
+	commentId = "comment_1",
+	fileId = files[0]?.fileId ?? "",
+): ReviewAction => ({
+	kind: "add-comment",
+	commentId,
+	anchor: {
+		comparisonId: comparison.id,
+		fileId,
+		blob: files[0]?.newBlob ?? "",
+		state: "current",
+		target: {
+			kind: "lines",
+			side: "new",
+			startLine: 1,
+			endLine: 1,
+			contextDigest: `sha256:${"4".repeat(64)}`,
+		},
+	},
+	body,
+});
+
+export const markOn = ({ files }: SnapshotManifest): ReviewAction => ({
+	kind: "mark-file",
+	fileId: files[0]?.fileId ?? "",
+	contextDigest: `sha256:${"5".repeat(64)}`,
+});
+
+export const decide = (body: string): ReviewAction => ({
+	kind: "decide",
+	decision: "comment",
+	body,
+});
+
+/** Saves what the reviewer did, as `op_1`, `op_2` and so on after what's there. */
+export async function act(
+	{ reviews }: Pick<LocalStore, "reviews">,
+	{ snapshotId, comparison }: SnapshotManifest,
+	...actions: Array<ReviewAction>
+): Promise<Array<ReviewEvent>> {
+	return reviews.transaction(LOCAL_REVIEW, async (held) => {
+		const added: Array<ReviewEvent> = [];
+		for (const action of actions) {
+			added.push(
+				await held.append({
+					operationId: `op_${held.events.length + added.length + 1}`,
+					snapshotId,
+					action,
+					actorId: "local",
+					reviewId: LOCAL_REVIEW,
+					comparisonId: comparison.id,
+					at: "2026-01-05T10:00:00Z",
+				}),
+			);
+		}
+		return added;
+	});
+}
+
+/** A request as the stand-in got it. */
+export interface Received {
+	method: string;
+	path: string;
+	headers: Record<string, string>;
+	body: string;
+}
+
+const refusal = (status: 400 | 401 | 404 | 409 | 503, code: string) =>
+	Response.json({ code, message: "SERVER WORDS" }, { status });
+
+export const answer = (status: number, headers: Record<string, string> = {}): Response =>
+	Response.json({ code: "internal_error", message: "SERVER WORDS" }, { status, headers });
+
+/**
+ * The hosted service, in memory: the review API on a host that deduplicates, with made-up routes
+ * that pin, start and complete as the real ones do.
+ */
+export async function standIn({
+	policy = "structured-evidence",
+	readPull = () => examplePull,
+}: {
+	policy?: unknown;
+	/** The pull request as the provider sees it now, or nothing when it can't be reached. */
+	readPull?: () => PullRequest | undefined;
+} = {}) {
+	const host = memoryHost([{ ...(await madeUpReview(HOSTED_REVIEW)), title: "Hosted" }]);
+	const comparisons = new Map<string, Comparison>();
+	const runs = new Map<
+		string,
+		{ comparisonId: string; attempt: number; manifest?: SnapshotManifest }
+	>();
+	const requests: Array<Received> = [];
+
+	const service = {
+		requests,
+		/** Every body it got, put together. */
+		bodies: (): string => requests.map(({ body }) => body).join("\n"),
+		to: (path: RegExp): Array<Received> =>
+			requests.filter((it) => it.method === "POST" && path.test(it.path)),
+		/** The last manifest of a completed run. */
+		manifests: () => [...runs.values()].flatMap(({ manifest }) => manifest ?? []),
+		runs,
+		events: async () => (await host.events({ id: "user_1" }, HOSTED_REVIEW, 0))?.events ?? [],
+		/** Another snapshot becomes the review's current one. */
+		move: (manifest: SnapshotManifest) => host.move(HOSTED_REVIEW, manifest),
+		/** How many leases are expired by the time they're used. */
+		expiredLeases: 0,
+		/** Answers in place of the service, which then never sees the request. */
+		before: (_request: Received): Response | undefined => undefined,
+		/** Sees each answer before the caller does, and gives the one to send. */
+		after: async (_request: Received, response: Response): Promise<Response> => response,
+	};
+
+	const app = new Hono();
+	app.post("/api/v1/projects/:projectId/comparisons", (c) => {
+		const seen = readPull();
+		if (seen === undefined) {
+			return refusal(503, "internal_error");
+		}
+		const comparison = comparisonOf(seen);
+		const id = `row_${comparison.id}`;
+		comparisons.set(id, comparison);
+		return c.json({
+			id,
+			reviewId: HOSTED_REVIEW,
+			comparison,
+			policy: { version: "1", data: policy },
+		});
+	});
+	app.post("/api/v1/comparisons/:id/runs", async (c) => {
+		const comparisonId = c.req.param("id");
+		if (!comparisons.has(comparisonId)) {
+			return refusal(404, "not_found");
+		}
+		const { operationId } = await c.req.json<{ operationId: string }>();
+		const run = runs.get(operationId) ?? { comparisonId, attempt: 1 };
+		runs.set(operationId, run);
+		return c.json(
+			run.manifest === undefined
+				? { runId: operationId, status: "running", lease: `lease_${run.attempt}` }
+				: { runId: operationId, status: "completed", lease: null },
+		);
+	});
+	app.post("/api/v1/runs/:id/complete", async (c) => {
+		const run = runs.get(c.req.param("id"));
+		const pinned = comparisons.get(run?.comparisonId ?? "");
+		if (run === undefined || pinned === undefined) {
+			return refusal(404, "not_found");
+		}
+		const { lease, manifest: document } = await c.req.json<{ lease: string; manifest: unknown }>();
+		if (lease !== `lease_${run.attempt}`) {
+			return refusal(409, "conflict");
+		}
+		if (service.expiredLeases > 0) {
+			service.expiredLeases -= 1;
+			run.attempt += 1;
+			return refusal(409, "conflict");
+		}
+		const manifest = readSnapshotManifest(document);
+		const { targetTip, method, permissions, id, base, head } = manifest.comparison;
+		const sent = JSON.stringify([id, targetTip, base, head, method, permissions]);
+		const { id: _id, ...own } = pinned;
+		const fixed = [_id, own.targetTip, own.base, own.head, own.method, own.permissions];
+		if (sent !== JSON.stringify(fixed)) {
+			return refusal(400, "invalid_request");
+		}
+		run.manifest = manifest;
+		host.move(HOSTED_REVIEW, manifest);
+		return c.json({ runId: c.req.param("id"), snapshotId: manifest.snapshotId });
+	});
+	app.route("/api/v1", reviewRoutes(host));
+
+	const fetch: Fetch = async (url, init) => {
+		const headers = Object.fromEntries(new Headers(init?.headers));
+		const request: Received = {
+			method: init?.method ?? "GET",
+			path: new URL(url).pathname,
+			headers,
+			body: typeof init?.body === "string" ? init.body : "",
+		};
+		requests.push(request);
+		const early = service.before(request);
+		if (early !== undefined) {
+			return early;
+		}
+		const user = (["user_1", "user_2"] satisfies Array<MemoryUser["id"]>).find(
+			(id) => headers.authorization === `Bearer ${credentials[id]}`,
+		);
+		if (user === undefined || headers.cookie !== undefined) {
+			return refusal(401, "unauthenticated");
+		}
+		const response = await app.request(url, {
+			method: request.method,
+			headers: { ...headers, ...headersOf(user) },
+			body: request.body || undefined,
+		});
+		return service.after(request, response);
+	};
+	return Object.assign(service, { fetch });
+}
+
+export type StandIn = Awaited<ReturnType<typeof standIn>>;
+
+export const connectTo = (
+	{ fetch }: Pick<StandIn, "fetch">,
+	user: MemoryUser["id"] = "user_1",
+): SyncService => connectSync({ origin: ORIGIN, credential: credentials[user], fetch });
+
+/** One sync of the local review, as `user_1`. Pins the pull request first, unless it's given. */
+export async function syncTo(
+	hosted: Pick<StandIn, "fetch">,
+	{ pending }: Pick<LocalStore, "pending">,
+	manifest: SnapshotManifest,
+	{
+		localPolicy = "full-analysis",
+		pinned,
+		onChange,
+	}: { localPolicy?: unknown; pinned?: Pinned; onChange?: (item: Item) => void } = {},
+) {
+	const service = connectTo(hosted);
+	return syncReview({
+		service,
+		pinned: pinned ?? (await pinPullRequest(service, pull)),
+		localPolicy,
+		accountId: "user_1",
+		review: { reviewId: LOCAL_REVIEW, manifest },
+		pending,
+		onChange,
+	});
+}
+
+/** Where each item stands, like `op_1 restricted holds-a-password`. */
+export const summaryOf = (items: Array<Item>): Array<string> =>
+	items.map(({ id, state, reason }) => [id, state, reason].filter(Boolean).join(" "));

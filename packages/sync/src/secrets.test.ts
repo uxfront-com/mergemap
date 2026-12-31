@@ -1,0 +1,149 @@
+import { expect, test } from "vitest";
+
+import { temporaryStore } from "./store-support";
+import {
+	act,
+	commentOn,
+	decide,
+	exampleManifest,
+	standIn,
+	summaryOf,
+	syncTo,
+} from "./test-support";
+import { reviewerTextProblem, textProblem } from "./text";
+import type { TextProblem } from "./text";
+
+/** Put together here, so that no scanner takes one for a real secret. */
+const token = (start: string, rest: string): string => `${start}${rest}`;
+const letters = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5";
+
+/** Each text, the secret in it, and the kind it's found as. */
+const secrets: Array<[text: string, secret: string, kind: TextProblem]> = [
+	[`Use ${token("ghp", `_${letters}`)} here`, letters, "holds-an-access-token"],
+	[token("-----BEGIN OPENSSH ", "PRIVATE KEY-----"), "PRIVATE KEY", "holds-a-private-key"],
+	[token("Authorization: Bearer ", letters), letters, "holds-an-authorization-header"],
+	[token("AKIA", "ABCDEFGH12345678"), "ABCDEFGH12345678", "holds-an-access-token"],
+	["the password is hunter2hunter2", "hunter2", "holds-a-password"],
+	["the password is: hunter2", "hunter2", "holds-a-password"],
+	["password: hunter2", "hunter2", "holds-a-password"],
+	["dbPassword: hunter2hunter2", "hunter2", "holds-a-password"],
+	["DB_PASSWORD=correct-horse-9", "correct-horse-9", "holds-a-password"],
+	["DB_PASS=correct-horse-9", "correct-horse-9", "holds-a-password"],
+	["dbPass: 'hunter2'", "hunter2", "holds-a-password"],
+	['password === "hunter2"', "hunter2", "holds-a-password"],
+	['config["password"] = "hunter2"', "hunter2", "holds-a-password"],
+	[String.raw`{\"password\": \"hunter2\"}`, "hunter2", "holds-a-password"],
+	["**Password:** `hunter2`", "hunter2", "holds-a-password"],
+	['api_key: "q8Zk2LmN9"', "q8Zk2LmN9", "holds-a-secret"],
+	["token: 'abc12345'", "abc12345", "holds-a-secret"],
+	['clientSecret: "abc12345xyz"', "abc12345xyz", "holds-a-secret"],
+	['authToken = "abc12345xyz"', "abc12345xyz", "holds-a-secret"],
+	['client_secret => "abc12345xyz"', "abc12345xyz", "holds-a-secret"],
+	["AWS_SECRET_ACCESS_KEY=abcd1234efgh", "abcd1234efgh", "holds-a-secret"],
+	["postgres://ada:pw@host/db", "ada:pw", "holds-a-credential-in-an-address"],
+	["https://example.test/?access_token=abc123def456", "abc123def456", "holds-a-secret"],
+];
+
+test.each(secrets)("C4 %j stays on the machine", async (text, secret, kind) => {
+	const store = await temporaryStore();
+	const hosted = await standIn();
+	const manifest = await exampleManifest({
+		path: `src/${text}`,
+		reference: text,
+		systemId: text,
+		systemName: text,
+		rootPath: text,
+	});
+	await act(store, manifest, commentOn(manifest, `Look: ${text}`), decide(text));
+
+	const result = await syncTo(hosted, store, manifest);
+
+	expect(summaryOf(result.items)).toEqual([
+		"snap_local synced",
+		`op_1 restricted ${kind}`,
+		`op_2 restricted ${kind}`,
+	]);
+	expect(hosted.bodies()).not.toContain(JSON.stringify(secret).slice(1, -1));
+	expect(JSON.stringify(result)).not.toContain(secret);
+	expect((await store.pending.list()).actions).toHaveLength(2);
+
+	const [sent] = hosted.manifests();
+	expect(sent?.files[0]).toMatchObject({ oldPath: "withheld/file-1", newPath: "withheld/file-1" });
+	expect(sent?.edges[1]?.target).toEqual({ kind: "unresolved", reference: "withheld-reference" });
+	expect(sent?.systems[0]).toEqual({ id: "withheld-system-1", name: "Withheld system 1" });
+});
+
+test("C4 harmless sentences are sent", async () => {
+	const harmless = [
+		"The token is refreshed after 30 minutes.",
+		"This password: field should be required.",
+		"Why is token: string here?",
+		"Is the token is valid check needed?",
+		"password: string",
+		"maxTokens: 128000 is too low",
+		"The second pass: 3 files changed",
+		"The compass: north2south",
+		"sha a7d9d9aca163a2483675429f92a6c515bac0cc1a",
+		"Use `secret = process.env.AUTH_SECRET`",
+		"https://example.com:8080/a@b",
+	];
+	const store = await temporaryStore();
+	const hosted = await standIn();
+	const manifest = await exampleManifest();
+	await act(
+		store,
+		manifest,
+		...harmless.map((text, index) => commentOn(manifest, text, `comment_${index}`)),
+	);
+
+	await syncTo(hosted, store, manifest);
+
+	const bodies = (await hosted.events()).map(({ action }) => "body" in action && action.body);
+	expect(bodies).toEqual(harmless);
+});
+
+const KIB = 1024;
+const filled = (part: string): string =>
+	part.repeat(Math.ceil((256 * KIB) / part.length)).slice(0, 256 * KIB);
+
+/** How long the check of a text takes, in milliseconds. */
+function timeOf(check: () => void): number {
+	const start = performance.now();
+	check();
+	return performance.now() - start;
+}
+
+test.each([
+	"a.",
+	"-",
+	"eyJ",
+	"-eyJ",
+	"password",
+	"password=",
+	"token:",
+	"secret is ",
+	"bearer ",
+	"a://b:",
+	"-----BEGIN A",
+	" ",
+	"pass",
+	"password*",
+	"password: ",
+	"api_key",
+	"://",
+])("C4 the check of 256 KiB of %j takes under a second", (part) => {
+	expect(timeOf(() => void reviewerTextProblem(filled(part)))).toBeLessThan(1000);
+});
+
+test("C4 a text that is too long is withheld before any pattern reads it", () => {
+	const name = "a.".repeat(256 * KIB);
+	expect(timeOf(() => expect(textProblem("name", name)).toBe("too-long"))).toBeLessThan(1000);
+	expect(textProblem("name", "a".repeat(200))).toBeUndefined();
+	expect(textProblem("name", "a".repeat(201))).toBe("too-long");
+	expect(textProblem("reference", "a".repeat(500))).toBeUndefined();
+	expect(textProblem("reference", "a".repeat(501))).toBe("too-long");
+	expect(textProblem("path", "a".repeat(4096))).toBeUndefined();
+	expect(textProblem("path", "a".repeat(4097))).toBe("too-long");
+	expect(reviewerTextProblem("a".repeat(256 * KIB))).toBeUndefined();
+	expect(reviewerTextProblem("a".repeat(256 * KIB + 1))).toBe("too-long");
+});
