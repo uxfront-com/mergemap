@@ -968,19 +968,6 @@ fn a_file_with_nothing_to_read_fails_and_an_empty_one_does_not() {
 }
 
 #[test]
-fn no_file_is_linked_yet() {
-    for kind in ["ts", "tsx", "js", "vue"] {
-        let extraction = extract(kind, "").unwrap();
-        assert_eq!(
-            status(&extraction, CapabilityName::Semantics),
-            &Capability::Unavailable(text(
-                "This file's references aren't linked to other files yet."
-            ))
-        );
-    }
-}
-
-#[test]
 fn finds_every_call_of_a_deep_file() {
     let depth = 100_000;
     let source = format!("{}1{}", "f(".repeat(depth), ")".repeat(depth));

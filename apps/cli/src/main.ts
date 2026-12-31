@@ -85,6 +85,12 @@ function descriptionNotices(problems: Array<string>): Array<string> {
 	];
 }
 
+/** What the reviewer has to know when the review can't hold every link the change affects. */
+const leftOutNotice = (count: number): string =>
+	`This change also affects ${count.toLocaleString("en-US")} ${
+		count === 1 ? "link" : "links"
+	} between unchanged files that ${count === 1 ? "isn't" : "aren't"} in the review.`;
+
 /** Analyzes the draft, saves it and makes it the review's current snapshot. */
 async function makeSnapshot(
 	repository: GitRepository,
@@ -99,9 +105,14 @@ async function makeSnapshot(
 			`The comparison is too large to analyze whole, so ${leftOut} unchanged files were left out.`,
 		);
 	}
-	const { manifest, behaviorChanges } = await draft.finish(messages, store.snapshots);
+	const { manifest, behaviorChanges, leftOutLinks } = await draft.finish(messages, store.snapshots);
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
 	const notices = descriptionNotices(draft.descriptionProblems);
+	if (leftOutLinks > 0) {
+		const notice = leftOutNotice(leftOutLinks);
+		say(notice);
+		notices.unshift(notice);
+	}
 	return { manifest, behaviorChanges, notices: isPushed ? notices : [notPushed, ...notices] };
 }
 

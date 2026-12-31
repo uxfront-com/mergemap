@@ -87,6 +87,8 @@ struct SideResults<'r> {
     /// Each adapter's reports, by the root's path.
     roots: BTreeMap<String, Vec<(&'r Registered, Vec<CapabilityReport>)>>,
     diagnostics: Vec<(&'r Producer, Diagnostic)>,
+    /// The adapters that linked nothing on this side, since they failed.
+    failed: Vec<&'r Registered>,
 }
 
 /// A resolution the engine has checked, with its links as edges.
@@ -174,7 +176,10 @@ impl<'r> Analysis<'r> {
     /// project roots, then what is about no file.
     pub fn finish(mut self, request_id: &Id) -> Vec<AnalyzerMessage> {
         self.extract_waiting();
-        let sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+        let mut sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+        let [(_, old), (_, new)] = &mut sides;
+        old.cover_roots_of(new);
+        new.cover_roots_of(old);
         let mut messages = Vec::new();
         for file in self.files {
             file.write(request_id, &mut messages);
@@ -228,6 +233,7 @@ impl<'r> Analysis<'r> {
                 Ok(resolved) => self.keep(adapter, resolved, &positions, &mut results),
                 Err(error) => {
                     self.lose_semantics(adapter, side);
+                    results.failed.push(adapter);
                     let message = format!(
                         "The adapter {:?} failed to link the files of the {side} side. {error}",
                         *adapter.producer.id
@@ -368,14 +374,34 @@ impl<'r> Analysis<'r> {
             reading
                 .coverage
                 .retain(|report| report.capability != CapabilityName::Semantics);
-            reading.coverage.push(CapabilityReport {
-                capability: CapabilityName::Semantics,
-                status: Capability::Unavailable(text(format!(
-                    "The adapter {:?} failed to link this side's files.",
-                    *adapter.producer.id
-                ))),
-            });
+            reading.coverage.push(lost_semantics(adapter));
         }
+    }
+}
+
+impl SideResults<'_> {
+    /// Says of each root that an adapter named on the other side alone, since it failed on this
+    /// one, that its links are missing here. The root's record would show the other side alone.
+    fn cover_roots_of(&mut self, other: &Self) {
+        for (path, reports) in &other.roots {
+            for (adapter, _) in reports {
+                let mut failed = self.failed.iter();
+                if let Some(adapter) = failed.find(|it| it.producer.id == adapter.producer.id) {
+                    let root = self.roots.entry(path.clone()).or_default();
+                    root.push((adapter, vec![lost_semantics(adapter)]));
+                }
+            }
+        }
+    }
+}
+
+fn lost_semantics(adapter: &Registered) -> CapabilityReport {
+    CapabilityReport {
+        capability: CapabilityName::Semantics,
+        status: Capability::Unavailable(text(format!(
+            "The adapter {:?} failed to link this side's files.",
+            *adapter.producer.id
+        ))),
     }
 }
 

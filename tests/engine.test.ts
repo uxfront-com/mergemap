@@ -70,6 +70,13 @@ test("the engine answers a request in messages of the contract", { timeout: buil
 			}),
 		},
 		{ ok: true, value: expect.objectContaining({ type: "coverage", ...request, side: "new" }) },
+		{
+			ok: true,
+			value: expect.objectContaining({
+				type: "coverage",
+				coverage: expect.objectContaining({ scope: { kind: "root", path: "" } }),
+			}),
+		},
 		{ ok: true, value: expect.objectContaining({ type: "complete", ...request }) },
 	]);
 });

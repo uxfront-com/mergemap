@@ -44,7 +44,7 @@ pub struct FileKind {
     pub id: String,
     /// With no leading dot, like `ts` or `d.ts`. ASCII case doesn't matter.
     pub extensions: Vec<String>,
-    /// Whole file names, like `tsconfig.json`.
+    /// Whole file names, like `package.json`.
     pub filenames: Vec<String>,
 }
 

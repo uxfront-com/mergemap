@@ -1,9 +1,14 @@
-//! The adapter for TypeScript, JavaScript and Vue files: what each one declares, imports and calls.
+//! The adapter for TypeScript, JavaScript and Vue files: what each one declares, imports and calls,
+//! and which file each import leads to.
 
+mod config;
 mod facts;
 mod grammar;
+mod paths;
+mod resolve;
 mod vue;
 
+use config::{Config, NotJson, Package};
 use facts::{Findings, to_span};
 use grammar::Grammar;
 use mergemap_language_core::{
@@ -12,6 +17,7 @@ use mergemap_language_core::{
     ReferenceKind, Resolution, SourceFile, Text,
 };
 use mergemap_parser_tree_sitter::{Limits, ParseError, Source};
+use resolve::{JSON, PACKAGE_FILE, Unlinked};
 
 const ID: &str = "typescript";
 
@@ -20,8 +26,18 @@ const TS: &str = "ts";
 const TSX: &str = "tsx";
 const JS: &str = "js";
 const VUE: &str = "vue";
+const PACKAGE: &str = "package";
 
-const NOT_LINKED: &str = "This file's references aren't linked to other files yet.";
+/// The files with imports, by the kind of file and its extensions.
+const SOURCES: [(&str, &[&str]); 4] = [
+    (TS, &["ts", "mts", "cts"]),
+    (TSX, &["tsx"]),
+    (JS, &["js", "mjs", "cjs", "jsx"]),
+    (VUE, &["vue"]),
+];
+
+const NOT_JSON: &str = "It isn't valid JSON.";
+const NO_JSON_LINKS: &str = "Links from JSON files aren't read.";
 const PARTLY_READ: &str = "The parser couldn't read part of this file.";
 const NOT_READ: &str = "The parser couldn't read it.";
 const OTHER_LANGUAGE: &str = "It has a script in a language this adapter doesn't read.";
@@ -44,25 +60,40 @@ impl Default for TypeScript {
 
 impl LanguageAnalyzer for TypeScript {
     fn descriptor(&self) -> Descriptor {
-        let kind = |id: &str, extensions: &[&str]| FileKind {
+        let owned = |names: &[&str]| names.iter().map(ToString::to_string).collect();
+        let kind = |id: &str, extensions: &[&str], filenames: &[&str]| FileKind {
             id: id.to_owned(),
-            extensions: extensions.iter().map(ToString::to_string).collect(),
-            filenames: vec![],
+            extensions: owned(extensions),
+            filenames: owned(filenames),
         };
+        let sources = SOURCES.iter().map(|(id, endings)| kind(id, endings, &[]));
+        // Any JSON file can hold what a `tsconfig.json` extends.
+        let settings = [
+            kind(PACKAGE, &[], &[PACKAGE_FILE]),
+            kind(JSON, &[JSON], &[]),
+        ];
         Descriptor {
             id: Id::try_from(ID).expect("the ID isn't empty"),
             version: text(env!("ADAPTER_VERSION")),
-            kinds: vec![
-                kind(TS, &["ts", "mts", "cts"]),
-                kind(TSX, &["tsx"]),
-                kind(JS, &["js", "mjs", "cjs", "jsx"]),
-                kind(VUE, &["vue"]),
-            ],
+            kinds: sources.chain(settings).collect(),
             capabilities: vec![CapabilityName::Syntax, CapabilityName::Semantics],
         }
     }
 
     fn extract(&self, file: &SourceFile<'_>) -> Result<Extraction, AdapterError> {
+        match file.kind {
+            PACKAGE => {
+                return Ok(settings(
+                    Package::read(file.text).map(|it| config::write(&it)),
+                ));
+            }
+            JSON => {
+                return Ok(settings(
+                    Config::read(file.text).map(|it| config::write(&it)),
+                ));
+            }
+            _ => {}
+        }
         let source = Source::new(file.text, Limits::default()).map_err(unparsed)?;
         let mut found = Findings::default();
         let is_whole = if let Some(grammar) = self.grammar(file.kind) {
@@ -79,6 +110,11 @@ impl LanguageAnalyzer for TypeScript {
         if !is_whole {
             gaps.push(OTHER_LANGUAGE);
         }
+        let unlinked = Unlinked {
+            at_run_time: found.at_run_time,
+            unnamed: found.unnamed,
+            is_cut: !is_whole || !found.unread.is_empty(),
+        };
         let mut diagnostics = Vec::new();
         if let Some(first) = found.unread.first() {
             if !has_facts {
@@ -108,25 +144,52 @@ impl LanguageAnalyzer for TypeScript {
             facts: FileFacts {
                 declarations: found.declarations,
                 references: found.references,
-                private: String::new(),
+                private: config::write(&unlinked),
             },
             diagnostics,
-            coverage: vec![
-                CapabilityReport {
-                    capability: CapabilityName::Syntax,
-                    status: syntax,
-                },
-                CapabilityReport {
-                    capability: CapabilityName::Semantics,
-                    status: Capability::Unavailable(text(NOT_LINKED)),
-                },
-            ],
+            // How far the links got is for `resolve` to say.
+            coverage: vec![CapabilityReport {
+                capability: CapabilityName::Syntax,
+                status: syntax,
+            }],
         })
     }
 
-    /// Links nothing yet, and `extract` says so for each file.
-    fn resolve(&self, _: &ProjectIndex<'_>) -> Result<Resolution, AdapterError> {
-        Ok(Resolution::default())
+    fn resolve(&self, project: &ProjectIndex<'_>) -> Result<Resolution, AdapterError> {
+        Ok(resolve::resolve(project, is_source))
+    }
+}
+
+/// Whether a file of this path has imports.
+fn is_source(path: &str) -> bool {
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    let mut known = SOURCES.iter().flat_map(|(_, extensions)| *extensions);
+    extension.is_some_and(|extension| known.any(|it| extension.eq_ignore_ascii_case(it)))
+}
+
+/// What a JSON file gives: its settings, for `resolve` alone. One that isn't valid is no problem to
+/// report, since a repository can hold it on purpose.
+fn settings(read: Result<String, NotJson>) -> Extraction {
+    let syntax = match read {
+        Ok(_) => Capability::Available,
+        Err(NotJson) => Capability::Unavailable(text(NOT_JSON)),
+    };
+    let coverage = [
+        (CapabilityName::Syntax, syntax),
+        (
+            CapabilityName::Semantics,
+            Capability::Unavailable(text(NO_JSON_LINKS)),
+        ),
+    ];
+    Extraction {
+        facts: FileFacts {
+            private: read.unwrap_or_default(),
+            ..FileFacts::default()
+        },
+        diagnostics: Vec::new(),
+        coverage: coverage
+            .map(|(capability, status)| CapabilityReport { capability, status })
+            .into(),
     }
 }
 

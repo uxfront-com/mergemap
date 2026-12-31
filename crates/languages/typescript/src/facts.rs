@@ -19,6 +19,10 @@ pub struct Findings {
     pub references: Vec<Reference>,
     /// The places the parser couldn't read.
     pub unread: Vec<ByteSpan>,
+    /// How many imports name their module only when they run.
+    pub at_run_time: usize,
+    /// How many imports have an empty name.
+    pub unnamed: usize,
 }
 
 impl Findings {
@@ -49,8 +53,9 @@ impl Findings {
 
     pub fn refer(&mut self, kind: ReferenceKind, name: &str, span: ByteSpan) {
         // The parser makes up an empty name where one is missing, and `import("")` has one.
-        if let Ok(name) = Text::try_from(name) {
-            self.references.push(Reference { name, kind, span });
+        match Text::try_from(name) {
+            Ok(name) => self.references.push(Reference { name, kind, span }),
+            Err(_) => self.unnamed += usize::from(kind == ReferenceKind::Import),
         }
     }
 
@@ -248,6 +253,7 @@ impl<'t> Reader<'t, '_> {
             let span = to_span(start..end);
             self.found.refer(ReferenceKind::Import, module, span);
         } else {
+            self.found.at_run_time += usize::from(loads);
             self.found.refer(ReferenceKind::Call, called, span(name));
         }
     }

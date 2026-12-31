@@ -18,7 +18,7 @@ import { contextDigest, resolveAnchor, splitLines } from "@mergemap/review";
 import { beforeEach, expect, test } from "vitest";
 
 import { openDraft } from "./draft";
-import type { SnapshotDraft } from "./draft";
+import type { DraftFile, SnapshotDraft } from "./draft";
 import {
 	answerTo,
 	complete,
@@ -317,7 +317,7 @@ test("an edge into a text that can't be read saves nothing", async () => {
 	const opened = await openRepository(repository.folder);
 	const draft = await draftOf(repository, "0".repeat(40), "0".repeat(40), {
 		...opened,
-		filesAt: async () => [{ path: "a.toy", mode: "100644", blob: "f".repeat(40) }],
+		filesAt: async () => [{ path: "a.toy", mode: "100644", blob: "f".repeat(40), size: 4 }],
 		changes: async () => [],
 	});
 	const { a } = { ...old, ...files };
@@ -327,7 +327,11 @@ test("an edge into a text that can't be read saves nothing", async () => {
 	});
 });
 
+const because = (status: "partial" | "unavailable", reason: string) => ({ status, reason });
 const candidate = { status: "candidate" } as const;
+const available = { status: "available" } as const;
+/** What the head says of a file that was read and linked whole. */
+const whole = { syntax: available, semantics: available };
 
 test("C9 an edge with one ID on both sides is one edge, with the anchors of both", async () => {
 	const { draft, old, new: files } = await oneChange("use b\n", "\nuse b\n");
@@ -397,7 +401,10 @@ test("C9 edges that differ in more than their status stay apart", async () => {
 		guess({ producer: { id: "counter", version: "1.0.0" } }),
 		guess({ target: { kind: "unresolved", reference: files.b.fileId } }),
 	]) {
-		const { edges } = await finished(draft, answerTo(draft, other, proof));
+		const { edges } = await finished(
+			draft,
+			answerTo(draft, other, proof, coverageOf(files.a, whole)),
+		);
 		expect(edges).toHaveLength(2);
 		expect(edges.every((edge) => edge.oldStatus === undefined)).toBe(true);
 	}
@@ -412,6 +419,7 @@ test("C9 a guess beside a proven link on the base leaves the proven one unchange
 			imports(old.a, old.b, [[6, 13]], candidate),
 			imports(old.a, old.b, [[0, 5]]),
 			imports(files.a, files.b, [[0, 5]]),
+			coverageOf(files.a, whole),
 		),
 	);
 
@@ -420,6 +428,172 @@ test("C9 a guess beside a proven link on the base leaves the proven one unchange
 	).toEqual([
 		["candidate", undefined, 1],
 		["resolved", undefined, 2],
+	]);
+});
+
+/** The facts of one import with the reference it comes from, which starts its file. */
+function reads(...given: Parameters<typeof imports>): AnalyzerMessage {
+	const message = imports(...given);
+	const [, target, spans] = given;
+	const name = typeof target === "string" ? target : "b";
+	return message.type === "facts"
+		? {
+				...message,
+				references: spans.map(([start, end]) => ({ kind: "import", name, span: { start, end } })),
+			}
+		: message;
+}
+/** The facts of a file whose import has no link, since nothing says where it leads. */
+const mentions = (source: DraftFile): AnalyzerMessage => {
+	const message = reads(source, "b", [[0, 5]]);
+	return message.type === "facts" ? { ...message, edges: [] } : message;
+};
+/** Each edge's target, its status on the base where it differs, its status and its sides. */
+const asRead = ({ edges }: SnapshotManifest) =>
+	edges
+		.map(({ status, oldStatus = "-", target, anchors }) => {
+			const sides = anchors.map((it) => (it.target.kind === "lines" ? it.target.side : ""));
+			return `${target.kind} ${oldStatus}/${status} ${sides.join()}`;
+		})
+		.sort();
+
+test("C12 the head can't confirm a link whose file it didn't link, whose import leads nowhere, or whose text it read in part", async () => {
+	const { draft, old, new: files } = await oneChange();
+	const link = reads(old.a, old.b, [[0, 5]]);
+	const nowhere = reads(old.a, "gone", [[0, 5]]);
+	const partial = because("partial", "Part of it.");
+	const inHead = (...messages: Array<AnalyzerMessage>) =>
+		finished(draft, [link, nowhere, ...messages, complete()]);
+	const unknown = "file resolved/unresolved old";
+	const lost = "unresolved -/unresolved old";
+
+	// Nothing linked the file, or no record says that anything did.
+	const unlinked = { ...whole, semantics: because("unavailable", "It failed.") };
+	expect(asRead(await inHead(coverageOf(files.a, unlinked)))).toEqual([unknown, lost]);
+	expect(asRead(await inHead())).toEqual([unknown, lost]);
+	// The import is there and has no link, whatever the file says of itself.
+	expect(asRead(await inHead(mentions(files.a), coverageOf(files.a, whole)))).toEqual([unknown]);
+	const astray = reads(files.a, "b", [[0, 5]]);
+	expect(
+		asRead(await inHead(astray, coverageOf(files.a, { ...whole, semantics: partial }))),
+	).toEqual([unknown, "unresolved -/unresolved new"]);
+	// The import may be in the part that wasn't read.
+	const cut = { syntax: partial, semantics: partial };
+	expect(asRead(await inHead(coverageOf(files.a, cut)))).toEqual([unknown, lost]);
+});
+
+test("C13 a link that the head can confirm is gone reads as removed, and a gap that is gone isn't there", async () => {
+	const { draft, old, new: files } = await oneChange();
+	const link = reads(old.a, old.b, [[0, 5]]);
+	const nowhere = reads(old.a, "gone", [[0, 5]]);
+	const removed = "file -/resolved old";
+	const without = [link, nowhere, coverageOf(files.a, whole), complete()];
+	expect(asRead(await finished(draft, without))).toEqual([removed]);
+
+	// The same import leads elsewhere, so the old link is gone.
+	const moved = reads(files.a, files.a, [[0, 5]]);
+	const elsewhere = [link, moved, coverageOf(files.a, whole), complete()];
+	expect(asRead(await finished(draft, elsewhere))).toEqual([
+		"file -/resolved new",
+		"file -/resolved old",
+	]);
+});
+
+test("C13 the links of a file that the head deleted read as removed", async () => {
+	const repository = createRepository();
+	const base = repository.commit({ "a.toy": "use b\n", "b.toy": "b\n" });
+	const head = repository.commit({ "b.toy": "b\n" }, base);
+	const draft = await draftOf(repository, base, head);
+	const [a, b] = [fileAt(draft, "old", "a.toy"), fileAt(draft, "old", "b.toy")];
+	const manifest = await finished(
+		draft,
+		answerTo(draft, reads(a, b, [[0, 5]]), reads(a, "gone", [[0, 5]])),
+	);
+
+	expect(asRead(manifest)).toEqual(["file -/resolved old"]);
+});
+
+/** One changed file, and unchanged ones: `b`, and `count` more that hold the same line. */
+async function unchangedFiles(count: number) {
+	const repository = createRepository();
+	const line = "use b\n";
+	const paths = Array.from({ length: count }, (_, index) => `${index}.toy`);
+	// One blob for all of them, since each new one takes a process of its own.
+	const linked = { id: repository.blob(line) };
+	const same = { "b.toy": "b\n", ...Object.fromEntries(paths.map((path) => [path, linked])) };
+	const base = repository.commit({ ...same, "a.toy": line });
+	const head = repository.commit({ ...same, "a.toy": `${line}\n` }, base);
+	return { draft: await draftOf(repository, base, head), paths };
+}
+
+test("C19 links the change doesn't touch are left out", async () => {
+	const { draft, paths } = await unchangedFiles(3);
+	const [same = "", moved = "", lost = ""] = paths;
+	const link = (side: "old" | "new", from: string, to: string) =>
+		reads(fileAt(draft, side, from), fileAt(draft, side, to), [[0, 5]]);
+	const { snapshots } = await temporaryStore();
+	const { manifest, leftOutLinks } = await draft.finish(
+		answerTo(
+			draft,
+			link("old", "a.toy", "b.toy"),
+			link("new", "a.toy", "b.toy"),
+			// A link to the changed file is one that the change touches.
+			link("old", same, "a.toy"),
+			link("new", same, "a.toy"),
+			link("old", same, "b.toy"),
+			link("new", same, "b.toy"),
+			link("old", moved, "b.toy"),
+			link("new", moved, same),
+			// The head's links of this file are missing, so nothing says that they differ.
+			link("old", lost, "b.toy"),
+			...[same, moved].map((path) => coverageOf(fileAt(draft, "new", path), whole)),
+		),
+		snapshots,
+	);
+	const pathOf = (fileId: string) => draft.files.find((file) => file.fileId === fileId)?.path;
+	const found = manifest.edges.map(({ sourceFileId, target }) =>
+		[sourceFileId, target.kind === "file" ? target.fileId : ""].map(pathOf).join(" > "),
+	);
+
+	expect(found.sort()).toEqual(
+		["a.toy > b.toy", `${same} > a.toy`, `${moved} > b.toy`, `${moved} > ${same}`].sort(),
+	);
+	expect(leftOutLinks).toBe(0);
+	const listed = manifest.unchangedFiles.map(({ path }) => path);
+	expect(listed.sort()).toEqual(["b.toy", same, moved].sort());
+});
+
+test("C19 at most 2,000 links between unchanged files stay, and the rest are counted", async () => {
+	const { draft, paths } = await unchangedFiles(2003);
+	const [a, b] = [fileAt(draft, "new", "a.toy"), fileAt(draft, "new", "b.toy")];
+	const added = paths.map((path) => imports(fileAt(draft, "new", path), b, [[0, 5]]));
+	const { snapshots } = await temporaryStore();
+	const answer = answerTo(draft, imports(a, b, [[0, 5]]), ...added);
+	const { manifest, leftOutLinks } = await draft.finish(answer, snapshots);
+
+	// The changed file's own link takes no place of theirs.
+	expect(manifest.edges).toHaveLength(2001);
+	expect(manifest.edges.some(({ sourceFileId }) => sourceFileId === a.fileId)).toBe(true);
+	expect(leftOutLinks).toBe(3);
+	const ids = added.flatMap((it) =>
+		it.type === "facts" ? it.edges.map(({ edge }) => edge.id) : [],
+	);
+	const kept = manifest.edges.filter(({ sourceFileId }) => sourceFileId !== a.fileId);
+	expect(kept.map(({ id }) => id)).toEqual(ids.sort().slice(0, 2000));
+});
+
+test("unchanged files are asked about from the smallest on", async () => {
+	const repository = createRepository();
+	const same = { "a.toy": "the longest\n", "b.toy": "\n", "c.toy": "long\n" };
+	const base = repository.commit({ ...same, "z.toy": "before\n" });
+	const head = repository.commit({ ...same, "z.toy": "a text longer than any other\n" }, base);
+	const { files } = await draftOf(repository, base, head);
+
+	expect(files.filter(({ side }) => side === "new").map(({ path }) => path)).toEqual([
+		"z.toy",
+		"b.toy",
+		"c.toy",
+		"a.toy",
 	]);
 });
 
@@ -456,11 +630,8 @@ test("C10 each changed file has one coverage record, with a reason for what is m
 	}
 });
 
-const because = (status: "partial" | "unavailable", reason: string) => ({ status, reason });
-
 test("C10 two sides that differ are partial, and the reason names its side", async () => {
 	const { draft, old, new: files } = await oneChange();
-	const available = { status: "available" } as const;
 	const root = (side: "old" | "new", path: string): AnalyzerMessage => {
 		const message = coverageOf({ fileId: "", side }, { syntax: available });
 		return message.type === "coverage"
