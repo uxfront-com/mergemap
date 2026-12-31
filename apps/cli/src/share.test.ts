@@ -676,6 +676,14 @@ test("a slow service gets a reason for the wait", async () => {
 	expect((await run()).output()).toMatch(/^Waiting for http/m);
 });
 
+test("a slow answer of the reviewer isn't a wait for the service", async () => {
+	const { run, signIn } = await setUp();
+	await signIn();
+	const done = await run({ answers: firstRun.slice(1), thinkingMs: 1100 });
+	expect(isShared(done)).toBe(true);
+	expect(done.output()).not.toContain("Waiting for http");
+});
+
 test("Ctrl+C ends a run at a question and at a request, and nothing else does", async () => {
 	const { run, hosted } = await setUp();
 	await run({ answers: firstRun });

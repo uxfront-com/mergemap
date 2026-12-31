@@ -1,5 +1,4 @@
-import { createProject, listProjects } from "@mergemap/sync";
-import type { Project, SyncService } from "@mergemap/sync";
+import type { Project } from "@mergemap/sync";
 
 import type { GitHubRepository } from "./identity";
 import { readPull } from "./options";
@@ -12,6 +11,12 @@ export interface Questions {
 	number(question: string, last: number): Promise<number | undefined>;
 	/** One line, or nothing once the input ends. */
 	text(question: string): Promise<string | undefined>;
+}
+
+/** The projects of a workspace. */
+export interface Projects {
+	list(): Promise<Array<Project>>;
+	create(name: string): Promise<Project>;
 }
 
 /** Why a review isn't shared, as a sentence. */
@@ -49,17 +54,17 @@ async function askName(
  * creates a new one if that is the answer.
  */
 export async function chooseProject(
-	service: SyncService,
-	{ workspaceId, workspaceName }: { workspaceId: string; workspaceName: string },
+	{ list, create }: Projects,
+	workspaceName: string,
 	repository: Pick<GitHubRepository, "name">,
 	questions: Questions,
 	say: (line: string) => void,
 ): Promise<Project> {
-	const projects = await listProjects(service, workspaceId);
-	const create = async (question: string) =>
-		createProject(service, workspaceId, await askName(question, repository, questions));
+	const projects = await list();
+	const createNamed = async (question: string) =>
+		create(await askName(question, repository, questions));
 	if (projects.length === 0) {
-		return create(`${workspaceName} has no project yet. Name the first one`);
+		return createNamed(`${workspaceName} has no project yet. Name the first one`);
 	}
 	const names = projects.map(({ name }) => inLine(name));
 	say(`Which project of ${workspaceName} does ${repository.name} belong to?`);
@@ -73,7 +78,7 @@ export async function chooseProject(
 	if (number === undefined) {
 		throw new NotSharedError(because.noProject);
 	}
-	return projects[number - 1] ?? create("Name the new project");
+	return projects[number - 1] ?? createNamed("Name the new project");
 }
 
 /**

@@ -1,4 +1,5 @@
 import { delimiter, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { SnapshotManifest } from "@mergemap/contracts";
 import { openRepository } from "@mergemap/git";
@@ -55,10 +56,15 @@ export type Answers = Array<boolean | number | string | undefined>;
 const wrong = (question: string) => new Error(`The answer to this is of another kind: ${question}`);
 
 /** Plays a person in a terminal. A question it has no answer for fails the test. */
-export function person(answers: Answers, onQuestion: (question: string) => void): Questions {
+export function person(
+	answers: Answers,
+	onQuestion: (question: string) => void,
+	thinkingMs = 0,
+): Questions {
 	const left = [...answers];
-	const next = (question: string) => {
+	const next = async (question: string) => {
 		onQuestion(question);
+		await sleep(thinkingMs);
 		if (left.length === 0) {
 			throw new Error(`Nobody answers: ${question}`);
 		}
@@ -66,21 +72,21 @@ export function person(answers: Answers, onQuestion: (question: string) => void)
 	};
 	return {
 		async yesNo(question) {
-			const answer = next(question);
+			const answer = await next(question);
 			if (typeof answer !== "boolean") {
 				throw wrong(question);
 			}
 			return answer;
 		},
 		async number(question) {
-			const answer = next(question);
+			const answer = await next(question);
 			if (typeof answer !== "number" && answer !== undefined) {
 				throw wrong(question);
 			}
 			return answer;
 		},
 		async text(question) {
-			const answer = next(question);
+			const answer = await next(question);
 			if (typeof answer !== "string" && answer !== undefined) {
 				throw wrong(question);
 			}
@@ -96,6 +102,8 @@ interface RunOptions extends Partial<
 	folder?: string;
 	/** Nothing when there's no terminal. */
 	answers?: Answers;
+	/** How long each answer takes. */
+	thinkingMs?: number;
 	address?: string;
 	findPulls?: ShareTools["findPulls"];
 	signal?: AbortSignal;
@@ -154,6 +162,7 @@ export async function setUp({
 	async function run({
 		folder = checkout.folder,
 		answers,
+		thinkingMs = 0,
 		address = service.origin,
 		signal = quiet,
 		findPulls = async (_address, commit) =>
@@ -173,10 +182,14 @@ export async function setUp({
 			signIn: () => signInAs(say, signal, address),
 			questions:
 				answers &&
-				person(answers, (question) => {
-					lines.push(question);
-					questions.push(question);
-				}),
+				person(
+					answers,
+					(question) => {
+						lines.push(question);
+						questions.push(question);
+					},
+					thinkingMs,
+				),
 			findPulls,
 			say,
 			report: (error) => say(String(error)),

@@ -1,3 +1,4 @@
+import { createProject, listProjects } from "@mergemap/sync";
 import { connectTo, standIn } from "@mergemap/sync/test-support";
 import { expect, test, vi } from "vitest";
 
@@ -5,7 +6,6 @@ import { choosePull, chooseProject, NotSharedError } from "./destination";
 import { person } from "./share-support";
 import type { Answers } from "./share-support";
 
-const workspace = { workspaceId: "workspace_1", workspaceName: "Personal" };
 const repository = {
 	name: "acme/widgets",
 	address: "git@github.com:acme/widgets.git",
@@ -15,11 +15,21 @@ const repository = {
 /** Asks for a project among those a workspace has. */
 async function choose(names: Array<string>, answers: Answers) {
 	const hosted = await standIn();
+	const service = connectTo(hosted);
 	const existing = names.map((name, index) => ({ id: `project_id_${index + 1}`, name }));
 	hosted.projects.push(...existing);
 	const lines: Array<string> = [];
 	const say = (line: string) => void lines.push(line);
-	const choice = chooseProject(connectTo(hosted), workspace, repository, person(answers, say), say);
+	const choice = chooseProject(
+		{
+			list: () => listProjects(service, "workspace_1"),
+			create: (name) => createProject(service, "workspace_1", name),
+		},
+		"Personal",
+		repository,
+		person(answers, say),
+		say,
+	);
 	const [result] = await Promise.allSettled([choice]);
 	return { result, lines, created: hosted.projects.slice(existing.length), hosted };
 }

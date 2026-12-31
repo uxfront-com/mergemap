@@ -3,7 +3,9 @@ import type { LocalStore } from "@mergemap/sqlite";
 import {
 	bindRepository,
 	connectSync,
+	createProject,
 	isWider,
+	listProjects,
 	pinPullRequest,
 	previewSync,
 	stricterPolicy,
@@ -352,10 +354,16 @@ async function confirm(setup: Setup, scope: BindingScope): Promise<Sharing> {
 	const { name, workspaceId, workspaceName } = await account(access, tools);
 	// Before the project, so nobody creates one for nothing.
 	const pullNumber = options.pull ?? (await findPull(setup));
-	const project = await asked(
-		setup,
-		chooseProject(service, { workspaceId, workspaceName }, gitHub, questions, say),
-		because.refused(access.origin),
+	const refused = because.refused(access.origin);
+	const project = await chooseProject(
+		{
+			list: () => asked(setup, listProjects(service, workspaceId), refused),
+			create: (given) => asked(setup, createProject(service, workspaceId, given), refused),
+		},
+		workspaceName,
+		gitHub,
+		questions,
+		say,
 	);
 	const projectRepositoryId = await asked(
 		setup,
