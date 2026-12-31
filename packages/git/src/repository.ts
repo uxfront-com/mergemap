@@ -12,10 +12,10 @@ import {
 	isOnRemote,
 	listRemotes,
 } from "./references";
-import type { TreeFile } from "./renames";
 import { checkObjectId, objectIdPattern, pinComparison, resolveRevision } from "./revisions";
 import type { AmbiguousComparison, ComparisonRequest, PinnedComparison } from "./revisions";
 import { listFiles } from "./tree";
+import type { ListedFile } from "./tree";
 
 /**
  * A local repository, read through the installed Git. It writes nothing, fetches nothing and runs
@@ -51,7 +51,7 @@ export interface GitRepository extends Pick<ChangeProvider, "changes">, SourcePr
 	 * of another repository. A path that isn't valid UTF-8 is left out: `changes` refuses it when
 	 * it changed.
 	 */
-	filesAt(revision: string): Promise<Array<TreeFile>>;
+	filesAt(revision: string): Promise<Array<ListedFile>>;
 	/**
 	 * Reads many blobs in one go. It hands over what `text` gives for each, once for each ID, and
 	 * keeps none of them.
