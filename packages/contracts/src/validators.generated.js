@@ -6245,7 +6245,7 @@ const schema92 = {
 	$id: "api-error.schema.json",
 	title: "ApiError",
 	description:
-		"The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, and internal_error for an unexpected failure.",
+		"The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, rate_limited for one that came too soon after others, and internal_error for an unexpected failure.",
 	oneOf: [
 		{
 			title: "PlainApiError",
@@ -6261,6 +6261,7 @@ const schema92 = {
 						"conflict",
 						"cursor_expired",
 						"refused",
+						"rate_limited",
 						"internal_error",
 					],
 				},
@@ -6353,6 +6354,7 @@ function validate48(
 						data0 === "conflict" ||
 						data0 === "cursor_expired" ||
 						data0 === "refused" ||
+						data0 === "rate_limited" ||
 						data0 === "internal_error"
 					)) {
 						const err2 = {
@@ -12550,6 +12552,27 @@ const schema168 = {
 			},
 		},
 		{
+			title: "ResolveFindingAction",
+			description:
+				"Says that the reviewer is done with a finding of the snapshot. It's their own status.",
+			type: "object",
+			required: ["kind", "evidenceId"],
+			properties: {
+				kind: { const: "resolve-finding" },
+				evidenceId: { $ref: "common.schema.json#/$defs/Id" },
+			},
+		},
+		{
+			title: "ReopenFindingAction",
+			description: "Opens a finding again that the reviewer resolved.",
+			type: "object",
+			required: ["kind", "evidenceId"],
+			properties: {
+				kind: { const: "reopen-finding" },
+				evidenceId: { $ref: "common.schema.json#/$defs/Id" },
+			},
+		},
+		{
 			title: "DecideAction",
 			type: "object",
 			required: ["kind", "decision", "body"],
@@ -13275,8 +13298,7 @@ function validate70(
 							let missing5;
 							if (
 								(data.kind === undefined && (missing5 = "kind")) ||
-								(data.decision === undefined && (missing5 = "decision")) ||
-								(data.body === undefined && (missing5 = "body"))
+								(data.evidenceId === undefined && (missing5 = "evidenceId"))
 							) {
 								const err29 = {
 									instancePath,
@@ -13294,12 +13316,12 @@ function validate70(
 							} else {
 								if (data.kind !== undefined) {
 									const _errs40 = errors;
-									if ("decide" !== data.kind) {
+									if ("resolve-finding" !== data.kind) {
 										const err30 = {
 											instancePath: instancePath + "/kind",
 											schemaPath: "#/oneOf/5/properties/kind/const",
 											keyword: "const",
-											params: { allowedValue: "decide" },
+											params: { allowedValue: "resolve-finding" },
 											message: "must be equal to constant",
 										};
 										if (vErrors === null) {
@@ -13314,74 +13336,51 @@ function validate70(
 									var valid13 = true;
 								}
 								if (valid13) {
-									if (data.decision !== undefined) {
-										let data14 = data.decision;
+									if (data.evidenceId !== undefined) {
+										let data14 = data.evidenceId;
 										const _errs41 = errors;
-										if (typeof data14 !== "string") {
-											const err31 = {
-												instancePath: instancePath + "/decision",
-												schemaPath: "#/oneOf/5/properties/decision/type",
-												keyword: "type",
-												params: { type: "string" },
-												message: "must be string",
-											};
-											if (vErrors === null) {
-												vErrors = [err31];
+										const _errs42 = errors;
+										if (errors === _errs42) {
+											if (typeof data14 === "string") {
+												if (func1(data14) < 1) {
+													const err31 = {
+														instancePath: instancePath + "/evidenceId",
+														schemaPath: "common.schema.json#/$defs/Id/minLength",
+														keyword: "minLength",
+														params: { limit: 1 },
+														message: "must NOT have fewer than 1 characters",
+													};
+													if (vErrors === null) {
+														vErrors = [err31];
+													} else {
+														vErrors.push(err31);
+													}
+													errors++;
+												}
 											} else {
-												vErrors.push(err31);
-											}
-											errors++;
-										}
-										if (!(
-											data14 === "approve" ||
-											data14 === "comment" ||
-											data14 === "request-changes"
-										)) {
-											const err32 = {
-												instancePath: instancePath + "/decision",
-												schemaPath: "#/oneOf/5/properties/decision/enum",
-												keyword: "enum",
-												params: { allowedValues: schema168.oneOf[5].properties.decision.enum },
-												message: "must be equal to one of the allowed values",
-											};
-											if (vErrors === null) {
-												vErrors = [err32];
-											} else {
-												vErrors.push(err32);
-											}
-											errors++;
-										}
-										var valid13 = _errs41 === errors;
-									} else {
-										var valid13 = true;
-									}
-									if (valid13) {
-										if (data.body !== undefined) {
-											const _errs43 = errors;
-											if (typeof data.body !== "string") {
-												const err33 = {
-													instancePath: instancePath + "/body",
-													schemaPath: "#/oneOf/5/properties/body/type",
+												const err32 = {
+													instancePath: instancePath + "/evidenceId",
+													schemaPath: "common.schema.json#/$defs/Id/type",
 													keyword: "type",
 													params: { type: "string" },
 													message: "must be string",
 												};
 												if (vErrors === null) {
-													vErrors = [err33];
+													vErrors = [err32];
 												} else {
-													vErrors.push(err33);
+													vErrors.push(err32);
 												}
 												errors++;
 											}
-											var valid13 = _errs43 === errors;
-										} else {
-											var valid13 = true;
 										}
+										var valid13 = _errs41 === errors;
+									} else {
+										var valid13 = true;
 									}
 								}
 							}
 						} else {
-							const err34 = {
+							const err33 = {
 								instancePath,
 								schemaPath: "#/oneOf/5/type",
 								keyword: "type",
@@ -13389,9 +13388,9 @@ function validate70(
 								message: "must be object",
 							};
 							if (vErrors === null) {
-								vErrors = [err34];
+								vErrors = [err33];
 							} else {
-								vErrors.push(err34);
+								vErrors.push(err33);
 							}
 							errors++;
 						}
@@ -13407,8 +13406,268 @@ function validate70(
 							if (props0 !== true) {
 								props0 = props0 || Object.create(emptyObj0);
 								props0.kind = true;
-								props0.decision = true;
-								props0.body = true;
+								props0.evidenceId = true;
+							}
+						}
+						const _errs44 = errors;
+						if (errors === _errs44) {
+							if (data && typeof data == "object" && !Array.isArray(data)) {
+								let missing6;
+								if (
+									(data.kind === undefined && (missing6 = "kind")) ||
+									(data.evidenceId === undefined && (missing6 = "evidenceId"))
+								) {
+									const err34 = {
+										instancePath,
+										schemaPath: "#/oneOf/6/required",
+										keyword: "required",
+										params: { missingProperty: missing6 },
+										message: "must have required property '" + missing6 + "'",
+									};
+									if (vErrors === null) {
+										vErrors = [err34];
+									} else {
+										vErrors.push(err34);
+									}
+									errors++;
+								} else {
+									if (data.kind !== undefined) {
+										const _errs46 = errors;
+										if ("reopen-finding" !== data.kind) {
+											const err35 = {
+												instancePath: instancePath + "/kind",
+												schemaPath: "#/oneOf/6/properties/kind/const",
+												keyword: "const",
+												params: { allowedValue: "reopen-finding" },
+												message: "must be equal to constant",
+											};
+											if (vErrors === null) {
+												vErrors = [err35];
+											} else {
+												vErrors.push(err35);
+											}
+											errors++;
+										}
+										var valid15 = _errs46 === errors;
+									} else {
+										var valid15 = true;
+									}
+									if (valid15) {
+										if (data.evidenceId !== undefined) {
+											let data16 = data.evidenceId;
+											const _errs47 = errors;
+											const _errs48 = errors;
+											if (errors === _errs48) {
+												if (typeof data16 === "string") {
+													if (func1(data16) < 1) {
+														const err36 = {
+															instancePath: instancePath + "/evidenceId",
+															schemaPath: "common.schema.json#/$defs/Id/minLength",
+															keyword: "minLength",
+															params: { limit: 1 },
+															message: "must NOT have fewer than 1 characters",
+														};
+														if (vErrors === null) {
+															vErrors = [err36];
+														} else {
+															vErrors.push(err36);
+														}
+														errors++;
+													}
+												} else {
+													const err37 = {
+														instancePath: instancePath + "/evidenceId",
+														schemaPath: "common.schema.json#/$defs/Id/type",
+														keyword: "type",
+														params: { type: "string" },
+														message: "must be string",
+													};
+													if (vErrors === null) {
+														vErrors = [err37];
+													} else {
+														vErrors.push(err37);
+													}
+													errors++;
+												}
+											}
+											var valid15 = _errs47 === errors;
+										} else {
+											var valid15 = true;
+										}
+									}
+								}
+							} else {
+								const err38 = {
+									instancePath,
+									schemaPath: "#/oneOf/6/type",
+									keyword: "type",
+									params: { type: "object" },
+									message: "must be object",
+								};
+								if (vErrors === null) {
+									vErrors = [err38];
+								} else {
+									vErrors.push(err38);
+								}
+								errors++;
+							}
+						}
+						var _valid0 = _errs44 === errors;
+						if (_valid0 && valid0) {
+							valid0 = false;
+							passing0 = [passing0, 6];
+						} else {
+							if (_valid0) {
+								valid0 = true;
+								passing0 = 6;
+								if (props0 !== true) {
+									props0 = props0 || Object.create(emptyObj0);
+									props0.kind = true;
+									props0.evidenceId = true;
+								}
+							}
+							const _errs50 = errors;
+							if (errors === _errs50) {
+								if (data && typeof data == "object" && !Array.isArray(data)) {
+									let missing7;
+									if (
+										(data.kind === undefined && (missing7 = "kind")) ||
+										(data.decision === undefined && (missing7 = "decision")) ||
+										(data.body === undefined && (missing7 = "body"))
+									) {
+										const err39 = {
+											instancePath,
+											schemaPath: "#/oneOf/7/required",
+											keyword: "required",
+											params: { missingProperty: missing7 },
+											message: "must have required property '" + missing7 + "'",
+										};
+										if (vErrors === null) {
+											vErrors = [err39];
+										} else {
+											vErrors.push(err39);
+										}
+										errors++;
+									} else {
+										if (data.kind !== undefined) {
+											const _errs52 = errors;
+											if ("decide" !== data.kind) {
+												const err40 = {
+													instancePath: instancePath + "/kind",
+													schemaPath: "#/oneOf/7/properties/kind/const",
+													keyword: "const",
+													params: { allowedValue: "decide" },
+													message: "must be equal to constant",
+												};
+												if (vErrors === null) {
+													vErrors = [err40];
+												} else {
+													vErrors.push(err40);
+												}
+												errors++;
+											}
+											var valid17 = _errs52 === errors;
+										} else {
+											var valid17 = true;
+										}
+										if (valid17) {
+											if (data.decision !== undefined) {
+												let data18 = data.decision;
+												const _errs53 = errors;
+												if (typeof data18 !== "string") {
+													const err41 = {
+														instancePath: instancePath + "/decision",
+														schemaPath: "#/oneOf/7/properties/decision/type",
+														keyword: "type",
+														params: { type: "string" },
+														message: "must be string",
+													};
+													if (vErrors === null) {
+														vErrors = [err41];
+													} else {
+														vErrors.push(err41);
+													}
+													errors++;
+												}
+												if (!(
+													data18 === "approve" ||
+													data18 === "comment" ||
+													data18 === "request-changes"
+												)) {
+													const err42 = {
+														instancePath: instancePath + "/decision",
+														schemaPath: "#/oneOf/7/properties/decision/enum",
+														keyword: "enum",
+														params: { allowedValues: schema168.oneOf[7].properties.decision.enum },
+														message: "must be equal to one of the allowed values",
+													};
+													if (vErrors === null) {
+														vErrors = [err42];
+													} else {
+														vErrors.push(err42);
+													}
+													errors++;
+												}
+												var valid17 = _errs53 === errors;
+											} else {
+												var valid17 = true;
+											}
+											if (valid17) {
+												if (data.body !== undefined) {
+													const _errs55 = errors;
+													if (typeof data.body !== "string") {
+														const err43 = {
+															instancePath: instancePath + "/body",
+															schemaPath: "#/oneOf/7/properties/body/type",
+															keyword: "type",
+															params: { type: "string" },
+															message: "must be string",
+														};
+														if (vErrors === null) {
+															vErrors = [err43];
+														} else {
+															vErrors.push(err43);
+														}
+														errors++;
+													}
+													var valid17 = _errs55 === errors;
+												} else {
+													var valid17 = true;
+												}
+											}
+										}
+									}
+								} else {
+									const err44 = {
+										instancePath,
+										schemaPath: "#/oneOf/7/type",
+										keyword: "type",
+										params: { type: "object" },
+										message: "must be object",
+									};
+									if (vErrors === null) {
+										vErrors = [err44];
+									} else {
+										vErrors.push(err44);
+									}
+									errors++;
+								}
+							}
+							var _valid0 = _errs50 === errors;
+							if (_valid0 && valid0) {
+								valid0 = false;
+								passing0 = [passing0, 7];
+							} else {
+								if (_valid0) {
+									valid0 = true;
+									passing0 = 7;
+									if (props0 !== true) {
+										props0 = props0 || Object.create(emptyObj0);
+										props0.kind = true;
+										props0.decision = true;
+										props0.body = true;
+									}
+								}
 							}
 						}
 					}
@@ -13417,7 +13676,7 @@ function validate70(
 		}
 	}
 	if (!valid0) {
-		const err35 = {
+		const err45 = {
 			instancePath,
 			schemaPath: "#/oneOf",
 			keyword: "oneOf",
@@ -13425,9 +13684,9 @@ function validate70(
 			message: "must match exactly one schema in oneOf",
 		};
 		if (vErrors === null) {
-			vErrors = [err35];
+			vErrors = [err45];
 		} else {
-			vErrors.push(err35);
+			vErrors.push(err45);
 		}
 		errors++;
 		validate70.errors = vErrors;
@@ -13814,7 +14073,7 @@ validate69.evaluated = Object.assign(
 	},
 );
 export const reviewEventRequest = validate73;
-const schema180 = {
+const schema182 = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "review-event-request.schema.json",
 	title: "ReviewEventRequest",
@@ -14547,8 +14806,7 @@ function validate74(
 							let missing5;
 							if (
 								(data.kind === undefined && (missing5 = "kind")) ||
-								(data.decision === undefined && (missing5 = "decision")) ||
-								(data.body === undefined && (missing5 = "body"))
+								(data.evidenceId === undefined && (missing5 = "evidenceId"))
 							) {
 								const err29 = {
 									instancePath,
@@ -14566,12 +14824,12 @@ function validate74(
 							} else {
 								if (data.kind !== undefined) {
 									const _errs40 = errors;
-									if ("decide" !== data.kind) {
+									if ("resolve-finding" !== data.kind) {
 										const err30 = {
 											instancePath: instancePath + "/kind",
 											schemaPath: "#/oneOf/5/properties/kind/const",
 											keyword: "const",
-											params: { allowedValue: "decide" },
+											params: { allowedValue: "resolve-finding" },
 											message: "must be equal to constant",
 										};
 										if (vErrors === null) {
@@ -14586,74 +14844,51 @@ function validate74(
 									var valid13 = true;
 								}
 								if (valid13) {
-									if (data.decision !== undefined) {
-										let data14 = data.decision;
+									if (data.evidenceId !== undefined) {
+										let data14 = data.evidenceId;
 										const _errs41 = errors;
-										if (typeof data14 !== "string") {
-											const err31 = {
-												instancePath: instancePath + "/decision",
-												schemaPath: "#/oneOf/5/properties/decision/type",
-												keyword: "type",
-												params: { type: "string" },
-												message: "must be string",
-											};
-											if (vErrors === null) {
-												vErrors = [err31];
+										const _errs42 = errors;
+										if (errors === _errs42) {
+											if (typeof data14 === "string") {
+												if (func1(data14) < 1) {
+													const err31 = {
+														instancePath: instancePath + "/evidenceId",
+														schemaPath: "common.schema.json#/$defs/Id/minLength",
+														keyword: "minLength",
+														params: { limit: 1 },
+														message: "must NOT have fewer than 1 characters",
+													};
+													if (vErrors === null) {
+														vErrors = [err31];
+													} else {
+														vErrors.push(err31);
+													}
+													errors++;
+												}
 											} else {
-												vErrors.push(err31);
-											}
-											errors++;
-										}
-										if (!(
-											data14 === "approve" ||
-											data14 === "comment" ||
-											data14 === "request-changes"
-										)) {
-											const err32 = {
-												instancePath: instancePath + "/decision",
-												schemaPath: "#/oneOf/5/properties/decision/enum",
-												keyword: "enum",
-												params: { allowedValues: schema168.oneOf[5].properties.decision.enum },
-												message: "must be equal to one of the allowed values",
-											};
-											if (vErrors === null) {
-												vErrors = [err32];
-											} else {
-												vErrors.push(err32);
-											}
-											errors++;
-										}
-										var valid13 = _errs41 === errors;
-									} else {
-										var valid13 = true;
-									}
-									if (valid13) {
-										if (data.body !== undefined) {
-											const _errs43 = errors;
-											if (typeof data.body !== "string") {
-												const err33 = {
-													instancePath: instancePath + "/body",
-													schemaPath: "#/oneOf/5/properties/body/type",
+												const err32 = {
+													instancePath: instancePath + "/evidenceId",
+													schemaPath: "common.schema.json#/$defs/Id/type",
 													keyword: "type",
 													params: { type: "string" },
 													message: "must be string",
 												};
 												if (vErrors === null) {
-													vErrors = [err33];
+													vErrors = [err32];
 												} else {
-													vErrors.push(err33);
+													vErrors.push(err32);
 												}
 												errors++;
 											}
-											var valid13 = _errs43 === errors;
-										} else {
-											var valid13 = true;
 										}
+										var valid13 = _errs41 === errors;
+									} else {
+										var valid13 = true;
 									}
 								}
 							}
 						} else {
-							const err34 = {
+							const err33 = {
 								instancePath,
 								schemaPath: "#/oneOf/5/type",
 								keyword: "type",
@@ -14661,9 +14896,9 @@ function validate74(
 								message: "must be object",
 							};
 							if (vErrors === null) {
-								vErrors = [err34];
+								vErrors = [err33];
 							} else {
-								vErrors.push(err34);
+								vErrors.push(err33);
 							}
 							errors++;
 						}
@@ -14679,8 +14914,268 @@ function validate74(
 							if (props0 !== true) {
 								props0 = props0 || Object.create(emptyObj0);
 								props0.kind = true;
-								props0.decision = true;
-								props0.body = true;
+								props0.evidenceId = true;
+							}
+						}
+						const _errs44 = errors;
+						if (errors === _errs44) {
+							if (data && typeof data == "object" && !Array.isArray(data)) {
+								let missing6;
+								if (
+									(data.kind === undefined && (missing6 = "kind")) ||
+									(data.evidenceId === undefined && (missing6 = "evidenceId"))
+								) {
+									const err34 = {
+										instancePath,
+										schemaPath: "#/oneOf/6/required",
+										keyword: "required",
+										params: { missingProperty: missing6 },
+										message: "must have required property '" + missing6 + "'",
+									};
+									if (vErrors === null) {
+										vErrors = [err34];
+									} else {
+										vErrors.push(err34);
+									}
+									errors++;
+								} else {
+									if (data.kind !== undefined) {
+										const _errs46 = errors;
+										if ("reopen-finding" !== data.kind) {
+											const err35 = {
+												instancePath: instancePath + "/kind",
+												schemaPath: "#/oneOf/6/properties/kind/const",
+												keyword: "const",
+												params: { allowedValue: "reopen-finding" },
+												message: "must be equal to constant",
+											};
+											if (vErrors === null) {
+												vErrors = [err35];
+											} else {
+												vErrors.push(err35);
+											}
+											errors++;
+										}
+										var valid15 = _errs46 === errors;
+									} else {
+										var valid15 = true;
+									}
+									if (valid15) {
+										if (data.evidenceId !== undefined) {
+											let data16 = data.evidenceId;
+											const _errs47 = errors;
+											const _errs48 = errors;
+											if (errors === _errs48) {
+												if (typeof data16 === "string") {
+													if (func1(data16) < 1) {
+														const err36 = {
+															instancePath: instancePath + "/evidenceId",
+															schemaPath: "common.schema.json#/$defs/Id/minLength",
+															keyword: "minLength",
+															params: { limit: 1 },
+															message: "must NOT have fewer than 1 characters",
+														};
+														if (vErrors === null) {
+															vErrors = [err36];
+														} else {
+															vErrors.push(err36);
+														}
+														errors++;
+													}
+												} else {
+													const err37 = {
+														instancePath: instancePath + "/evidenceId",
+														schemaPath: "common.schema.json#/$defs/Id/type",
+														keyword: "type",
+														params: { type: "string" },
+														message: "must be string",
+													};
+													if (vErrors === null) {
+														vErrors = [err37];
+													} else {
+														vErrors.push(err37);
+													}
+													errors++;
+												}
+											}
+											var valid15 = _errs47 === errors;
+										} else {
+											var valid15 = true;
+										}
+									}
+								}
+							} else {
+								const err38 = {
+									instancePath,
+									schemaPath: "#/oneOf/6/type",
+									keyword: "type",
+									params: { type: "object" },
+									message: "must be object",
+								};
+								if (vErrors === null) {
+									vErrors = [err38];
+								} else {
+									vErrors.push(err38);
+								}
+								errors++;
+							}
+						}
+						var _valid0 = _errs44 === errors;
+						if (_valid0 && valid0) {
+							valid0 = false;
+							passing0 = [passing0, 6];
+						} else {
+							if (_valid0) {
+								valid0 = true;
+								passing0 = 6;
+								if (props0 !== true) {
+									props0 = props0 || Object.create(emptyObj0);
+									props0.kind = true;
+									props0.evidenceId = true;
+								}
+							}
+							const _errs50 = errors;
+							if (errors === _errs50) {
+								if (data && typeof data == "object" && !Array.isArray(data)) {
+									let missing7;
+									if (
+										(data.kind === undefined && (missing7 = "kind")) ||
+										(data.decision === undefined && (missing7 = "decision")) ||
+										(data.body === undefined && (missing7 = "body"))
+									) {
+										const err39 = {
+											instancePath,
+											schemaPath: "#/oneOf/7/required",
+											keyword: "required",
+											params: { missingProperty: missing7 },
+											message: "must have required property '" + missing7 + "'",
+										};
+										if (vErrors === null) {
+											vErrors = [err39];
+										} else {
+											vErrors.push(err39);
+										}
+										errors++;
+									} else {
+										if (data.kind !== undefined) {
+											const _errs52 = errors;
+											if ("decide" !== data.kind) {
+												const err40 = {
+													instancePath: instancePath + "/kind",
+													schemaPath: "#/oneOf/7/properties/kind/const",
+													keyword: "const",
+													params: { allowedValue: "decide" },
+													message: "must be equal to constant",
+												};
+												if (vErrors === null) {
+													vErrors = [err40];
+												} else {
+													vErrors.push(err40);
+												}
+												errors++;
+											}
+											var valid17 = _errs52 === errors;
+										} else {
+											var valid17 = true;
+										}
+										if (valid17) {
+											if (data.decision !== undefined) {
+												let data18 = data.decision;
+												const _errs53 = errors;
+												if (typeof data18 !== "string") {
+													const err41 = {
+														instancePath: instancePath + "/decision",
+														schemaPath: "#/oneOf/7/properties/decision/type",
+														keyword: "type",
+														params: { type: "string" },
+														message: "must be string",
+													};
+													if (vErrors === null) {
+														vErrors = [err41];
+													} else {
+														vErrors.push(err41);
+													}
+													errors++;
+												}
+												if (!(
+													data18 === "approve" ||
+													data18 === "comment" ||
+													data18 === "request-changes"
+												)) {
+													const err42 = {
+														instancePath: instancePath + "/decision",
+														schemaPath: "#/oneOf/7/properties/decision/enum",
+														keyword: "enum",
+														params: { allowedValues: schema168.oneOf[7].properties.decision.enum },
+														message: "must be equal to one of the allowed values",
+													};
+													if (vErrors === null) {
+														vErrors = [err42];
+													} else {
+														vErrors.push(err42);
+													}
+													errors++;
+												}
+												var valid17 = _errs53 === errors;
+											} else {
+												var valid17 = true;
+											}
+											if (valid17) {
+												if (data.body !== undefined) {
+													const _errs55 = errors;
+													if (typeof data.body !== "string") {
+														const err43 = {
+															instancePath: instancePath + "/body",
+															schemaPath: "#/oneOf/7/properties/body/type",
+															keyword: "type",
+															params: { type: "string" },
+															message: "must be string",
+														};
+														if (vErrors === null) {
+															vErrors = [err43];
+														} else {
+															vErrors.push(err43);
+														}
+														errors++;
+													}
+													var valid17 = _errs55 === errors;
+												} else {
+													var valid17 = true;
+												}
+											}
+										}
+									}
+								} else {
+									const err44 = {
+										instancePath,
+										schemaPath: "#/oneOf/7/type",
+										keyword: "type",
+										params: { type: "object" },
+										message: "must be object",
+									};
+									if (vErrors === null) {
+										vErrors = [err44];
+									} else {
+										vErrors.push(err44);
+									}
+									errors++;
+								}
+							}
+							var _valid0 = _errs50 === errors;
+							if (_valid0 && valid0) {
+								valid0 = false;
+								passing0 = [passing0, 7];
+							} else {
+								if (_valid0) {
+									valid0 = true;
+									passing0 = 7;
+									if (props0 !== true) {
+										props0 = props0 || Object.create(emptyObj0);
+										props0.kind = true;
+										props0.decision = true;
+										props0.body = true;
+									}
+								}
 							}
 						}
 					}
@@ -14689,7 +15184,7 @@ function validate74(
 		}
 	}
 	if (!valid0) {
-		const err35 = {
+		const err45 = {
 			instancePath,
 			schemaPath: "#/oneOf",
 			keyword: "oneOf",
@@ -14697,9 +15192,9 @@ function validate74(
 			message: "must match exactly one schema in oneOf",
 		};
 		if (vErrors === null) {
-			vErrors = [err35];
+			vErrors = [err45];
 		} else {
-			vErrors.push(err35);
+			vErrors.push(err45);
 		}
 		errors++;
 		validate74.errors = vErrors;
@@ -14871,7 +15366,7 @@ validate73.evaluated = Object.assign(
 	},
 );
 export const reviewMark = validate77;
-const schema191 = {
+const schema195 = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "review-mark.schema.json",
 	title: "ReviewMark",
@@ -15297,7 +15792,7 @@ function validate77(
 																							keyword: "enum",
 																							params: {
 																								allowedValues:
-																									schema191.properties.history.items.properties.kind
+																									schema195.properties.history.items.properties.kind
 																										.enum,
 																							},
 																							message: "must be equal to one of the allowed values",
@@ -15573,7 +16068,7 @@ validate77.evaluated = Object.assign(
 	},
 );
 export const reviewPath = validate78;
-const schema204 = {
+const schema208 = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "review-path.schema.json",
 	title: "ReviewPath",
@@ -15892,7 +16387,7 @@ function validate78(
 											instancePath: instancePath + "/origin",
 											schemaPath: "#/properties/origin/enum",
 											keyword: "enum",
-											params: { allowedValues: schema204.properties.origin.enum },
+											params: { allowedValues: schema208.properties.origin.enum },
 											message: "must be equal to one of the allowed values",
 										},
 									];
@@ -15997,7 +16492,7 @@ validate78.evaluated = Object.assign(
 	},
 );
 export const snapshotManifest = validate80;
-const schema210 = {
+const schema214 = {
 	$schema: "https://json-schema.org/draft/2020-12/schema",
 	$id: "snapshot-manifest.schema.json",
 	title: "SnapshotManifest",
@@ -16189,7 +16684,7 @@ validate82.evaluated = Object.assign(
 	{ dynamicProps: false, dynamicItems: false },
 	{ props: Object.assign(Object.create(emptyObj0), { id: true, version: true }) },
 );
-const schema216 = {
+const schema220 = {
 	title: "System",
 	type: "object",
 	required: ["id", "name"],
@@ -16302,7 +16797,7 @@ validate84.evaluated = Object.assign(
 	{ dynamicProps: false, dynamicItems: false },
 	{ props: Object.assign(Object.create(emptyObj0), { id: true, name: true }) },
 );
-const schema218 = {
+const schema222 = {
 	title: "Subsystem",
 	type: "object",
 	required: ["id", "name", "systemId"],
@@ -16457,7 +16952,7 @@ validate86.evaluated = Object.assign(
 	{ dynamicProps: false, dynamicItems: false },
 	{ props: Object.assign(Object.create(emptyObj0), { id: true, name: true, systemId: true }) },
 );
-const schema221 = {
+const schema225 = {
 	title: "OwnershipSource",
 	type: "object",
 	required: ["source"],
@@ -16523,7 +17018,7 @@ function validate88(
 								instancePath: instancePath + "/source",
 								schemaPath: "#/properties/source/enum",
 								keyword: "enum",
-								params: { allowedValues: schema221.properties.source.enum },
+								params: { allowedValues: schema225.properties.source.enum },
 								message: "must be equal to one of the allowed values",
 							},
 						];
@@ -16591,7 +17086,7 @@ validate88.evaluated = Object.assign(
 	{ dynamicProps: false, dynamicItems: false },
 	{ props: Object.assign(Object.create(emptyObj0), { source: true, problem: true }) },
 );
-const schema223 = {
+const schema227 = {
 	title: "UnchangedFile",
 	description: "A file the comparison leaves as it is, at the one blob both revisions have.",
 	type: "object",

@@ -168,19 +168,19 @@ fn a_manifest_of_this_major_version_is_read() {
     assert_eq!(*manifest.schema_version, SCHEMA_VERSION);
 
     let mut later = self::manifest();
-    later["schemaVersion"] = json!("4.7.3");
+    later["schemaVersion"] = json!("5.7.3");
     later["addedLater"] = json!([]);
     read_snapshot_manifest(&later.to_string()).unwrap();
-    read_snapshot_manifest(&manifest_with_version(json!("04.0.0"))).unwrap();
+    read_snapshot_manifest(&manifest_with_version(json!("05.0.0"))).unwrap();
 }
 
 #[test]
 fn the_version_check_comes_before_deserialization() {
     // Nothing but the version is valid here, and the diagnostic is still the version's.
     for (version, advice) in [
-        ("5.0.0".to_owned(), "Update Mergemap to open it."),
+        ("6.0.0".to_owned(), "Update Mergemap to open it."),
         ("13.0.0".to_owned(), "Update Mergemap to open it."),
-        ("05.0.0".to_owned(), "Update Mergemap to open it."),
+        ("06.0.0".to_owned(), "Update Mergemap to open it."),
         (
             format!("{}.0.0", "9".repeat(400)),
             "Update Mergemap to open it.",
@@ -200,21 +200,21 @@ fn a_manifest_with_no_readable_version_is_invalid_not_incompatible() {
     no_version.as_object_mut().unwrap().remove("schemaVersion");
     for json in [
         no_version.to_string(),
-        manifest_with_version(json!(4)),
-        manifest_with_version(json!("4")),
+        manifest_with_version(json!(5)),
+        manifest_with_version(json!("5")),
         manifest_with_version(json!("two")),
-        manifest_with_version(json!("4.x.0")),
-        manifest_with_version(json!("4.0.0-beta")),
-        manifest_with_version(json!("-4.0.0")),
-        manifest_with_version(json!(" 4.0.0")),
-        manifest_with_version(json!("4.0.0\n")),
-        manifest_with_version(json!("4.0.0.0")),
-        manifest_with_version(json!(["4.0.0"])),
+        manifest_with_version(json!("5.x.0")),
+        manifest_with_version(json!("5.0.0-beta")),
+        manifest_with_version(json!("-5.0.0")),
+        manifest_with_version(json!(" 5.0.0")),
+        manifest_with_version(json!("5.0.0\n")),
+        manifest_with_version(json!("5.0.0.0")),
+        manifest_with_version(json!(["5.0.0"])),
         "null".to_owned(),
-        "\"4.0.0\"".to_owned(),
+        "\"5.0.0\"".to_owned(),
         "[]".to_owned(),
         String::new(),
-        "{\"schemaVersion\": \"4.0.0\"".to_owned(),
+        "{\"schemaVersion\": \"5.0.0\"".to_owned(),
     ] {
         let error = read_snapshot_manifest(&json).unwrap_err();
         assert!(

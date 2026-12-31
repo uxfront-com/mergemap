@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "4.0.0";
+pub const SCHEMA_VERSION: &str = "5.0.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -369,7 +369,7 @@ pub enum AnchorTarget {
         start_line: ::std::num::NonZeroU32,
     },
 }
-///The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, and internal_error for an unexpected failure.
+///The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, rate_limited for one that came too soon after others, and internal_error for an unexpected failure.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -2355,6 +2355,8 @@ pub enum PlainApiErrorCode {
     CursorExpired,
     #[serde(rename = "refused")]
     Refused,
+    #[serde(rename = "rate_limited")]
+    RateLimited,
     #[serde(rename = "internal_error")]
     InternalError,
 }
@@ -2383,6 +2385,7 @@ impl ::std::fmt::Display for PlainApiErrorCode {
             Self::Conflict => f.write_str("conflict"),
             Self::CursorExpired => f.write_str("cursor_expired"),
             Self::Refused => f.write_str("refused"),
+            Self::RateLimited => f.write_str("rate_limited"),
             Self::InternalError => f.write_str("internal_error"),
         }
     }
@@ -2399,6 +2402,7 @@ impl ::std::str::FromStr for PlainApiErrorCode {
             "conflict" => Ok(Self::Conflict),
             "cursor_expired" => Ok(Self::CursorExpired),
             "refused" => Ok(Self::Refused),
+            "rate_limited" => Ok(Self::RateLimited),
             "internal_error" => Ok(Self::InternalError),
             _ => Err("invalid value".into()),
         }
@@ -2626,6 +2630,16 @@ pub enum ReviewAction {
 Puts back a comment that was removed.*/
     #[serde(rename = "restore-comment")]
     RestoreComment { #[serde(rename = "commentId")] comment_id: Id },
+    /**ResolveFindingAction
+
+Says that the reviewer is done with a finding of the snapshot. It's their own status.*/
+    #[serde(rename = "resolve-finding")]
+    ResolveFinding { #[serde(rename = "evidenceId")] evidence_id: Id },
+    /**ReopenFindingAction
+
+Opens a finding again that the reviewer resolved.*/
+    #[serde(rename = "reopen-finding")]
+    ReopenFinding { #[serde(rename = "evidenceId")] evidence_id: Id },
     ///DecideAction
     #[serde(rename = "decide")]
     Decide { body: ::std::string::String, decision: ReviewActionDecision },
