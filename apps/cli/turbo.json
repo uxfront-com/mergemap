@@ -1,0 +1,13 @@
+{
+	"$schema": "https://turbo.build/schema.json",
+	"extends": ["//"],
+	"tasks": {
+		"build": {
+			// The command holds the bridge's own code, and the engine's build leaves that out of its hash.
+			"inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/analyzer/src/**"]
+		},
+		"test": {
+			"dependsOn": ["^test"]
+		}
+	}
+}

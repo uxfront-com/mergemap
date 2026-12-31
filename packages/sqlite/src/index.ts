@@ -1,6 +1,7 @@
 export { StoreError } from "./error";
 export type { StoreErrorCode } from "./error";
-export type { Operation, PendingAction, PendingLog } from "./log";
+export type { Operation, PendingAction, PendingEvent, PendingLog, PendingMarks } from "./log";
+export type { CommentDraft, DraftStore, ReviewLog, ReviewStore } from "./reviews";
 export type { SnapshotStore } from "./snapshots";
 export { openStore } from "./store";
 export type { LocalStore, StoreLocation } from "./store";

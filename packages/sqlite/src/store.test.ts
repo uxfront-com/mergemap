@@ -14,8 +14,11 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
+import type { ReviewMark } from "@mergemap/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import type { PendingAction } from "./log";
+import { indexMigrations, logMigrations } from "./migrations";
 import { openStore } from "./store";
 import type { LocalStore } from "./store";
 import {
@@ -70,6 +73,10 @@ const patches = [
 ];
 const operationsIn = async (store: LocalStore): Promise<Array<string>> =>
 	(await store.pending.list()).actions.map((action) => action.operationId);
+
+/** The marks of an unsent action, which is one of marks. */
+const writtenBy = (action: PendingAction | undefined): Array<ReviewMark> =>
+	action?.kind === "marks" ? action.marks : [];
 
 const holdsSecret = (): boolean =>
 	Object.values(filesIn(workspaceFolder(directory))).some((bytes) => bytes.includes(SECRET));
@@ -268,7 +275,7 @@ test("logs an operation once", async () => {
 	await marks.transaction(scope, (given) => given.put([mark]));
 
 	expect(await pending.list()).toEqual(before);
-	expect(before.actions.map((action) => action.marks.map(({ fileId }) => fileId))).toEqual([
+	expect(before.actions.map((action) => writtenBy(action).map(({ fileId }) => fileId))).toEqual([
 		["file_a"],
 		["file_c", "file_b"],
 	]);
@@ -368,7 +375,8 @@ test(
 
 		await marks.transaction(scope, (given) => given.put(many));
 
-		expect((await pending.list()).actions[1]?.marks).toHaveLength(many.length);
+		const [, action] = (await pending.list()).actions;
+		expect(writtenBy(action)).toHaveLength(many.length);
 	},
 	MANY_MARKS_TIMEOUT_MS,
 );
@@ -520,7 +528,7 @@ test("keeps workspaces apart", async () => {
 		expect(await store.snapshots.patch("snap_1", "file_scheduler")).toBe(`${index}`);
 		const marks = await marksIn(store.marks);
 		expect(marks.map(({ fileId }) => fileId)).toEqual([`file_${index}`]);
-		expect((await store.pending.list()).actions.map((action) => action.marks)).toEqual([marks]);
+		expect((await store.pending.list()).actions.map(writtenBy)).toEqual([marks]);
 	}
 	expect(await first?.snapshots.manifest("snap_1")).toEqual(manifestOf("snap_1"));
 	await others[0]?.erase({ discardUnsent: true });
@@ -537,11 +545,15 @@ async function closedStore(): Promise<void> {
 }
 
 /** Opening is refused as newer, with both versions in the message. */
-const expectNewer = (): Promise<void> =>
-	expect(open()).rejects.toMatchObject({
+const expectNewer = (name: string): Promise<void> => {
+	const { length: latest } = name === "log.sqlite" ? logMigrations : indexMigrations;
+	return expect(open()).rejects.toMatchObject({
 		code: "newer-store",
-		message: expect.stringMatching(/store version 9\b.*up to version 1\b/),
+		message: expect.stringMatching(
+			new RegExp(String.raw`store version 9\b.*up to version ${latest}\b`),
+		),
 	});
+};
 
 test.each(["log.sqlite", "index.sqlite"])(
 	"refuses a newer store: %s after a clean close",
@@ -550,7 +562,7 @@ test.each(["log.sqlite", "index.sqlite"])(
 		change(name, "PRAGMA user_version = 9");
 		const before = filesIn(workspaceFolder(directory));
 
-		await expectNewer();
+		await expectNewer(name);
 
 		expect(filesIn(workspaceFolder(directory))).toEqual(before);
 	},
@@ -564,13 +576,13 @@ test.each(["log.sqlite", "index.sqlite"])(
 		const before = filesIn(workspaceFolder(directory));
 		expect(Object.keys(before)).toContain(`${name}-wal`);
 
-		await expectNewer();
+		await expectNewer(name);
 
 		expect(filesIn(workspaceFolder(directory))).toEqual(before);
 
 		const shm = `${name}-shm`;
 		rmSync(pathOf(shm));
-		await expectNewer();
+		await expectNewer(name);
 		expect(filesIn(workspaceFolder(directory))).toEqual({ ...before, [shm]: Buffer.alloc(0) });
 	},
 	CHILD_TIMEOUT_MS,
@@ -581,7 +593,7 @@ test("refuses a newer store: a newer log beside no index", async () => {
 	change("log.sqlite", "PRAGMA user_version = 9");
 	rmSync(pathOf("index.sqlite"));
 
-	await expectNewer();
+	await expectNewer("log.sqlite");
 
 	expect(readdirSync(workspaceFolder(directory))).toEqual(["log.sqlite"]);
 });

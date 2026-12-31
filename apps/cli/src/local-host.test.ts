@@ -1,0 +1,141 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { reviewRoutes } from "@mergemap/api";
+import type { ReviewHost } from "@mergemap/api";
+import { hostCases } from "@mergemap/api/host-cases";
+import { blobs, files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
+import type { MadeUpReview } from "@mergemap/api/made-up-review";
+import type { SnapshotManifest } from "@mergemap/contracts";
+import { openStore } from "@mergemap/sqlite";
+import type { LocalStore } from "@mergemap/sqlite";
+import { Hono } from "hono";
+import { expect, onTestFinished, test } from "vitest";
+
+import { LOCAL, localHost } from "./local-host";
+
+async function temporaryStore(): Promise<LocalStore> {
+	const directory = mkdtempSync(join(tmpdir(), "mergemap-cli-"));
+	const store = await openStore({ directory, accountId: LOCAL, workspaceId: LOCAL });
+	onTestFinished(async () => {
+		await store.close();
+		rmSync(directory, { recursive: true, force: true });
+	});
+	return store;
+}
+
+/** Saves a snapshot and makes it the review's current one, as a run does. */
+async function save(
+	store: LocalStore,
+	{ reviewId, patches }: MadeUpReview,
+	manifest: SnapshotManifest,
+): Promise<void> {
+	const texts = patches.map((patch) => ({ fileId: patch.fileId, text: JSON.stringify(patch) }));
+	await store.snapshots.save(manifest, texts);
+	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
+}
+
+async function setup(review: MadeUpReview) {
+	const store = await temporaryStore();
+	const sources = { text: async (blob: string) => review.texts[blob] };
+	const { reviewId, title } = review;
+	const openAt = (manifest: SnapshotManifest) =>
+		localHost(store, sources, { reviewId, title, manifest }, () => {});
+	await save(store, review, review.manifest);
+	/** The host of the latest run. */
+	let latest = openAt(review.manifest);
+	const host: ReviewHost<{ id: typeof LOCAL }> = {
+		viewer: (context) => latest.viewer(context),
+		review: (viewer, id) => latest.review(viewer, id),
+		snapshot: (viewer, id) => latest.snapshot(viewer, id),
+		transaction: (viewer, id, work) => latest.transaction(viewer, id, work),
+		report: () => {},
+	};
+	return {
+		store,
+		first: latest,
+		host,
+		reviewer: { id: LOCAL, headers: {} },
+		/** What another run does once the head has moved. */
+		async move(manifest: SnapshotManifest) {
+			await save(store, review, manifest);
+			latest = openAt(manifest);
+		},
+	};
+}
+
+hostCases(setup);
+
+test("C12: a page of an older run gets a conflict, whichever snapshot it names", async () => {
+	const review = await madeUpReview();
+	const { first, store, move } = await setup(review);
+	const older = new Hono().route("/api/v1", reviewRoutes(first));
+	const send = (operationId: string, snapshotId: string) =>
+		older.request("/api/v1/reviews/rev_1/events", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				operationId,
+				snapshotId,
+				action: { kind: "decide", decision: "approve", body: "" },
+			}),
+		});
+	expect((await send("op_1", "snap_1")).status).toBe(201);
+	await move(movedOn(review));
+
+	for (const snapshotId of ["snap_1", "snap_2"]) {
+		const response = await send("op_2", snapshotId);
+		expect(response.status).toBe(409);
+		expect(await response.json()).toMatchObject({ code: "conflict" });
+	}
+	// What it wrote before still answers a repeat.
+	expect((await send("op_1", "snap_1")).status).toBe(200);
+	expect((await store.pending.list()).actions).toHaveLength(1);
+});
+
+test("C10: the host has only the snapshot and the blobs of the review it opened", async () => {
+	const review = await madeUpReview();
+	const { host, store } = await setup(review);
+	const other = { ...movedOn(review), snapshotId: "snap_other" };
+	await save(store, { ...review, reviewId: "rev_other" }, other);
+	const viewer = { id: LOCAL } as const;
+	review.texts["e".repeat(40)] = "a blob of the repository, in no file of the review";
+
+	expect(await host.review(viewer, "rev_other")).toBeUndefined();
+	expect(await host.snapshot(viewer, "snap_other")).toBeUndefined();
+	expect(await host.transaction(viewer, "rev_other", async () => "ran")).toBeUndefined();
+	const held = await host.snapshot(viewer, "snap_1");
+	expect(await held?.text(blobs.changedNew)).toBe(review.texts[blobs.changedNew]);
+	expect(await held?.text(blobs.unchanged)).toBe(review.texts[blobs.unchanged]);
+	expect(await held?.text("e".repeat(40))).toBeUndefined();
+	expect(await held?.patch(files.lost)).toBeUndefined();
+});
+
+test("C13: a saved patch that the contract refuses is answered like one that was lost", async () => {
+	const review = await madeUpReview();
+	const { host, store } = await setup(review);
+	const later = movedOn(review);
+	await store.snapshots.save(later, [{ fileId: files.changed, text: '{"rows":"/home/me"}' }]);
+	const { reviewId, title } = review;
+	const reports: Array<unknown> = [];
+	const opened = localHost(
+		store,
+		{ text: async () => undefined },
+		{ reviewId, title, manifest: later },
+		(error) => reports.push(error),
+	);
+	// The control: a good patch of the same file is given.
+	const viewer = { id: LOCAL } as const;
+	expect(await (await host.snapshot(viewer, "snap_1"))?.patch(files.changed)).toBeDefined();
+	expect(
+		await (await opened.snapshot(viewer, later.snapshotId))?.patch(files.changed),
+	).toBeUndefined();
+	const app = new Hono().route("/api/v1", reviewRoutes(opened));
+	const answer = await app.request(
+		`/api/v1/snapshots/${later.snapshotId}/files/${files.changed}/patch`,
+	);
+	expect(await answer.text()).not.toContain("/home/me");
+	expect(answer.status).toBeGreaterThanOrEqual(400);
+	expect(reports).toEqual([]);
+});
