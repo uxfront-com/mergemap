@@ -13,14 +13,95 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Runs the gate line from AGENTS.md, so the gate has one owner.
+  # The Node and Rust versions come from package.json and rust-toolchain.toml:
+  # pnpm downloads the first and the runner's rustup installs the second.
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Reads the pnpm version from `packageManager` in package.json.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Print the toolchain
+        run: |
+          pnpm exec node -v
+          rustc -V
+
+      # The gate reads the checkout and can't see a runner's own settings, so this
+      # step does, before the gate installs and builds. It fails when pnpm would
+      # install from a registry other than its defaults, or when the job holds a
+      # credential for npm or Cargo. The defaults are npm, JSR and GitHub Packages,
+      # and the last serves nothing to a job with no token. The boundary test keeps
+      # every workflow from passing a stored one in.
+      - name: Prove no private registry or credential is in reach
+        run: |
+          defaults='["https://registry.npmjs.org/", "https://npm.jsr.io/", "https://npm.pkg.github.com/"]'
+          config="$(pnpm config list --json)"
+          echo "The default registry: $(jq -r '.registry' <<<"$config")"
+          echo "Every registry pnpm can install from:"
+          jq -r '.registries | keys[]' <<<"$config"
+          others="$(jq -r --argjson defaults "$defaults" '([.registry] - $defaults[:1]) + ((.registries | keys) - $defaults) | unique[]' <<<"$config")"
+          credentials="$({ jq -r 'keys[]' <<<"$config"; env | cut -d= -f1; } | grep -E '_auth|_password|^(NPM|NODE_AUTH)_TOKEN$|^CARGO_REGISTR(Y|IES)_' || true)"
+          found="$(printf '%s\n' "$others" "$credentials" | xargs)"
+          if [ -n "$found" ]; then
+            echo "::error::A registry or a credential is in reach that the public build may not use: $found"
+            exit 1
+          fi
+          echo "No other registry, and no npm or Cargo credential."
+
+      # The `test -n` fails the step when AGENTS.md has no gate line, since an
+      # empty command would pass.
+      - name: Gate
+        run: |
+          gate="$(grep '# the gate$' AGENTS.md | sed 's/ *# the gate$//')"
+          test -n "$gate"
+          bash -c "$gate"
+
+  # Runs the control suite of packages/ui and the app's browser tests on Inkline 5, which the gate
+  # never installs. The build comes from Inkline's public source at a pinned commit, takes no secret
+  # and stays on this runner: the job saves no cache and uploads nothing.
+  inkline:
+    name: Inkline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the workspace and a browser
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @mergemap/ui exec playwright install --only-shell chromium
+
+      - name: Build Inkline
+        run: pnpm --filter @mergemap/ui run inkline
+
+      - name: Type check and test on Inkline
+        run: |
+          pnpm --filter @mergemap/ui run typecheck:inkline
+          pnpm --filter @mergemap/ui run test:inkline
+
+      # The gate tests the app on native Vue. This is the same app, built on Inkline.
+      - name: Build the app on Inkline and run its browser tests
+        run: |
+          pnpm run build
+          pnpm exec playwright test --project=built
+        env:
+          MERGEMAP_UI: inkline
+
   # Runs the small-screen tests and the whole-review journeys in the engines of Safari and Firefox,
   # which the gate never installs, on the app the gate builds.
   browsers:
-    name: Browsers trial (${{ matrix.trial }})
-    strategy:
-      fail-fast: false
-      matrix:
-        trial: [nearest mirror slow, every mirror slow, a failing test]
+    name: Browsers
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -33,44 +114,6 @@ jobs:
       - name: Install the workspace
         timeout-minutes: 1
         run: pnpm install --frozen-lockfile
-
-      - name: TRIAL, slow the mirrors down
-        if: matrix.trial != 'a failing test'
-        run: |
-          cat /etc/apt/apt-mirrors.txt; sudo --version | head -1; timeout --version | head -1
-          ip="$(getent ahostsv4 azure.archive.ubuntu.com | awk 'NR==1{print $1}')"
-          cat > "$RUNNER_TEMP/slow.py" <<'PY'
-          import http.client, http.server, sys, time
-          HOST = "azure.archive.ubuntu.com"
-          class H(http.server.BaseHTTPRequestHandler):
-              protocol_version = "HTTP/1.1"
-              def do_GET(self):
-                  up = http.client.HTTPConnection(sys.argv[1], 80, timeout=30)
-                  h = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")}
-                  up.request("GET", self.path, headers={**h, "Host": HOST})
-                  r = up.getresponse()
-                  self.send_response(r.status)
-                  for k, v in r.getheaders():
-                      if k.lower() not in ("connection", "transfer-encoding", "server", "date"):
-                          self.send_header(k, v)
-                  self.end_headers()
-                  while chunk := r.read(9000):
-                      self.wfile.write(chunk); self.wfile.flush(); time.sleep(0.1)
-          http.server.ThreadingHTTPServer(("127.0.0.1", 80), H).serve_forever()
-          PY
-          sudo nohup python3 "$RUNNER_TEMP/slow.py" "$ip" > "$RUNNER_TEMP/slow.log" 2>&1 &
-          echo "127.0.0.1 azure.archive.ubuntu.com" | sudo tee -a /etc/hosts
-          if [ "$TRIAL" = "every mirror slow" ]; then
-            sudo sed -i 's#https://#http://#' /etc/apt/apt-mirrors.txt
-            echo "127.0.0.1 archive.ubuntu.com security.ubuntu.com" | sudo tee -a /etc/hosts
-          fi
-          sleep 2; cat /etc/apt/apt-mirrors.txt
-        env:
-          TRIAL: ${{ matrix.trial }}
-
-      - name: TRIAL, add a failing test
-        if: matrix.trial == 'a failing test'
-        run: echo 'test("TRIAL fails on purpose", () => { expect(1).toBe(2); });' >> tests/e2e/small-screens.spec.ts
 
       # The runner's nearest Ubuntu mirror is sometimes so slow that the download outlasts the job,
       # and apt leaves a mirror that goes silent but never a slow one. So each attempt has a limit,
@@ -113,3 +156,24 @@ jobs:
         run: |
           pnpm run build
           pnpm exec playwright test --config playwright.browsers.config.ts
+
+  # Times the reader's map and three heavy cases against tests/benchmark/budgets.ts. It has a runner
+  # of its own, since a timing needs a machine that runs nothing else.
+  benchmark:
+    name: Benchmark
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install the workspace and a browser
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @mergemap/ui exec playwright install --only-shell chromium
+
+      - name: Build the app and run the benchmark
+        run: pnpm run benchmark --project=ci
