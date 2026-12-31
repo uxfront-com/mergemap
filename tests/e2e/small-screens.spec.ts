@@ -666,18 +666,17 @@ for (const height of [844, 664]) {
 			if (header === null || title === null) {
 				throw new Error("The page has no header.");
 			}
-			const frame = () => new Promise(requestAnimationFrame);
 			const words = "Retry a failed step when the queue says so, and keep the count. ".repeat(4);
 			const found: Array<string> = [];
 			for (let length = 20; length <= 256; length += 4) {
 				title.textContent = words.slice(0, length);
 				window.scrollTo({ top: 0, behavior: "instant" });
-				await frame();
-				await frame();
+				await new Promise(requestAnimationFrame);
+				await new Promise(requestAnimationFrame);
 				const heights = new Set([header.offsetHeight]);
 				window.scrollTo({ top: 900, behavior: "instant" });
 				for (let frames = 0; frames < 4; frames += 1) {
-					await frame();
+					await new Promise(requestAnimationFrame);
 					heights.add(header.offsetHeight);
 				}
 				if (heights.size > 1) {
