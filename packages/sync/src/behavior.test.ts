@@ -386,6 +386,21 @@ describe("C15: what else keeps a change here", () => {
 		expect(unknownOwner?.entity).toEqual({ kind: "subsystem", id: "src/billing" });
 	});
 
+	test("a change names no finding that stays here", async () => {
+		const manifest = await exampleManifest();
+		const projected = await projectionOf(
+			manifest,
+			[behaviorOn(manifest, { evidenceIds: ["ev_kept", "ev_sent"] })],
+			undefined,
+			[
+				findingOn(manifest, { id: "ev_kept", kind: "hypothesis" }),
+				findingOn(manifest, { id: "ev_sent" }),
+			],
+		);
+		expect(projected.evidence).toHaveLength(1);
+		expect(projected.behaviorChanges[0]?.evidenceIds).toEqual([projected.evidence[0]?.id]);
+	});
+
 	test("an owner with a withheld name has its stand-in in the change too", async () => {
 		const manifest = await exampleManifest({ systemId: "password=hunter2" });
 		const projected = await projectionOf(manifest, [
