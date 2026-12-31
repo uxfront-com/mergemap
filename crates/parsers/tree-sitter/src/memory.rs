@@ -357,4 +357,17 @@ mod tests {
         };
         assert!(churn(allowance, 100).is_ok());
     }
+
+    #[test]
+    fn a_block_that_grows_past_the_memory_stops_the_work() {
+        let allowance = Allowance {
+            memory: 2 * MIB,
+            until: Instant::now() + Duration::from_mins(1),
+        };
+        let grown = within(allowance, MIB, || {
+            // SAFETY: Each block came from these functions, and is freed once.
+            unsafe { free(realloc(malloc(MIB), 3 * MIB)) };
+        });
+        assert!(matches!(grown, Err(Stop::Memory)));
+    }
 }
