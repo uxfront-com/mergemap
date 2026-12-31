@@ -36,8 +36,7 @@ interface Worded {
 
 /**
  * The manifest of a review that was sent, with words in place of each name that was withheld before
- * that. Every part of the page names things from the manifest, so
- * each one shows the same words.
+ * that. Every part of the page names things from the manifest, so each one shows the same words.
  */
 export function withWords(manifest: SnapshotManifest): Worded {
 	const { files, unchangedFiles, systems, subsystems, edges } = manifest;

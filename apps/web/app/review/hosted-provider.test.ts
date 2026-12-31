@@ -3,8 +3,12 @@ import type { Fetch } from "@mergemap/api/client";
 import { files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
 import { isActive } from "@mergemap/review";
 import { IDBFactory as MemoryFactory } from "fake-indexeddb";
+import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
+import { createApp } from "vue";
 
+import { reviewProviderKey, useReviewStore } from "../stores/review";
+import { useWorkStore } from "../stores/work";
 import { browserLock } from "./browser-store";
 import { hostedReviews } from "./hosted-provider";
 import type { Message } from "./hosted-provider";
@@ -18,6 +22,7 @@ import {
 	RestrictedError,
 	SignInNeededError,
 } from "./provider";
+import type { ReviewProvider } from "./provider";
 
 type Service = Awaited<ReturnType<typeof madeUpService>>;
 
@@ -444,4 +449,46 @@ test("C9 an acknowledgment that comes while the review is read isn't lost from t
 	const again = await opening;
 	expect(slow.states()).toEqual([]);
 	expect((await slow.work.read(again)).notes.decision?.kind).toBe("approve");
+});
+
+/** The stores of a page, with the review open. */
+async function storesOn(provider: ReviewProvider) {
+	const pinia = createPinia();
+	createApp({ render: () => null })
+		.use(pinia)
+		.provide(reviewProviderKey, provider);
+	const [reviews, work] = [useReviewStore(pinia), useWorkStore(pinia)];
+	await reviews.open("rev_1");
+	await vi.waitFor(() => expect(work.isRead).toBe(true));
+	return { reviews, work };
+}
+
+test("C3 the page takes a mark off again when the service refuses it", async () => {
+	const service = await madeUpService();
+	const { provider, sync } = browserOn(service).tab();
+	const { work } = await storesOn(provider);
+	service.failing((request) => (isSend(request) ? faults.refused : undefined));
+	expect(await work.toggleMark(files.changed)).toBe(true);
+	await vi.waitFor(() => expect(sync.items.value).toMatchObject([{ state: "failed" }]));
+	await vi.waitFor(() => expect([...work.marked]).toEqual([]));
+});
+
+test("C7 a text that couldn't be saved goes too, once its review is lost", async () => {
+	const service = await madeUpService();
+	const { provider } = browserOn(service).tab();
+	const { reviews, work } = await storesOn({
+		...provider,
+		work: { ...provider.work, keepDraft: () => Promise.reject(new NotSavedError("Not saved.")) },
+	});
+	const anchor = provider.anchor(await provider.open("rev_1"), files.changed, line);
+	expect(await work.keepDraft({ fileId: files.changed, line, anchor }, "Mine.")).toBe(false);
+	expect(work.unsaved).toMatchObject([{ body: "Mine." }]);
+	service.revoke("user_1");
+	expect(await work.toggleMark(files.changed)).toBe(true);
+	await vi.waitFor(() => expect(reviews.state).toEqual({ status: "not-found", message: gone }));
+	// The next account in this browser may read the review, and not what the first one wrote.
+	service.signIn("user_2");
+	await reviews.open("rev_1");
+	expect(reviews.state.status).toBe("ready");
+	expect(work.unsaved).toEqual([]);
 });

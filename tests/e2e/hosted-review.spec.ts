@@ -183,6 +183,25 @@ test("C2 an address opened directly shows the report and the reviewer's own work
 	await fresh.close();
 });
 
+test("C2 a finding shows as open, with nothing to resolve it", async ({ context, page }) => {
+	const finding = {
+		id: "ev_1",
+		kind: "rule" as const,
+		revision: "0".repeat(40),
+		source: "personal-runner" as const,
+		recordedAt: "2026-01-05T10:00:00Z",
+		summary: "The number of tries has no limit.",
+		anchors: [],
+	};
+	await serve(context, await madeUpService(undefined, { evidence: [finding] }));
+	await page.goto("/reviews/rev_1/findings");
+	await page.getByRole("button", { name: finding.summary }).click();
+	const detail = page.getByRole("region", { name: "Finding", exact: true });
+	await expect(detail).toContainText(finding.summary);
+	await expect(detail).toContainText("Open");
+	await expect(detail.getByRole("button", { name: /Resolve|Reopen/ })).toHaveCount(0);
+});
+
 test("C3 each action says pending until the service has it, and then synced", async ({
 	context,
 	page,
@@ -194,6 +213,9 @@ test("C3 each action says pending until the service has it, and then synced", as
 	service.failing(noSends("down"));
 	await comment(page, "Why 3?");
 	await button(page, "Reviewed").click();
+	await button(page, "Finish review").click();
+	await expect(dialog(page)).toContainText("Your decision is sent to Mergemap.");
+	await page.keyboard.press("Escape");
 	await decide(page, "Good so far.");
 	const places = [
 		note(page, "Why 3?"),
@@ -363,8 +385,13 @@ test("C7 signing out warns first, and then removes the account's work", async ({
 	expect(await keptText(page)).toContain("Mine, unsent.");
 	await expect(note(page, "Mine, unsent.")).toBeVisible();
 
-	service.failing(undefined);
 	service.failing(noSends("down"));
+	// The start page still leads to it.
+	await page.goto("/");
+	const waiting = page.getByRole("region", { name: "Reviews with unsent work" });
+	await expect(waiting).toContainText("1 thing not on Mergemap yet");
+	await waiting.getByRole("link", { name: "rev_1" }).click();
+	await expect(page).toHaveURL(/\/reviews\/rev_1/);
 	await button(page, "Sign out").click();
 	await button(page, "Sign out and delete").click();
 	await expect(page).toHaveURL("/sign-in");
@@ -483,6 +510,10 @@ test("C10 work on the old revision stays with its text, and isn't sent to the ne
 	await expect(note(page, "On the old code.")).toContainText("Pending");
 	service.host.move("rev_1", movedOn(await madeUpReview()));
 	service.failing(undefined);
+	// The open page keeps the old code, and says so.
+	await page.evaluate(() => window.dispatchEvent(new Event("online")));
+	await expect(alert(page, "This review has moved on since this page opened")).toBeVisible();
+	await expect(code(page)).toContainText("retries = 3");
 	service.received.length = 0;
 
 	await page.goto("/reviews/rev_1");
