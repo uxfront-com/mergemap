@@ -1,4 +1,4 @@
-export type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
+export type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 export { anchorProblem } from "./events";
 export type {
 	HeldReview,

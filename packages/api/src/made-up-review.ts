@@ -1,5 +1,5 @@
 import { SCHEMA_VERSION } from "@mergemap/contracts";
-import type { FileChange, FilePatch, SnapshotManifest } from "@mergemap/contracts";
+import type { Evidence, FileChange, FilePatch, SnapshotManifest } from "@mergemap/contracts";
 import { filePatch, patchDigest } from "@mergemap/review";
 
 /** A small review for a host to hold in a test, with everything the host has to give back. */
@@ -9,6 +9,8 @@ export interface MadeUpReview {
 	manifest: SnapshotManifest;
 	/** The patch of each changed file that has one saved. */
 	patches: Array<FilePatch>;
+	/** The record of each ID in the manifest's `evidenceIds`. */
+	evidence: Array<Evidence>;
 	/** The text of each blob that has one, under the ID Git gives that text. */
 	texts: Record<string, string>;
 }
@@ -44,6 +46,32 @@ const texts = {
 	[blobs.lostOld]: "export const lost = 1;\n",
 	[blobs.lostNew]: "export const lost = 2;\n",
 } satisfies MadeUpReview["texts"];
+
+/** The one finding of the made-up review: its text cites a line that the head doesn't have. */
+const finding: Evidence = {
+	id: "ev_1",
+	kind: "rule",
+	revision: "c".repeat(40),
+	source: "personal-runner",
+	recordedAt: "2026-01-02T09:00:00.000Z",
+	summary:
+		"The section `retries` of the subsystem `jobs` cites `retries`, which the head revision doesn't have.",
+	anchors: [
+		{
+			comparisonId: "cmp_1",
+			fileId: files.changed,
+			blob: blobs.changedOld,
+			state: "current",
+			target: {
+				kind: "lines",
+				side: "old",
+				startLine: 2,
+				endLine: 2,
+				contextDigest: "sha256:a34ad107949de73fdb9d255aaeee0f3999ce07ef4b2eab4ce40923c89f324669",
+			},
+		},
+	],
+};
 
 async function modified(
 	about: Pick<FileChange, "fileId" | "patch" | "coverage">,
@@ -116,13 +144,14 @@ export async function madeUpReview(reviewId = "rev_1"): Promise<MadeUpReview> {
 		],
 		edges: [],
 		coverage: [],
-		evidenceIds: [],
+		evidenceIds: [finding.id],
 	};
 	const review: MadeUpReview = {
 		reviewId,
 		title: "limit-retries",
 		manifest,
 		patches: [],
+		evidence: [finding],
 		texts,
 	};
 	const sources = { text: async (blob: string) => review.texts[blob] };

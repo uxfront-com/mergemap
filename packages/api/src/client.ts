@@ -1,8 +1,14 @@
 import { validate } from "@mergemap/contracts";
-import type { Anchor, ApiError, FilePatch, ReviewEventRequest } from "@mergemap/contracts";
+import type {
+	Anchor,
+	ApiError,
+	FilePatch,
+	LinesTarget,
+	ReviewEventRequest,
+} from "@mergemap/contracts";
 import type { FileLine } from "@mergemap/review";
 
-import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
+import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 
 /** The part of `fetch` the client calls. Hono's `app.request` fits it too. */
 export type Fetch = (url: string, init?: RequestInit) => Response | Promise<Response>;
@@ -42,6 +48,16 @@ export interface ReviewClient {
 	patch(reviewId: string, snapshotId: string, fileId: string): Promise<FilePatch>;
 	/** The anchor of a line, or of the whole file with no line. */
 	anchor(reviewId: string, snapshotId: string, fileId: string, line?: FileLine): Promise<Anchor>;
+	/**
+	 * The text of some lines of one side of a file, which can be one the review leaves as it is. A
+	 * long range gives its first 200 lines, and one past the end of the file gives fewer.
+	 */
+	lines(
+		reviewId: string,
+		snapshotId: string,
+		fileId: string,
+		range: Pick<LinesTarget, "side" | "startLine" | "endLine">,
+	): Promise<LinesAnswer>;
 	/** Sends what a reviewer did. A retry sends the same request, and it counts once. */
 	send(reviewId: string, request: ReviewEventRequest): Promise<EventAnswer>;
 	/** The events after a cursor, which starts at 0. */
@@ -106,6 +122,11 @@ export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
 			call(
 				["snapshots", snapshotId, "files", fileId, "anchor"],
 				through(reviewId) + (line === undefined ? "" : `&side=${line.side}&line=${line.number}`),
+			),
+		lines: (reviewId, snapshotId, fileId, { side, startLine, endLine }) =>
+			call(
+				["snapshots", snapshotId, "files", fileId, "lines"],
+				`${through(reviewId)}&side=${side}&start=${startLine}&end=${endLine}`,
 			),
 		send: (reviewId, request) =>
 			call(["reviews", reviewId, "events"], "", {

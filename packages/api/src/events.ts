@@ -58,6 +58,9 @@ function knownAction(action: ReviewAction): ReviewAction {
 		case "remove-comment":
 		case "restore-comment":
 			return { kind: action.kind, commentId: action.commentId };
+		case "resolve-finding":
+		case "reopen-finding":
+			return { kind: action.kind, evidenceId: action.evidenceId };
 		case "decide":
 			return { kind: action.kind, decision: action.decision, body: action.body };
 	}
@@ -110,6 +113,11 @@ function problemOf(
 				? undefined
 				: "You have no comment with that ID on this comparison.";
 		}
+		case "resolve-finding":
+		case "reopen-finding":
+			return manifest.evidenceIds.includes(action.evidenceId)
+				? undefined
+				: "This snapshot has no finding with that ID.";
 		case "decide":
 			return undefined;
 	}

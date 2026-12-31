@@ -13,8 +13,18 @@ export interface ReviewAnswer extends ReviewContent {
 	comments: Array<ReviewComment>;
 	/** The viewer's own decision. */
 	decision?: ReviewDecision;
+	/** The IDs of the evidence that the viewer resolved, and didn't open again. */
+	resolvedFindings: Array<string>;
 	/** The sequence of the review's last event, or 0. */
 	cursor: number;
+}
+
+/** What `GET /snapshots/{id}/files/{id}/lines` answers. */
+export interface LinesAnswer {
+	/** The number of the first one, from 1. */
+	firstLine: number;
+	/** Each with the `\n` it ends in, as a patch has them. */
+	lines: Array<string>;
 }
 
 /** What `POST /reviews/{id}/events` answers, to a repeat too. */

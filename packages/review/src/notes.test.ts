@@ -34,13 +34,14 @@ const add = (commentId: string, body = "Why?"): ReviewAction => ({
 });
 
 test("C11: no events give no comment and no decision", () => {
-	expect(notesOf([])).toEqual({ comments: [] });
+	expect(notesOf([])).toEqual({ comments: [], resolvedFindings: [] });
 });
 
 test("C11: a comment has who wrote it and when, and a removed one is gone", () => {
 	const events = eventsOf([add("c_1"), add("c_2"), { kind: "remove-comment", commentId: "c_1" }]);
 	expect(notesOf(events)).toEqual({
 		comments: [{ id: "c_2", actorId: "user_1", anchor, body: "Why?", at: at(2) }],
+		resolvedFindings: [],
 	});
 });
 
@@ -76,5 +77,25 @@ test("C11: the last decision counts, and marks are no part of the notes", () => 
 	expect(notesOf(events)).toEqual({
 		comments: [],
 		decision: { kind: "request-changes", body: "It races.", actorId: "user_1", at: at(3) },
+		resolvedFindings: [],
 	});
+});
+
+const act = (kind: "resolve-finding" | "reopen-finding", evidenceId: string) => ({
+	kind,
+	evidenceId,
+});
+
+test("a finding has the status its last action gave it", () => {
+	const events = eventsOf([
+		act("resolve-finding", "ev_1"),
+		act("resolve-finding", "ev_2"),
+		act("resolve-finding", "ev_2"),
+		act("reopen-finding", "ev_2"),
+		act("reopen-finding", "ev_3"),
+		act("resolve-finding", "ev_4"),
+		act("reopen-finding", "ev_4"),
+		act("resolve-finding", "ev_4"),
+	]);
+	expect(notesOf(events).resolvedFindings).toEqual(["ev_1", "ev_4"]);
 });

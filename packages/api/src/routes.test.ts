@@ -5,7 +5,7 @@ import { describe, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
 import { hostCases, sharedHostCases } from "./host-cases";
-import { madeUpReview, movedOn } from "./made-up-review";
+import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { headersOf, memoryHost } from "./memory-host";
 import type { MemoryReview, MemoryUser } from "./memory-host";
@@ -70,6 +70,7 @@ test("C9: a request with no session is refused on every route, before its body i
 		["/snapshots/snap_1/files/file_changed/patch?review=rev_1", {}],
 		["/snapshots/snap_1/files/file_changed/patch", {}],
 		["/snapshots/snap_1/files/file_changed/anchor?review=rev_1", {}],
+		["/snapshots/snap_1/files/file_changed/lines?review=rev_1&side=old&start=1&end=1", {}],
 		["/nothing", {}],
 	] as const) {
 		for (const user of [[], [["x-user", "someone"]]] satisfies Array<Array<[string, string]>>) {
@@ -232,4 +233,27 @@ test("C18 a host that asks to sign in again is heard before any route", async ()
 	expect(await response.json()).toEqual(refusal);
 	expect(response.headers.get("x-request-id")).toBe("request_1");
 	expect(host.reported).toEqual([]);
+});
+
+test("a long range of lines gives its first 200", async () => {
+	const review = await madeUpReview();
+	const all = Array.from({ length: 500 }, (_, index) => `line ${index + 1}\n`);
+	const texts = { ...review.texts, [blobs.unchanged]: all.join("") };
+	const app = new Hono().route("/api/v1", reviewRoutes(memoryHost([{ ...review, texts }])));
+	const linesAt = async (start: number, end: number) => {
+		const path = `/api/v1/snapshots/snap_1/files/${files.unchanged}/lines`;
+		const query = `?review=rev_1&side=new&start=${start}&end=${end}`;
+		return (await app.request(path + query, { headers: reviewer.headers })).json();
+	};
+	for (const [start, end, last] of [
+		[1, 200, 200],
+		[1, 201, 200],
+		[11, 500, 210],
+		[490, 900, 500],
+	] as const) {
+		expect(await linesAt(start, end)).toEqual({
+			firstLine: start,
+			lines: all.slice(start - 1, last),
+		});
+	}
 });

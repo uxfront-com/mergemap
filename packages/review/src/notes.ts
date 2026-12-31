@@ -23,19 +23,22 @@ export interface ReviewNotes {
 	/** In the order they were added. */
 	comments: Array<ReviewComment>;
 	decision?: ReviewDecision;
+	/** The IDs of the findings whose last action was a resolve, in the order they were resolved. */
+	resolvedFindings: Array<string>;
 }
 
 /**
- * Works out the comments that stand and the last decision. A comment that was removed and put back
+ * Works out the comments that stand, the last decision and the findings that are resolved. A comment that was removed and put back
  * is the one it was, with its first time and its first place in the list.
  *
- * @param events The events of one comparison, by sequence. For one reviewer's decision, pass only
- * their events.
+ * @param events The events of one comparison, by sequence. For one reviewer's decision and
+ * findings, pass only their events.
  */
 export function notesOf(events: Array<ReviewEvent>): ReviewNotes {
 	const added = new Map<string, ReviewComment>();
 	const removed = new Set<string>();
-	const notes: ReviewNotes = { comments: [] };
+	const resolved = new Set<string>();
+	const notes: ReviewNotes = { comments: [], resolvedFindings: [] };
 	for (const { action, actorId, at } of events) {
 		switch (action.kind) {
 			case "add-comment": {
@@ -49,11 +52,18 @@ export function notesOf(events: Array<ReviewEvent>): ReviewNotes {
 			case "restore-comment":
 				removed.delete(action.commentId);
 				break;
+			case "resolve-finding":
+				resolved.add(action.evidenceId);
+				break;
+			case "reopen-finding":
+				resolved.delete(action.evidenceId);
+				break;
 			case "decide":
 				notes.decision = { kind: action.decision, body: action.body, actorId, at };
 				break;
 		}
 	}
 	notes.comments = [...added.values()].filter(({ id }) => !removed.has(id));
+	notes.resolvedFindings = [...resolved];
 	return notes;
 }

@@ -103,7 +103,7 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				title: review.title,
 				checks: [],
 				commits: null,
-				evidence: [],
+				evidence: review.evidence,
 				behaviorChanges: [],
 				patterns: [],
 				paths: [],

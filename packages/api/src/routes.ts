@@ -1,18 +1,21 @@
 import { IncompatibleSchemaVersionError, validate } from "@mergemap/contracts";
 import type { ApiError, ReviewEventRequest } from "@mergemap/contracts";
-import { anchorAt, filePatch, notesOf } from "@mergemap/review";
+import { anchorAt, blobsOf, filePatch, notesOf, splitLines } from "@mergemap/review";
 import type { FileLine } from "@mergemap/review";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
+import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 import { applyEvent } from "./events";
 import type { Outcome } from "./events";
 import type { ReviewHost } from "./host";
 
 /** The largest body of a request. A comment is the longest thing a reviewer sends. */
 const MAX_BODY_BYTES = 256 * 1024;
+
+/** The most lines of a file in one answer. */
+const MAX_LINES = 200;
 
 const answerError = (
 	c: Context,
@@ -47,6 +50,11 @@ function requestIn(text: string, contentType = ""): ReviewEventRequest | undefin
 /** What a query without a review is told, for a snapshot is read only through one. */
 const noReview = "The review the snapshot is read through has to be in “review”.";
 
+const isSide = (side: string | undefined): side is FileLine["side"] =>
+	side === "old" || side === "new";
+const isLineNumber = (line: string | undefined): line is string =>
+	line !== undefined && /^[1-9]\d*$/.test(line);
+
 /** The line a query asks for, nothing when it asks for none, or `invalid`. */
 function lineOf(
 	side: string | undefined,
@@ -55,8 +63,7 @@ function lineOf(
 	if (side === undefined && line === undefined) {
 		return undefined;
 	}
-	const isLine = line !== undefined && /^[1-9]\d*$/.test(line);
-	return (side === "old" || side === "new") && isLine ? { side, number: Number(line) } : "invalid";
+	return isSide(side) && isLineNumber(line) ? { side, number: Number(line) } : "invalid";
 }
 
 /**
@@ -114,6 +121,7 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 		const onComparison = events.filter(
 			({ comparisonId }) => comparisonId === manifest.comparison.id,
 		);
+		const own = notesOf(onComparison.filter(({ actorId }) => actorId === viewer.id));
 		// Named one by one, so nothing else a host keeps on the review is ever sent.
 		const answer: ReviewAnswer = {
 			id,
@@ -134,7 +142,8 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			paths: held.paths,
 			marks: held.marks,
 			comments: notesOf(onComparison).comments,
-			decision: notesOf(onComparison.filter(({ actorId }) => actorId === viewer.id)).decision,
+			decision: own.decision,
+			resolvedFindings: own.resolvedFindings,
 			cursor: events.at(-1)?.sequence ?? 0,
 		};
 		return c.json(answer);
@@ -229,6 +238,36 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 		}
 		const result = await anchorAt(held.manifest, held, c.req.param("fileId"), line);
 		return result.ok ? c.json(result.anchor) : notFound(c);
+	});
+
+	app.get("/snapshots/:snapshotId/files/:fileId/lines", async (c) => {
+		const reviewId = c.req.query("review");
+		if (!reviewId) {
+			return invalid(c, noReview);
+		}
+		const { side, start, end } = c.req.query();
+		if (
+			!isSide(side) ||
+			!isLineNumber(start) ||
+			!isLineNumber(end) ||
+			Number(end) < Number(start)
+		) {
+			return invalid(c, "Lines need “side”, as old or new, and “start” and “end”, from 1.");
+		}
+		const held = await host.snapshot(c.get("viewer"), reviewId, c.req.param("snapshotId"));
+		const blob = held && blobsOf(held.manifest, c.req.param("fileId"))?.[side];
+		if (!held || !blob) {
+			return notFound(c);
+		}
+		const text = await held.text(blob);
+		if (text === undefined) {
+			const message = "This file's text isn't here.";
+			return answerError(c, 404, { code: "unavailable", message, reason: "missing" });
+		}
+		const firstLine = Number(start);
+		const last = Math.min(Number(end), firstLine + MAX_LINES - 1);
+		const lines = splitLines(text).slice(firstLine - 1, last);
+		return lines.length === 0 ? notFound(c) : c.json({ firstLine, lines } satisfies LinesAnswer);
 	});
 
 	return app;
