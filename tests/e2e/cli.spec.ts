@@ -160,6 +160,43 @@ function rawDiff({ git, base, head }: Checkout): Array<string> {
 	return files.sort();
 }
 
+const treeRows = (page: Page) =>
+	page.getByRole("tree", { name: "Changed files" }).locator("[data-file]");
+
+/**
+ * Opens each file from its row in Tree, and gives a letter and the paths of each row, as `rawDiff` does.
+ * Each file has to say that it wasn't analyzed, with its reason, or nothing when `reasonOf` has none.
+ */
+async function readTree(
+	page: Page,
+	files: SnapshotManifest["files"],
+	reasonOf: (path: string) => string | undefined,
+): Promise<Array<string>> {
+	await at(page, "review-changes", "?view=tree");
+	const rows = treeRows(page);
+	await expect(rows.first()).toBeVisible();
+	const ids = await rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-file")));
+	const letters = { added: "A", modified: "M", removed: "D", renamed: "R" };
+	const shown: Array<string> = [];
+	for (const id of ids) {
+		await rows
+			.and(page.locator(`[data-file="${id}"]`))
+			.first()
+			.click();
+		const file = files.find(({ fileId }) => fileId === id);
+		const path = file?.newPath ?? file?.oldPath ?? "";
+		await expect(code(page).locator(".diff-path")).toHaveAttribute("title", path);
+		const reason = reasonOf(path);
+		await (reason === undefined
+			? expect(code(page)).not.toContainText(/(Not|Partly) analyzed\./)
+			: expect(code(page)).toContainText(`Not analyzed. ${reason}`));
+		const from = code(page).locator(".diff-moves dd");
+		const paths = file?.status === "renamed" ? [await from.innerText(), path] : [path];
+		shown.push([file && letters[file.status], ...paths].join(" "));
+	}
+	return shown.sort();
+}
+
 test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) => {
 	const moved = Array.from({ length: 20 }, (_, index) => `line(${index});\n`).join("");
 	const owners = {
@@ -200,48 +237,50 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 	expect(listed.map(([letter]) => letter).join("")).toBe("AAMMDR".split("").sort().join(""));
 
 	const { files } = await open(page, await start(repository).link());
-	await at(page, "review-changes", "?view=tree");
-	const rows = page.getByRole("tree", { name: "Changed files" }).locator("[data-file]");
-	await expect(rows.first()).toBeVisible();
-	const ids = await rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-file")));
-	// Each once, the file with two owners too.
-	expect(ids).toHaveLength(listed.length);
 	expect(files.find(({ newPath }) => newPath === "shared.ts")?.ownerIds).toHaveLength(2);
-	const letters = { added: "A", modified: "M", removed: "D", renamed: "R" };
-	const shown: Array<string> = [];
-	for (const id of new Set(ids)) {
-		await rows
-			.and(page.locator(`[data-file="${id}"]`))
-			.first()
-			.click();
-		const file = files.find(({ fileId }) => fileId === id);
-		const path = file?.newPath ?? file?.oldPath ?? "";
-		await expect(code(page).locator(".diff-path")).toHaveAttribute("title", path);
-		const reason = {
-			"assets/logo.bin": "This file is binary.",
-			"notes/plan.unknown": "No adapter reads this file.",
-		}[path];
-		// The adapter links the others whole, so nothing is said of them.
-		await (reason === undefined
-			? expect(code(page)).not.toContainText(/(Not|Partly) analyzed\./)
-			: expect(code(page)).toContainText(`Not analyzed. ${reason}`));
-		const from = code(page).locator(".diff-moves dd");
-		const paths = file?.status === "renamed" ? [await from.innerText(), path] : [path];
-		shown.push([file && letters[file.status], ...paths].join(" "));
-	}
-	expect(shown.sort()).toEqual(listed);
-	await rows.and(page.getByRole("treeitem", { name: "logo.bin" })).click();
+	const reasons = new Map([
+		["assets/logo.bin", "This file is binary."],
+		["notes/plan.unknown", "No adapter reads this file."],
+	]);
+	// Each once, the file with two owners too. The adapter links the others whole.
+	expect(await readTree(page, files, (path) => reasons.get(path))).toEqual(listed);
+	await treeRows(page)
+		.and(page.getByRole("treeitem", { name: "logo.bin" }))
+		.click();
 	await expect(code(page)).toContainText("This is a binary file.");
 });
 
-test("C3: no tab says that dependencies are absent or complete, and the groups are a guess", async ({
+test("C3: a change that no adapter reads is whole in Tree, and no tab claims more than was read", async ({
 	page,
 }) => {
-	const unread = checkout({ "src/a.unknown": "one\n", "src/same.unknown": "same\n" }, () => ({
-		"src/a.unknown": "two\n",
-	}));
+	const moved = Array.from({ length: 20 }, (_, index) => `line ${index}\n`).join("");
+	const [edited, binary] = ["lib/kept.unknown", "assets/logo.bin"];
+	const unread = checkout(
+		{
+			[edited]: "one\n",
+			[binary]: Buffer.from([0, 1, 2]),
+			"lib/removed.unknown": "removed\n",
+			"lib/old name.unknown": moved,
+			"lib/same.unknown": "same\n",
+		},
+		({ git }) => {
+			git("rm", "--quiet", "lib/removed.unknown");
+			git("mv", "lib/old name.unknown", "lib/new näme.unknown");
+			return {
+				[edited]: "two\n",
+				[binary]: Buffer.from([0, 1, 3]),
+				"lib/new näme.unknown": `${moved}more\n`,
+				"notes/added.unknown": "added\n",
+			};
+		},
+	);
+	const listed = rawDiff(unread);
+	expect(listed.map(([letter]) => letter).join("")).toBe("ADMMR");
+
 	const { files, coverage } = await open(page, await start(unread).link());
-	expect(files).toHaveLength(1);
+	const reasonOf = (path: string) =>
+		path === binary ? "This file is binary." : "No adapter reads this file.";
+	expect(await readTree(page, files, reasonOf)).toEqual(listed);
 	expect(new Set(coverage.map(({ capabilities }) => capabilities.semantics.status))).toEqual(
 		new Set(["unavailable"]),
 	);
@@ -258,12 +297,18 @@ test("C3: no tab says that dependencies are absent or complete, and the groups a
 			"Every connection this change touches is on the map.",
 		);
 	}
-	await at(page, "overview", `?file=${files[0]?.fileId}`);
-	await expect(page.getByText("1 file with unresolved coverage")).toBeVisible();
+	await at(page, "overview", `?file=${files.find(({ newPath }) => newPath === edited)?.fileId}`);
+	const total = listed.length;
+	await expect(page.getByText(`${total} files with unresolved coverage`)).toBeVisible();
+	await expect(page.locator("summary", { hasText: "changed files" })).toHaveText(
+		`${total} changed files · ${total} file-only`,
+	);
 	await expect(details(page)).toContainText("Not analyzed. No adapter reads this file.");
 	await expect(details(page)).toContainText("Dependencies weren't analyzed.");
 	await expect(
-		page.getByText("The systems and subsystems are a guess from the folders"),
+		page.getByText(
+			"The systems and subsystems are a guess from the folders, since this revision has no usable codespace.json.",
+		),
 	).toBeVisible();
 });
 
