@@ -68,6 +68,62 @@ Without one, the ID comes from the heading: lower case, with letters, digits, `-
 
 An ID has 200 characters at most. Two sections of the same owner can't share one, even in different files.
 
+## Link to the code
+
+Link a statement to the code it's about, and the reviewer can open that code from the statement. It's an ordinary Markdown link, so GitHub opens the same file:
+
+```markdown
+## Retries {#retries}
+
+A failed step runs again in [the retry loop](../../src/jobs/retry.ts#retryStep), and [the runner](/src/jobs/runner.ts#Runner.stop) can end it. [Four lines](/src/jobs/config.ts#L2-L5) set how long it waits, and [one](/src/jobs/config.ts#L7) sets how often. The rest is in [the queue](/src/jobs/queue.ts).
+```
+
+A path is relative to the description's own file, or starts at the root of the repository when it begins with `/`. What comes after the `#` says how much of the file you mean:
+
+| The link ends with   | It opens                                                           |
+| -------------------- | ------------------------------------------------------------------ |
+| `#retryStep`         | The declaration with that name, like a function, a class or a type |
+| `#Runner.stop`       | A name declared inside another one                                 |
+| `#L10` or `#L10-L14` | Those lines                                                        |
+| The file's path      | The whole file, with no line selected                              |
+
+Use a name where you can. It still leads to the right code after an edit above it, and a line number doesn't. Names work in TypeScript, JavaScript and Vue files. In any other file, link to its lines.
+
+Mergemap looks up each link in the commit its wording is from. The old wording opens the old code, and the new wording opens the new code. To link to lines that your change deletes, leave the link in the wording that the change replaces: it opens them as they were. New wording can't link to them, since they aren't in the new commit.
+
+A link shows that the place is there, and not that the statement about it is true.
+
+A section that only gains or loses a link counts as an edited section. These aren't links to code, and Mergemap leaves them alone:
+
+- A link to a website, or to a heading of the same document.
+- An image, or a link that's defined somewhere else in the document, like `[the loop][1]`.
+- A link to a folder.
+- A link inside code or an HTML comment.
+
+### When your change breaks a link
+
+If a section has the same link in both commits, and your change renames or deletes what it leads to, the reviewer gets a finding. It opens the old code, and the reviewer can resolve it. To fix it, update the description along with the code.
+
+### Fix a link that doesn't show
+
+A statement always shows its text, even when a link in it can't be confirmed. The terminal names each of these links with its file, its commit and the reason, and the page lists them under "Citations without a link". A review you open on the hosted service shows the text without the link, and doesn't list the reasons.
+
+| The message says                                               | What to do                                             |
+| -------------------------------------------------------------- | ------------------------------------------------------ |
+| There is no such file                                          | Write the file's path as it is in that commit          |
+| The file ends at an earlier line, or is empty                  | Link to lines it has, or to a name                     |
+| The first line of a file is 1                                  | Count lines from 1                                     |
+| The file declares no such name                                 | Write the name as the file declares it                 |
+| It declares the name in several places                         | Write the owner too, like `Owner.name`                 |
+| It declares the name more than 20 times                        | Link to the lines you mean                             |
+| Mergemap found no such name, and couldn't read all of the file | Check the name. If it's there, link to its lines       |
+| Mergemap reads no names in the file                            | Link to its lines                                      |
+| The file is binary, too large or not in this clone             | Link to the whole file, or fetch the commits in full   |
+| It's a submodule, or a link or a submodule is above it         | Link to a file of this repository, by its own path     |
+| The link leads out of the repository                           | Take a `../` off the path, or start it with `/`        |
+| A `%` in it stands for no character                            | Write `%25` for a percent sign                         |
+| Some citations weren't read                                    | Link to fewer places. Mergemap reads 2,000 in a commit |
+
 ## What the reviewer sees
 
 | Your change                                | Before                  | After                   |
