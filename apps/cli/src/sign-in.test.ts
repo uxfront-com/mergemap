@@ -1,11 +1,17 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
+import type { Anchor } from "@mergemap/contracts";
 import { temporaryFolder } from "@mergemap/git/test-support";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { openStore } from "@mergemap/sqlite";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
 import { findKeychain } from "./keychain";
-import { readSession } from "./session";
+import { readSession, replaceSession, storeOf } from "./session";
+import type { Session } from "./session";
 import { signIn } from "./sign-in";
 import type { SignInTools } from "./sign-in";
 import {
@@ -75,6 +81,9 @@ test("C1: opens the page with the code once, and prints the page and the code", 
 	expect(opened).toEqual([`${service.origin}/device?user_code=CODE-1`]);
 	expect(output()).toContain(`Open ${service.origin}/device and enter the code CODE-1`);
 	expect(output()).toContain("Signed in as Ada.");
+	service.endAll();
+	expect(await run({ open: async (page) => void opened.push(page) })).toBe(0);
+	expect(opened.slice(1)).toEqual([`${service.origin}/device?user_code=CODE-2`]);
 });
 
 test("C1: with nothing to open a page with, what is printed is enough", async () => {
@@ -86,6 +95,17 @@ test("C1: with nothing to open a page with, what is printed is enough", async ()
 const busy = (wait: string) => ({
 	...refusal("rate_limited", 429),
 	headers: { "retry-after": wait },
+});
+
+test.each([
+	["", "ada@example.test"],
+	["Ada\r\n  Lovelace", "Ada Lovelace"],
+])("C2: the name %j shows as %s", async (name, shown) => {
+	service.approveAll(ada);
+	const user = { id: ada.id, name, email: "ada@example.test" };
+	service.plan(ME_PATH, { status: 200, body: { user, workspace: { id: "workspace_ada" } } });
+	expect(await run()).toBe(0);
+	expect(said).toContain(`Signed in as ${shown}.`);
 });
 
 test("C3: waits the interval, 5 seconds more after slow_down, and what Retry-After says", async () => {
@@ -179,6 +199,7 @@ test("C4: an answer of the wrong shape counts as a problem of the service", asyn
 		"[]",
 		{},
 		{ ...good, ...pages, user_code: "a\u001B[2J" },
+		{ ...good, ...pages, device_code: undefined },
 		{ ...good, ...pages, interval: 0 },
 		{ ...good, ...pages, interval: 1e12 },
 		{ ...good, ...pages, expires_in: "600" },
@@ -193,7 +214,59 @@ test("C4: an answer of the wrong shape counts as a problem of the service", asyn
 		service.plan(TOKEN_PATH, { status: 200, body: { access_token, expires_in: 60 } });
 		await expect(run(), access_token).rejects.toThrow("The service had a problem");
 	}
+	for (const expires_in of [undefined, 0, 1e12]) {
+		service.plan(TOKEN_PATH, { status: 200, body: { access_token: "abc", expires_in } });
+		await expect(run(), String(expires_in)).rejects.toThrow("The service had a problem");
+	}
+	const [user, workspace] = [{ id: "a", name: "Ada" }, { id: "w" }];
+	service.approveAll(ada);
+	for (const body of [
+		{ user },
+		{ user: { name: "Ada" }, workspace },
+		{ user: { id: "a" }, workspace },
+	]) {
+		service.plan(ME_PATH, { status: 200, body });
+		await expect(run(), JSON.stringify(body)).rejects.toThrow("The service had a problem");
+	}
 	expectNothingKept();
+});
+
+/** The address of a server that tells of each request and never answers one. */
+async function silentService(asked = () => {}): Promise<string> {
+	const server = createServer(asked);
+	await new Promise<void>((resolve) => {
+		server.listen(0, "127.0.0.1", resolve);
+	});
+	onTestFinished(() => {
+		server.closeAllConnections();
+		server.close();
+	});
+	return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+test("C4: a request that gets no answer ends after 10 seconds", async () => {
+	const address = await silentService();
+	const limits: Array<number> = [];
+	const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+		limits.push(ms);
+		return AbortSignal.abort();
+	});
+	try {
+		await expect(run({ address })).rejects.toThrow("can't be reached");
+	} finally {
+		timeout.mockRestore();
+	}
+	expect(limits).toEqual([10_000]);
+});
+
+test("C5: Ctrl+C doesn't wait for a service that is slow to give a code", async () => {
+	const asked = vi.fn();
+	const address = await silentService(asked);
+	const running = run({ address });
+	await vi.waitFor(() => expect(asked).toHaveBeenCalled(), 5000);
+	stopping.abort();
+	const slow = sleep(3000).then(() => "still waiting");
+	expect(await Promise.race([running, slow])).toBe(130);
 });
 
 test("C5: when the account can't be read, the new credential is ended and removed", async () => {
@@ -379,11 +452,73 @@ test("C16: a renewal gives way to another one, and to a sign-out, that came firs
 	expect(readSession(directory)).toBeUndefined();
 });
 
+/** Keeps a draft in the store of a session, or of nobody. */
+async function draftIn(session?: Session): Promise<void> {
+	const store = await openStore(storeOf(directory, session));
+	const anchor: Anchor = {
+		comparisonId: "cmp_1",
+		fileId: "file_a",
+		blob: "2".repeat(40),
+		state: "current",
+		target: { kind: "file" },
+	};
+	const scope = { reviewId: "rev_1", reviewerId: "local", comparisonId: "cmp_1" };
+	await store.drafts.keep(scope, { anchor, body: "Why?" });
+	await store.close();
+}
+
+/** Signs in, with work from before that a review kept from moving. */
+async function signInWithWaitingWork(): Promise<Session> {
+	service.approveAll(ada);
+	await run();
+	const session = readSession(directory);
+	if (session === undefined) {
+		throw new Error("Nobody is signed in.");
+	}
+	replaceSession(directory, session.credentialId, { ...session, movesLocal: true });
+	await draftIn();
+	said = [];
+	return session;
+}
+
+const draftsOf = async (session?: Session): Promise<number> => {
+	const store = await openStore(storeOf(directory, session));
+	const drafts = await store.drafts.count();
+	await store.close();
+	return drafts;
+};
+
+test("C11: signing in again moves the work that an earlier sign-in left waiting", async () => {
+	const session = await signInWithWaitingWork();
+	expect(await run()).toBe(0);
+	expect(output()).toContain("already signed in");
+	expect([await draftsOf(session), await draftsOf()]).toEqual([1, 0]);
+});
+
+test("C11: a renewal moves that work too, and takes the account's new name", async () => {
+	const session = await signInWithWaitingWork();
+	service.endAll();
+	service.approveAll({ ...ada, name: "Ada Lovelace" });
+	expect(await run()).toBe(0);
+	expect(readSession(directory)).toMatchObject({ name: "Ada Lovelace", movesLocal: false });
+	expect([await draftsOf(session), await draftsOf()]).toEqual([1, 0]);
+});
+
+test("C11: work of both stays apart, and the person is told", async () => {
+	const session = await signInWithWaitingWork();
+	await draftIn(session);
+	expect(await run()).toBe(0);
+	expect(output()).toContain("shows again after you sign out");
+	expect([await draftsOf(session), await draftsOf()]).toEqual([1, 1]);
+});
+
 test("C6: who is signed in is in a file for its owner only, without the credential", async () => {
 	service.approveAll(ada);
 	await run();
 	const path = join(directory, "session.json");
 	expect(existsSync(path)).toBe(true);
+	expect(statSync(path).mode & 0o777).toBe(0o600);
+	expect(statSync(directory).mode & 0o777).toBe(0o700);
 	expect(readFileSync(path, "utf8")).not.toContain(service.issued[0]);
 	expect(output()).not.toContain(service.issued[0]);
 });

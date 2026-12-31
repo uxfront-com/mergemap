@@ -77,9 +77,9 @@ async function orUnreadable<T>(path: string, opening: Promise<T>): Promise<T> {
 }
 
 /** Opens the index, and starts an empty one over a damaged one. */
-async function openIndex(path: string, setup: FileSetup): Promise<DatabaseFile> {
+async function openIndex(path: string): Promise<DatabaseFile> {
 	try {
-		return await DatabaseFile.open(path, setup);
+		return await DatabaseFile.open(path, indexSetup);
 	} catch (error) {
 		if (!isDamage(error)) {
 			throw error;
@@ -88,7 +88,7 @@ async function openIndex(path: string, setup: FileSetup): Promise<DatabaseFile> 
 	for (const file of [path, `${path}-wal`, `${path}-shm`]) {
 		rmSync(file, { force: true });
 	}
-	return DatabaseFile.open(path, setup);
+	return DatabaseFile.open(path, indexSetup);
 }
 
 /** The folder of one account's data for one workspace. */
@@ -100,7 +100,7 @@ function folderOf({ directory, accountId, workspaceId }: StoreLocation): string 
 	return join(directory, name);
 }
 
-/** Opens both files of a store's folder, and creates what is missing. */
+/** Opens both files of a store's folder. Holding the log alone keeps others out of both. */
 async function openFiles(folder: string, alone: boolean) {
 	const logPath = join(folder, "log.sqlite");
 	const indexPath = join(folder, "index.sqlite");
@@ -115,12 +115,10 @@ async function openFiles(folder: string, alone: boolean) {
 		}
 	});
 	const log = await orUnreadable(logPath, DatabaseFile.open(logPath, { ...logSetup, alone }));
-	const index = await openIndex(indexPath, { ...indexSetup, alone }).catch(
-		async (error: unknown) => {
-			await log.close();
-			throw error;
-		},
-	);
+	const index = await openIndex(indexPath).catch(async (error: unknown) => {
+		await log.close();
+		throw error;
+	});
 	return {
 		log,
 		index,

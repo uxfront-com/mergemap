@@ -45,7 +45,7 @@ export async function askYesNo(question: string, signal: AbortSignal): Promise<b
 	try {
 		// The input can end without a line, like after Ctrl+D.
 		const line = await Promise.race([
-			once(lines, "line", { signal }).then(([text]) => String(text)),
+			once(lines, "line").then(([text]) => String(text)),
 			once(lines, "close", { signal }).then(() => ""),
 		]);
 		return /^\s*y(es)?\s*$/i.test(line);

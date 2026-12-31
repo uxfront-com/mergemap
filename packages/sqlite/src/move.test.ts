@@ -1,4 +1,6 @@
-import { readdirSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { expect, test } from "vitest";
 import type { TestContext } from "vitest";
@@ -13,6 +15,7 @@ import {
 	movedLocationIn,
 	runChild,
 	temporaryFolder,
+	workspaceFolder,
 } from "./test-support";
 
 /** Longer than a store waits for one that is in use, and than a child process takes. */
@@ -82,6 +85,25 @@ test.concurrent("C11: a store takes the place of an empty one, and never of one 
 	await work(from, "op_2");
 	expect(await moveStore(from, to)).toBe("occupied");
 	expect([await markedIn(from), await markedIn(to)]).toEqual([["file_op_2"], ["file_op_1"]]);
+});
+
+test.concurrent.for([
+	["marks", "(1, 'r', 'u', 'c', 'f', '{}')"],
+	["operations", "(1, 'u', 'op', '[]')"],
+	["events", "('r', 1, 'u', 'op', '{}')"],
+	["drafts", "(1, 'r', 'u', 'c', 'p', '{}')"],
+	["reviews", "('r', 'snap_1')"],
+])("C11: one row in %s alone is work, which no move replaces", async ([table, row], context) => {
+	const { directory, from, to } = setup(context);
+	await (await openStore(to)).close();
+	const path = join(workspaceFolder(directory), "log.sqlite");
+	const database = new DatabaseSync(path);
+	database.exec(`INSERT INTO ${table} VALUES ${row}`);
+	database.close();
+	await work(from, "op_1");
+
+	expect(await moveStore(from, to)).toBe("occupied");
+	expect(existsSync(path)).toBe(true);
 });
 
 test.concurrent("C11: an empty store has nothing to move to a place with work", async (context) => {

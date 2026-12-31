@@ -5,7 +5,7 @@ import { INTERRUPTED } from "./ending";
 import { CommandError } from "./error";
 import type { Keychain } from "./keychain";
 import { connect, ServiceError } from "./service";
-import { readSession, removeSession } from "./session";
+import { isCurrent, readSession, removeSession } from "./session";
 import type { Session } from "./session";
 import { untilWhen } from "./times";
 
@@ -56,6 +56,12 @@ async function endAtService(service: string, credential: string | undefined): Pr
 	}
 }
 
+/** For a sign-in that changed while this sign-out ran, which another terminal can do. */
+const changedMeanwhile = (consequence: string): CommandError =>
+	new CommandError(
+		`The sign-in on this machine changed meanwhile, so the sign-out was stopped. ${consequence} Run \`mergemap sign-out\` again to sign out.`,
+	);
+
 async function signOutOf(
 	session: Session,
 	store: LocalStore,
@@ -77,13 +83,22 @@ async function signOutOf(
 	}
 	const credential = await keychain.read(session, signal);
 	signal.throwIfAborted();
+	// The question can stay open for long, and the store being held doesn't stop a new sign-in.
+	if (!isCurrent(directory, session.credentialId)) {
+		throw changedMeanwhile("Nothing was changed.");
+	}
 
 	// The session goes last, so after a failure at any step the same command finishes the rest.
 	const hasEnded = await endAtService(service, credential);
 	const asked = now();
 	await keychain.remove(session, signal);
+	if (!isCurrent(directory, session.credentialId)) {
+		throw changedMeanwhile("Your work is still here.");
+	}
 	await store.erase({ discardUnsent: true });
-	removeSession(directory, session);
+	if (!removeSession(directory, session)) {
+		throw changedMeanwhile("You're still signed in, and the work is removed.");
+	}
 	if (hasEnded) {
 		say(`Signed out. The work of ${name} is removed from this machine.`);
 		return 0;

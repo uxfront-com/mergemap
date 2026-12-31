@@ -1,5 +1,6 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { globSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { Anchor } from "@mergemap/contracts";
@@ -237,6 +238,9 @@ test("C16: a damaged session file is named, and never replaced", async () => {
 		"{}",
 		JSON.stringify({ ...session, service: "http://evil.test" }),
 		JSON.stringify({ ...session, credentialId: '" -x' }),
+		...Object.keys(session ?? {}).map((field) =>
+			JSON.stringify({ ...session, [field]: undefined }),
+		),
 	]) {
 		writeFileSync(join(directory, "session.json"), text);
 		await expect(openCurrentStore(directory, say)).rejects.toThrow("session.json");
@@ -268,4 +272,107 @@ test("C12: a run that waited for the store while someone signed out opens nobody
 
 	expect(session?.name).toBe("Ada");
 	expect(opened.session).toBeUndefined();
+});
+
+test("C14: an action that can't be read counts as unsent", async () => {
+	await work("op_1", "op_2");
+	const [path = ""] = globSync("*/log.sqlite", { cwd: directory });
+	const database = new DatabaseSync(join(directory, path));
+	database.exec("UPDATE events SET record = '{'; DELETE FROM drafts");
+	database.close();
+
+	await expect(leave()).rejects.toThrow("Ada has 2 unsent actions on this machine");
+
+	expect(service.requests).toEqual([]);
+});
+
+/** Ends the sign-in at the service, and renews it as another terminal would. */
+async function renew(): Promise<void> {
+	service.endAll();
+	expect(await enter()).toBe(0);
+	said = [];
+}
+
+/** Expects the renewed sign-in to hold: at the service, in the keychain and on this machine. */
+function expectRenewed(): void {
+	expect(service.issued.map(service.accepts)).toEqual([false, true]);
+	expect(keychain.secrets()).toEqual([service.issued[1]]);
+	expect(readSession(directory)?.name).toBe("Ada");
+	expect(output()).not.toContain("Signed out");
+}
+
+test("C13: a sign-in renewed during the question stops the sign-out, with nothing changed", async () => {
+	await work("op_1");
+	const ask = async () => {
+		await renew();
+		service.requests.length = 0;
+		return true;
+	};
+
+	await expect(leave({ ask })).rejects.toThrow(
+		"Nothing was changed. Run `mergemap sign-out` again",
+	);
+
+	expect(service.requests).toEqual([]);
+	expectRenewed();
+	expect(await amount()).toEqual({ actions: 1, drafts: 1 });
+	expect(await leave({ discardUnsent: true })).toBe(0);
+	expect(service.issued.map(service.accepts)).toEqual([false, false]);
+});
+
+/** A keychain that takes so long to remove an item that the sign-in is renewed first. */
+const findSlowKeychain = async () => {
+	const real = await tools().findKeychain();
+	return {
+		...real,
+		async remove(...given: Parameters<typeof real.remove>) {
+			await renew();
+			await real.remove(...given);
+		},
+	};
+};
+
+test("C13: a sign-in renewed while the old one is ended keeps the work", async () => {
+	await work("op_1");
+	await expect(leave({ discardUnsent: true, findKeychain: findSlowKeychain })).rejects.toThrow(
+		"Your work is still here. Run `mergemap sign-out` again",
+	);
+
+	expectRenewed();
+	expect(await amount()).toEqual({ actions: 1, drafts: 1 });
+});
+
+/** A store that takes so long to erase that the sign-in is renewed first. */
+const openSlowStore = async () => {
+	const opened = await openCurrentStore(directory, say, { alone: true });
+	const erase = async (options?: { discardUnsent: boolean }) => {
+		await opened.store.erase(options);
+		await renew();
+	};
+	return { ...opened, store: { ...opened.store, erase } };
+};
+
+test("C13: a sign-in renewed while the work is erased is never called signed out", async () => {
+	await expect(leave({ openStore: openSlowStore })).rejects.toThrow("the work is removed");
+
+	expectRenewed();
+});
+
+/** A keychain that is read just as Ctrl+C is pressed. */
+const findStoppedKeychain = async () => {
+	const real = await tools().findKeychain();
+	return {
+		...real,
+		async read(...given: Parameters<typeof real.read>) {
+			const credential = await real.read(...given);
+			stopping.abort();
+			return credential;
+		},
+	};
+};
+
+test("C5: Ctrl+C while the keychain is read tells the service nothing", async () => {
+	expect(await leave({ findKeychain: findStoppedKeychain })).toBe(130);
+	expect(service.requests).toEqual([]);
+	expect(readSession(directory)?.name).toBe("Ada");
 });

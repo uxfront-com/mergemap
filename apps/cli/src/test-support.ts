@@ -54,6 +54,7 @@ export async function startService({ interval = 1, expiresIn = 600 } = {}) {
 	const credentials = new Map<string, Person>();
 	const issued: Array<string> = [];
 	let everyone: Person | undefined;
+	let asked = 0;
 
 	function answer({ path, headers, body }: Received): Reply {
 		const plan = planned.get(path)?.shift();
@@ -64,7 +65,8 @@ export async function startService({ interval = 1, expiresIn = 600 } = {}) {
 		const person = credentials.get(credential);
 		if (path === CODE_PATH) {
 			const deviceCode = randomUUID();
-			const userCode = `CODE-${codes.size + 1}`;
+			asked += 1;
+			const userCode = `CODE-${asked}`;
 			codes.set(deviceCode, { userCode, person: everyone });
 			return {
 				status: 200,
@@ -193,7 +195,7 @@ appendFileSync(join(folder, "calls"), JSON.stringify({ program, args, input, at:
 const modes = existsSync(join(folder, "mode")) ? readFileSync(join(folder, "mode"), "utf8").split(" ") : [];
 if (modes.includes("hang")) {
 	setTimeout(() => {}, 60_000);
-} else if (modes.includes("fail") || (modes.includes("fail-remove") && /^(delete|clear)/.test(args[0]))) {
+} else if (modes.includes("fail") || (modes.includes("fail-remove") && /^(delete|clear)/.test(args[0])) || (modes.includes("fail-read") && /^(find|lookup)/.test(args[0]))) {
 	// The real tools can repeat what they were given.
 	console.error("It failed on " + input);
 	console.log(input);
@@ -273,8 +275,8 @@ export function makeKeychain() {
 				rmSync(join(items, name));
 			}
 		},
-		/** Makes the tools fail, fail only to remove, or never answer. */
-		setMode: (mode: "works" | "fail" | "fail-remove" | "hang") =>
+		/** Makes the tools fail, fail only to remove or to read, or never answer. */
+		setMode: (mode: "works" | "fail" | "fail-remove" | "fail-read" | "hang") =>
 			writeFileSync(join(folder, "mode"), mode),
 	};
 }

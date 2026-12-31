@@ -77,6 +77,16 @@ test.each(platforms)(
 	},
 );
 
+test.each(platforms)(
+	"C7: on %s, a trial that can't be read back leaves nothing behind",
+	async (platform) => {
+		fake.setMode("fail-read");
+		await expect((await find(platform)).check(item.service, never)).rejects.toThrow("read from");
+		expect(fake.calls().some(({ input }) => input !== "")).toBe(true);
+		expect(fake.secrets()).toEqual([]);
+	},
+);
+
 test.each(platforms)("C7: on %s, a missing %s is named", async (platform, program) => {
 	usePath(temporaryFolder());
 	await expect(find(platform)).rejects.toThrow(`can't find its program \`${program}\``);

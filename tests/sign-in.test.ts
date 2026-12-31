@@ -403,6 +403,23 @@ test(
 	},
 );
 
+test(
+	"C13: an open review keeps its work and its account from a sign-out",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		service.approveAll(ada);
+		await signIn().ended();
+		const { command } = await review(changed());
+
+		const { code, output } = await signOut("--discard-unsent");
+
+		expect([code, output]).toEqual([1, expect.stringContaining("A review is still open.")]);
+		expect(service.issued.map(service.accepts)).toEqual([true]);
+		await command.ended("SIGINT");
+		expect((await signOut()).code).toBe(0);
+	},
+);
+
 test("C14: asks in a terminal, and only a yes signs out", { timeout: TIME_LIMIT }, async () => {
 	service.approveAll(ada);
 	await signIn().ended();

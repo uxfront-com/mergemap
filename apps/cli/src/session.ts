@@ -105,7 +105,8 @@ export function claimSession(directory: string, session: Session): boolean {
 	}
 }
 
-const isCurrent = (directory: string, credentialId: string): boolean =>
+/** Whether whoever has this credential is still the one signed in. */
+export const isCurrent = (directory: string, credentialId: string): boolean =>
 	readSession(directory)?.credentialId === credentialId;
 
 /** Puts a session in the place of the one with this credential. Says no when that one is gone. */
@@ -117,11 +118,13 @@ export function replaceSession(directory: string, credentialId: string, session:
 	return true;
 }
 
-/** Forgets who is signed in, unless that is someone else by now. */
-export function removeSession(directory: string, { credentialId }: Session): void {
-	if (isCurrent(directory, credentialId)) {
-		rmSync(pathIn(directory));
+/** Forgets who is signed in. Says no, and changes nothing, when that isn't this session any more. */
+export function removeSession(directory: string, { credentialId }: Session): boolean {
+	if (!isCurrent(directory, credentialId)) {
+		return false;
 	}
+	rmSync(pathIn(directory));
+	return true;
 }
 
 /** Where the work of whoever is signed in is, or of nobody. */
