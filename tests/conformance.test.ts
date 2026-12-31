@@ -125,6 +125,20 @@ test.each<{
 		detail: "has the link imports from Garden.vue to sprout.ts, resolved, at line 3",
 	},
 	{
+		fault: "a link of another kind",
+		plant: ({ edges }) => {
+			first(edges).edge.kind = "calls";
+		},
+		detail: "has the link calls from Garden.vue to sprout.ts",
+	},
+	{
+		fault: "a link that says it starts at another file",
+		plant: ({ edges }) => {
+			first(edges).edge.sourceFileId = "sprout.ts";
+		},
+		detail: "has the link imports from sprout.ts to sprout.ts",
+	},
+	{
 		fault: "a link at no place",
 		plant: ({ edges }) => {
 			edges.push({ ...first(edges), spans: [] });
@@ -341,7 +355,10 @@ test("a case that is missing a part is refused", () => {
 });
 
 test("the checks name no language, extension or adapter", { timeout: buildTime }, async () => {
-	const checks = readFileSync(join(root, "tests/conformance.ts"), "utf8").toLowerCase();
+	const checks = readFileSync(join(root, "tests/conformance.ts"), "utf8")
+		.toLowerCase()
+		// A case's own file, whatever its language.
+		.replaceAll("expected.json", "");
 	for (const { folder, engine } of suites) {
 		const last = (await askAboutHead({}, engine)).at(-1);
 		const adapters = last?.type === "complete" ? last.analyzers.map(({ id }) => id) : [];
@@ -355,8 +372,61 @@ test("the checks name no language, extension or adapter", { timeout: buildTime }
 		);
 		expect(adapters).not.toEqual([]);
 		expect(extensions).not.toEqual([]);
-		for (const word of [basename(folder), ...adapters, ...extensions]) {
-			expect(checks).not.toMatch(new RegExp(`${word.replace(".", String.raw`\.`)}(?!\\w)`));
+		for (const name of [basename(folder), ...adapters]) {
+			expect(checks).not.toMatch(new RegExp(String.raw`\b${name}\b`));
+		}
+		for (const extension of extensions) {
+			expect(checks).not.toMatch(new RegExp(`\\${extension}\\b`));
 		}
 	}
+});
+
+test(
+	"an edge from a file the case lists none for is a problem",
+	{ timeout: buildTime },
+	async () => {
+		const read = readCase(root, `${languagesFolder}/typescript/change-removed`);
+		const { manifest } = await snapshotOf(read.base ?? {}, read.head);
+		read.expected.change = [];
+		expect(changeProblems(read, manifest).map(({ file }) => file)).toEqual(["a.ts"]);
+	},
+);
+
+test("a review is read by its files, sides and names", { timeout: buildTime }, async () => {
+	const read = readCase(root, `${languagesFolder}/typescript/change-removed`);
+	const { manifest } = await snapshotOf(read.base ?? {}, read.head);
+	const edge = first(manifest.edges);
+	expect(changeProblems(read, { ...manifest, edges: [] })).toEqual([
+		{ case: read.name, file: "a.ts", detail: expect.stringContaining("lacks the edge") },
+	]);
+
+	// Two anchors on one side are one side, and a deleted file goes by its path on the base.
+	const deleted = {
+		...manifest,
+		files: manifest.files.map((file) => ({ ...file, newPath: null })),
+		edges: [{ ...edge, anchors: [...edge.anchors, ...edge.anchors] }],
+	};
+	expect(changeProblems(read, deleted)).toEqual([]);
+
+	const target = { kind: "unresolved" as const, reference: "./gone" };
+	const { to: _, ...listed } = first(read.expected.change ?? []);
+	const leading = { ...manifest, edges: [{ ...edge, target }] };
+	const named = (reference: string): Case => ({
+		...read,
+		expected: { ...read.expected, change: [{ ...listed, reference }] },
+	});
+	expect(changeProblems(named("./gone"), leading)).toEqual([]);
+	expect(changeProblems(named("./lost"), leading)).toHaveLength(2);
+});
+
+test("a project root covered twice is a problem", { timeout: buildTime }, async () => {
+	const read = readCase(root, component);
+	const messages = await askAboutHead(read.head, shipped);
+	const twice = messages.filter(
+		(it) => it.type === "coverage" && it.coverage.scope.kind === "root",
+	);
+	const problems = problemsOf(read, [...twice, ...messages]);
+	expect(problems).toEqual([
+		{ case: component, file: "", detail: expect.stringContaining("has the root's coverage") },
+	]);
 });
