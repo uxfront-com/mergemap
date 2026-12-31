@@ -15,11 +15,13 @@ import { counted, dateText, findingsText } from "../review/words";
 import { useFindingsStore } from "../stores/findings";
 import { useReviewProvider } from "../stores/review";
 import { useSelectionStore } from "../stores/selection";
+import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
 import ImpactDetails from "./ImpactDetails.vue";
 import ImpactMap from "./ImpactMap.vue";
+import SyncStatus from "./SyncStatus.vue";
 
-const { review, selected } = defineProps<{
+const { review, selected, decided } = defineProps<{
 	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
 	review: Review;
 	selected: Selected;
@@ -33,6 +35,8 @@ const provider = useReviewProvider();
 const selection = useSelectionStore();
 const work = useWorkStore();
 const findings = useFindingsStore();
+const sync = useSyncStore();
+const decisionStanding = computed(() => sync.ofDecision(decided !== undefined));
 
 const { files } = review.manifest;
 const names = reviewNames(review);
@@ -130,6 +134,7 @@ const nextFile = computed(() => {
 					<span>{{ reviewed }} of {{ counted(files.length, "file") }} reviewed</span>
 				</p>
 				<p v-if="decided" class="overview-opened">{{ decided }}</p>
+				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
 				<RouterLink v-if="nextFile" class="action-link" :to="nextFile">Review next file</RouterLink>
 				<UiButton
 					v-else-if="isWhole"

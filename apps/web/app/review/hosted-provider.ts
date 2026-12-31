@@ -68,8 +68,6 @@ const outdatedService =
 	"This service can't tell which workspace the review is in, so it has to be updated first.";
 const lostText = (reviewId: string): string => `There is no review “${reviewId}”.`;
 const signedOutText = "You signed out, so this review is closed.";
-const movedText =
-	"This review has moved on since this page opened. What you do here now isn't sent. Load the page again for the newest revision.";
 const unreadableText =
 	"Some unsent work in this browser can't be read, so it isn't shown and isn't sent.";
 const noStorageText =
@@ -228,7 +226,7 @@ export function hostedReviews({
 	const service = requestsTo(within, "/api");
 	const store = hostedStore(database);
 
-	const viewer = shallowRef<{ id: string; name: string }>();
+	const viewer = shallowRef<{ id: string; name: string } | null>();
 	/** The reviews this page has read. Each one's queue goes on while another is open. */
 	const reviews = new Map<string, Opened>();
 	const openId = shallowRef<string>();
@@ -241,7 +239,7 @@ export function hostedReviews({
 	const isBehind = ref(false);
 
 	/** Asks who is signed in. Nothing when nobody is, or when it can't be told. */
-	async function askViewer(): Promise<typeof viewer.value> {
+	async function askViewer(): Promise<{ id: string; name: string } | undefined> {
 		try {
 			const { user }: { user?: { id?: unknown; name?: unknown } } = await (
 				await service(["v1", "me"])
@@ -254,7 +252,7 @@ export function hostedReviews({
 		} catch (error) {
 			// Not swallowed: whatever the page asks for next says what's wrong.
 			if (error instanceof ReviewApiError && error.status === HTTP_UNAUTHORIZED) {
-				viewer.value = undefined;
+				viewer.value = null;
 			}
 			return undefined;
 		}
@@ -507,7 +505,7 @@ export function hostedReviews({
 				}
 			}
 			if (viewer.value?.id === accountId) {
-				viewer.value = undefined;
+				viewer.value = null;
 			}
 			return;
 		}
@@ -536,7 +534,7 @@ export function hostedReviews({
 	const account: Account = {
 		viewer,
 		signIn,
-		unsent: async () => (viewer.value === undefined ? [] : store.unsent(viewer.value.id)),
+		unsent: async () => (viewer.value ? store.unsent(viewer.value.id) : []),
 		async signOut() {
 			const accountId = (viewer.value ?? (await askViewer()))?.id;
 			try {
@@ -557,7 +555,7 @@ export function hostedReviews({
 			for (const reviewId of reviews.keys()) {
 				close(reviewId, signedOutText);
 			}
-			viewer.value = undefined;
+			viewer.value = null;
 			channel.post({ kind: "signed-out", accountId });
 			try {
 				await store.forget(accountId);
@@ -572,13 +570,12 @@ export function hostedReviews({
 
 	return {
 		problem: computed(() => unsaved.value ?? (store.saving.value ? undefined : noStorageText)),
-		notices: computed(() => [
-			...(isBehind.value ? [movedText] : []),
-			...(store.hasUnreadable.value ? [unreadableText] : []),
-		]),
+		notices: computed(() => (store.hasUnreadable.value ? [unreadableText] : [])),
 		// No route lists the reviews a viewer can open.
 		start: ref(),
 		savedWhere: "in this browser",
+		marksGroups: false,
+		resolvesFindings: false,
 		// Nothing times a hosted review.
 		reached: () => {},
 		lost,
@@ -587,6 +584,7 @@ export function hostedReviews({
 			items,
 			oldDrafts,
 			signInNeeded,
+			isBehind,
 			async retry(id) {
 				await reviews.get(openId.value ?? "")?.queue.retry(id);
 			},
@@ -643,7 +641,7 @@ export function hostedReviews({
 				await acknowledge(reviewId, row);
 			}
 			await refresh(reviewId);
-			opened.queue.wake();
+			opened.queue.start();
 			return opened.review;
 		},
 		patch: (review, fileId) => readOf(review, reads.patch(review, fileId)),

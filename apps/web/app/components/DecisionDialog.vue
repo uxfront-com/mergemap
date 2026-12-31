@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import type { Evidence } from "@mergemap/contracts";
 import { UiButton, UiDialog, UiField } from "@mergemap/ui";
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import type { ReviewProvider } from "../review/provider";
 import type { Decision } from "../stores/work";
 
-const { open, decision } = defineProps<{
+const { open, decision, isSaved, isSent, savedWhere } = defineProps<{
 	open: boolean;
 	/** The decision saved before, which this one replaces. */
 	decision?: Decision;
@@ -14,7 +14,11 @@ const { open, decision } = defineProps<{
 	findings: Array<Evidence>;
 	/** How many changed files have no mark. */
 	unreviewed: number;
+	/** Which commit it's on, like `3 of 7`, when one is open. */
+	commit?: string;
 	isSaved: boolean;
+	/** Whether it's sent to the Mergemap service. */
+	isSent: boolean;
 	savedWhere: ReviewProvider["savedWhere"];
 	/** Why the last try to save this decision failed. The page's own alerts are behind the dialog. */
 	problem?: string;
@@ -27,6 +31,15 @@ const choices: Array<{ kind: Decision["kind"]; label: string }> = [
 	{ kind: "approve", label: "Approve" },
 	{ kind: "request-changes", label: "Request changes" },
 ];
+
+const description = computed(() => {
+	const where = isSent
+		? "Your decision is sent to Mergemap. "
+		: isSaved
+			? `Your decision is saved ${savedWhere}. `
+			: "";
+	return `${where}Nothing is sent to GitHub.`;
+});
 
 const kind = ref<Decision["kind"]>("comment");
 const body = ref("");
@@ -57,12 +70,15 @@ function save(): void {
 	<UiDialog
 		id="decision-dialog"
 		title="Finish review"
-		:description="`${isSaved ? 'Your decision is saved ' + savedWhere + '. ' : ''}Nothing is sent to GitHub.`"
+		:description="description"
 		:open="open"
 		@close="emit('close')"
 	>
 		<div class="decision">
 			<p v-if="problem" role="alert">{{ problem }}</p>
+			<p v-if="commit">
+				This decision is on commit {{ commit }}, and not on the whole pull request.
+			</p>
 			<p>
 				<strong>{{ findings.length }}</strong> open
 				{{ findings.length === 1 ? "finding" : "findings" }},

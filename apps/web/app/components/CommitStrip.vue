@@ -3,6 +3,7 @@ import { GitCommitHorizontal } from "@lucide/vue";
 import { computed } from "vue";
 import { RouterLink } from "vue-router";
 
+import { commitPlace } from "../review/commit-place";
 import type { Review } from "../review/provider";
 import { findFile } from "../review/selection";
 import { shortRevision } from "../review/words";
@@ -14,11 +15,10 @@ const selection = useSelectionStore();
 
 const commit = computed(() => {
 	const { id, head } = review.manifest.comparison;
-	const commits = review.commits ?? [];
-	const place = commits.findIndex(({ comparisonId }) => comparisonId === id);
+	const open = review.commits?.find(({ comparisonId }) => comparisonId === id);
 	return {
-		count: place < 0 ? "Commit" : `Commit ${place + 1} of ${commits.length}`,
-		title: commits[place]?.title || shortRevision(head),
+		count: open === undefined ? "Commit" : `Commit ${commitPlace(review)}`,
+		title: open?.title || shortRevision(head),
 	};
 });
 /** Whether the open tab shows something of the whole pull request, whatever commit is open. */

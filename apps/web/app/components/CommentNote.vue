@@ -2,7 +2,9 @@
 import { UiButton } from "@mergemap/ui";
 import { useTemplateRef, watch } from "vue";
 
+import type { Standing } from "../stores/sync";
 import type { Comment } from "../stores/work";
+import SyncStatus from "./SyncStatus.vue";
 
 const { isRemoved } = defineProps<{
 	comment: Comment;
@@ -12,6 +14,8 @@ const { isRemoved } = defineProps<{
 	message?: string;
 	/** Whether it was just removed, and can still come back. */
 	isRemoved: boolean;
+	/** Where it stands with the service, when it's sent to one. */
+	standing?: Standing;
 }>();
 const emit = defineEmits<{ remove: []; restore: [] }>();
 
@@ -37,6 +41,7 @@ watch(
 				</p>
 				<p class="comment-body">{{ comment.body }}</p>
 				<p v-if="message" class="note-message">{{ message }}</p>
+				<SyncStatus v-if="standing" :standing="standing" />
 			</div>
 			<UiButton key="remove" label="Remove" variant="quiet" @click="emit('remove')" />
 		</template>
@@ -53,6 +58,14 @@ watch(
 	border: 1px solid var(--ui--base--line);
 	border-radius: var(--ui--base--radius);
 	background: var(--ui--base--panel);
+}
+
+.comment-note > div {
+	min-inline-size: 0;
+}
+
+.comment-note > .ui-button {
+	flex-shrink: 0;
 }
 
 .comment-body {

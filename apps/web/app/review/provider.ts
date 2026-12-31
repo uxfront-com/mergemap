@@ -38,6 +38,8 @@ export interface Review {
 	commits: Array<Commit> | null;
 	/** Whether each commit opens as a comparison of its own. */
 	opensCommits: boolean;
+	/** The files whose name was withheld before the review was sent, by their IDs. */
+	withheld?: ReadonlySet<string>;
 	evidence: Array<Evidence>;
 	behaviorChanges: Array<BehaviorChange>;
 	patterns: Array<Pattern>;
@@ -144,6 +146,8 @@ export interface ReviewSync {
 	readonly items: Readonly<Ref<Array<SyncItem> | undefined>>;
 	/** Whether everything waits for a sign-in. */
 	readonly signInNeeded: Readonly<Ref<boolean>>;
+	/** Whether the review has gone on to a newer snapshot than the open one. */
+	readonly isBehind?: Readonly<Ref<boolean>>;
 	/** Unsent comments on other revisions, which no editor of the open one shows. */
 	readonly oldDrafts?: Readonly<Ref<Array<{ id: string; spot: Spot; body: string }>>>;
 	/** Sends a failed action again, under the rules of now. Unset when no item can be. */
@@ -168,8 +172,8 @@ export interface SignIn {
 
 /** Who is signed in, and what this browser keeps for them. */
 export interface Account {
-	/** Nothing until it's known, and with no session. */
-	readonly viewer: Readonly<Ref<{ id: string; name: string } | undefined>>;
+	/** Nothing until it's known, and `null` with no session. */
+	readonly viewer: Readonly<Ref<{ id: string; name: string } | null | undefined>>;
 	readonly signIn: SignIn;
 	/** How much this browser holds that the service doesn't have, by review. Drafts count too. */
 	unsent(): Promise<Array<{ reviewId: string; count: number }>>;
@@ -205,6 +209,10 @@ export interface ReviewProvider {
 	 */
 	anchor(review: Review, fileId: string, line?: FileLine): Promise<Anchor>;
 	readonly work: ReviewWork;
+	/** Whether the files of a pattern can be marked at once. */
+	readonly marksGroups: boolean;
+	/** Whether a finding can be resolved. */
+	readonly resolvesFindings: boolean;
 	/** Where work is saved, as the end of a sentence. */
 	readonly savedWhere: "in this browser" | "on this machine";
 	/** Why work isn't being saved, in a sentence or more. Nothing while it is. */

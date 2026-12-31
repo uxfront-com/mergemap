@@ -1,13 +1,16 @@
 import type { FilePatch } from "@mergemap/contracts";
 import { defineStore } from "pinia";
-import { shallowRef } from "vue";
+import { shallowRef, watch } from "vue";
 
+import { RestrictedError } from "../review/provider";
 import type { Review } from "../review/provider";
 import { useReviewProvider } from "./review";
 
 export type PatchState =
 	| { status: "loading" }
 	| { status: "ready"; patch: FilePatch }
+	/** The viewer may not read it, so another try gives the same. */
+	| { status: "restricted" }
 	| { status: "failed" };
 
 /** The open file's diff. */
@@ -25,14 +28,28 @@ export const usePatchStore = defineStore("patch", () => {
 		try {
 			next = { status: "ready", patch: await provider.patch(review, fileId) };
 		} catch (error) {
-			// oxlint-disable-next-line no-console -- the sentence on the page doesn't say why, and nothing else would.
-			console.error(`The diff of ${fileId} couldn't be loaded.`, error);
-			next = { status: "failed" };
+			if (error instanceof RestrictedError) {
+				next = { status: "restricted" };
+			} else {
+				// oxlint-disable-next-line no-console -- the sentence on the page doesn't say why, and nothing else would.
+				console.error(`The diff of ${fileId} couldn't be loaded.`, error);
+				next = { status: "failed" };
+			}
 		}
 		if (call === latest) {
 			state.value = next;
 		}
 	};
+
+	watch(
+		() => provider.lost?.value,
+		(lost) => {
+			if (lost !== undefined) {
+				latest += 1;
+				state.value = { status: "loading" };
+			}
+		},
+	);
 
 	return { state, open };
 });

@@ -73,6 +73,8 @@ test("C11 a sign-in goes to GitHub, and comes back to the address, once", async 
 	expect(service.received.at(-1)?.body).toEqual({ provider: "github", callbackURL: "/sign-in" });
 	expect(signIn.arrive(undefined)).toBe(address);
 	expect(signIn.arrive(undefined)).toBeUndefined();
+	await signIn.start();
+	expect(signIn.arrive(undefined)).toBe("/");
 });
 
 test("C11 a failed sign-in keeps the address for the next one", async () => {

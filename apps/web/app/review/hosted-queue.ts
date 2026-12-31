@@ -12,7 +12,7 @@ import type { ActionRow, Failure, HostedStore, Owner } from "./hosted-store";
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_SERVER_ERROR = 500;
 
-/** The first wait after a request that got no answer. Each one after doubles it. */
+/** The first wait after a request that got no answer. Each try that the queue makes doubles it. */
 const FIRST_WAIT_MS = 5000;
 const LONGEST_WAIT_MS = 60_000;
 
@@ -54,8 +54,8 @@ export interface QueueEvents {
 
 /** Sends one account's actions on one review, one after another. */
 export interface ReviewQueue {
-	/** Takes the review as it was read again by the page. */
-	opened(answer: ReviewAnswer): void;
+	/** Sends what an earlier page left. The answer the queue was made with is the check before it. */
+	start(): void;
 	add(at: At, operationId: string, action: ReviewAction): Promise<void>;
 	/** Takes a comment back: one the service can't have goes with all its rows, and is never sent. */
 	removeComment(at: At, operationId: string, commentId: string): Promise<void>;
@@ -73,6 +73,13 @@ export interface ReviewQueue {
 /** Whether an action is on a comment. */
 export const isOnComment = ({ action }: ActionRow, commentId: string): boolean =>
 	"commentId" in action && action.commentId === commentId;
+
+/** Whether one action replaces what the other says: two decisions, or two marks of one file. */
+function isSameSubject(a: ReviewAction, b: ReviewAction): boolean {
+	return "fileId" in a && "fileId" in b
+		? a.fileId === b.fileId
+		: a.kind === "decide" && b.kind === "decide";
+}
 
 /** What can be sent. A comment that failed holds back what was done to it since. */
 function waitingIn(rows: Array<ActionRow>): Array<ActionRow> {
@@ -254,6 +261,8 @@ export function reviewQueue({
 		if (timer === undefined && !isStopped) {
 			timer = setTimeout(() => {
 				timer = undefined;
+				// Only a try of its own makes the next one later, and never what the reviewer does.
+				wait = Math.min(wait * 2, LONGEST_WAIT_MS);
 				void run();
 			}, delay);
 		}
@@ -293,7 +302,6 @@ export function reviewQueue({
 				const asked = error instanceof ReviewApiError ? (error.retryAfter ?? 0) * 1000 : 0;
 				quietUntil = Date.now() + asked;
 				later(Math.max(asked, wait));
-				wait = Math.min(wait * 2, LONGEST_WAIT_MS);
 			}
 		} finally {
 			isRunning = false;
@@ -323,13 +331,18 @@ export function reviewQueue({
 		isSent: false,
 	});
 	return {
-		opened(answer) {
-			current = currentOf(answer);
-			isChecked = true;
-			void run();
-		},
+		start: () => void run(),
 		add: (review, operationId, action) =>
-			changeAndRun((rows) => ({ put: [rowOf(rows, review, operationId, action)] })),
+			changeAndRun((rows) => ({
+				put: [rowOf(rows, review, operationId, action)],
+				// What the reviewer does over again takes the place of what failed before.
+				remove: rows.filter(
+					(row) =>
+						row.failure !== undefined &&
+						row.comparisonId === review.comparisonId &&
+						isSameSubject(row.action, action),
+				),
+			})),
 		removeComment: (review, operationId, commentId) =>
 			changeAndRun((rows) => {
 				const own = rows.filter((row) => isOnComment(row, commentId));
@@ -340,11 +353,12 @@ export function reviewQueue({
 			}),
 		retry: (operationId) =>
 			changeAndRun((rows) => {
-				const { snapshotId, comparisonId, policy } = current;
+				const { snapshotId, policy } = current;
 				const row = rows.find((held) => held.operationId === operationId);
-				return row?.comparisonId === comparisonId
-					? { put: [{ ...row, snapshotId, policy, failure: undefined }] }
-					: {};
+				// One on another revision keeps that, so it fails again.
+				return row === undefined
+					? {}
+					: { put: [{ ...row, snapshotId, policy, failure: undefined }] };
 			}),
 		discard: (operationId) =>
 			changeAndRun((rows) => {
@@ -365,6 +379,7 @@ export function reviewQueue({
 		},
 		wake() {
 			isChecked = false;
+			wait = FIRST_WAIT_MS;
 			void run();
 		},
 		stop() {

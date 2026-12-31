@@ -249,6 +249,18 @@ test("C8 all four checks are one read of the review, and one is enough for all t
 	expect(await operationsOf(service)).toEqual(["op_1", "op_2"]);
 });
 
+test("C8 the read that opens a review is the check before what waited is sent", async () => {
+	const { service, factory, tab } = await heldBack();
+	tab.queue.stop();
+	const next = await tabOn(service, factory);
+	next.queue.start();
+	await next.until([]);
+	await next.queue.add(at, "op_2", { ...approve, body: "Again." });
+	await next.until([]);
+	expect(service.received.filter(isRead)).toHaveLength(1);
+	expect(await operationsOf(service)).toEqual(["op_1", "op_2"]);
+});
+
 test("C8 with no answer the queue tries again on its own, each time later", async () => {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
 	const service = await madeUpService();
@@ -375,4 +387,57 @@ test("C10 an action whose answer was lost before the move counts as synced", asy
 	await tab.until([]);
 	expect(tab.seen.settled).toEqual(["op_1"]);
 	expect(await operationsOf(service)).toEqual(["op_1"]);
+});
+
+test("C8 what the reviewer does while it's down makes no try later", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+	const service = await madeUpService();
+	const tab = await tabOn(service, new MemoryFactory());
+	service.failing(() => "down");
+	const operations = ["op_1", "op_2", "op_3", "op_4", "op_5"];
+	for (const [index, operationId] of operations.entries()) {
+		service.received.length = 0;
+		await tab.queue.add(at, operationId, commentOf(operationId));
+		await vi.waitFor(() => expect(service.received).toHaveLength(1));
+		await tab.until(operations.slice(0, index + 1).map(() => "pending"));
+	}
+	service.failing(undefined);
+	await vi.advanceTimersByTimeAsync(5000);
+	await tab.until([]);
+	expect(await operationsOf(service)).toEqual(operations);
+});
+
+test("C3 a decision made over again takes the place of the one that failed", async () => {
+	const service = await madeUpService();
+	const tab = await tabOn(service, new MemoryFactory());
+	service.failing(onSends(faults.refused));
+	await tab.queue.add(at, "op_1", approve);
+	await tab.queue.add(at, "op_2", { kind: "unmark-file", fileId: files.changed });
+	await tab.queue.add(at, "op_3", { kind: "unmark-file", fileId: files.binary });
+	await tab.until(["refused", "refused", "refused"]);
+	service.failing(undefined);
+	await tab.queue.add(at, "op_4", { ...approve, body: "Again." });
+	await tab.queue.add(at, "op_5", {
+		kind: "mark-file",
+		fileId: files.changed,
+		contextDigest: `sha256:${"5".repeat(64)}`,
+	});
+	await tab.until(["refused"]);
+	expect((await tab.rows()).map(({ operationId }) => operationId)).toEqual(["op_3"]);
+	expect(await operationsOf(service)).toEqual(["op_4", "op_5"]);
+});
+
+test("C10 another reviewer's operation of the same ID doesn't count as one's own", async () => {
+	const { service, tab } = await heldBack();
+	service.signIn("user_2");
+	await reviewClient(service.fetch).send("rev_1", {
+		operationId: "op_1",
+		snapshotId: "snap_1",
+		action: approve,
+	});
+	service.signIn("user_1");
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	tab.queue.wake();
+	await tab.until(["other-revision"]);
+	expect(tab.seen.settled).toEqual([]);
 });

@@ -18,6 +18,7 @@ import type { Selected } from "../review/selection";
 import { usePatchStore } from "../stores/patch";
 import { useReviewProvider } from "../stores/review";
 import { useSelectionStore } from "../stores/selection";
+import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
 import BehaviorDiff from "./BehaviorDiff.vue";
 import CodeDiff from "./CodeDiff.vue";
@@ -25,8 +26,9 @@ import GroupDialog from "./GroupDialog.vue";
 import ImpactMap from "./ImpactMap.vue";
 import { useMeasuredHeight } from "./measured-height";
 import ReviewNavigator from "./ReviewNavigator.vue";
+import SyncStatus from "./SyncStatus.vue";
 
-const { review, selected } = defineProps<{
+const { review, selected, decided } = defineProps<{
 	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
 	review: Review;
 	selected: Selected;
@@ -41,6 +43,8 @@ const provider = useReviewProvider();
 const selection = useSelectionStore();
 const work = useWorkStore();
 const patches = usePatchStore();
+const sync = useSyncStore();
+const decisionStanding = computed(() => sync.ofDecision(decided !== undefined));
 
 const { files } = review.manifest;
 const names = reviewNames(review);
@@ -254,6 +258,7 @@ const isDone = computed(() => reviewed.value === files.length);
 					:selected="selected"
 					:marks="work.marks"
 					:marked="work.marked"
+					:marks-groups="work.marksGroups"
 					:names="names"
 					@select="open"
 					@group="show"
@@ -327,7 +332,10 @@ const isDone = computed(() => reviewed.value === files.length);
 			<p class="review-status" role="status">{{ message }}</p>
 			<!-- On a narrow page the alert that says this can be scrolled away. Its reader heard it. -->
 			<p v-if="work.problem" class="review-problem" aria-hidden="true">{{ work.problem }}</p>
-			<p v-if="decided" class="review-decision">{{ decided }}</p>
+			<div v-if="decided || decisionStanding" class="review-decision">
+				<p v-if="decided">{{ decided }}</p>
+				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
+			</div>
 			<UiButton
 				:label="decided ? 'Update decision' : 'Finish review'"
 				:variant="isDone ? 'primary' : 'secondary'"

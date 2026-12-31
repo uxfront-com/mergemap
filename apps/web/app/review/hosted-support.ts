@@ -1,5 +1,5 @@
 import { reviewRoutes } from "@mergemap/api";
-import type { ReviewBinding } from "@mergemap/api";
+import type { ReviewBinding, ReviewContent } from "@mergemap/api";
 import type { Fetch } from "@mergemap/api/client";
 import { madeUpReview } from "@mergemap/api/made-up-review";
 import { headersOf, memoryHost } from "@mergemap/api/memory-host";
@@ -47,8 +47,10 @@ const names = { user_1: "First Reviewer", user_2: "Second Reviewer" } satisfies 
 /**
  * A made-up hosted service, for tests: the review API over a host in memory, with a session, and
  * the sign-in's routes. What it holds outlives a page, as the service's database does.
+ *
+ * @param about What the review says beyond what a host in memory knows, like its commits.
  */
-export async function madeUpService(given?: MemoryReview) {
+export async function madeUpService(given?: MemoryReview, about: Partial<ReviewContent> = {}) {
 	const viewerIds: Array<UserId> = ["user_1", "user_2"];
 	const binding: ReviewBinding = {
 		workspaceId: "ws_1",
@@ -57,7 +59,13 @@ export async function madeUpService(given?: MemoryReview) {
 	};
 	const review: MemoryReview = { ...(given ?? (await madeUpReview())), viewerIds, binding };
 	const host = memoryHost([review]);
-	const api = reviewRoutes(host);
+	const api = reviewRoutes({
+		...host,
+		async review(viewer, reviewId) {
+			const content = await host.review(viewer, reviewId);
+			return content && { ...content, ...about };
+		},
+	});
 	const received: Array<Received> = [];
 	/** Who the browser's cookie says is signed in. */
 	let session: UserId | undefined = "user_1";

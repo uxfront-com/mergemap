@@ -48,9 +48,12 @@ export const useWorkStore = defineStore("work", () => {
 	const notes = computed((): Notes => work.value?.notes ?? { comments: [], drafts: [] });
 	const marked = computed(() => new Set(marks.value.filter(isActive).map(({ fileId }) => fileId)));
 
+	/** How many times the work here changed, which tells an older read from a newer one. */
+	let changes = 0;
 	/** Keeps a part of the work, unless another review has opened since. */
 	function keep(on: Review, part: Partial<{ marks: Array<ReviewMark>; notes: Notes }>): void {
 		if (read.value?.review === on) {
+			changes += 1;
 			read.value = { ...read.value, ...part };
 		}
 	}
@@ -63,9 +66,27 @@ export const useWorkStore = defineStore("work", () => {
 				if (review.value === opened) {
 					read.value = { review: opened, ...saved };
 				}
+			} else {
+				read.value = undefined;
 			}
 		},
 		{ immediate: true },
+	);
+
+	// The service's answers change the work too, like one that refuses a mark.
+	watch(
+		() => provider.sync?.items.value,
+		async () => {
+			const on = read.value?.review;
+			let before: number | undefined;
+			while (on !== undefined && read.value?.review === on && before !== changes) {
+				before = changes;
+				const saved = await provider.work.read(on).catch(() => undefined);
+				if (saved !== undefined && read.value?.review === on && before === changes) {
+					read.value = { review: on, ...saved };
+				}
+			}
+		},
 	);
 
 	/** The review an action is on. No screen offers one before a review opens. */
@@ -130,6 +151,14 @@ export const useWorkStore = defineStore("work", () => {
 	const unsaved = shallowRef<ReadonlyMap<string, Spot & { reviewId: string; body: string }>>(
 		new Map(),
 	);
+	watch(
+		() => provider.lost?.value,
+		(lost) => {
+			unsaved.value = new Map(
+				[...unsaved.value].filter(([, { reviewId }]) => reviewId !== lost?.reviewId),
+			);
+		},
+	);
 	/** Lets go of a draft that's saved, unless something else was typed since. */
 	function letGo(key: string, body: string): void {
 		if (unsaved.value.get(key)?.body === body) {
@@ -169,6 +198,7 @@ export const useWorkStore = defineStore("work", () => {
 		isRead: computed(() => work.value !== undefined),
 		saving: computed(() => provider.problem.value === undefined),
 		savedWhere: provider.savedWhere,
+		marksGroups: provider.marksGroups,
 		problem: provider.problem,
 		notices: provider.notices,
 		marks,

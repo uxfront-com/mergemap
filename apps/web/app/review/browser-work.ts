@@ -27,7 +27,10 @@ export function browserWork({
 	marks,
 	notes,
 	saving,
-}: BrowserStore): Pick<ReviewProvider, "work" | "savedWhere" | "problem"> {
+}: BrowserStore): Pick<
+	ReviewProvider,
+	"work" | "marksGroups" | "resolvesFindings" | "savedWhere" | "problem"
+> {
 	const listMarks = (scope: MarkScope): Promise<Array<ReviewMark>> =>
 		marks.transaction(scope, (saved) => saved.list());
 	const change = ({ scope }: Review, how: (saved: Notes) => Notes): Promise<Notes> =>
@@ -35,6 +38,8 @@ export function browserWork({
 
 	return {
 		savedWhere: "in this browser",
+		marksGroups: true,
+		resolvesFindings: true,
 		problem: computed(() =>
 			saving.value
 				? undefined

@@ -6,6 +6,7 @@ import { blobsOf } from "@mergemap/review";
 import { missing, missingAt } from "./address";
 import { NotFoundError } from "./provider";
 import type { Notes, Review, ReviewProvider, SavedWork } from "./provider";
+import { withWords } from "./withheld";
 
 // What the review API answers, as the app's own records. Every provider over that API reads here.
 
@@ -16,7 +17,8 @@ export const isRefusedAs = (
 
 /** The review of an answer, which has one comparison and no commit to open. */
 export function reviewIn(answer: ReviewAnswer): Review {
-	const { id, viewerId, manifest } = answer;
+	const { id, viewerId } = answer;
+	const { manifest, withheld } = withWords(answer.manifest);
 	return {
 		id,
 		title: answer.title,
@@ -27,6 +29,7 @@ export function reviewIn(answer: ReviewAnswer): Review {
 		checks: answer.checks,
 		commits: answer.commits,
 		opensCommits: false,
+		withheld,
 		evidence: answer.evidence,
 		behaviorChanges: answer.behaviorChanges,
 		patterns: answer.patterns,

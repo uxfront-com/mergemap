@@ -193,6 +193,8 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 		notices,
 		start,
 		savedWhere: "on this machine",
+		marksGroups: false,
+		resolvesFindings: false,
 		async open(reviewId, comparisonId) {
 			try {
 				const answer = await answerTo(client.review(reviewId));

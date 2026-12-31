@@ -25,6 +25,13 @@ export default defineConfig({
 			grep: /C22/,
 			use: { ...built?.use, browserName },
 		},
+		{
+			// Each engine has its own IndexedDB, and unsent work rests on it.
+			name: `${browserName} unsent work`,
+			testMatch: "hosted-review.spec.ts",
+			grep: /C8 /,
+			use: { ...built?.use, browserName },
+		},
 	]),
 	// The first one serves the built app, and nothing here opens the development server.
 	webServer: servers.slice(0, 1),

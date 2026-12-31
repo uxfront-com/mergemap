@@ -21,6 +21,8 @@ export const useFindingsStore = defineStore("findings", () => {
 				if (review.value === opened) {
 					read.value = { review: opened, notes };
 				}
+			} else {
+				read.value = undefined;
 			}
 		},
 		{ immediate: true },
@@ -46,5 +48,11 @@ export const useFindingsStore = defineStore("findings", () => {
 		}
 	}
 
-	return { isRead: computed(() => current.value !== undefined), resolved, open, setResolved };
+	return {
+		isRead: computed(() => current.value !== undefined),
+		canResolve: provider.resolvesFindings,
+		resolved,
+		open,
+		setResolved,
+	};
 });

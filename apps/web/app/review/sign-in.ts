@@ -48,8 +48,6 @@ export const signInMessage = (code: string): string =>
 		? messages[code]
 		: "The sign-in failed for a reason this page doesn't know. Try again.";
 
-const isReviewAddress = (address: string): boolean => address.startsWith("/reviews/");
-
 /**
  * Signs in with GitHub. GitHub always leads back to `/sign-in`, which goes on to the review that was
  * asked for, and only after a sign-in that this tab started. So a session that the service refuses
@@ -75,7 +73,7 @@ export function gitHubSignIn(
 		remember(address) {
 			stored((kept) => {
 				kept.removeItem(STARTED_KEY);
-				if (isReviewAddress(address)) {
+				if (address.startsWith("/reviews/")) {
 					kept.setItem(ADDRESS_KEY, address);
 				}
 			});
@@ -113,7 +111,7 @@ export function gitHubSignIn(
 				}
 				const address = kept.getItem(ADDRESS_KEY);
 				kept.removeItem(ADDRESS_KEY);
-				return address !== null && isReviewAddress(address) ? address : "/";
+				return address ?? "/";
 			}),
 	};
 }

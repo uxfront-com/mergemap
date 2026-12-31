@@ -259,7 +259,7 @@ test("C7 signing out removes the account's rows, in every tab, and leaves anothe
 	const texts = await textsIn(browser.database);
 	expect(texts).not.toContain("Mine");
 	expect(texts).toContain("Theirs.");
-	expect(second.account.viewer.value).toBeUndefined();
+	expect(second.account.viewer.value).toBeNull();
 	expect(first.provider.lost?.value?.reviewId).toBe("rev_1");
 	expect(second.provider.lost?.value?.reviewId).toBe("rev_1");
 	expect(theirs.provider.lost?.value).toBeUndefined();
@@ -375,7 +375,7 @@ test("C10 the page says that the review moved on, and keeps showing what it has"
 		canDiscard: true,
 		isElsewhere: false,
 	});
-	expect(provider.notices.value.join(" ")).toContain("This review has moved on");
+	expect(sync.isBehind?.value).toBe(true);
 	expect((await work.read(review)).notes.comments.map(({ body }) => body)).toEqual([
 		"On the old code.",
 	]);
@@ -406,6 +406,11 @@ test("C12 each failure to open says what it is", async () => {
 	service.failing(undefined);
 	await expect(provider.open("rev_1", "cmp_0")).rejects.toThrow(OtherRevisionError);
 	await expect(provider.open("rev_9")).rejects.toThrow("There is no review “rev_9”.");
+});
+
+test("C5 a service that doesn't say whose review it is has nowhere to keep work under", async () => {
+	const { provider } = browserOn(await madeUpService(undefined, { binding: undefined })).tab();
+	await expect(provider.open("rev_1")).rejects.toThrow("it has to be updated first");
 });
 
 test("C4 a file the viewer may not read is restricted, and not missing", async () => {

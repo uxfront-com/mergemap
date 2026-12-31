@@ -5,6 +5,7 @@ import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
+import AccountBar from "../../../components/AccountBar.vue";
 import ActivityTab from "../../../components/ActivityTab.vue";
 import ChecksTab from "../../../components/ChecksTab.vue";
 import CommitsTab from "../../../components/CommitsTab.vue";
@@ -17,13 +18,16 @@ import ReviewChanges from "../../../components/ReviewChanges.vue";
 import ReviewTabs from "../../../components/ReviewTabs.vue";
 import { tabDisplay } from "../../../components/tabs";
 import type { FindingFilter } from "../../../components/tabs";
+import UnsentWork from "../../../components/UnsentWork.vue";
 import { writeAddress } from "../../../review/address";
+import { commitPlace } from "../../../review/commit-place";
 import { guessedOwners } from "../../../review/coverage";
 import { noFilter } from "../../../review/navigator";
-import { decisionWords, shortRevision } from "../../../review/words";
+import { counted, decisionWords, shortRevision } from "../../../review/words";
 import { useFindingsStore } from "../../../stores/findings";
-import { useReviewStore } from "../../../stores/review";
+import { useReviewProvider, useReviewStore } from "../../../stores/review";
 import { useSelectionStore } from "../../../stores/selection";
+import { useSyncStore } from "../../../stores/sync";
 import { useWorkStore } from "../../../stores/work";
 import type { Decision } from "../../../stores/work";
 
@@ -33,6 +37,8 @@ const reviews = useReviewStore();
 const selection = useSelectionStore();
 const work = useWorkStore();
 const findings = useFindingsStore();
+const sync = useSyncStore();
+const { account } = useReviewProvider();
 
 const review = computed(() =>
 	reviews.state.status === "ready" ? reviews.state.review : undefined,
@@ -136,6 +142,11 @@ const ownersNote = computed(() =>
 const alerts = computed(() => [
 	...(work.problem === undefined ? [] : [work.problem]),
 	...work.notices,
+	...(sync.failed.length === 0
+		? []
+		: [
+				`Mergemap doesn't have ${counted(sync.failed.length, "thing")} you did. Unsent work says why.`,
+			]),
 	...selection.problems.map(({ message }) => message),
 ]);
 const main = useTemplateRef("main");
@@ -165,6 +176,28 @@ const ambiguous = computed(() => selection.problems.find(({ part }) => part === 
 watch(
 	[() => selection.address.reviewId, () => selection.address.selection.comparisonId],
 	([reviewId, comparisonId]) => void reviews.open(reviewId, comparisonId),
+	{ immediate: true },
+);
+
+/** The review with no comparison in its address, which is its newest one. */
+const newest = computed(() => {
+	const { reviewId, tab: open } = selection.address;
+	return writeAddress({ reviewId, tab: open, selection: { scope: "file", view: "plan" } });
+});
+
+/** Goes to the sign-in, which leads back here. */
+async function signIn(): Promise<void> {
+	account?.signIn.remember(route.fullPath);
+	await router.push("/sign-in");
+}
+watch(
+	() => reviews.state.status,
+	(status) => {
+		if (status === "signed-out") {
+			account?.signIn.remember(route.fullPath);
+			void router.replace("/sign-in");
+		}
+	},
 	{ immediate: true },
 );
 
@@ -207,6 +240,8 @@ watch(
 				<p v-if="revisions && !ambiguous">
 					From <code>{{ revisions[0] }}</code> to <code>{{ revisions[1] }}</code>
 				</p>
+				<UnsentWork v-if="isReady && review && sync.isTracked" :review="review" />
+				<AccountBar v-if="account" :account="account" />
 			</header>
 			<ReviewTabs v-if="isReady && review" :address="selection.address" :review="review" />
 		</div>
@@ -216,6 +251,13 @@ watch(
 		<main v-else-if="reviews.state.status === 'not-found'" class="page">
 			<p role="alert">{{ reviews.state.message }}</p>
 		</main>
+		<main v-else-if="reviews.state.status === 'other-revision'" class="page">
+			<p role="alert">{{ reviews.state.message }}</p>
+			<p>
+				The review may have moved to another revision since.
+				<RouterLink :to="newest">Open it as it is now</RouterLink>.
+			</p>
+		</main>
 		<main v-else-if="reviews.state.status === 'failed'" class="page">
 			<p role="alert">This review can't be opened. {{ reviews.state.message }}</p>
 			<!-- A plain link loads the page again, since a browser may keep a failed import. -->
@@ -224,7 +266,18 @@ watch(
 		<template v-else-if="review && selection.selected && isReady">
 			<CommitStrip v-if="review.manifest !== review.full" :review="review" />
 			<main ref="main" tabindex="-1" :class="isReading ? 'reading' : 'page'">
-				<div v-if="alerts.length > 0 || ownersNote" class="alerts">
+				<div
+					v-if="alerts.length > 0 || ownersNote || sync.signInNeeded || sync.isBehind"
+					class="alerts"
+				>
+					<p v-if="sync.signInNeeded" role="alert">
+						Your session has ended, so your work waits in this browser.
+						<UiButton v-if="sync.signsIn" label="Sign in" @click="signIn" />
+					</p>
+					<p v-if="sync.isBehind" role="alert">
+						This review has moved on since this page opened, so what you do here isn't sent.
+						<RouterLink :to="newest">Open it as it is now</RouterLink>.
+					</p>
 					<p v-for="message in alerts" :key="message" role="alert">{{ message }}</p>
 					<p v-if="ownersNote">{{ ownersNote }}</p>
 				</div>
@@ -268,7 +321,9 @@ watch(
 				:decision="work.notes.decision"
 				:findings="findings.open"
 				:unreviewed="unreviewed"
+				:commit="commitPlace(review)"
 				:is-saved="work.saving"
+				:is-sent="sync.isTracked"
 				:saved-where="work.savedWhere"
 				:problem="isUndecided ? work.problem : undefined"
 				@close="isDeciding = false"
