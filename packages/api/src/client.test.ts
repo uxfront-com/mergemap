@@ -88,6 +88,25 @@ test("C13: a failure in anyone else's words is an unexpected one, and shows none
 	}
 });
 
+test("C12: an error holds the seconds the answer asked to wait, and nothing when it asked for none", async () => {
+	for (const [header, retryAfter] of [
+		["30", 30],
+		["0", undefined],
+		["-1", undefined],
+		["1.5", undefined],
+		["Wed, 21 Oct 2026 07:28:00 GMT", undefined],
+		["99999999999", undefined],
+		[undefined, undefined],
+	] as const) {
+		const headers = new Headers(header === undefined ? {} : { "retry-after": header });
+		const client = reviewClient(() => new Response("", { status: 429, headers }));
+		expect(await errorOf(client.review("rev_1")), header).toMatchObject({
+			status: 429,
+			retryAfter,
+		});
+	}
+});
+
 test("C13: an error of fetch itself passes through", async () => {
 	const gone = new TypeError("fetch failed");
 	const client = reviewClient(() => Promise.reject(gone));

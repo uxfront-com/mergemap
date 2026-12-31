@@ -45,3 +45,16 @@ const date = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
 const time = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 export const dateText = (at: string): string => date.format(new Date(at));
 export const timeText = (at: string): string => time.format(new Date(at));
+
+const SECONDS_IN_MINUTE = 60;
+/** When to try again, after the seconds that a service asked to wait, if it did. */
+export function waitText(seconds: number | undefined): string {
+	if (seconds === undefined) {
+		return "Wait a moment, then try again.";
+	}
+	const time =
+		seconds <= SECONDS_IN_MINUTE
+			? counted(seconds, "second")
+			: counted(Math.ceil(seconds / SECONDS_IN_MINUTE), "minute");
+	return `Wait ${time}, then try again.`;
+}

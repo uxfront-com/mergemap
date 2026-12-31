@@ -16,6 +16,7 @@ import type { CitedPlace } from "../review/places";
 import type { Place, Review, ReviewProvider, Spot } from "../review/provider";
 import type { Selected, SelectedFile } from "../review/selection";
 import type { PatchState } from "../stores/patch";
+import { useSyncStore } from "../stores/sync";
 import { isSamePlace } from "../stores/work";
 import type { Comment } from "../stores/work";
 import CommentEditor from "./CommentEditor.vue";
@@ -23,6 +24,7 @@ import CommentNote from "./CommentNote.vue";
 import EvidenceNote from "./EvidenceNote.vue";
 import { useMeasuredHeight } from "./measured-height";
 import { stepTo } from "./step-focus";
+import SyncStatus from "./SyncStatus.vue";
 
 /** One file at a time, so the reader keys it by the file's ID. */
 const {
@@ -34,6 +36,7 @@ const {
 	comments,
 	drafts,
 	unsaved,
+	isMarked,
 	anchorOf,
 	keepDraft,
 	addComment,
@@ -67,6 +70,9 @@ const emit = defineEmits<{
 	/** The file's diff is on the page, or the sentence that takes its place. */
 	shown: [];
 }>();
+
+const sync = useSyncStore();
+const markStanding = computed(() => sync.ofMark(file.fileId, isMarked));
 
 const change = computed(() => review.manifest.files.find(({ fileId }) => fileId === file.fileId));
 const ready = computed(() => (patch.status === "ready" ? patch.patch : undefined));
@@ -370,6 +376,7 @@ defineExpose({
 				<span class="is-removed">−{{ change.changedLines.removed }}</span>
 			</p>
 			<div v-if="change" class="diff-tools">
+				<SyncStatus v-if="markStanding" :standing="markStanding" />
 				<UiButton
 					:data-comment-on="wholeFile"
 					:label="commentLabel(wholeFile, 'this file')"
@@ -392,9 +399,16 @@ defineExpose({
 		</header>
 		<p v-if="unanalyzedNote" class="diff-message">{{ unanalyzedNote }}</p>
 
+		<p v-if="review.withheld?.has(file.fileId)" class="diff-message">
+			This file's name is restricted. It was withheld before the report was sent.
+		</p>
+
 		<div v-if="change === undefined" class="diff-message">
 			<p>This file isn't changed here.</p>
 		</div>
+		<p v-else-if="patch.status === 'restricted'" class="diff-message">
+			This diff is restricted. GitHub doesn't let your account read this file.
+		</p>
 		<div v-else-if="patch.status === 'failed'" class="diff-message" role="alert">
 			<p>This diff couldn't be loaded.</p>
 			<UiButton label="Try again" @click="emit('retry')" />
@@ -435,6 +449,7 @@ defineExpose({
 						:where="item.where"
 						:message="why"
 						:is-removed="isRemoved(item.comment)"
+						:standing="sync.ofComment(item.comment.id)"
 						@remove="remove(item.comment)"
 						@restore="emit('restore', item.comment)"
 					/>
@@ -520,6 +535,7 @@ defineExpose({
 									:comment="note.comment"
 									:where="note.where"
 									:is-removed="isRemoved(note.comment)"
+									:standing="sync.ofComment(note.comment.id)"
 									@remove="remove(note.comment)"
 									@restore="emit('restore', note.comment)"
 								/>

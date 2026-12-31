@@ -28,7 +28,10 @@ const linkTo = (comparisonId: string) =>
 </script>
 
 <template>
-	<template v-if="review.commits === null">
+	<p v-if="review.commits === null && review.pullRequest && !review.opensCommits">
+		Mergemap couldn't read this pull request's commits.
+	</p>
+	<template v-else-if="review.commits === null">
 		<p>This review has only the combined patch, so its commits can't be opened one by one.</p>
 		<p v-if="commitsUrl">
 			<a class="line-link" :href="commitsUrl">
@@ -40,7 +43,9 @@ const linkTo = (comparisonId: string) =>
 	<p v-else-if="review.commits.length === 0">This pull request has no commits.</p>
 	<ol v-else class="rows" aria-label="Commits">
 		<li v-for="commit in review.commits" :key="commit.id" class="row">
+			<h3 v-if="!review.opensCommits">{{ commit.title || shortRevision(commit.id) }}</h3>
 			<RouterLink
+				v-else
 				class="line-link commit-title"
 				:to="linkTo(commit.comparisonId)"
 				:aria-current="commit.comparisonId === openId ? 'true' : undefined"

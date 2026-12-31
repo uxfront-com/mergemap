@@ -16,7 +16,7 @@ import type {
 	ReviewEventRequest,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { behaviorAround, behaviorDigest, patchDigest } from "@mergemap/review";
+import { behaviorAround, behaviorDigest, patchDigest, standIns } from "@mergemap/review";
 import { behaviorChangeIdOf, snapshotIdOf } from "@mergemap/snapshot";
 
 import type { DataPolicy } from "./policy";
@@ -226,7 +226,7 @@ function projectPaths(
 	if (reason === undefined) {
 		return { oldPath, newPath };
 	}
-	const standIn = `withheld/file-${position}`;
+	const standIn = standIns.file(position);
 	const isMoved = oldPath !== null && newPath !== null && oldPath !== newPath;
 	const replace = (path: string | null, field: string, by: string): string | null => {
 		if (path === null) {
@@ -236,7 +236,7 @@ function projectPaths(
 		return by;
 	};
 	return {
-		oldPath: replace(oldPath, "file.oldPath", isMoved ? `${standIn}-old` : standIn),
+		oldPath: replace(oldPath, "file.oldPath", isMoved ? standIns.file(position, "old") : standIn),
 		newPath: replace(newPath, "file.newPath", standIn),
 	};
 }
@@ -279,13 +279,13 @@ function projectCapabilities(
  * the list, so no two records share one.
  */
 const standInsOf =
-	(kind: "system" | "subsystem", total: number, taken: Set<string>) =>
+	(idAt: (position: number) => string, total: number, taken: Set<string>) =>
 	(position: number): string => {
 		let place = position;
-		while (taken.has(`withheld-${kind}-${place}`)) {
+		while (taken.has(idAt(place))) {
 			place += total;
 		}
-		return `withheld-${kind}-${place}`;
+		return idAt(place);
 	};
 
 /** What tells whether a behavior change can be sent, beside the rules for its texts. */
@@ -392,7 +392,7 @@ async function buildSnapshot(
 	// An ID holds a folder or a name of `codespace.json`, so it's checked as a name is.
 	const systemIds = new Map<string, string>();
 	const systemStandIn = standInsOf(
-		"system",
+		standIns.systemId,
 		manifest.systems.length,
 		takenBy("system", manifest.systems),
 	);
@@ -402,12 +402,12 @@ async function buildSnapshot(
 		systemIds.set(id, sentId);
 		return {
 			id: sentId,
-			name: keeper.text("name", name, `Withheld system ${index + 1}`, "system.name", standIn),
+			name: keeper.text("name", name, standIns.systemName(index + 1), "system.name", standIn),
 		};
 	});
 	const subsystemIds = new Map<string, string>();
 	const subsystemStandIn = standInsOf(
-		"subsystem",
+		standIns.subsystemId,
 		manifest.subsystems.length,
 		takenBy("subsystem", manifest.subsystems),
 	);
@@ -417,7 +417,7 @@ async function buildSnapshot(
 		subsystemIds.set(id, sentId);
 		return {
 			id: sentId,
-			name: keeper.text("name", name, `Withheld subsystem ${index + 1}`, "subsystem.name", standIn),
+			name: keeper.text("name", name, standIns.subsystemName(index + 1), "subsystem.name", standIn),
 			systemId: valueIn(systemIds, systemId, "unusable-snapshot"),
 		};
 	});
@@ -454,7 +454,7 @@ async function buildSnapshot(
 		path: keeper.text(
 			"path",
 			path,
-			`withheld/file-${files.length + index + 1}`,
+			standIns.file(files.length + index + 1),
 			"unchangedFile.path",
 			fileId,
 		),
@@ -478,7 +478,7 @@ async function buildSnapshot(
 							reference: keeper.text(
 								"reference",
 								target.reference,
-								"withheld-reference",
+								standIns.reference,
 								"edge.target.reference",
 								id,
 							),
@@ -504,7 +504,7 @@ async function buildSnapshot(
 			};
 		}
 		roots += 1;
-		const standIn = `withheld/root-${roots}`;
+		const standIn = standIns.root(roots);
 		return {
 			scope: {
 				kind: "root",

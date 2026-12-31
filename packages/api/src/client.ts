@@ -7,6 +7,15 @@ import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
 /** The part of `fetch` the client calls. Hono's `app.request` fits it too. */
 export type Fetch = (url: string, init?: RequestInit) => Response | Promise<Response>;
 
+/** The longest wait a service can ask for, about 23 days. A timer takes no longer one. */
+const LONGEST_WAIT_S = 2_000_000;
+
+/** The seconds an answer asks to wait in `Retry-After`, or nothing when it asks for none. */
+export function waitOf(response: Response): number | undefined {
+	const wait = Number(response.headers.get("retry-after") ?? undefined);
+	return Number.isInteger(wait) && wait > 0 && wait <= LONGEST_WAIT_S ? wait : undefined;
+}
+
 /** An error the API answered. Its `code` is the contract's, and `error` its whole record. */
 export class ReviewApiError extends Error {
 	override readonly name = "ReviewApiError";
@@ -15,6 +24,8 @@ export class ReviewApiError extends Error {
 	constructor(
 		readonly status: number,
 		readonly error: ApiError,
+		/** The seconds the answer asked to wait. */
+		readonly retryAfter?: number,
 	) {
 		super(error.message);
 		this.code = error.code;
@@ -53,6 +64,7 @@ async function errorOf(response: Response): Promise<ReviewApiError> {
 		result.ok
 			? result.value
 			: { code: "internal_error", message: "The server gave an answer Mergemap can't read." },
+		waitOf(response),
 	);
 }
 

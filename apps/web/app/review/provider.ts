@@ -7,6 +7,7 @@ import type {
 	FilePatch,
 	Pattern,
 	PullRequest,
+	ReviewAction,
 	ReviewMark,
 	ReviewPath,
 	SnapshotManifest,
@@ -35,6 +36,10 @@ export interface Review {
 	checks: Array<CheckRun> | null;
 	/** From the first to the last, or `null` when there's only the combined patch. */
 	commits: Array<Commit> | null;
+	/** Whether each commit opens as a comparison of its own. */
+	opensCommits: boolean;
+	/** The files whose name was withheld before the review was sent, by their IDs. */
+	withheld?: ReadonlySet<string>;
 	evidence: Array<Evidence>;
 	behaviorChanges: Array<BehaviorChange>;
 	patterns: Array<Pattern>;
@@ -115,19 +120,86 @@ export type Place = Anchor | (Spot & { anchor: Promise<Anchor> });
 /** What a run of the `mergemap` command times: the map is drawn, or the open file's diff shows. */
 export type Milestone = "map" | "patch";
 
+/** Where something a reviewer did stands. Only an acknowledgment of the service makes it synced. */
+export type SyncState = "pending" | "synced" | "restricted" | "failed";
+
+/** One thing that isn't synced. */
+export interface SyncItem {
+	id: string;
+	about:
+		| { kind: "report" }
+		| { kind: "action"; action: ReviewAction }
+		/** Something the provider can't name. */
+		| { kind: "unknown" };
+	state: Exclude<SyncState, "synced">;
+	/** Why it's restricted or failed, in a sentence. */
+	reason?: string;
+	/** Whether it's on another revision than the open one, so no other place on the page shows it. */
+	isElsewhere: boolean;
+	canRetry: boolean;
+	canDiscard: boolean;
+}
+
+/** How the open review's work gets to the service. */
+export interface ReviewSync {
+	/** What isn't synced, oldest first. Nothing at all while this review isn't shared. */
+	readonly items: Readonly<Ref<Array<SyncItem> | undefined>>;
+	/** Whether everything waits for a sign-in. */
+	readonly signInNeeded: Readonly<Ref<boolean>>;
+	/** Whether the review has gone on to a newer snapshot than the open one. */
+	readonly isBehind?: Readonly<Ref<boolean>>;
+	/** Unsent comments on other revisions, which no editor of the open one shows. */
+	readonly oldDrafts?: Readonly<Ref<Array<{ id: string; spot: Spot; body: string }>>>;
+	/** Sends a failed action again, under the rules of now. Unset when no item can be. */
+	retry?(id: string): Promise<void>;
+	/** Deletes something that wasn't sent, with its text. Unset when no item can be. */
+	discard?(id: string): Promise<void>;
+}
+
+/** The start of a sign-in, and the way back from it. */
+export interface SignIn {
+	/** Keeps the address to come back to. One that isn't a review's is dropped. */
+	remember(address: string): void;
+	/**
+	 * Leaves the page for GitHub's.
+	 *
+	 * @throws Error whose message is for the page.
+	 */
+	start(): Promise<void>;
+	/** Where to go on to after a sign-in that this tab started, once. */
+	arrive(error: string | undefined): string | undefined;
+}
+
+/** Who is signed in, and what this browser keeps for them. */
+export interface Account {
+	/** Nothing until it's known, and `null` with no session. */
+	readonly viewer: Readonly<Ref<{ id: string; name: string } | null | undefined>>;
+	readonly signIn: SignIn;
+	/** How much this browser holds that the service doesn't have, by review. Drafts count too. */
+	unsent(): Promise<Array<{ reviewId: string; count: number }>>;
+	/**
+	 * Signs out, and then deletes everything this browser keeps for the account.
+	 *
+	 * @throws Error whose message is for the page. Nothing was deleted, unless it says otherwise.
+	 */
+	signOut(): Promise<void>;
+}
+
 /** Where the app reads its reviews from, and keeps the reviewer's work. */
 export interface ReviewProvider {
 	/**
 	 * Opens a review at a comparison, which is a commit's own or the whole pull request's. With no
 	 * comparison ID, it's the whole pull request's.
 	 *
-	 * @throws NotFoundError naming the review or the comparison. Any other error is a failure.
+	 * @throws NotFoundError naming the review or the comparison, or SignInNeededError. Any other error
+	 * is a failure.
 	 */
 	open(reviewId: string, comparisonId?: string): Promise<Review>;
 	/**
 	 * The diff of one changed file.
 	 *
-	 * @throws NotFoundError for a file the review doesn't change. Any other error is a failure.
+	 * @throws NotFoundError for a file the review doesn't change, or RestrictedError for one the viewer
+	 * may not read. Any other error is a failure.
 	 */
 	patch(review: Review, fileId: string): Promise<FilePatch>;
 	/**
@@ -137,6 +209,10 @@ export interface ReviewProvider {
 	 */
 	anchor(review: Review, fileId: string, line?: FileLine): Promise<Anchor>;
 	readonly work: ReviewWork;
+	/** Whether the files of a pattern can be marked at once. */
+	readonly marksGroups: boolean;
+	/** Whether a finding can be resolved. */
+	readonly resolvesFindings: boolean;
 	/** Where work is saved, as the end of a sentence. */
 	readonly savedWhere: "in this browser" | "on this machine";
 	/** Why work isn't being saved, in a sentence or more. Nothing while it is. */
@@ -147,6 +223,12 @@ export interface ReviewProvider {
 	readonly start: Readonly<Ref<{ reviewId: string; label: string } | undefined>>;
 	/** Takes what the page has just shown for the first time, or again. */
 	reached(milestone: Milestone): void;
+	/** Unset when nothing is sent anywhere. */
+	readonly sync?: ReviewSync;
+	/** Unset when there's no account to sign in to. */
+	readonly account?: Account;
+	/** The open review the viewer lost, and why. Everything read of it has to go. */
+	readonly lost?: Readonly<Ref<{ reviewId: string; message: string } | undefined>>;
 }
 
 /** An action that wasn't saved. Its message is what the page says about it. */
@@ -156,5 +238,20 @@ export class NotSavedError extends Error {
 
 /** A review or a part of one that the provider doesn't have. */
 export class NotFoundError extends Error {
-	override readonly name = "NotFoundError";
+	override readonly name: string = "NotFoundError";
+}
+
+/** An address of a revision that isn't the review's current one, which can still be opened. */
+export class OtherRevisionError extends NotFoundError {
+	override readonly name = "OtherRevisionError";
+}
+
+/** A part of a review that the viewer may not read. Its message says so. */
+export class RestrictedError extends Error {
+	override readonly name = "RestrictedError";
+}
+
+/** Nobody is signed in, or the session has ended. */
+export class SignInNeededError extends Error {
+	override readonly name = "SignInNeededError";
 }

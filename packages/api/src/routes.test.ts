@@ -170,6 +170,21 @@ test("C17 a review answers the pull request, the checks and the commits its host
 	}
 });
 
+/** What the first user is answered for a review. */
+const answerOf = async (given: MemoryReview) => {
+	const app = new Hono().route("/api/v1", reviewRoutes(memoryHost([given])));
+	const response = await app.request("/api/v1/reviews/rev_1", { headers: reviewer.headers });
+	return (await response.json()) as ReviewAnswer;
+};
+
+test("C5: a review names the workspace, the project and the policy its host gives, and no more", async () => {
+	const review = await madeUpReview();
+	const binding = { workspaceId: "ws_1", projectId: "project_1", policy: "selective-source" };
+	const named = { ...binding, workspaceName: "Not for a reader" };
+	expect((await answerOf({ ...review, binding: named })).binding).toEqual(binding);
+	expect(await answerOf(review)).not.toHaveProperty("binding");
+});
+
 test("C18 a snapshot of one review isn't read through another, and an earlier one still is", async () => {
 	const [first, second] = [await madeUpReview("rev_1"), await madeUpReview("rev_2")];
 	const host = memoryHost([first, { ...second, manifest: movedOn(second) }]);

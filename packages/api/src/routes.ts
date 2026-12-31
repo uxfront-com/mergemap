@@ -119,6 +119,11 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			id,
 			viewerId: viewer.id,
 			manifest,
+			binding: held.binding && {
+				workspaceId: held.binding.workspaceId,
+				projectId: held.binding.projectId,
+				policy: held.binding.policy,
+			},
 			title: held.title,
 			pullRequest: held.pullRequest,
 			checks: held.checks,

@@ -170,6 +170,7 @@ async function choose(anchorId: string): Promise<void> {
 				</dl>
 				<!-- One button for both, so the focus stays on it. -->
 				<UiButton
+					v-if="findings.canResolve"
 					:label="isResolved ? 'Reopen finding' : 'Resolve finding'"
 					:variant="isResolved ? 'secondary' : 'primary'"
 					@click="findings.setResolved(chosen.evidence.id, !isResolved)"

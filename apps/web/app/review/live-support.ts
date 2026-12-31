@@ -5,7 +5,7 @@ import { headersOf, memoryHost } from "@mergemap/api/memory-host";
 import type { MemoryReview, MemoryUser } from "@mergemap/api/memory-host";
 import type { ApiError } from "@mergemap/contracts";
 
-import type { Draft, Launch } from "./local-routes";
+import type { Draft, Launch, LocalSync } from "./local-routes";
 import { withDraft } from "./notes";
 
 /** A request as it reached the made-up command, with its body read as JSON. */
@@ -31,11 +31,24 @@ export async function madeUpCommand(given?: MemoryReview) {
 		notices: ["This head isn't on any remote-tracking branch, so it isn't pushed."],
 	};
 	let drafts: Array<Draft> = [];
+	/** What the sync says. Nothing for a command that has none, which answers a 404. */
+	let syncing: ((operationIds: Array<string>) => LocalSync) | undefined;
 
-	function local(method: string, path: string, body: string): Response {
+	async function local(
+		user: MemoryUser["id"],
+		method: string,
+		path: string,
+		body: string,
+	): Promise<Response> {
 		switch (`${method} ${path}`) {
 			case "GET /launch":
 				return Response.json(launch);
+			case "GET /sync":
+				if (syncing !== undefined) {
+					const { events = [] } = (await host.review({ id: user }, review.reviewId)) ?? {};
+					return Response.json(syncing(events.map(({ operationId }) => operationId)));
+				}
+				break;
 			case "POST /milestones":
 				return new Response(null, { status: 204 });
 			case `GET /reviews/${review.reviewId}/drafts`:
@@ -45,15 +58,16 @@ export async function madeUpCommand(given?: MemoryReview) {
 				({ drafts } = withDraft({ comments: [], drafts }, draft.anchor, draft.body));
 				return new Response(null, { status: 204 });
 			}
-			default:
-				return refusal(404, { code: "not_found", message: "Nothing was found here." });
 		}
+		return refusal(404, { code: "not_found", message: "Nothing was found here." });
 	}
 
 	return {
 		host,
 		received,
 		drafts: () => drafts,
+		/** Sets where the work stands with the service, by the operations it holds, from the next question on. */
+		setSync: (now: NonNullable<typeof syncing>) => (syncing = now),
 		/** A page's way to the command, as one of the host's users or with no session. */
 		fetchAs:
 			(user: MemoryUser["id"] | undefined): Fetch =>
@@ -69,7 +83,7 @@ export async function madeUpCommand(given?: MemoryReview) {
 							...init,
 							headers: { ...init?.headers, ...headersOf(user) },
 						})
-					: local(method, url.slice("/api/local".length), text);
+					: local(user, method, url.slice("/api/local".length), text);
 			},
 	};
 }

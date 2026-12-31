@@ -5,6 +5,7 @@
 	"type": "module",
 	"exports": {
 		".": "./src/index.ts",
+		"./policy": "./src/policy.ts",
 		"./test-support": "./src/test-support.ts"
 	},
 	"scripts": {

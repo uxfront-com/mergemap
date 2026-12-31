@@ -16,10 +16,20 @@ import type { Context } from "hono";
 
 import type { EventsAnswer } from "./answers";
 
+/** What a review is under on a service that many workspaces share. */
+export interface ReviewBinding {
+	workspaceId: string;
+	projectId: string;
+	/** The workspace's data policy, by its name. A reader that doesn't know it takes the strictest. */
+	policy: string;
+}
+
 /** What a reader shows of a review, apart from what reviewers did on it. */
 export interface ReviewContent {
 	/** The review's current snapshot. */
 	manifest: SnapshotManifest;
+	/** Only on a service with workspaces. A review on the reviewer's own machine has none. */
+	binding?: ReviewBinding;
 	title?: string;
 	pullRequest?: PullRequest;
 	/** Every check that ran, or `null` when nobody could read them, which isn't that none ran. */

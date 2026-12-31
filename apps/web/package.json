@@ -16,6 +16,7 @@
 		"@mergemap/graph": "workspace:*",
 		"@mergemap/replay": "workspace:*",
 		"@mergemap/review": "workspace:*",
+		"@mergemap/sync": "workspace:*",
 		"@mergemap/terrain": "workspace:*",
 		"@mergemap/ui": "workspace:*",
 		"nuxt": "^4.7.1",
@@ -25,6 +26,7 @@
 	},
 	"devDependencies": {
 		"@vitejs/plugin-vue": "^6.1.2",
+		"fake-indexeddb": "^6.2.9",
 		"typescript": "catalog:ts6",
 		"vite": "^8.4.6",
 		"vitest": "catalog:",

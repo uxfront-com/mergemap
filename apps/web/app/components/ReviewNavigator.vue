@@ -27,6 +27,8 @@ const { review, selected, marks, marked, names } = defineProps<{
 	selected: Selected;
 	marks: Array<ReviewMark>;
 	marked: ReadonlySet<string>;
+	/** Whether a group can be marked at once. */
+	marksGroups: boolean;
 	/** What each file goes by. */
 	names: Map<string, string>;
 }>();
@@ -276,7 +278,7 @@ async function clearFilter(): Promise<void> {
 						</p>
 						<p v-else-if="group.unreviewed.length === 0">Every file of this group is reviewed.</p>
 						<UiButton
-							v-else
+							v-else-if="marksGroups"
 							class="nav-group-review"
 							:label="`Review as a group: ${filesText(group.unreviewed.length)}`"
 							@click="emit('group', group.pattern)"

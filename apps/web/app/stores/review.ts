@@ -1,8 +1,8 @@
 import { defineStore } from "pinia";
-import { inject, shallowRef } from "vue";
+import { inject, shallowRef, watch } from "vue";
 import type { InjectionKey } from "vue";
 
-import { NotFoundError } from "../review/provider";
+import { NotFoundError, OtherRevisionError, SignInNeededError } from "../review/provider";
 import type { Review, ReviewProvider } from "../review/provider";
 
 /** What the host provides, and the only way a screen or a store reads a review. */
@@ -20,7 +20,20 @@ export function useReviewProvider(): ReviewProvider {
 export type ReviewState =
 	| { status: "loading" }
 	| { status: "ready"; review: Review }
-	| { status: "not-found" | "failed"; message: string };
+	| { status: "not-found" | "other-revision" | "signed-out" | "failed"; message: string };
+
+/** What the page shows for a review that couldn't be opened. */
+function stateOf(error: unknown): ReviewState {
+	const status =
+		error instanceof OtherRevisionError
+			? "other-revision"
+			: error instanceof NotFoundError
+				? "not-found"
+				: error instanceof SignInNeededError
+					? "signed-out"
+					: "failed";
+	return { status, message: error instanceof Error ? error.message : String(error) };
+}
 
 /** The opened review. It's in a shallow ref, since a snapshot is large and never changes. */
 export const useReviewStore = defineStore("review", () => {
@@ -45,15 +58,23 @@ export const useReviewStore = defineStore("review", () => {
 		try {
 			next = { status: "ready", review: await provider.open(reviewId, comparisonId) };
 		} catch (error) {
-			next = {
-				status: error instanceof NotFoundError ? "not-found" : "failed",
-				message: error instanceof Error ? error.message : String(error),
-			};
+			next = stateOf(error);
 		}
 		if (call === latest) {
 			state.value = next;
 		}
 	};
+
+	watch(
+		() => provider.lost?.value,
+		(lost) => {
+			const { value } = state;
+			if (lost !== undefined && value.status === "ready" && value.review.id === lost.reviewId) {
+				state.value = { status: "not-found", message: lost.message };
+			}
+		},
+		{ flush: "sync" },
+	);
 
 	return { state, open };
 });
