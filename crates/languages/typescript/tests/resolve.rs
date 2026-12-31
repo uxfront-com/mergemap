@@ -759,3 +759,131 @@ fn hostile_settings_cost_no_more_than_their_import() {
     ]);
     assert_leads(&files, "b.ts", &[("./a", "a.ts")]);
 }
+
+/// What a package's config extends can be a file that a build writes, and finding its source reads
+/// the package's configs again.
+#[test]
+fn an_extends_through_a_package_ends() {
+    let config = r#"{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }"#;
+    let good = [("good/tsconfig.json", config), ("good/src/b.ts", EMPTY)];
+    let own = r#"{ "name": "p" }"#;
+    let unbuilt = r#"{ "name": "p", "exports": { "./base": "./dist/base.json" } }"#;
+    let cases: [&[(&str, &str)]; 4] = [
+        &[
+            ("p/package.json", own),
+            ("p/tsconfig.json", r#"{ "extends": "p/gone" }"#),
+        ],
+        &[
+            ("p/package.json", unbuilt),
+            ("p/tsconfig.json", r#"{ "extends": "p/base" }"#),
+        ],
+        &[
+            ("p/package.json", own),
+            (
+                "p/tsconfig.json",
+                r#"{ "extends": "p/tsconfig.base.json" }"#,
+            ),
+        ],
+        &[
+            (
+                "p/package.json",
+                r#"{ "name": "p", "dependencies": { "q": "workspace:*" } }"#,
+            ),
+            ("p/tsconfig.json", r#"{ "extends": "q/gone" }"#),
+            (
+                "q/package.json",
+                r#"{ "name": "q", "dependencies": { "p": "workspace:*" } }"#,
+            ),
+            ("q/tsconfig.json", r#"{ "extends": "p/gone" }"#),
+        ],
+    ];
+    for case in cases {
+        let files = [&good[..], case, &[("p/a.ts", EMPTY)]].concat();
+        assert_leads(&files, "good/src/a.ts", &[("@/b", "good/src/b.ts")]);
+    }
+
+    // A row of packages with no loop, where each extends a missing file of the next.
+    let row: Vec<_> = (0..5_000)
+        .map(|at| {
+            let next = at + 1;
+            let package =
+                format!(r#"{{ "name": "p{at}", "dependencies": {{ "p{next}": "workspace:*" }} }}"#);
+            let config = format!(r#"{{ "extends": "p{next}/gone" }}"#);
+            (
+                (format!("p{at}/package.json"), package),
+                (format!("p{at}/tsconfig.json"), config),
+            )
+        })
+        .collect();
+    let mut files = good.to_vec();
+    files.push(("p0/a.ts", EMPTY));
+    for (package, config) in &row {
+        files.extend([package, config].map(|(path, text)| (path.as_str(), text.as_str())));
+    }
+    assert_leads(&files, "good/src/a.ts", &[("@/b", "good/src/b.ts")]);
+}
+
+#[test]
+fn an_extends_leads_to_the_source_of_a_config_that_a_build_writes() {
+    let files = [
+        (
+            "p/package.json",
+            r#"{ "name": "p", "exports": { "./*": ["./gone/*.json", "./dist/*.json"] } }"#,
+        ),
+        (
+            "p/tsconfig.json",
+            r#"{ "extends": "./tsconfig.build", "compilerOptions": { "rootDir": "configs" } }"#,
+        ),
+        (
+            "p/tsconfig.build.json",
+            r#"{ "compilerOptions": { "outDir": "dist" } }"#,
+        ),
+        (
+            "p/configs/base.json",
+            r#"{ "compilerOptions": { "paths": { "@/*": ["${configDir}/src/*"] } } }"#,
+        ),
+        (
+            "q/package.json",
+            r#"{ "devDependencies": { "p": "workspace:*" } }"#,
+        ),
+        ("q/tsconfig.json", r#"{ "extends": "p/base" }"#),
+        ("q/src/b.ts", EMPTY),
+    ];
+    assert_leads(&files, "q/a.ts", &[("@/b", "q/src/b.ts")]);
+}
+
+#[test]
+fn a_build_output_leads_to_a_source_beside_the_package() {
+    let files = [
+        (
+            "p/package.json",
+            r#"{ "name": "p", "main": "./dist/lib/i.js" }"#,
+        ),
+        (
+            "p/tsconfig.json",
+            r#"{ "compilerOptions": { "outDir": "dist" } }"#,
+        ),
+        ("p/lib/i.ts", EMPTY),
+        (
+            "q/package.json",
+            r#"{ "devDependencies": { "p": "workspace:*" } }"#,
+        ),
+    ];
+    assert_leads(&files, "q/a.ts", &[("p", "p/lib/i.ts")]);
+
+    // The folder can come from a config that another package holds.
+    let shared = [
+        (
+            "p/package.json",
+            r#"{ "name": "p", "main": "./dist/lib/i.js", "dependencies": { "c": "workspace:*" } }"#,
+        ),
+        ("p/tsconfig.json", r#"{ "extends": "c/base" }"#),
+        ("c/package.json", r#"{ "name": "c" }"#),
+        (
+            "c/base.json",
+            r#"{ "compilerOptions": { "outDir": "${configDir}/dist" } }"#,
+        ),
+    ];
+    let files = [&files[2..], &shared].concat();
+    assert_leads(&files, "q/a.ts", &[("p", "p/lib/i.ts")]);
+}

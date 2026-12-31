@@ -287,6 +287,8 @@ struct Project<'p> {
     packages_named: HashMap<String, Vec<usize>>,
     /// The settings that apply for each config asked for, so each is worked out once.
     settings: RefCell<HashMap<&'p str, Rc<Settings>>>,
+    /// The same for what each config's build writes.
+    outputs: RefCell<HashMap<&'p str, Rc<Outputs>>>,
 }
 
 /// A package of this repository.
@@ -320,8 +322,21 @@ struct Settings {
     files: HashSet<String>,
     include: Vec<Glob>,
     exclude: Vec<Glob>,
-    out_folders: Vec<String>,
-    root_folder: Option<String>,
+}
+
+/// Where the build of a config writes, and where its sources start.
+struct Outputs {
+    folders: Vec<String>,
+    root: Option<String>,
+}
+
+/// What an `extends` does with a file that only a build writes.
+#[derive(Clone, Copy)]
+enum Unbuilt {
+    /// Takes the config it's built from.
+    Follow,
+    /// Skips it. Finding its source reads the configs of its package, so those have to skip.
+    Skip,
 }
 
 /// Values by name, where one `*` in a name takes any text.
@@ -380,6 +395,7 @@ impl<'p> Project<'p> {
             package_in: HashMap::new(),
             packages_named: HashMap::new(),
             settings: RefCell::default(),
+            outputs: RefCell::default(),
         };
         for (position, file) in files.iter().enumerate() {
             project.files.insert(file.path, position);
@@ -492,9 +508,22 @@ impl<'p> Project<'p> {
         settings
     }
 
+    /// What the build of a config writes. A config that it extends counts only when it's there as it
+    /// is, or a row of packages could lead from one to the next without end.
+    fn outputs_of(&self, path: &'p str) -> Rc<Outputs> {
+        if let Some(known) = self.outputs.borrow().get(path) {
+            return Rc::clone(known);
+        }
+        let chain = self.chain_of(path, Unbuilt::Skip);
+        let outputs = Rc::new(outputs(&chain, folder_of(path)));
+        let known = Rc::clone(&outputs);
+        self.outputs.borrow_mut().insert(path, known);
+        outputs
+    }
+
     /// A config, then each file it extends, with the folder of each. The first one that sets a
     /// setting wins, so the last file of an `extends` comes before the others.
-    fn chain_of(&self, path: &'p str) -> Vec<(&'p str, &Config)> {
+    fn chain_of(&self, path: &'p str, unbuilt: Unbuilt) -> Vec<(&'p str, &Config)> {
         let mut chain = Vec::new();
         let mut seen = HashSet::new();
         let mut waiting = vec![(path, 0)];
@@ -508,7 +537,7 @@ impl<'p> Project<'p> {
             chain.push((folder, config));
             if depth < LONGEST_CHAIN {
                 let names = config.extends.iter();
-                let extended = names.filter_map(|name| self.extended(folder, name));
+                let extended = names.filter_map(|name| self.extended(folder, name, unbuilt));
                 waiting.extend(extended.map(|next| (next, depth + 1)));
             }
         }
@@ -516,20 +545,16 @@ impl<'p> Project<'p> {
     }
 
     fn read_settings(&self, path: &'p str) -> Settings {
-        let chain = self.chain_of(path);
-        let text = |setting: fn(&Config) -> &Option<String>| first_set(&chain, setting);
+        let chain = self.chain_of(path, Unbuilt::Follow);
         let list = |setting: fn(&Config) -> &Option<Vec<String>>| first_set(&chain, setting);
 
         let applies_in = folder_of(path);
-        let place = |(folder, value): (&str, &String)| match value.strip_prefix(CONFIG_FOLDER) {
-            Some(rest) => join(applies_in, rest.trim_start_matches('/')),
-            None => join(folder, value),
-        };
+        let place = |setting: (&str, &String)| place(applies_in, setting);
         let places = |(folder, values): (&str, &Vec<String>)| -> Vec<String> {
             let placed = values.iter().filter_map(|value| place((folder, value)));
             placed.collect()
         };
-        let base_url = text(|config| &config.base_url).and_then(place);
+        let base_url = first_set(&chain, |config| &config.base_url).and_then(place);
         let paths =
             first_set(&chain, |config| &config.paths).map_or_else(Vec::new, |(folder, paths)| {
                 let start = base_url.as_deref().unwrap_or(folder);
@@ -542,13 +567,6 @@ impl<'p> Project<'p> {
                     .map(|(key, targets)| (key.clone(), targets.iter().map(from).collect()))
                     .collect()
             });
-        let out_folders: Vec<String> = [
-            text(|config| &config.out_dir),
-            text(|config| &config.declaration_dir),
-        ]
-        .into_iter()
-        .filter_map(|folder| folder.and_then(place))
-        .collect();
         let everything = || join(applies_in, "**/*").into_iter().collect();
         let files = list(|config| &config.files);
         let include = match (list(|config| &config.include), files) {
@@ -556,32 +574,47 @@ impl<'p> Project<'p> {
             (None, Some(_)) => Vec::new(),
             (None, None) => everything(),
         };
-        let exclude = list(|config| &config.exclude).map_or_else(|| out_folders.clone(), places);
+        let exclude = list(|config| &config.exclude)
+            .map_or_else(|| outputs(&chain, applies_in).folders, places);
         Settings {
             base_url,
             paths: Patterns::new(paths),
             files: files.map(places).into_iter().flatten().collect(),
             include: include.iter().map(|it| Glob::included(it)).collect(),
             exclude: exclude.iter().map(|it| Glob::excluded(it)).collect(),
-            out_folders,
-            root_folder: text(|config| &config.root_dir).and_then(place),
         }
     }
 
     /// The config that an `extends` in this folder names.
-    fn extended(&self, folder: &str, name: &str) -> Option<&'p str> {
+    fn extended(&self, folder: &str, name: &str, unbuilt: Unbuilt) -> Option<&'p str> {
         if name.starts_with('.') {
-            let path = join(folder, name)?;
-            return self
-                .config_at(&path)
-                .or_else(|| self.config_at(&format!("{path}.json")));
+            return self.config_named(&join(folder, name)?);
         }
         let (package, rest) = split_package(name)?;
         let package = self.linked_package(&self.packages_above(folder), package)?;
         if rest.is_empty() {
             return self.config_at(&join(package.folder, ROOT_FILES[0])?);
         }
-        self.config_at(self.all[self.file_of_package(package, rest)?].path)
+        let targets = match &package.exports {
+            Some(exports) => targets_of(exports, &entry_of(rest))?.collect(),
+            None => vec![rest.to_owned()],
+        };
+        targets.iter().find_map(|target| {
+            let path = join(package.folder, target)?;
+            self.config_named(&path).or_else(|| match unbuilt {
+                Unbuilt::Follow => {
+                    let source = self.source_of(package.folder, &path)?;
+                    self.config_at(self.all[source].path)
+                }
+                Unbuilt::Skip => None,
+            })
+        })
+    }
+
+    /// The config at a path that can leave out its `.json`.
+    fn config_named(&self, path: &str) -> Option<&'p str> {
+        self.config_at(path)
+            .or_else(|| self.config_at(&format!("{path}.json")))
     }
 
     fn lead(&self, around: &Surroundings<'p>, config: Option<&Settings>, name: &str) -> Lead {
@@ -698,12 +731,7 @@ impl<'p> Project<'p> {
 
     fn file_of_package(&self, package: &LocalPackage<'_>, rest: &str) -> Option<usize> {
         if let Some(exports) = &package.exports {
-            let entry = if rest.is_empty() {
-                ".".to_owned()
-            } else {
-                format!("./{rest}")
-            };
-            return self.target_of(package, exports, &entry);
+            return self.target_of(package, exports, &entry_of(rest));
         }
         if rest.is_empty() {
             return self.main_of(package);
@@ -718,11 +746,7 @@ impl<'p> Project<'p> {
         entries: &Patterns<Vec<String>>,
         name: &str,
     ) -> Option<usize> {
-        let (targets, taken) = entries.find(name)?;
-        let mut targets = targets.iter();
-        targets.find_map(|target| {
-            self.at_or_source(package.folder, &filled(target, usize::MAX, taken)?)
-        })
+        targets_of(entries, name)?.find_map(|target| self.at_or_source(package.folder, &target))
     }
 
     fn at_or_source(&self, folder: &str, name: &str) -> Option<usize> {
@@ -734,12 +758,11 @@ impl<'p> Project<'p> {
     fn source_of(&self, package: &str, built: &str) -> Option<usize> {
         let configs = self.configs_in.get(package)?;
         configs.iter().find_map(|config| {
-            let settings = self.settings_of(config);
-            let mut outputs = settings.out_folders.iter();
-            outputs.find_map(|output| {
+            let outputs = self.outputs_of(config);
+            outputs.folders.iter().find_map(|output| {
                 let rest = inside(built, output)?;
                 let from = |folder: &str| self.source_at(&join(folder, rest)?);
-                match &settings.root_folder {
+                match &outputs.root {
                     Some(root) => from(root),
                     None => from(package).or_else(|| from(&join(package, "src")?)),
                 }
@@ -840,6 +863,46 @@ fn first_set<'c, T>(
 pub fn is_json(name: &str) -> bool {
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     ending.is_some_and(|ending| ending.eq_ignore_ascii_case(JSON))
+}
+
+/// Where a config's build writes, from the config and what it extends.
+fn outputs(chain: &[(&str, &Config)], applies_in: &str) -> Outputs {
+    let folder = |setting: fn(&Config) -> &Option<String>| {
+        first_set(chain, setting).and_then(|setting| place(applies_in, setting))
+    };
+    let folders = [
+        folder(|config| &config.out_dir),
+        folder(|config| &config.declaration_dir),
+    ];
+    Outputs {
+        folders: folders.into_iter().flatten().collect(),
+        root: folder(|config| &config.root_dir),
+    }
+}
+
+/// The path that a setting names, from the folder of the file that sets it. `applies_in` is the
+/// folder of the config in use.
+fn place(applies_in: &str, (folder, value): (&str, &String)) -> Option<String> {
+    match value.strip_prefix(CONFIG_FOLDER) {
+        Some(rest) => join(applies_in, rest.trim_start_matches('/')),
+        None => join(folder, value),
+    }
+}
+
+/// The name in `exports` of what follows a package's name.
+fn entry_of(rest: &str) -> String {
+    if rest.is_empty() {
+        ".".to_owned()
+    } else {
+        format!("./{rest}")
+    }
+}
+
+/// The targets of an entry in `exports` or `imports`, with each `*` filled.
+fn targets_of(entries: &Patterns<Vec<String>>, name: &str) -> Option<impl Iterator<Item = String>> {
+    let (targets, taken) = entries.find(name)?;
+    let targets = targets.iter();
+    Some(targets.filter_map(move |target| filled(target, usize::MAX, taken)))
 }
 
 /// A target with its first `*`s filled with what the name's took. A target can hold thousands, so
