@@ -98,6 +98,8 @@ test("pr-482 opens with no request to another origin", async ({ page, baseURL, c
 	const errors: Array<string> = [];
 	page.on("pageerror", (error) => errors.push(error.message));
 	await page.goto(changes);
+	// The development server sends hundreds of files for a first page, which a busy machine slows.
+	await currentTab(page).waitFor({ timeout: 20_000 });
 	await expect(currentTab(page)).toHaveText(/Review changes\s*18/);
 	expect(await context.cookies()).toEqual([]);
 	expect(foreign).toEqual([]);
@@ -510,6 +512,8 @@ test("the start page leads to the sample review, and says when an address is no 
 	page,
 }) => {
 	await page.goto("/");
+	// The last thing the page renders, so the checks below read all of it.
+	await expect(page.getByRole("link", { name: "the sample review" })).toBeVisible();
 	await expect(page.getByRole("alert")).toHaveCount(0);
 	expect(await violationsOn(page)).toEqual([]);
 	await page.goto("/settings/profile");
