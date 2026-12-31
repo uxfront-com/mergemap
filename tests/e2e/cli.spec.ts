@@ -936,29 +936,22 @@ test("control run: a whole review from Tree, with no map", async ({ page, browse
 	);
 	await expect(page.locator("canvas")).toHaveCount(0);
 	await map(page).getByRole("button").click();
-	const rows = page.getByRole("tree", { name: "Changed files" }).locator("[data-file]");
+	const rows = treeRows(page);
 	await expect(rows).toHaveCount(listed.length);
 	const progress = page.locator(".review-progress");
 	const total = listed.length;
-	const letters = { added: "A", modified: "M", removed: "D", renamed: "R" };
-	const shown: Array<string> = [];
-	for (const row of await rows.all()) {
-		const id = await row.getAttribute("data-file");
-		await row.click();
-		const file = manifest.files.find(({ fileId }) => fileId === id);
-		const path = file?.newPath ?? file?.oldPath ?? "";
-		await expect(code(page).locator(".diff-path")).toHaveAttribute("title", path);
-		await (path.endsWith(".bin")
-			? expect(code(page)).toContainText("This is a binary file.")
-			: code(page).locator("tr[data-line]").last().scrollIntoViewIfNeeded());
-		const paths = file?.status === "renamed" ? [file.oldPath, path] : [path];
-		shown.push([file && letters[file.status], ...paths].join(" "));
-	}
-	expect(shown.sort()).toEqual(listed);
-	await expect(progress).toContainText(`0 of ${total}`);
-
+	const reasons = new Map([
+		["assets/logo.bin", "This file is binary."],
+		[".mergemap/behavior/jobs.md", "No adapter reads this file."],
+	]);
+	expect(await readTree(page, manifest.files, (path) => reasons.get(path))).toEqual(listed);
+	await rows.and(page.getByRole("treeitem", { name: "logo.bin" })).click();
+	await expect(code(page)).toContainText("This is a binary file.");
 	const run = fileIn(manifest, "src/run.ts");
 	await rows.and(page.locator(`[data-file="${run}"]`)).click();
+	await code(page).locator("tr[data-line]").last().scrollIntoViewIfNeeded();
+	await expect(progress).toContainText(`0 of ${total}`);
+
 	await scope(page, "Jobs");
 	await section(page, "Starts").getByRole("button", { name: "run.ts, old lines 1 to 3" }).click();
 	await expect(code(page).locator("tr[data-cited]").nth(1)).toContainText("return 1;");
