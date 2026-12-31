@@ -383,6 +383,7 @@ a.b`x`;
 list[0]();
 outerCall(innerCall(), other.method(1));
 produce()();
+first().second();
 require.resolve("./resolved");
 import.meta.glob("./*.js");
 class Child extends mixin(Parent) { #own() {} constructor() { super(); super.parent(); this.#own(); } }
@@ -430,6 +431,8 @@ class Child extends mixin(Parent) { #own() {} constructor() { super(); super.par
         (Call, "innerCall", "innerCall"),
         (Call, "method", "method"),
         (Call, "produce", "produce"),
+        (Call, "first", "first"),
+        (Call, "second", "second"),
         (Call, "resolve", "resolve"),
         (Call, "glob", "glob"),
         (Call, "mixin", "mixin"),
@@ -703,6 +706,11 @@ fn a_component_that_is_cut_short_is_never_available() {
         // With nothing found before the cut, there is nothing to report.
         assert!(extract("vue", &source[22..]).is_err(), "{source}");
     }
+    // An error in a script before the cut is the first of the two.
+    let source = "<script>one(); const = ;</script><script setup>two()";
+    let extraction = extract("vue", source).unwrap();
+    let place = extraction.diagnostics[0].span.unwrap();
+    assert!((15..24).contains(&place.start), "{place:?}");
 }
 
 #[test]
