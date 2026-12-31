@@ -8,6 +8,7 @@ use std::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
+    thread,
     time::Duration,
 };
 
@@ -671,6 +672,43 @@ fn extracts_a_blob_once_for_each_kind() {
     let (calls, messages) = calls_of(fails, &both_sides);
     assert_eq!(calls, 1);
     assert_eq!(about(&messages, "diagnostic", "a").len(), 2);
+}
+
+/// Files are read side by side, with no more text at once than the largest source a parser takes.
+#[test]
+fn reads_files_side_by_side_within_a_size() {
+    const MOST: usize = 2 * 1024 * 1024;
+    const CHUNK: usize = 100_000;
+    static NOW: AtomicUsize = AtomicUsize::new(0);
+    static PEAK: AtomicUsize = AtomicUsize::new(0);
+    static PAIRS: AtomicUsize = AtomicUsize::new(0);
+    let extract: Extract = |file| {
+        let now = NOW.fetch_add(file.text.len(), Ordering::SeqCst) + file.text.len();
+        PEAK.fetch_max(now, Ordering::SeqCst);
+        PAIRS.fetch_add(usize::from(now > file.text.len()), Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(200));
+        NOW.fetch_sub(file.text.len(), Ordering::SeqCst);
+        extracts(file)
+    };
+    // Each is over a third of the most, so three at once would be too many.
+    let chunks = MOST / 3 / CHUNK + 1;
+    let paths = ["a.x", "b.x", "c.x", "d.x", "e.x", "f.x"];
+    let mut messages = vec![analyze()];
+    for path in paths {
+        let data = path[..1].repeat(CHUNK);
+        let mut announced = file(path, "new", path);
+        announced["blob"] = json!(blob_of(path));
+        messages.push(announced);
+        messages.extend((0..chunks).map(|n| chunk(path, "new", n, n + 1 == chunks, &data)));
+    }
+    messages.push(end(paths.len()));
+    let answer = answered(vec![fake("a", extract, resolves)], lines(&messages));
+
+    assert_eq!(PEAK.load(Ordering::SeqCst), 2 * chunks * CHUNK);
+    assert_eq!(PAIRS.load(Ordering::SeqCst), paths.len() / 2);
+    let facts = answer.iter().filter(|it| it["type"] == "facts");
+    let order: Vec<_> = facts.map(|it| it["fileId"].as_str().unwrap()).collect();
+    assert_eq!(order, paths);
 }
 
 #[test]

@@ -1,6 +1,9 @@
 //! What the adapters gave for the texts of one request, so a file that both sides share is read once.
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use mergemap_contracts::{ObjectId, Producer};
 use mergemap_language_core::{AdapterError, Extraction};
@@ -15,20 +18,17 @@ pub(crate) struct Key<'r> {
     pub producer: &'r Producer,
 }
 
-/// A failure is kept too, so a file that takes long to fail takes it once.
-pub(crate) type Extracted = Rc<Result<Extraction, AdapterError>>;
+/// A result, or the place where it will be. A failure is kept too, so a file that takes long to fail
+/// takes it once.
+pub(crate) type Extracted = Arc<OnceLock<Result<Extraction, AdapterError>>>;
 
 #[derive(Default)]
 pub(crate) struct Cache<'r>(HashMap<Key<'r>, Extracted>);
 
 impl<'r> Cache<'r> {
-    /// The result for a key, made only when there is none yet.
-    pub fn get_or(
-        &mut self,
-        key: Key<'r>,
-        extract: impl FnOnce() -> Result<Extraction, AdapterError>,
-    ) -> Extracted {
-        Rc::clone(self.0.entry(key).or_insert_with(|| Rc::new(extract())))
+    /// The place of a key's result, which is empty until the adapter has read the text.
+    pub fn place(&mut self, key: Key<'r>) -> Extracted {
+        Arc::clone(self.0.entry(key).or_default())
     }
 }
 
@@ -52,7 +52,7 @@ mod tests {
             kind,
             producer,
         };
-        let mut calls = 0;
+        let mut misses = 0;
         let mut cache = Cache::default();
         for (key, expected) in [
             (key(blob("a"), "ts", &first), 1),
@@ -63,11 +63,9 @@ mod tests {
             (key(blob("a"), "ts", &other_version), 5),
             (key(blob("a"), "ts", &first), 5),
         ] {
-            let _ = cache.get_or(key, || {
-                calls += 1;
-                Ok(Extraction::default())
-            });
-            assert_eq!(calls, expected);
+            let is_new = cache.place(key).set(Ok(Extraction::default())).is_ok();
+            misses += u32::from(is_new);
+            assert_eq!(misses, expected);
         }
     }
 }

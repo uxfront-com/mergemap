@@ -4,7 +4,10 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     mem,
+    num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::atomic::{AtomicUsize, Ordering},
+    thread,
 };
 
 use mergemap_contracts::{
@@ -36,9 +39,18 @@ const PANICKED: &str = "It stopped unexpectedly.";
 const LOST_FACT: &str = "Something in this file has a name that is too long to report.";
 const LOST_EDGE: &str = "A dependency of this file is too long to report.";
 
-/// The results so far. It holds each file's facts, and never its text.
+/// The text that waits before the adapters read it, in bytes. It's the size of the largest source
+/// a parser takes, so files read side by side need no more memory than that one does.
+const BATCH: usize = 2 * 1024 * 1024;
+
+/// The most files to read at once. The rest of the machine is for whoever else uses it.
+const MOST_THREADS: usize = 4;
+
+/// The results so far. It holds each file's facts, and its text only until the adapters read it.
 pub(crate) struct Analysis<'r> {
     registry: &'r Registry,
+    waiting: Vec<SentFile>,
+    waiting_bytes: usize,
     files: Vec<AnalyzedFile<'r>>,
     cache: Cache<'r>,
 }
@@ -52,6 +64,13 @@ struct AnalyzedFile<'r> {
     /// One for each adapter that claims the file, in the order of their IDs.
     readings: Vec<Reading<'r>>,
     diagnostics: Vec<(&'r Producer, Diagnostic)>,
+}
+
+/// A text for one adapter to read, and the place for what it gives.
+struct Job<'a> {
+    adapter: &'a Registered,
+    source: SourceFile<'a>,
+    place: Extracted,
 }
 
 /// One adapter's results for one file.
@@ -81,46 +100,80 @@ impl<'r> Analysis<'r> {
     pub fn new(registry: &'r Registry) -> Self {
         Self {
             registry,
+            waiting: Vec::new(),
+            waiting_bytes: 0,
             files: Vec::new(),
             cache: Cache::default(),
         }
     }
 
-    /// Extracts from one file, and lets its text go.
+    /// Takes one file. The adapters read it once enough text waits.
     pub fn add(&mut self, file: SentFile) {
-        let mut analyzed = AnalyzedFile {
-            id: file.id,
-            side: file.side,
-            path: file.path,
-            unread: match file.content {
-                Content::Text(_) => "No adapter reads this file.",
-                Content::Binary => "This file is binary.",
-                Content::Truncated => "This file is too large to read.",
-                Content::Inaccessible => "This file's text isn't available.",
-            },
-            readings: Vec::new(),
-            diagnostics: Vec::new(),
+        let bytes = match &file.content {
+            Content::Text(text) => text.len(),
+            _ => 0,
         };
-        if let Content::Text(text) = &file.content {
-            for adapter in self.registry.adapters() {
-                if let Some(kind) = adapter.kind_of(&analyzed.path) {
-                    let key = Key {
-                        blob: file.blob.clone(),
-                        kind,
-                        producer: &adapter.producer,
-                    };
-                    let source = SourceFile { kind, text };
-                    let extracted = self.cache.get_or(key, || extract(adapter, &source));
-                    analyzed.keep(adapter, extracted);
+        if self.waiting_bytes + bytes > BATCH {
+            self.extract_waiting();
+        }
+        self.waiting_bytes += bytes;
+        self.waiting.push(file);
+    }
+
+    /// Extracts from the files that wait, and lets their texts go.
+    fn extract_waiting(&mut self) {
+        let waiting = mem::take(&mut self.waiting);
+        self.waiting_bytes = 0;
+        let mut jobs = Vec::new();
+        for file in &waiting {
+            let mut analyzed = AnalyzedFile {
+                id: file.id.clone(),
+                side: file.side,
+                path: file.path.clone(),
+                unread: match file.content {
+                    Content::Text(_) => "No adapter reads this file.",
+                    Content::Binary => "This file is binary.",
+                    Content::Truncated => "This file is too large to read.",
+                    Content::Inaccessible => "This file's text isn't available.",
+                },
+                readings: Vec::new(),
+                diagnostics: Vec::new(),
+            };
+            if let Content::Text(text) = &file.content {
+                for adapter in self.registry.adapters() {
+                    if let Some(kind) = adapter.kind_of(&file.path) {
+                        let place = self.cache.place(Key {
+                            blob: file.blob.clone(),
+                            kind,
+                            producer: &adapter.producer,
+                        });
+                        jobs.push(Job {
+                            adapter,
+                            source: SourceFile { kind, text },
+                            place: Extracted::clone(&place),
+                        });
+                        analyzed.readings.push(Reading {
+                            adapter,
+                            extracted: place,
+                            edges: Vec::new(),
+                            coverage: Vec::new(),
+                        });
+                    }
                 }
             }
+            self.files.push(analyzed);
         }
-        self.files.push(analyzed);
+        run(&jobs);
+        let first = self.files.len() - waiting.len();
+        for file in &mut self.files[first..] {
+            file.report();
+        }
     }
 
     /// Resolves both sides, and gives every result: the files in the order they came, then the
     /// project roots, then what is about no file.
     pub fn finish(mut self, request_id: &Id) -> Vec<AnalyzerMessage> {
+        self.extract_waiting();
         let sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
         let mut messages = Vec::new();
         for file in self.files {
@@ -327,36 +380,33 @@ impl<'r> Analysis<'r> {
 }
 
 impl<'r> AnalyzedFile<'r> {
-    /// Keeps one adapter's result for the file, or why it has none.
-    fn keep(&mut self, adapter: &'r Registered, extracted: Extracted) {
-        let id = &*adapter.producer.id;
-        let coverage = match &*extracted {
-            Ok(extraction) => {
-                let found = extraction.diagnostics.iter();
-                self.diagnostics
-                    .extend(found.map(|it| (&adapter.producer, it.clone())));
-                extraction.coverage.clone()
+    /// Says what each adapter that read the file found and covered, or why it has no result.
+    fn report(&mut self) {
+        for reading in &mut self.readings {
+            let adapter = reading.adapter;
+            let id = &*adapter.producer.id;
+            match reading.result() {
+                Ok(extraction) => {
+                    let found = extraction.diagnostics.iter();
+                    self.diagnostics
+                        .extend(found.map(|it| (&adapter.producer, it.clone())));
+                    reading.coverage = extraction.coverage.clone();
+                }
+                Err(error) => {
+                    let message = format!("The adapter {id:?} failed on this file. {error}");
+                    self.diagnostics.push((&adapter.producer, failure(message)));
+                    let failed = text(format!("The adapter {id:?} failed on this file."));
+                    let failed = adapter
+                        .capabilities
+                        .iter()
+                        .map(|capability| CapabilityReport {
+                            capability: *capability,
+                            status: Capability::Unavailable(failed.clone()),
+                        });
+                    reading.coverage = failed.collect();
+                }
             }
-            Err(error) => {
-                let message = format!("The adapter {id:?} failed on this file. {error}");
-                self.diagnostics.push((&adapter.producer, failure(message)));
-                let failed = text(format!("The adapter {id:?} failed on this file."));
-                let failed = adapter
-                    .capabilities
-                    .iter()
-                    .map(|capability| CapabilityReport {
-                        capability: *capability,
-                        status: Capability::Unavailable(failed.clone()),
-                    });
-                failed.collect()
-            }
-        };
-        self.readings.push(Reading {
-            adapter,
-            extracted,
-            edges: Vec::new(),
-            coverage,
-        });
+        }
     }
 
     fn reading_from(&mut self, adapter: &Registered) -> Option<&mut Reading<'r>> {
@@ -429,9 +479,34 @@ impl<'r> AnalyzedFile<'r> {
 impl Reading<'_> {
     /// Nothing when the adapter failed on the file.
     fn facts(&self) -> Option<&FileFacts> {
-        let extraction = self.extracted.as_ref().as_ref().ok()?;
+        let extraction = self.result().as_ref().ok()?;
         Some(&extraction.facts)
     }
+
+    fn result(&self) -> &Result<Extraction, AdapterError> {
+        self.extracted
+            .get()
+            .expect("the adapter ran before anything asks for its result")
+    }
+}
+
+/// Does every job, each text once, on this thread and on a few more when the system gives them.
+fn run(jobs: &[Job<'_>]) {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+            job.place.get_or_init(|| extract(job.adapter, &job.source));
+        }
+    };
+    let threads = thread::available_parallelism().map_or(1, NonZero::get);
+    let helpers = threads.min(MOST_THREADS).min(jobs.len()).saturating_sub(1);
+    thread::scope(|scope| {
+        for _ in 0..helpers {
+            // Without a helper, this thread does its share.
+            let _ = thread::Builder::new().spawn_scoped(scope, work);
+        }
+        work();
+    });
 }
 
 /// Runs one adapter over a file's text, and checks what it returns.
