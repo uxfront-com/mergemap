@@ -7,22 +7,26 @@ import type { AnalyzerMessage, FactsMessage, SpannedEdge } from "../packages/con
 import { temporaryFolder, useHome, write } from "../packages/git/src/test-support";
 import { changeProblems, foldersIn, problemsOf, readCase } from "./conformance";
 import type { Case } from "./conformance";
-import { askAboutHead, buildTime, shipped, snapshotOf } from "./engine";
+import { askAboutHead, buildTime, shipped, snapshotOf, withToy } from "./engine";
 import { languagesFolder } from "./fixtures";
 
 const root = join(import.meta.dirname, "..");
 
 /** Each folder of cases, and the engine that has the adapter they're for. */
-const suites = foldersIn(root, languagesFolder).map((folder) => ({ folder, engine: shipped }));
+const suites = [
+	...foldersIn(root, languagesFolder).map((folder) => ({ folder, engine: shipped })),
+	// A made-up language, which only the test build of the engine reads.
+	{ folder: "tests/conformance/toy", engine: withToy },
+];
 const cases = suites.flatMap(({ folder, engine }) =>
-	foldersIn(root, folder).map((name) => ({ name, engine })),
+	foldersIn(root, folder).map((name) => [name, engine] as const),
 );
 
 beforeEach(() => {
 	useHome();
 });
 
-test.each(cases)("$name", { timeout: buildTime }, async ({ name, engine }) => {
+test.each(cases)("%s", { timeout: buildTime }, async (name, engine) => {
 	const read = readCase(root, name);
 	const problems = problemsOf(read, await askAboutHead(read.head, engine));
 	if (read.base !== undefined) {
@@ -222,6 +226,49 @@ test.each<{
 		}
 	},
 );
+
+test("a file that only the case, its project or the answer knows is a problem", () => {
+	const covered = { syntax: "available", semantics: "available" };
+	const read: Case = {
+		name: "made-up",
+		expected: { about: "Nothing.", files: { "listed.txt": covered }, roots: {} },
+		head: { "held.txt": "" },
+	};
+	const answer = { requestId: "req_1", side: "new" } as const;
+	const available = { status: "available" } as const;
+	const problems = problemsOf(read, [
+		{
+			type: "facts",
+			...answer,
+			fileId: "facts.txt",
+			producer: { id: "made-up", version: "1" },
+			declarations: [],
+			references: [],
+			edges: [],
+		},
+		{
+			type: "coverage",
+			...answer,
+			coverage: {
+				scope: { kind: "file", fileId: "covered.txt" },
+				capabilities: {
+					repository: available,
+					syntax: available,
+					semantics: available,
+					framework: available,
+					verification: available,
+				},
+			},
+		},
+		{ type: "complete", requestId: "req_1", analyzers: [] },
+	]);
+	expect(problems.map(({ file, detail }) => `${file} ${detail}`)).toEqual([
+		"held.txt isn't in the `files` of expected.json",
+		"listed.txt isn't in source/head/",
+		"facts.txt isn't in source/head/",
+		"covered.txt isn't in source/head/",
+	]);
+});
 
 test("a project root that says something else is a problem", { timeout: buildTime }, async () => {
 	const read = readCase(root, `${languagesFolder}/typescript/nested-roots`);
