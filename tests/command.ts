@@ -108,6 +108,8 @@ export function startInTerminal({
 		cwd,
 		env,
 		stdio: "pipe",
+		// A group of its own, so a Ctrl+C meant for the test leaves what carries the typing alive.
+		detached: true,
 	});
 	const command = follow(child);
 	return {
@@ -122,6 +124,20 @@ export function startInTerminal({
 			child.stdin.write("\u0003");
 			child.stdin.end();
 			await command.ended();
+		},
+		/** Ends the terminal at once, and with it the command. It does nothing once both have ended. */
+		kill() {
+			if (child.pid === undefined) {
+				return;
+			}
+			try {
+				process.kill(-child.pid, "SIGKILL");
+			} catch (error) {
+				const isGone = error instanceof Error && "code" in error && error.code === "ESRCH";
+				if (!isGone) {
+					throw error;
+				}
+			}
 		},
 	};
 }

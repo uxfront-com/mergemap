@@ -1,7 +1,8 @@
-import { globSync, statSync } from "node:fs";
+import { existsSync, globSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 
 import type { SnapshotManifest } from "../packages/contracts/src";
 import {
@@ -29,6 +30,7 @@ import type { Row } from "./cold-start/checks";
 import { markdownOf, resultsOf } from "./cold-start/results";
 import type { Run, Setting } from "./cold-start/results";
 import { changedPaths, checkOut, fetchSource, patchRows, renames } from "./cold-start/source";
+import { openWorkplace } from "./cold-start/workplace";
 
 // What decides whether a cold run counts. `pnpm run cold-start` plays the runs themselves.
 
@@ -303,8 +305,13 @@ test("C10: the outsider is refused each time, and the reviewer never", () => {
 		[404, 404, 404],
 	];
 	expect(accessProblems({ reviewer, outsider })).toEqual([]);
-	expect(accessProblems({ reviewer, outsider: [404, 200, 404] })).toHaveLength(1);
-	expect(accessProblems({ reviewer: [200, 404, 200], outsider })).toHaveLength(1);
+	// Another refusal, like an ended sign-in or a broken service, says nothing of the workspace.
+	for (const other of [200, 401, 403, 410, 500]) {
+		expect(accessProblems({ reviewer, outsider: [404, other, 404] })).toEqual([
+			`The outsider got 404, ${other}, 404, and has to be refused each time.`,
+		]);
+	}
+	expect(accessProblems({ reviewer: [200, 204, 200], outsider })).toHaveLength(1);
 });
 
 test("C11: any other host fails the run, and so does an empty list", () => {
@@ -319,4 +326,35 @@ test("C11: any other host fails the run, and so does an empty list", () => {
 	]);
 	expect(hostProblems({ ...hosts, command: [] }, allowed)).toHaveLength(1);
 	expect(hostProblems({ ...hosts, page: [] }, allowed)).toHaveLength(1);
+});
+
+describe("the workplace", () => {
+	test("closing it ends what is still open, then removes the folder", async () => {
+		const workplace = openWorkplace();
+		onTestFinished(() => workplace.close());
+		const ended: Array<string> = [];
+		const endFirst = workplace.owns(() => void ended.push("first"));
+		workplace.owns(async () => {
+			await sleep(5);
+			// A command still needs its folder while it ends.
+			ended.push(existsSync(workplace.folder) ? "second" : "too late");
+		});
+		await endFirst();
+		expect(ended).toEqual(["first"]);
+		await Promise.all([workplace.close(), endFirst()]);
+		expect(ended).toEqual(["first", "second"]);
+		expect(existsSync(workplace.folder)).toBe(false);
+	});
+	test("one thing that can't end keeps nothing else", async () => {
+		const workplace = openWorkplace();
+		onTestFinished(() => rmSync(workplace.folder, { recursive: true, force: true }));
+		const ended: Array<string> = [];
+		workplace.owns(() => {
+			throw new Error("It hangs.");
+		});
+		workplace.owns(() => void ended.push("the other"));
+		await expect(workplace.close()).rejects.toThrow("It hangs.");
+		expect(ended).toEqual(["the other"]);
+		expect(existsSync(workplace.folder)).toBe(false);
+	});
 });

@@ -1,14 +1,4 @@
-import {
-	copyFileSync,
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -34,19 +24,16 @@ import {
 import type { Row } from "./checks";
 import type { Run } from "./results";
 import { changedPaths, checkOut, patchRows, renames } from "./source";
+import type { Workplace } from "./workplace";
 
 /** How long after the yes a wait gives up. It's far past the target, so a slow run keeps its time. */
 const RUN_LIMIT_MS = 180_000;
 /** How long the command may take to end once it's told to. */
-const END_LIMIT_MS = 10_000;
+const END_LIMIT_MS = 3000;
 /** How long a recorded run shows the useful view and the page it ends on, so a person can see them. */
 const SHOWN_MS = 2000;
 const HOSTS_HOOK = join(import.meta.dirname, "hosts.mjs");
 const VIEWPORT = { width: 1440, height: 900 };
-
-/** A folder of its own, outside every checkout. */
-export const temporaryFolder = (): string =>
-	realpathSync(mkdtempSync(join(tmpdir(), "mergemap-cold-")));
 
 /** Someone who is signed in to the service. */
 interface Person {
@@ -59,6 +46,7 @@ interface Person {
 
 /** What every run of a command shares. */
 export interface Stage {
+	workplace: Workplace;
 	settings: Settings;
 	/** The fetched repository. */
 	source: string;
@@ -86,7 +74,7 @@ function environment(
 
 /** Signs one person in, into a data folder of their own. Whoever approves decides who that is. */
 async function signIn(
-	stage: Pick<Stage, "settings" | "keychain">,
+	stage: Pick<Stage, "workplace" | "settings" | "keychain">,
 	who: string,
 	data: string,
 	say: (line: string) => void,
@@ -98,6 +86,7 @@ async function signIn(
 		args: ["sign-in", "--no-open"],
 		env: environment(stage, data),
 	});
+	const end = stage.workplace.owns(() => void command.child.kill("SIGKILL"));
 	try {
 		const [, page, code] = await command.printed(/Open (\S+) and enter the code (\S+)\r?\n/);
 		say(`Sign in the ${who}: open ${page} and enter the code ${code}`);
@@ -110,7 +99,7 @@ async function signIn(
 		const { accountId, workspaceId } = JSON.parse(readFileSync(join(data, SESSION_FILE), "utf8"));
 		return { data, accountId, workspaceId, credential };
 	} finally {
-		command.child.kill("SIGKILL");
+		await end();
 	}
 }
 
@@ -118,12 +107,15 @@ async function signIn(
 export async function prepareStage(
 	settings: Settings,
 	source: string,
-	folder: string,
+	workplace: Workplace,
 	say: (line: string) => void,
 ): Promise<Stage> {
+	const { folder } = workplace;
 	const keys = join(folder, "keychain");
 	mkdirSync(keys);
-	const stage = { settings, source, keychain: makeKeychainIn(keys) };
+	const stage = { workplace, settings, source, keychain: makeKeychainIn(keys) };
+	// The credentials go first, whatever else takes its time to end.
+	workplace.owns(stage.keychain.empty);
 	const reviewer = await signIn(stage, "reviewer", join(folder, "reviewer"), say);
 	const outsider = await signIn(stage, "outsider", join(folder, "outsider"), say);
 	if (reviewer.accountId === outsider.accountId || reviewer.workspaceId === outsider.workspaceId) {
@@ -257,7 +249,7 @@ type Terminal = ReturnType<typeof startInTerminal>;
 async function endCommand(command: Terminal): Promise<void> {
 	const stopped = command.stop();
 	await Promise.race([stopped, sleep(END_LIMIT_MS, undefined, { ref: false })]);
-	command.child.kill("SIGKILL");
+	command.kill();
 }
 
 /** Every path in a folder, or none when there's no folder. */
@@ -363,16 +355,36 @@ export interface Played {
  * @param video Where a recording of the browser goes, when there is one.
  */
 export async function playRun(stage: Stage, number: number, video?: string): Promise<Played> {
-	const { settings, source, reviewer } = stage;
+	const { workplace, settings, source, reviewer } = stage;
 	const { pinned, service } = settings;
 	const run: Run = { number, failures: [], hosts: { command: [], page: [] } };
 	const played: Played = { run };
-	const folder = temporaryFolder();
+	const folder = join(workplace.folder, `run-${number}`);
 	const [data, profile] = [join(folder, "data"), join(folder, "profile")];
 	const [checkout, hosts] = [join(folder, "checkout"), join(folder, "hosts")];
 	let command: Terminal | undefined;
-	let context: BrowserContext | undefined;
+	let launching: Promise<BrowserContext> | undefined;
+	// The folder goes last, since Chrome and the command write to it until they have ended.
+	const clear = workplace.owns(async () => {
+		try {
+			// An interrupt can come while Chrome is on its way up. A launch that failed is told below.
+			const context = await launching?.catch(() => undefined);
+			// The file is whole only once the context is closed.
+			const recording = context?.pages()[0]?.video();
+			await context?.close();
+			if (video !== undefined && recording) {
+				copyFileSync(await recording.path(), video);
+			}
+		} catch (error) {
+			run.failures.push(messageOf(error));
+		}
+		if (command !== undefined) {
+			await endCommand(command);
+		}
+		rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+	});
 	try {
+		mkdirSync(folder);
 		mkdirSync(data);
 		copyFileSync(join(reviewer.data, SESSION_FILE), join(data, SESSION_FILE));
 		checkOut(source, checkout, pinned);
@@ -406,13 +418,14 @@ export async function playRun(stage: Stage, number: number, video?: string): Pro
 		const link = await command.link(left());
 		run.linkMs = since();
 
-		context = await chromium.launchPersistentContext(profile, {
+		launching = chromium.launchPersistentContext(profile, {
 			channel: "chrome",
 			headless: true,
 			viewport: VIEWPORT,
 			timeout: left(),
 			...(video !== undefined && { recordVideo: { dir: join(folder, "video"), size: VIEWPORT } }),
 		});
+		const context = await launching;
 		run.chromeMs = since();
 		context.setDefaultTimeout(RUN_LIMIT_MS);
 		const reached: Array<string> = [];
@@ -461,20 +474,7 @@ export async function playRun(stage: Stage, number: number, video?: string): Pro
 		run.failures.push(messageOf(error));
 		run.hosts.command = hostsIn(linesOf(hosts));
 	} finally {
-		try {
-			// The file is whole only once the context is closed.
-			const recording = context?.pages()[0]?.video();
-			await context?.close();
-			if (video !== undefined && recording) {
-				copyFileSync(await recording.path(), video);
-			}
-		} catch (error) {
-			run.failures.push(messageOf(error));
-		}
-		if (command !== undefined) {
-			await endCommand(command);
-		}
-		rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+		await clear();
 	}
 	return played;
 }

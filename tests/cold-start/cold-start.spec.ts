@@ -1,6 +1,7 @@
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { arch, release } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import { expect, test } from "@playwright/test";
 
@@ -8,8 +9,10 @@ import { machine } from "../machine";
 import { readSettings } from "./cases";
 import { markdownOf, resultsOf } from "./results";
 import type { Results, Run, Setting } from "./results";
-import { playRun, prepareStage, temporaryFolder } from "./run";
+import { playRun, prepareStage } from "./run";
 import { fetchSource, git } from "./source";
+import { openWorkplace } from "./workplace";
+import type { Workplace } from "./workplace";
 
 // Times a real pull request from the yes to sharing it to a usable map and a first patch, on a
 // service that is already up. `AGENTS.md` says how to run it.
@@ -18,6 +21,9 @@ const root = join(import.meta.dirname, "../..");
 /** The results, and the repositories that were fetched. Git ignores it. */
 const output = join(root, ".cold-start");
 
+/** How long the news of a Ctrl+C may take to reach the test. */
+const NEWS_LIMIT_MS = 500;
+
 const say = (line: string): void => {
 	// oxlint-disable-next-line no-console -- a person follows the runs, and approves the sign-ins.
 	console.log(line);
@@ -25,6 +31,10 @@ const say = (line: string): void => {
 
 const isHere = (service: string): boolean =>
 	["localhost", "127.0.0.1", "[::1]"].includes(new URL(service).hostname);
+
+let workplace: Workplace | undefined;
+// A hook runs after Ctrl+C too, where the test's own `finally` doesn't.
+test.afterEach(() => workplace?.close());
 
 test("a pull request, from the yes to a usable map and a first patch", async () => {
 	const settings = readSettings(process.env);
@@ -53,29 +63,32 @@ test("a pull request, from the yes to a usable map and a first patch", async () 
 		writeFileSync(`${file}.md`, markdownOf(results));
 	};
 
-	const folder = temporaryFolder();
-	try {
-		const stage = await prepareStage(settings, source, folder, say);
-		const runs: Array<Run> = [];
-		for (let number = 1; number <= count; number += 1) {
-			const { run, browser } = await playRun(stage, number);
-			setting.browser = browser ?? setting.browser;
-			runs.push(run);
-			// Saved after each run, so a crash loses none.
-			save(resultsOf(setting, runs));
-			say(`${number} of ${count}: ${run.failures.join(" ") || `useful in ${run.usefulMs} ms`}`);
+	workplace = openWorkplace();
+	const stage = await prepareStage(settings, source, workplace, say);
+	const runs: Array<Run> = [];
+	for (let number = 1; number <= count; number += 1) {
+		const { run, browser } = await playRun(stage, number);
+		if (run.failures.length > 0) {
+			// Ctrl+C ends Git and Chrome too, and their failure can come before the news of it.
+			await sleep(NEWS_LIMIT_MS);
 		}
-		const { usefulView, fullIndexing, verdict } = resultsOf(setting, runs);
-		say(`Useful view, p95: ${usefulView.p95}. Full indexing, p95: ${fullIndexing.p95}.`);
-		say(`${verdict}: ${file}.md`);
-
-		if (settings.isRecording) {
-			const { run } = await playRun(stage, count + 1, `${file}.webm`);
-			expect(run.failures, "the recorded run, which is in no number").toEqual([]);
+		if (test.info().status === "interrupted") {
+			// Ctrl+C cut this run short, so it's no result, and no other may start.
+			return;
 		}
-		expect(verdict, `${file}.md says why`).not.toBe("fail");
-	} finally {
-		// It holds the credentials.
-		rmSync(folder, { recursive: true, force: true });
+		setting.browser = browser ?? setting.browser;
+		runs.push(run);
+		// Saved after each run, so a crash loses none.
+		save(resultsOf(setting, runs));
+		say(`${number} of ${count}: ${run.failures.join(" ") || `useful in ${run.usefulMs} ms`}`);
 	}
+	const { usefulView, fullIndexing, verdict } = resultsOf(setting, runs);
+	say(`Useful view, p95: ${usefulView.p95}. Full indexing, p95: ${fullIndexing.p95}.`);
+	say(`${verdict}: ${file}.md`);
+
+	if (settings.isRecording) {
+		const { run } = await playRun(stage, count + 1, `${file}.webm`);
+		expect(run.failures, "the recorded run, which is in no number").toEqual([]);
+	}
+	expect(verdict, `${file}.md says why`).not.toBe("fail");
 });
