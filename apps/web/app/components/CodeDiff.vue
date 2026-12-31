@@ -81,7 +81,7 @@ const hunks = computed(() =>
 );
 const lines = computed(() => hunks.value.flatMap((hunk) => hunk.lines));
 const message = computed(() => ready.value && patchMessage(ready.value));
-const unanalyzedReason = computed(() => unanalyzed(review.manifest).get(file.fileId));
+const unanalyzedNote = computed(() => unanalyzed(review.manifest).get(file.fileId));
 
 watchPostEffect(() => {
 	if (ready.value !== undefined && change.value !== undefined) {
@@ -397,7 +397,7 @@ defineExpose({
 				</UiButton>
 			</div>
 		</header>
-		<p v-if="unanalyzedReason" class="diff-message">Not analyzed. {{ unanalyzedReason }}</p>
+		<p v-if="unanalyzedNote" class="diff-message">{{ unanalyzedNote }}</p>
 
 		<p v-if="review.withheld?.has(file.fileId)" class="diff-message">
 			This file's name is restricted. It was withheld before the report was sent.

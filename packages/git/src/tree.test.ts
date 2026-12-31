@@ -11,13 +11,13 @@ beforeEach(() => {
 /** What `git ls-tree` prints for a commit, in the shape of `filesAt`. */
 const treeOf = (repository: TestRepository, commit: string) =>
 	repository
-		.git("ls-tree", "-r", "-z", commit)
+		.git("ls-tree", "-r", "-l", "-z", commit)
 		.split("\0")
 		.filter(Boolean)
 		.map((entry) => {
 			const [header = "", path] = entry.split("\t");
-			const [mode, , blob] = header.split(" ");
-			return { path, mode, blob };
+			const [mode, , blob, size] = header.split(/ +/);
+			return { path, mode, blob, size: size === "-" ? 0 : Number(size) };
 		});
 
 test.each(["sha1", "sha256"])("lists every file Git lists, in a %s repository", async (format) => {
@@ -28,6 +28,7 @@ test.each(["sha1", "sha256"])("lists every file Git lists, in a %s repository", 
 		const files = await opened.filesAt(commit);
 		expect(files).toEqual(treeOf(repository, commit));
 		expect(files.map((file) => file.mode)).toEqual(expect.arrayContaining(["120000", "160000"]));
+		expect(files.find(({ path }) => path === "same.txt")?.size).toBe(5);
 	}
 });
 
@@ -97,6 +98,7 @@ test("reads what a partial clone has, and says a blob it lacks has no text", asy
 	);
 
 	expect(files.map((file) => file.path)).toEqual(["a.txt", "b.txt"]);
+	expect(files.map((file) => file.size)).toEqual([0, 0]);
 	expect([...texts.values()]).toEqual(expect.arrayContaining(["a\n", undefined]));
 	expect(texts.get(kept)).toBe("a\n");
 });

@@ -2,28 +2,31 @@ import type { SnapshotManifest } from "@mergemap/contracts";
 
 type Covered = Pick<SnapshotManifest, "coverage">;
 
+const words = { partial: "Partly analyzed.", unavailable: "Not analyzed." } as const;
+
 /**
- * Why each file that wasn't analyzed wasn't, by its ID: the file has a coverage record of its own,
- * whose `semantics` isn't `available`. A file with no record of its own is in none.
+ * What to say of each file that wasn't analyzed whole, by its ID: the file has a coverage record of
+ * its own, whose `semantics` isn't `available`. A file with no record of its own is in none.
  */
 export const unanalyzed = ({ coverage }: Covered): Map<string, string> =>
 	new Map(
 		coverage.flatMap(({ scope, capabilities: { semantics } }) =>
 			scope.kind === "file" && semantics.status !== "available"
-				? [[scope.fileId, semantics.reason] as const]
+				? [[scope.fileId, `${words[semantics.status]} ${semantics.reason}`] as const]
 				: [],
 		),
 	);
 
 /**
  * What to say under the dependencies of a place, or nothing when its list says it all. A place
- * with no file the review knows says nothing of its own, so there any file counts.
+ * with no file the review knows says nothing of its own, so there any file counts. A review holds
+ * only the links its change touches, so the list of an unchanged file is never whole.
  *
  * @param fileIds The files in the place.
  * @param shown How many connections the place shows.
  */
 export function dependenciesNote(
-	manifest: Covered,
+	manifest: Covered & Pick<SnapshotManifest, "files">,
 	fileIds: ReadonlySet<string>,
 	shown: number,
 ): string | undefined {
@@ -36,12 +39,15 @@ export function dependenciesNote(
 			: "Some files weren't analyzed, so there may be more dependencies.";
 	}
 	if (shown > 0) {
-		return undefined;
+		const changed = new Set(manifest.files.map(({ fileId }) => fileId));
+		return [...fileIds].every((fileId) => changed.has(fileId))
+			? undefined
+			: "Only the dependencies this change touches are listed.";
 	}
 	// A file that wasn't analyzed may use this place, wherever it is.
 	return missing.size > 0
-		? "No dependencies found in the files that were analyzed."
-		: "No dependencies";
+		? "No dependencies that this change touches were found in the files that were analyzed."
+		: "No dependencies that this change touches";
 }
 
 /**
@@ -55,7 +61,7 @@ export function undrawnNote(manifest: Covered, undrawn: number): string | undefi
 			? "Dependencies weren't analyzed, so there may be connections the map doesn't show."
 			: "Some files weren't analyzed, so there may be more connections.";
 	}
-	return undrawn === 0 ? "Every connection is on the map." : undefined;
+	return undrawn === 0 ? "Every connection this change touches is on the map." : undefined;
 }
 
 /** What to say when the systems and subsystems come from the folders, or nothing otherwise. */

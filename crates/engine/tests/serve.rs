@@ -17,7 +17,7 @@ use mergemap_language_core::{
     AdapterError, AnalyzerMessageSeverity, ByteSpan, Capability, CapabilityName, CapabilityReport,
     Declaration, DeclarationKind, DependencyEdgeKind, Descriptor, Diagnostic, Extraction,
     FileFacts, FileKind, Id, LanguageAnalyzer, Place, ProjectIndex, Reference, ReferenceKind,
-    Resolution, ResolvedEdge, ResolvedTarget, SourceFile, Text,
+    Resolution, ResolvedEdge, ResolvedTarget, Side, SourceFile, Text,
 };
 use serde_json::{Value, json};
 
@@ -564,6 +564,85 @@ fn passes_on_what_a_resolution_says_of_files_and_roots() {
     assert_eq!(after[1]["side"], "new");
     assert_eq!(after[2]["type"], "diagnostic");
     assert!(after[2].get("file").is_none());
+}
+
+#[test]
+fn a_failed_side_still_covers_its_roots() {
+    let covers: Resolve = |project| {
+        let covered =
+            |path: &str, capability| (Place::Root(path.to_owned()), available(capability));
+        Ok(Resolution {
+            coverage: vec![
+                covered("web", CapabilityName::Syntax),
+                covered("web", CapabilityName::Semantics),
+                covered("api", CapabilityName::Semantics),
+            ],
+            ..resolves(project)?
+        })
+    };
+    let fails_on_new: Resolve = |project| match project.side {
+        Side::New => Err(AdapterError {
+            message: "No root.".to_owned(),
+        }),
+        Side::Old => Ok(Resolution {
+            coverage: vec![(
+                Place::Root("web".to_owned()),
+                available(CapabilityName::Semantics),
+            )],
+            ..Resolution::default()
+        }),
+    };
+    let mut messages = vec![analyze()];
+    for side in ["old", "new"] {
+        messages.extend(text_file("a.x", side, "a.x", "text"));
+    }
+    messages.push(end(2));
+    let input = lines(&messages);
+    let roots = |adapters| -> Vec<(Value, Value, Value)> {
+        let messages = answered(adapters, input.clone());
+        let records = messages.into_iter().filter(|it| it["type"] == "coverage");
+        let roots = records.filter(|it| it["coverage"]["scope"]["kind"] == "root");
+        roots
+            .map(|it| {
+                let coverage = &it["coverage"];
+                (
+                    it["side"].clone(),
+                    coverage["scope"]["path"].clone(),
+                    coverage["capabilities"]["semantics"].clone(),
+                )
+            })
+            .collect()
+    };
+    let lost = "The adapter \"a\" failed to link this side's files.";
+    let whole = json!({ "status": "available" });
+    assert_eq!(
+        roots(vec![fake("a", extracts, fails_on_new)]),
+        [
+            (json!("old"), json!("web"), whole.clone()),
+            (
+                json!("new"),
+                json!("web"),
+                json!({ "status": "unavailable", "reason": lost })
+            ),
+        ]
+    );
+    // Another adapter's record of the same root stays, and one it alone names has no gap.
+    let both = roots(vec![
+        fake("a", extracts, fails_on_new),
+        fake("b", extracts, covers),
+    ]);
+    let on_new: Vec<_> = both.into_iter().filter(|it| it.0 == "new").collect();
+    assert_eq!(
+        on_new,
+        [
+            (json!("new"), json!("api"), whole),
+            (
+                json!("new"),
+                json!("web"),
+                json!({ "status": "partial", "reason": lost })
+            ),
+        ]
+    );
 }
 
 #[test]

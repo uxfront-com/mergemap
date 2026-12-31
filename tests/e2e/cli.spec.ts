@@ -15,7 +15,6 @@ import type { RunningCommand } from "../command";
 // The built `mergemap` command on real repositories, from its link to what the reader shows.
 
 const tabs = ["overview", "review-changes", "findings", "checks", "commits", "activity"];
-const notAnalyzed = "This file's references aren't linked to other files yet.";
 
 let folders: Array<string> = [];
 let started: Array<RunningCommand> = [];
@@ -225,12 +224,14 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 		const file = files.find(({ fileId }) => fileId === id);
 		const path = file?.newPath ?? file?.oldPath ?? "";
 		await expect(code(page).locator(".diff-path")).toHaveAttribute("title", path);
-		const reason =
-			{
-				"assets/logo.bin": "This file is binary.",
-				"notes/plan.unknown": "No adapter reads this file.",
-			}[path] ?? notAnalyzed;
-		await expect(code(page)).toContainText(`Not analyzed. ${reason}`);
+		const reason = {
+			"assets/logo.bin": "This file is binary.",
+			"notes/plan.unknown": "No adapter reads this file.",
+		}[path];
+		// The adapter links the others whole, so nothing is said of them.
+		await (reason === undefined
+			? expect(code(page)).not.toContainText(/(Not|Partly) analyzed\./)
+			: expect(code(page)).toContainText(`Not analyzed. ${reason}`));
 		const from = code(page).locator(".diff-moves dd");
 		const paths = file?.status === "renamed" ? [await from.innerText(), path] : [path];
 		shown.push([file && letters[file.status], ...paths].join(" "));
@@ -243,7 +244,10 @@ test("C2: Tree lists what git diff lists, and nothing else", async ({ page }) =>
 test("C3: no tab says that dependencies are absent or complete, and the groups are a guess", async ({
 	page,
 }) => {
-	const { files, coverage } = await open(page, await start(oneChange()).link());
+	const unread = checkout({ "src/a.unknown": "one\n", "src/same.unknown": "same\n" }, () => ({
+		"src/a.unknown": "two\n",
+	}));
+	const { files, coverage } = await open(page, await start(unread).link());
 	expect(files).toHaveLength(1);
 	expect(new Set(coverage.map(({ capabilities }) => capabilities.semantics.status))).toEqual(
 		new Set(["unavailable"]),
@@ -255,11 +259,13 @@ test("C3: no tab says that dependencies are absent or complete, and the groups a
 			await list.click();
 		}
 		await expect(page.locator("main")).not.toContainText("No dependencies");
-		await expect(page.locator("main")).not.toContainText("Every connection is on the map.");
+		await expect(page.locator("main")).not.toContainText(
+			"Every connection this change touches is on the map.",
+		);
 	}
 	await at(page, "overview", `?file=${files[0]?.fileId}`);
 	await expect(page.getByText("1 file with unresolved coverage")).toBeVisible();
-	await expect(details(page)).toContainText(`Not analyzed. ${notAnalyzed}`);
+	await expect(details(page)).toContainText("Not analyzed. No adapter reads this file.");
 	await expect(details(page)).toContainText("Dependencies weren't analyzed.");
 	await expect(
 		page.getByText("The systems and subsystems are a guess from the folders"),
