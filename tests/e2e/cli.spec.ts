@@ -897,3 +897,110 @@ test("C17: coverage of the change, of a root and of a file can be read on Overvi
 	await at(page, "overview", `?file=${file?.fileId}&scope=file`);
 	await expect(details(page)).toContainText("Parsed · 2 unresolved references");
 });
+
+/** Runs in the page. It takes away every canvas, so the map has nothing to draw on. */
+const noCanvas = () => {
+	HTMLCanvasElement.prototype.getContext = () => null;
+};
+
+test("control run: a whole review from Tree, with no map", async ({ page, browser }) => {
+	const moved = filler("moved");
+	const repository = checkout(
+		{
+			...describedFiles,
+			"src/run.ts": runner(1),
+			"src/removed.ts": "removed\n",
+			"src/old.ts": moved,
+			"assets/logo.bin": Buffer.from([0, 1, 2]),
+			".mergemap/behavior/jobs.md": sectionsOf({ Starts: "[Starts](/src/run.ts#start) once." }),
+		},
+		({ git }) => {
+			git("rm", "--quiet", "src/removed.ts");
+			git("mv", "src/old.ts", "src/new.ts");
+			return {
+				"src/run.ts": runner(2),
+				"src/added.ts": "added\n",
+				"src/new.ts": `${moved}// more\n`,
+				"assets/logo.bin": Buffer.from([0, 1, 3]),
+				".mergemap/behavior/jobs.md": sectionsOf({ Starts: "[Starts](/src/run.ts#start) twice." }),
+			};
+		},
+	);
+	const listed = rawDiff(repository);
+	await page.addInitScript(noCanvas);
+	const first = start(repository);
+	const manifest = await open(page, await first.link());
+
+	await expect(map(page).getByRole("status")).toHaveText(
+		"The map can't be drawn here. Use Tree to reach every changed file.",
+	);
+	await expect(page.locator("canvas")).toHaveCount(0);
+	await map(page).getByRole("button").click();
+	const rows = treeRows(page);
+	await expect(rows).toHaveCount(listed.length);
+	const progress = page.locator(".review-progress");
+	const total = listed.length;
+	const reasons = new Map([
+		["assets/logo.bin", "This file is binary."],
+		[".mergemap/behavior/jobs.md", "No adapter reads this file."],
+	]);
+	expect(await readTree(page, manifest.files, (path) => reasons.get(path))).toEqual(listed);
+	await rows.and(page.getByRole("treeitem", { name: "logo.bin" })).click();
+	await expect(code(page)).toContainText("This is a binary file.");
+	const run = fileIn(manifest, "src/run.ts");
+	await rows.and(page.locator(`[data-file="${run}"]`)).click();
+	await code(page).locator("tr[data-line]").last().scrollIntoViewIfNeeded();
+	await expect(progress).toContainText(`0 of ${total}`);
+
+	await scope(page, "Jobs");
+	await section(page, "Starts").getByRole("button", { name: "run.ts, old lines 1 to 3" }).click();
+	await expect(code(page).locator("tr[data-cited]").nth(1)).toContainText("return 1;");
+	await section(page, "Starts").getByRole("button", { name: "run.ts, lines 1 to 3" }).click();
+	await expect(code(page).locator("tr[data-cited]").nth(1)).toContainText("return 2;");
+	await expect(progress).toContainText(`0 of ${total}`);
+
+	await button(page, "Comment on line 2").click();
+	await page.getByRole("textbox", { name: "Comment on line 2" }).fill("Why twice?");
+	await button(page, "Add comment").click();
+	await button(page, "Comment on line 3").click();
+	await page.getByRole("textbox", { name: "Comment on line 3" }).fill("Not done yet");
+	await expect(page.getByText("Saved on this machine", { exact: true })).toBeVisible();
+	await page.reload();
+	const belowLine = code(page)
+		.locator('tr[data-line~="new-2"]')
+		.locator("xpath=following-sibling::tr[1]");
+	await expect(belowLine.locator("[data-comment]")).toContainText("Why twice?");
+	await button(page, "Continue your draft on line 3").click();
+	await expect(page.getByRole("textbox", { name: "Comment on line 3" })).toHaveValue(
+		"Not done yet",
+	);
+	await expect(progress).toContainText(`0 of ${total}`);
+
+	// It marks this file, and opens the next one.
+	await button(page, "Mark & next").click();
+	await expect(progress).toContainText(`1 of ${total}`);
+	await button(page, "Reviewed").click();
+	await expect(progress).toContainText(`2 of ${total}`);
+	await page.reload();
+	await expect(progress).toContainText(`2 of ${total}`);
+
+	await button(page, "Finish review").click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabel("Approve").check();
+	const standing = page.getByText(/^Approved at/);
+	await expect(standing).toHaveCount(0);
+	await dialog.getByRole("button", { name: "Save decision" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(standing).toContainText(repository.head.slice(0, 7));
+	await page.reload();
+	await expect(standing).toBeVisible();
+	await first.ended("SIGINT");
+
+	const context = await browser.newContext();
+	await context.addInitScript(noCanvas);
+	const later = await context.newPage();
+	await open(later, await start(repository).link());
+	await expect(later.getByText(/^Approved at/)).toContainText(repository.head.slice(0, 7));
+	await expect(later.locator(".review-progress")).toContainText(`2 of ${total}`);
+	await context.close();
+});
