@@ -1,6 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { cpus } from "node:os";
+import { readFileSync } from "node:fs";
 
 import { expect, test as base } from "@playwright/test";
 import type { Page } from "@playwright/test";
@@ -9,6 +7,7 @@ import type { Anchor, FilePatch, PatchLine, SnapshotManifest } from "../../packa
 import { contextDigest, resolveAnchor } from "../../packages/review/src";
 import type { TerrainLayout } from "../../packages/terrain/src";
 import { reviewOf } from "../../packages/terrain/src/test-support";
+import { machine } from "../machine";
 import { heavyBudgets, IDLE_WAIT, routeBudgets, STALL_LENGTH } from "./budgets";
 import { countDraws, drawsAtRest, p95, play } from "./route";
 import type { Frame, RouteOptions } from "./route";
@@ -47,21 +46,6 @@ function report(
 	expect
 		.soft(result, `${test.info().project.name} · ${text} is over its budget of ${budget}${unit}`)
 		.toBeLessThanOrEqual(budget);
-}
-
-/** Where Linux keeps the machine's model. A device with no such firmware has no file. */
-const LINUX_MODEL = "/sys/devices/virtual/dmi/id/product_name";
-
-/** The machine's model and processor. Never its name, its user or a path. */
-function machine(): string {
-	const processor = cpus()[0]?.model ?? "an unknown processor";
-	let model: string = process.platform;
-	if (process.platform === "darwin") {
-		model = execFileSync("sysctl", ["-n", "hw.model"], { encoding: "utf8" }).trim();
-	} else if (existsSync(LINUX_MODEL)) {
-		model = readFileSync(LINUX_MODEL, "utf8").trim();
-	}
-	return `${model}, ${processor}`;
 }
 
 /** The delay asked for on each drawing of the map, in ms. */
