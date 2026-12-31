@@ -1,0 +1,69 @@
+{
+	"about": "Two project roots, one inside the other, give the same alias a target each.",
+	"files": {
+		"shop/src/a.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "@/b",
+					"line": 1,
+					"text": "import \"@/b\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "shop/src/b.ts"
+						}
+					]
+				}
+			]
+		},
+		"shop/src/b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"shop/tsconfig.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		},
+		"shop/admin/src/a.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "@/b",
+					"line": 1,
+					"text": "import \"@/b\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "shop/admin/src/b.ts"
+						}
+					]
+				}
+			]
+		},
+		"shop/admin/src/b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"shop/admin/tsconfig.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		}
+	},
+	"roots": {
+		"shop": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"shop/admin": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}
