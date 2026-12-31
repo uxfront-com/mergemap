@@ -4,6 +4,7 @@
 //!
 //! - `def a` declares `a`.
 //! - `use b` refers to the file `b.toy`, and `maybe b` guesses at it.
+//! - `stuck` makes linking fail for the whole side.
 //! - `note a` leaves a diagnostic.
 //! - `spin` never returns, and `crash` panics with the whole file as its message.
 //! - `break` panics too, and writes nothing to standard error itself.
@@ -35,6 +36,9 @@ fn descriptor(id: &str, capabilities: Vec<CapabilityName>) -> Descriptor {
 }
 
 struct Toy;
+
+/// Marks a file with the word `stuck`, for `resolve`.
+const STUCK: char = '!';
 
 impl LanguageAnalyzer for Toy {
     fn descriptor(&self) -> Descriptor {
@@ -71,6 +75,7 @@ impl LanguageAnalyzer for Toy {
                         .private
                         .push(if word == "use" { 'u' } else { 'm' });
                 }
+                "stuck" => found.facts.private.push(STUCK),
                 "note" => found.diagnostics.push(Diagnostic {
                     severity: AnalyzerMessageSeverity::Info,
                     message: text(name),
@@ -99,6 +104,11 @@ impl LanguageAnalyzer for Toy {
         let mut resolution = Resolution::default();
         for file in project.files {
             let Some(facts) = file.facts else { continue };
+            if facts.private.contains(STUCK) {
+                return Err(AdapterError {
+                    message: "It's stuck.".to_owned(),
+                });
+            }
             for (position, (reference, how)) in facts
                 .references
                 .iter()

@@ -405,6 +405,8 @@ version = "0.0.0"
 dependencies = [
  "mergemap-language-core",
  "mergemap-parser-tree-sitter",
+ "serde",
+ "serde_json",
  "tree-sitter-javascript",
  "tree-sitter-typescript",
 ]

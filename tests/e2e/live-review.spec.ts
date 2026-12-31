@@ -128,7 +128,9 @@ test("C3: no tab says that dependencies are absent or complete when nothing was 
 				"Dependencies weren't analyzed, so there may be connections the map doesn't show.",
 			),
 		).toBeVisible();
-		await expect(page.getByText("Every connection is on the map.")).toHaveCount(0);
+		await expect(page.getByText("Every connection this change touches is on the map.")).toHaveCount(
+			0,
+		);
 		await expect(page.getByText(guess)).toBeVisible();
 	}
 	await expect(code(page)).toContainText(`Not analyzed. ${reason}`);

@@ -40,7 +40,9 @@ const countIn = (manifest: SnapshotManifest) => countsOf({ ...made, manifest }).
 
 test("C3: with no file analyzed, every changed file is unresolved and no list is called complete", () => {
 	const manifest = without(everyId);
-	expect([...unanalyzed(manifest)]).toEqual(everyId.map((fileId) => [fileId, reason]));
+	expect([...unanalyzed(manifest)]).toEqual(
+		everyId.map((fileId) => [fileId, `Not analyzed. ${reason}`]),
+	);
 	expect(countIn(manifest)).toBe(files.length);
 	expect(dependenciesNote(manifest, new Set(["file_a"]), 0)).toBe("Dependencies weren't analyzed.");
 	expect(undrawnNote(manifest, 0)).toBe(
@@ -52,13 +54,14 @@ test("C3: with no file analyzed, every changed file is unresolved and no list is
 
 test("C3: with some files analyzed, no place says that it has no dependencies", () => {
 	const manifest = without(["file_a", "file_same"], "partial");
+	expect(unanalyzed(manifest).get("file_a")).toBe(`Partly analyzed. ${reason}`);
 	// The unchanged file is no changed file to count.
 	expect(countIn(manifest)).toBe(1);
 	expect(dependenciesNote(manifest, new Set(["file_a", "file_free"]), 2)).toBe(
 		"Some files weren't analyzed, so there may be more dependencies.",
 	);
 	expect(dependenciesNote(manifest, new Set(["file_free"]), 0)).toBe(
-		"No dependencies found in the files that were analyzed.",
+		"No dependencies that this change touches were found in the files that were analyzed.",
 	);
 	expect(dependenciesNote(manifest, new Set(["file_free"]), 1)).toBeUndefined();
 	expect(undrawnNote(manifest, 3)).toBe(
@@ -79,9 +82,15 @@ test.each([
 ])("C3: with %s covered, the sentences and the count stay as they were", (_, manifest) => {
 	expect(unanalyzed(manifest).size).toBe(0);
 	expect(countIn(manifest)).toBe(0);
-	expect(dependenciesNote(manifest, new Set(["file_a"]), 0)).toBe("No dependencies");
-	expect(dependenciesNote(manifest, new Set(), 0)).toBe("No dependencies");
-	expect(undrawnNote(manifest, 0)).toBe("Every connection is on the map.");
+	expect(dependenciesNote(manifest, new Set(["file_a"]), 0)).toBe(
+		"No dependencies that this change touches",
+	);
+	expect(dependenciesNote(manifest, new Set(), 0)).toBe("No dependencies that this change touches");
+	expect(dependenciesNote(manifest, new Set(["file_a"]), 1)).toBeUndefined();
+	expect(dependenciesNote(manifest, new Set(["file_a", "file_same"]), 1)).toBe(
+		"Only the dependencies this change touches are listed.",
+	);
+	expect(undrawnNote(manifest, 0)).toBe("Every connection this change touches is on the map.");
 	expect(undrawnNote(manifest, 1)).toBeUndefined();
 });
 

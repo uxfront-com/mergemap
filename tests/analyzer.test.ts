@@ -180,8 +180,8 @@ test("the file limit: 200,000 files each get an answer", { timeout: TIME_LIMIT }
 		read: async () => ({ content: "text", text: "" }),
 	});
 	expect(analysis.leftOut).toBe(1);
-	// The facts and the coverage of each file, then the end.
-	expect(analysis.messages).toHaveLength(400_001);
+	// The facts and the coverage of each file, the coverage of the root, then the end.
+	expect(analysis.messages).toHaveLength(400_002);
 });
 
 test.each([
