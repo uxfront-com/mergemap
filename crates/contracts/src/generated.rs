@@ -3166,7 +3166,7 @@ pub struct SnapshotManifest {
     pub snapshot_id: Id,
     pub subsystems: ::std::vec::Vec<Subsystem>,
     pub systems: ::std::vec::Vec<System>,
-    ///The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
+    ///The files the comparison leaves as they are that an edge, an anchor or a behavior change refers to. A file is in files or here, never in both.
     #[serde(rename = "unchangedFiles")]
     pub unchanged_files: ::std::vec::Vec<UnchangedFile>,
 }

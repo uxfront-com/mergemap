@@ -1,6 +1,7 @@
 import { SCHEMA_VERSION } from "@mergemap/contracts";
 import type {
 	AnalyzerMessage,
+	BehaviorChange,
 	Comparison,
 	Coverage,
 	CoverageMessage,
@@ -15,8 +16,10 @@ import { byCodePoint } from "@mergemap/graph";
 import { compareRevisions } from "@mergemap/review";
 import type { SnapshotStore } from "@mergemap/sqlite";
 
+import { compareDescriptions } from "./behavior";
 import { combineCoverage } from "./coverage";
 import type { SideCapabilities } from "./coverage";
+import { readDescriptions } from "./descriptions";
 import { assembleEdges } from "./edges";
 import type { SideFile } from "./edges";
 import { SnapshotError } from "./error";
@@ -48,16 +51,23 @@ export interface SnapshotDraft {
 	 * file has the ID of its new path on both sides. An unchanged submodule isn't here.
 	 */
 	files: Array<DraftFile>;
+	/** Each behavior description that isn't used, in one sentence with its path and the reason. */
+	descriptionProblems: Array<string>;
 	/**
-	 * Assembles the snapshot from the engine's answer and saves it with its patches. An error leaves what was saved
-	 * before as it was. The diagnostics come back apart, since the manifest has no place for them.
+	 * Assembles the snapshot from the engine's answer and saves it with its patches and its behavior
+	 * changes. An error leaves what was saved before as it was. The changes and the diagnostics come
+	 * back apart, since the manifest has no place for them.
 	 *
 	 * @throws SnapshotError when the answer isn't whole, or points where the comparison has nothing.
 	 */
 	finish(
 		messages: Iterable<AnalyzerMessage> | AsyncIterable<AnalyzerMessage>,
 		snapshots: Pick<SnapshotStore, "save">,
-	): Promise<{ manifest: SnapshotManifest; diagnostics: Array<DiagnosticMessage> }>;
+	): Promise<{
+		manifest: SnapshotManifest;
+		behaviorChanges: Array<BehaviorChange>;
+		diagnostics: Array<DiagnosticMessage>;
+	}>;
 }
 
 /** The engine's coverage as one record for each file listed, and one for each project root. */
@@ -119,6 +129,20 @@ export async function openDraft(
 		},
 	});
 
+	const descriptions = await readDescriptions(
+		repository,
+		{
+			base: { files: baseTree, owners: owners.base },
+			head: { files: headTree, owners: owners.head },
+		},
+		new Map(
+			changes.flatMap(({ status, oldPath, newPath }) =>
+				status === "renamed" && oldPath !== null && newPath !== null ? [[oldPath, newPath]] : [],
+			),
+		),
+	);
+	const behavior = compareDescriptions(descriptions.base, descriptions.head);
+
 	const changedPaths = new Set(changes.map((change) => change.newPath));
 	const files: Array<DraftFile> = [
 		...changes.flatMap(
@@ -152,6 +176,7 @@ export async function openDraft(
 
 	return {
 		files,
+		descriptionProblems: behavior.problems,
 		async finish(messages, snapshots) {
 			const { facts, coverage, diagnostics, analyzers } = await readAnswer(messages);
 			const comparison: Comparison = {
@@ -172,11 +197,12 @@ export async function openDraft(
 			);
 
 			// An anchor's file is the source of its edge, so the two ends are all an edge refers to.
-			const referred = new Set(
-				edges.flatMap(({ sourceFileId, target }) =>
+			const referred = new Set([
+				...edges.flatMap(({ sourceFileId, target }) =>
 					target.kind === "file" ? [sourceFileId, target.fileId] : [sourceFileId],
 				),
-			);
+				...behavior.changes.flatMap(({ entity }) => (entity.kind === "file" ? [entity.id] : [])),
+			]);
 			const unchangedFiles = [...referred]
 				.flatMap((fileId): Array<UnchangedFile> => {
 					const file = bySide.new.get(fileId);
@@ -217,8 +243,8 @@ export async function openDraft(
 				),
 				evidenceIds: [],
 			};
-			await snapshots.save(manifest, patches.texts);
-			return { manifest, diagnostics };
+			await snapshots.save(manifest, patches.texts, behavior.changes);
+			return { manifest, behaviorChanges: behavior.changes, diagnostics };
 		},
 	};
 }

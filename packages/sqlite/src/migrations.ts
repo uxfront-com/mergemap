@@ -47,7 +47,10 @@ export const logMigrations = [
 	) STRICT;`,
 ];
 
-/** The tables of `index.sqlite`: the cached snapshots, and the patches of each. */
+/**
+ * The tables of `index.sqlite`: the cached snapshots, and the patches of each. Then each
+ * snapshot's behavior changes.
+ */
 export const indexMigrations = [
 	`CREATE TABLE snapshots (
 		sequence INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,4 +65,5 @@ export const indexMigrations = [
 		text TEXT NOT NULL,
 		PRIMARY KEY (snapshot_id, file_id)
 	) STRICT;`,
+	"ALTER TABLE snapshots ADD COLUMN behavior TEXT NOT NULL DEFAULT '[]';",
 ];

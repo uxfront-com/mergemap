@@ -54,12 +54,21 @@ function isIn({ kind, id }: Pick<Place, "kind" | "id">, file: FileOwnership): bo
 	return owners.length === 1 && owners[0] === id;
 }
 
-/** The changed files that no single subsystem owns, which no list of one holds. */
-export function sharedFiles(review: Owners): Array<string> {
+/**
+ * The files that no single subsystem owns, which no list of one holds: the changed ones, then the
+ * others whose behavior changed.
+ */
+export function sharedFiles(review: Owners & Pick<Review, "behaviorChanges">): Array<string> {
 	const single = new Set(
 		ownersIn(review).flatMap(({ fileId, state }) => (state === "single" ? [fileId] : [])),
 	);
-	return review.manifest.files.flatMap(({ fileId }) => (single.has(fileId) ? [] : [fileId]));
+	const described = new Set(
+		review.behaviorChanges.flatMap(({ entity }) => (entity.kind === "file" ? [entity.id] : [])),
+	);
+	const { files, unchangedFiles } = review.manifest;
+	return [...files, ...unchangedFiles.filter(({ fileId }) => described.has(fileId))].flatMap(
+		({ fileId }) => (single.has(fileId) ? [] : [fileId]),
+	);
 }
 
 /** The findings on any of some files, each once however many of its places are there. */

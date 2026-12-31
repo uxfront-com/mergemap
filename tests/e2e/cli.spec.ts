@@ -347,6 +347,96 @@ test("C15: the six tabs break no rule of the policy, which runs no script but th
 	expect(problems.filter((text) => /content security policy/i.test(text))).toHaveLength(2);
 });
 
+const described = (scope: string, owner: string, body: string) =>
+	`---\nscope: ${scope}\nowner: ${owner}\n---\n\n${body}\n`;
+const describedFiles = {
+	"codespace.json": JSON.stringify({
+		version: 1,
+		systems: [
+			{ id: "core", name: "Core", subsystems: [{ id: "jobs", name: "Jobs", paths: ["src/"] }] },
+		],
+	}),
+	"src/run.ts": "export const run = 1;\n",
+	"src/idle.ts": "export const idle = 1;\n",
+	"tools/loose.ts": "export const loose = 1;\n",
+	".mergemap/behavior/core.md": described("system", "core", "Runs jobs once."),
+	".mergemap/behavior/jobs.md": described("subsystem", "jobs", "## Old\n\nWas here."),
+	".mergemap/behavior/run.md": described("file", "src/run.ts", "Starts a job."),
+	".mergemap/behavior/idle.md": described("file", "src/idle.ts", "Waits a second."),
+	".mergemap/behavior/loose.md": described("file", "tools/loose.ts", "Cleans up daily."),
+};
+const behavior = (page: Page) => page.getByRole("region", { name: "Behavior diff" });
+const scope = (page: Page, name: string) =>
+	behavior(page).getByRole("navigation").getByRole("button", { name, exact: true }).click();
+const fileIn = ({ files, unchangedFiles }: SnapshotManifest, path: string) =>
+	files.find(({ newPath }) => newPath === path)?.fileId ??
+	unchangedFiles.find((file) => file.path === path)?.fileId;
+
+test("descriptions: each scope shows its old and its new wording", async ({ page }) => {
+	const repository = checkout(describedFiles, () => ({
+		"src/run.ts": "export const run = 2;\n",
+		".mergemap/behavior/core.md": described("system", "core", "Runs jobs twice."),
+		".mergemap/behavior/jobs.md": described("subsystem", "jobs", "## New\n\nIs here now."),
+		".mergemap/behavior/run.md": described("file", "src/run.ts", "Starts two jobs."),
+	}));
+	const manifest = await open(page, await start(repository).link());
+	await at(page, "review-changes", `?file=${fileIn(manifest, "src/run.ts")}`);
+	await scope(page, "Core");
+	await expect(behavior(page).locator("del")).toHaveText("Runs jobs once.");
+	await expect(behavior(page).locator("ins")).toHaveText("Runs jobs twice.");
+	await scope(page, "Jobs");
+	await expect(behavior(page).locator("em")).toHaveText(["Undocumented", "No longer documented"]);
+	await expect(behavior(page).locator("ins")).toContainText("Is here now.");
+	await expect(behavior(page).locator("del")).toContainText("Was here.");
+	await scope(page, "run.ts");
+	await expect(behavior(page).locator("del")).toHaveText("Starts a job.");
+	await expect(behavior(page).locator("ins")).toHaveText("Starts two jobs.");
+});
+
+test("descriptions: changed code with the same wording has no description change", async ({
+	page,
+}) => {
+	const repository = checkout(describedFiles, () => ({
+		"src/run.ts": "export const run = 2;\n",
+	}));
+	const manifest = await open(page, await start(repository).link());
+	await at(page, "review-changes", `?file=${fileIn(manifest, "src/run.ts")}`);
+	for (const name of ["Core", "Jobs", "run.ts"]) {
+		await scope(page, name);
+		await expect(behavior(page)).toContainText("No description change");
+	}
+});
+
+test("descriptions: a file whose code stays the same shows its wording, with an owner or none", async ({
+	page,
+}) => {
+	const repository = checkout(describedFiles, () => ({
+		".mergemap/behavior/idle.md": described("file", "src/idle.ts", "Waits a minute."),
+		".mergemap/behavior/loose.md": described("file", "tools/loose.ts", "Cleans up weekly."),
+	}));
+	const manifest = await open(page, await start(repository).link());
+	for (const areaName of ["Core", "Jobs"]) {
+		await at(page, "overview");
+		await details(page).getByRole("button", { name: /^Core/ }).click();
+		if (areaName === "Jobs") {
+			await details(page).getByRole("button", { name: /^Jobs/ }).click();
+		}
+		await expect(details(page).locator(".impact-place")).toHaveText(areaName);
+		await expect(details(page).locator("del")).toHaveText("Waits a second.");
+		await expect(details(page).locator("ins")).toHaveText("Waits a minute.");
+	}
+	await at(page, "overview");
+	await expect(details(page)).toContainText("Files with no single owner");
+	await details(page)
+		.getByRole("button", { name: /^loose\.ts/ })
+		.click();
+	await expect(details(page).locator("ins")).toHaveText("Cleans up weekly.");
+	await details(page).getByRole("link", { name: "Open this file" }).click();
+	await expect(page).toHaveURL(new RegExp(`file=${fileIn(manifest, "tools/loose.ts")}`));
+	await expect(behavior(page).locator("del")).toHaveText("Cleans up daily.");
+	await expect(behavior(page).locator("ins")).toHaveText("Cleans up weekly.");
+});
+
 /** The most a printed time can stand for, in seconds. A short one prints as "less than 0.1 s". */
 const seconds = (output: string, name: string): number =>
 	Number(new RegExp(`^${name}: (?:less than )?(\\d+\\.\\d) s$`, "m").exec(output)?.[1]);
