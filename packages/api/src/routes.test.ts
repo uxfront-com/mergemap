@@ -14,7 +14,10 @@ import { reviewRoutes } from "./routes";
 const reviewer = { id: "user_1", headers: headersOf("user_1") };
 const other = { id: "user_2", headers: headersOf("user_2") };
 
-async function setup(review: MadeUpReview, viewerIds?: MemoryReview["viewerIds"]) {
+async function setup(
+	review: MadeUpReview & Pick<MemoryReview, "binding">,
+	viewerIds?: MemoryReview["viewerIds"],
+) {
 	const host = memoryHost([{ ...review, viewerIds }]);
 	return {
 		host,
@@ -27,6 +30,11 @@ async function setup(review: MadeUpReview, viewerIds?: MemoryReview["viewerIds"]
 
 hostCases((review) => setup(review));
 sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["user_1"]));
+
+describe("a review on a host that names its workspace", () => {
+	const binding = { workspaceId: "ws_1", projectId: "project_1", policy: "selective-source" };
+	hostCases((review) => setup({ ...review, binding }));
+});
 
 describe("C18 a review under the host's own ID, behind what a program puts in front", () => {
 	hostCases<MemoryUser>(async (review) => {

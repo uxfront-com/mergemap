@@ -205,10 +205,11 @@ export function hostCases<V extends { id: string }>(
 		const { manifest, title } = content;
 		const answer = await caller.review();
 		expect(answer).toEqual({
-			// What a host knows of the pull request is its own to test.
+			// What a host knows of the pull request, and the workspace it names, are its own to test.
 			pullRequest: answer.pullRequest,
 			checks: answer.checks,
 			commits: answer.commits,
+			binding: answer.binding,
 			id: reviewId,
 			viewerId: reviewer.id,
 			manifest,
