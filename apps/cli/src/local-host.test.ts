@@ -48,7 +48,8 @@ async function setup(review: MadeUpReview) {
 	const host: ReviewHost<{ id: typeof LOCAL }> = {
 		viewer: (context) => latest.viewer(context),
 		review: (viewer, id) => latest.review(viewer, id),
-		snapshot: (viewer, id) => latest.snapshot(viewer, id),
+		events: (viewer, id, after) => latest.events(viewer, id, after),
+		snapshot: (viewer, id, snapshotId) => latest.snapshot(viewer, id, snapshotId),
 		transaction: (viewer, id, work) => latest.transaction(viewer, id, work),
 		report: () => {},
 	};
@@ -56,6 +57,7 @@ async function setup(review: MadeUpReview) {
 		store,
 		first: latest,
 		host,
+		reviewId,
 		reviewer: { id: LOCAL, headers: {} },
 		/** What another run does once the head has moved. */
 		async move(manifest: SnapshotManifest) {
@@ -94,6 +96,15 @@ test("C12: a page of an older run gets a conflict, whichever snapshot it names",
 	expect((await store.pending.list()).actions).toHaveLength(1);
 });
 
+test("C17 the command knows no pull request, and says that it can't read the checks", async () => {
+	const { host } = await setup(await madeUpReview());
+
+	const held = await host.review({ id: LOCAL }, "rev_1");
+
+	expect(held).toMatchObject({ checks: null, commits: null });
+	expect(held).not.toHaveProperty("pullRequest");
+});
+
 test("C10: the host has only the snapshot and the blobs of the review it opened", async () => {
 	const review = await madeUpReview();
 	const { host, store } = await setup(review);
@@ -103,9 +114,12 @@ test("C10: the host has only the snapshot and the blobs of the review it opened"
 	review.texts["e".repeat(40)] = "a blob of the repository, in no file of the review";
 
 	expect(await host.review(viewer, "rev_other")).toBeUndefined();
-	expect(await host.snapshot(viewer, "snap_other")).toBeUndefined();
+	expect(await host.events(viewer, "rev_other", 0)).toBeUndefined();
+	expect(await host.snapshot(viewer, "rev_1", "snap_other")).toBeUndefined();
+	expect(await host.snapshot(viewer, "rev_other", "snap_other")).toBeUndefined();
+	expect(await host.snapshot(viewer, "rev_other", "snap_1")).toBeUndefined();
 	expect(await host.transaction(viewer, "rev_other", async () => "ran")).toBeUndefined();
-	const held = await host.snapshot(viewer, "snap_1");
+	const held = await host.snapshot(viewer, "rev_1", "snap_1");
 	expect(await held?.text(blobs.changedNew)).toBe(review.texts[blobs.changedNew]);
 	expect(await held?.text(blobs.unchanged)).toBe(review.texts[blobs.unchanged]);
 	expect(await held?.text("e".repeat(40))).toBeUndefined();
@@ -127,15 +141,19 @@ test("C13: a saved patch that the contract refuses is answered like one that was
 	);
 	// The control: a good patch of the same file is given.
 	const viewer = { id: LOCAL } as const;
-	expect(await (await host.snapshot(viewer, "snap_1"))?.patch(files.changed)).toBeDefined();
 	expect(
-		await (await opened.snapshot(viewer, later.snapshotId))?.patch(files.changed),
+		await (await host.snapshot(viewer, "rev_1", "snap_1"))?.patch(files.changed),
+	).toBeDefined();
+	expect(
+		await (await opened.snapshot(viewer, reviewId, later.snapshotId))?.patch(files.changed),
 	).toBeUndefined();
 	const app = new Hono().route("/api/v1", reviewRoutes(opened));
 	const answer = await app.request(
-		`/api/v1/snapshots/${later.snapshotId}/files/${files.changed}/patch`,
+		`/api/v1/snapshots/${later.snapshotId}/files/${files.changed}/patch?review=${reviewId}`,
 	);
-	expect(await answer.text()).not.toContain("/home/me");
-	expect(answer.status).toBeGreaterThanOrEqual(400);
+	const text = await answer.text();
+	expect(text).not.toContain("/home/me");
+	expect(answer.status).toBe(404);
+	expect(JSON.parse(text)).toMatchObject({ code: "unavailable", reason: "missing" });
 	expect(reports).toEqual([]);
 });

@@ -18,5 +18,10 @@ afterEach(async () => {
 });
 
 describe("shared mark cases", () => {
-	markStoreCases(async () => store.marks);
+	markStoreCases(async () => ({
+		store: store.marks,
+		reviewId: "rev_1",
+		reviewerId: "user_1",
+		otherId: "user_2",
+	}));
 });

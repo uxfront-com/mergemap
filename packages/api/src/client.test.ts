@@ -43,10 +43,10 @@ test("C11: the client has a function for each route", async () => {
 	const { client, review } = await clientOn();
 
 	expect((await client.review("rev_1")).manifest).toEqual(review.manifest);
-	expect(await client.patch("snap_1", files.changed)).toEqual(review.patches[0]);
-	expect((await client.anchor("snap_1", files.changed)).target).toEqual({ kind: "file" });
+	expect(await client.patch("rev_1", "snap_1", files.changed)).toEqual(review.patches[0]);
+	expect((await client.anchor("rev_1", "snap_1", files.changed)).target).toEqual({ kind: "file" });
 	const line = { side: "old", number: 2 } as const;
-	expect((await client.anchor("snap_1", files.changed, line)).target).toMatchObject({
+	expect((await client.anchor("rev_1", "snap_1", files.changed, line)).target).toMatchObject({
 		side: "old",
 		startLine: 2,
 	});
@@ -56,14 +56,20 @@ test("C11: the client has a function for each route", async () => {
 });
 
 test("C11: an ID with a slash, a space or a question mark reaches its review", async () => {
-	const { client } = await clientOn("team/rev 1?x=1#2");
-	expect((await client.review("team/rev 1?x=1#2")).id).toBe("team/rev 1?x=1#2");
+	const reviewId = "team/rev 1?x=1&y=2#3";
+	const { client, review } = await clientOn(reviewId);
+	expect((await client.review(reviewId)).id).toBe(reviewId);
+	expect(await client.patch(reviewId, "snap_1", files.changed)).toEqual(review.patches[0]);
+	const line = { side: "new", number: 1 } as const;
+	expect(await client.anchor(reviewId, "snap_1", files.changed, line)).toMatchObject({
+		target: { side: "new", startLine: 1 },
+	});
 });
 
 test("C13: an error of the API is thrown with the contract's code", async () => {
 	const { client } = await clientOn();
 
-	const lost = await errorOf(client.patch("snap_1", files.lost));
+	const lost = await errorOf(client.patch("rev_1", "snap_1", files.lost));
 	expect(lost).toBeInstanceOf(ReviewApiError);
 	expect(lost).toMatchObject({ status: 404, code: "unavailable", error: { reason: "missing" } });
 	const stale = { ...mark, snapshotId: "snap_0" };

@@ -244,18 +244,18 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 					: error;
 			}
 		},
-		async patch({ manifest }, fileId) {
+		async patch({ id, manifest }, fileId) {
 			try {
-				return await answerTo(client.patch(manifest.snapshotId, fileId));
+				return await answerTo(client.patch(id, manifest.snapshotId, fileId));
 			} catch (error) {
 				throw isRefusedAs(error, "not_found")
 					? new NotFoundError(missing("changed file", fileId))
 					: error;
 			}
 		},
-		async anchor({ manifest }, fileId, line) {
+		async anchor({ id, manifest }, fileId, line) {
 			try {
-				return await answerTo(client.anchor(manifest.snapshotId, fileId, line));
+				return await answerTo(client.anchor(id, manifest.snapshotId, fileId, line));
 			} catch (error) {
 				if (!isRefusedAs(error, "not_found")) {
 					throw error;
