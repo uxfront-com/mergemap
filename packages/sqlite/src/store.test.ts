@@ -14,7 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
-import type { ReviewMark } from "@mergemap/contracts";
+import type { BehaviorChange, ReviewMark } from "@mergemap/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { PendingAction } from "./log";
@@ -100,6 +100,71 @@ test("reopens a snapshot", async () => {
 	await close();
 	change("index.sqlite", "DROP TABLE patches");
 	expect(await (await open()).snapshots.manifest("snap_1")).toEqual(manifestOf("snap_1"));
+});
+
+const behaviorChange = (id: string): BehaviorChange => ({
+	id,
+	entity: { kind: "subsystem", id: "jobs" },
+	sectionId: "retries",
+	baseText: null,
+	proposedText: `Retries\n\n${SECRET} é 🙂`,
+	origin: "authored",
+	evidenceIds: [],
+	verification: "unverified",
+	anchors: [],
+});
+
+test("reopens a snapshot's behavior changes in their order, and the last save wins", async () => {
+	const first = await open();
+	const changes = [behaviorChange("bc_2"), behaviorChange("bc_1")];
+	await first.snapshots.save(manifestOf("snap_1"), patches, changes);
+	await first.snapshots.save(manifestOf("snap_2"), []);
+	await first.close();
+
+	const { snapshots } = await open();
+	expect(await snapshots.behaviorChanges("snap_1")).toEqual(changes);
+	expect(await snapshots.behaviorChanges("snap_2")).toEqual([]);
+	expect(await snapshots.behaviorChanges("snap_3")).toBeUndefined();
+	await snapshots.save(manifestOf("snap_1"), [], [behaviorChange("bc_3")]);
+	expect(await snapshots.behaviorChanges("snap_1")).toEqual([behaviorChange("bc_3")]);
+	await snapshots.clear();
+	expect(await snapshots.behaviorChanges("snap_1")).toBeUndefined();
+	expect(holdsSecret()).toBe(false);
+});
+
+test("a snapshot saved before there were behavior changes has none", async () => {
+	await (await open()).close();
+	const path = pathOf("index.sqlite");
+	rmSync(path);
+	const [tables = ""] = indexMigrations;
+	const old = new DatabaseSync(path);
+	old.exec(tables);
+	old.exec("PRAGMA user_version = 1");
+	old
+		.prepare("INSERT INTO snapshots (snapshot_id, comparison_id, manifest) VALUES (?, ?, ?)")
+		.run("snap_1", scope.comparisonId, JSON.stringify(manifestOf("snap_1")));
+	old.close();
+
+	const { snapshots } = await open();
+	expect(await snapshots.manifest("snap_1")).toEqual(manifestOf("snap_1"));
+	expect(await snapshots.behaviorChanges("snap_1")).toEqual([]);
+});
+
+test("a behavior change that the contract refuses is neither saved nor read", async () => {
+	const { snapshots } = await open();
+	const bad = { ...behaviorChange("bc_1"), sectionId: "" };
+	await expect(snapshots.save(manifestOf("snap_1"), patches, [bad])).rejects.toMatchObject({
+		code: "invalid-record",
+	});
+	expect(await snapshots.manifest("snap_1")).toBeUndefined();
+
+	await snapshots.save(manifestOf("snap_1"), patches, [behaviorChange("bc_1")]);
+	for (const text of [JSON.stringify([bad]), "{"]) {
+		change("index.sqlite", `UPDATE snapshots SET behavior = '${text.replaceAll("'", "''")}'`);
+		await expect(snapshots.behaviorChanges("snap_1")).rejects.toMatchObject({
+			code: "invalid-record",
+		});
+	}
 });
 
 test("reopens a snapshot as it was saved last, and counts it as the latest", async () => {

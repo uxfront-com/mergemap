@@ -778,7 +778,7 @@ export interface SnapshotManifest {
 	ownership?: SnapshotOwnership;
 	files: Array<FileChange>;
 	/**
-	 * The files the comparison leaves as they are that an edge or an anchor refers to. A file is in files or here, never in both.
+	 * The files the comparison leaves as they are that an edge, an anchor or a behavior change refers to. A file is in files or here, never in both.
 	 */
 	unchangedFiles: Array<UnchangedFile>;
 	edges: Array<DependencyEdge>;
