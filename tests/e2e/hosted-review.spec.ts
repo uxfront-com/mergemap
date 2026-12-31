@@ -443,10 +443,16 @@ test("C8 work done with no connection survives a reload, and one read comes befo
 	await expect(note(page, "Written offline.")).toContainText("Pending");
 
 	service.failing(noSends("down"));
+	service.received.length = 0;
 	await page.reload();
 	await expect(note(page, "Written offline.")).toContainText("Pending");
 	expect(await service.events()).toEqual([]);
-	await expect.poll(() => sendsOf(service).length).toBeGreaterThan(1);
+	// The page before may still have sent it, or not yet. Only a send after a read is the new page's.
+	const sendsOfNewPage = () => {
+		const read = service.received.findIndex(({ path }) => path === "/api/v1/reviews/rev_1");
+		return read < 0 ? [] : service.received.slice(read).filter(isSend);
+	};
+	await expect.poll(() => sendsOfNewPage().length, { timeout: 15_000 }).toBeGreaterThan(0);
 	service.failing(undefined);
 	service.received.length = 0;
 	await expect(note(page, "Written offline.")).toContainText("Synced", { timeout: 15_000 });
@@ -782,4 +788,25 @@ test("C3 the dialog follows a decision of another tab, until something is typed 
 	await page.getByRole("navigation").getByRole("link", { name: "Review changes" }).click();
 	await button(page, "Update decision").first().click();
 	await expect(box).toHaveValue("Typed here.");
+});
+
+test("C3 a decision that was only chosen outlasts one that another tab saves", async ({
+	context,
+	page,
+}) => {
+	const service = await madeUpService();
+	await serve(context, service);
+	const other = await context.newPage();
+	for (const tab of [page, other]) {
+		await tab.goto(reader);
+		await expect(button(tab, "Finish review")).toBeVisible();
+	}
+	await button(page, "Finish review").click();
+	const choice = dialog(page).getByRole("radio", { name: "Request changes" });
+	await choice.check();
+	await decide(other, "From the other tab.");
+	// The dialog has the other tab's decision once it offers to update it.
+	await expect(dialog(page).getByRole("button", { name: "Update decision" })).toBeVisible();
+	await expect(choice).toBeChecked();
+	await expect(dialog(page).getByRole("textbox")).toHaveValue("");
 });
