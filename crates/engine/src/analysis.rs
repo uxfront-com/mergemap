@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
+    mem,
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
@@ -12,12 +13,14 @@ use mergemap_contracts::{
     Producer, Side, SpannedEdge, Text,
 };
 use mergemap_language_core::{
-    AdapterError, CapabilityName, CapabilityReport, Diagnostic, FileFacts, Place, ProjectFile,
-    ProjectIndex, Resolution, ResolvedEdge, ResolvedTarget, SourceFile,
+    AdapterError, CapabilityName, CapabilityReport, Diagnostic, Extraction, FileFacts, Place,
+    ProjectFile, ProjectIndex, Resolution, ResolvedEdge, ResolvedTarget, SourceFile,
 };
 
 use crate::{
     ENGINE_ID,
+    cache::{Cache, Extracted, Key},
+    facts::{self, FactsLine, json_length},
     registry::{Registered, Registry},
     request::{Content, SentFile},
 };
@@ -29,10 +32,15 @@ const BAD_FILE: &str = "It named a file that isn't on this side.";
 const BAD_REFERENCE: &str = "It linked a reference that doesn't exist.";
 const PANICKED: &str = "It stopped unexpectedly.";
 
+// What an answer leaves out, since no line can hold it.
+const LOST_FACT: &str = "Something in this file has a name that is too long to report.";
+const LOST_EDGE: &str = "A dependency of this file is too long to report.";
+
 /// The results so far. It holds each file's facts, and never its text.
 pub(crate) struct Analysis<'r> {
     registry: &'r Registry,
     files: Vec<AnalyzedFile<'r>>,
+    cache: Cache<'r>,
 }
 
 struct AnalyzedFile<'r> {
@@ -49,8 +57,7 @@ struct AnalyzedFile<'r> {
 /// One adapter's results for one file.
 struct Reading<'r> {
     adapter: &'r Registered,
-    /// Nothing when the adapter failed on the file.
-    facts: Option<FileFacts>,
+    extracted: Extracted,
     edges: Vec<SpannedEdge>,
     coverage: Vec<CapabilityReport>,
 }
@@ -75,6 +82,7 @@ impl<'r> Analysis<'r> {
         Self {
             registry,
             files: Vec::new(),
+            cache: Cache::default(),
         }
     }
 
@@ -96,7 +104,14 @@ impl<'r> Analysis<'r> {
         if let Content::Text(text) = &file.content {
             for adapter in self.registry.adapters() {
                 if let Some(kind) = adapter.kind_of(&analyzed.path) {
-                    analyzed.read(adapter, &SourceFile { kind, text });
+                    let key = Key {
+                        blob: file.blob.clone(),
+                        kind,
+                        producer: &adapter.producer,
+                    };
+                    let source = SourceFile { kind, text };
+                    let extracted = self.cache.get_or(key, || extract(adapter, &source));
+                    analyzed.keep(adapter, extracted);
                 }
             }
         }
@@ -276,7 +291,7 @@ impl<'r> Analysis<'r> {
                     let file = &mut self.files[positions[&id]];
                     // A file the adapter has no facts for keeps the reason it already has.
                     if let Some(reading) = file.reading_from(adapter)
-                        && reading.facts.is_some()
+                        && reading.facts().is_some()
                     {
                         reading.coverage.push(report);
                     }
@@ -312,31 +327,15 @@ impl<'r> Analysis<'r> {
 }
 
 impl<'r> AnalyzedFile<'r> {
-    /// Runs one adapter over the file's text, and keeps its result or why it has none.
-    fn read(&mut self, adapter: &'r Registered, file: &SourceFile<'_>) {
-        let extraction = guarded(|| adapter.analyzer.extract(file)).and_then(|extraction| {
-            let declared = extraction.facts.declarations.iter().map(|it| &it.span);
-            let referred = extraction.facts.references.iter().map(|it| &it.span);
-            let diagnosed = extraction
-                .diagnostics
-                .iter()
-                .filter_map(|it| it.span.as_ref());
-            let mut spans = declared.chain(referred).chain(diagnosed);
-            if spans.any(|span| file.slice(span).is_none()) {
-                return Err(refused(BAD_SPAN));
-            }
-            for report in &extraction.coverage {
-                check_capability(adapter, report)?;
-            }
-            Ok(extraction)
-        });
+    /// Keeps one adapter's result for the file, or why it has none.
+    fn keep(&mut self, adapter: &'r Registered, extracted: Extracted) {
         let id = &*adapter.producer.id;
-        let (facts, coverage) = match extraction {
+        let coverage = match &*extracted {
             Ok(extraction) => {
-                let found = extraction.diagnostics.into_iter();
+                let found = extraction.diagnostics.iter();
                 self.diagnostics
-                    .extend(found.map(|it| (&adapter.producer, it)));
-                (Some(extraction.facts), extraction.coverage)
+                    .extend(found.map(|it| (&adapter.producer, it.clone())));
+                extraction.coverage.clone()
             }
             Err(error) => {
                 let message = format!("The adapter {id:?} failed on this file. {error}");
@@ -349,12 +348,12 @@ impl<'r> AnalyzedFile<'r> {
                         capability: *capability,
                         status: Capability::Unavailable(failed.clone()),
                     });
-                (None, failed.collect())
+                failed.collect()
             }
         };
         self.readings.push(Reading {
             adapter,
-            facts,
+            extracted,
             edges: Vec::new(),
             coverage,
         });
@@ -369,11 +368,40 @@ impl<'r> AnalyzedFile<'r> {
         let mut readings = self.readings.iter();
         readings
             .find(|reading| reading.adapter.producer.id == adapter.producer.id)
-            .and_then(|reading| reading.facts.as_ref())
+            .and_then(Reading::facts)
     }
 
     /// The file's messages: each adapter's facts, the diagnostics, then the one coverage record.
-    fn write(self, request_id: &Id, messages: &mut Vec<AnalyzerMessage>) {
+    fn write(mut self, request_id: &Id, messages: &mut Vec<AnalyzerMessage>) {
+        for reading in &mut self.readings {
+            let edges = mem::take(&mut reading.edges);
+            let Some(facts) = reading.facts() else {
+                continue;
+            };
+            let message = |line: FactsLine| AnalyzerMessage::Facts {
+                request_id: request_id.clone(),
+                file_id: self.id.clone(),
+                side: self.side,
+                producer: reading.adapter.producer.clone(),
+                declarations: line.declarations,
+                references: line.references,
+                edges: line.edges,
+            };
+            let empty = json_length(&message(FactsLine::default()));
+            let split = facts::split(empty, &facts.declarations, &facts.references, edges);
+            messages.extend(split.lines.into_iter().map(message));
+            for (is_lost, capability, reason) in [
+                (split.lost_fact, CapabilityName::Syntax, LOST_FACT),
+                (split.lost_edge, CapabilityName::Semantics, LOST_EDGE),
+            ] {
+                if is_lost {
+                    reading.coverage.push(CapabilityReport {
+                        capability,
+                        status: Capability::Partial(text(reason.to_owned())),
+                    });
+                }
+            }
+        }
         let reports: Vec<_> = self
             .readings
             .iter()
@@ -382,24 +410,7 @@ impl<'r> AnalyzedFile<'r> {
         let scope = CoverageScope::File {
             file_id: self.id.clone(),
         };
-        let coverage = AnalyzerMessage::Coverage {
-            request_id: request_id.clone(),
-            side: self.side,
-            coverage: coverage(scope, &reports, self.unread),
-        };
-        for reading in self.readings {
-            if let Some(facts) = reading.facts {
-                messages.push(AnalyzerMessage::Facts {
-                    request_id: request_id.clone(),
-                    file_id: self.id.clone(),
-                    side: self.side,
-                    producer: reading.adapter.producer.clone(),
-                    declarations: facts.declarations,
-                    references: facts.references,
-                    edges: reading.edges,
-                });
-            }
-        }
+        let coverage = coverage(scope, &reports, self.unread);
         for (producer, found) in self.diagnostics {
             let file = FileSide {
                 file_id: self.id.clone(),
@@ -407,8 +418,39 @@ impl<'r> AnalyzedFile<'r> {
             };
             messages.push(diagnostic(request_id, Some(file), producer, found));
         }
-        messages.push(coverage);
+        messages.push(AnalyzerMessage::Coverage {
+            request_id: request_id.clone(),
+            side: self.side,
+            coverage,
+        });
     }
+}
+
+impl Reading<'_> {
+    /// Nothing when the adapter failed on the file.
+    fn facts(&self) -> Option<&FileFacts> {
+        let extraction = self.extracted.as_ref().as_ref().ok()?;
+        Some(&extraction.facts)
+    }
+}
+
+/// Runs one adapter over a file's text, and checks what it returns.
+fn extract(adapter: &Registered, file: &SourceFile<'_>) -> Result<Extraction, AdapterError> {
+    let extraction = guarded(|| adapter.analyzer.extract(file))?;
+    let declared = extraction.facts.declarations.iter().map(|it| &it.span);
+    let referred = extraction.facts.references.iter().map(|it| &it.span);
+    let diagnosed = extraction
+        .diagnostics
+        .iter()
+        .filter_map(|it| it.span.as_ref());
+    let mut spans = declared.chain(referred).chain(diagnosed);
+    if spans.any(|span| file.slice(span).is_none()) {
+        return Err(refused(BAD_SPAN));
+    }
+    for report in &extraction.coverage {
+        check_capability(adapter, report)?;
+    }
+    Ok(extraction)
 }
 
 /// Calls an adapter, and turns a panic into an error that quotes nothing: a panic's message can

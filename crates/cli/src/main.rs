@@ -2,8 +2,10 @@
 
 use std::process::ExitCode;
 
+use mergemap_language_typescript::TypeScript;
+
 fn main() -> ExitCode {
-    // One entry for each language adapter. There is none yet, so every file keeps file-level
+    // One entry for each language adapter. A file that none of them reads keeps file-level
     // coverage.
-    mergemap_cli::run(vec![])
+    mergemap_cli::run(vec![Box::new(TypeScript::default())])
 }

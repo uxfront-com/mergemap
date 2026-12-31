@@ -50,14 +50,16 @@ test("C3: with no file analyzed, every changed file is unresolved and no list is
 	expect(dependenciesNote(manifest, new Set(), 0)).toBe("Dependencies weren't analyzed.");
 });
 
-test("C3: with some files analyzed, only a place with one that wasn't says so", () => {
+test("C3: with some files analyzed, no place says that it has no dependencies", () => {
 	const manifest = without(["file_a", "file_same"], "partial");
 	// The unchanged file is no changed file to count.
 	expect(countIn(manifest)).toBe(1);
 	expect(dependenciesNote(manifest, new Set(["file_a", "file_free"]), 2)).toBe(
 		"Some files weren't analyzed, so there may be more dependencies.",
 	);
-	expect(dependenciesNote(manifest, new Set(["file_free"]), 0)).toBe("No dependencies");
+	expect(dependenciesNote(manifest, new Set(["file_free"]), 0)).toBe(
+		"No dependencies found in the files that were analyzed.",
+	);
 	expect(dependenciesNote(manifest, new Set(["file_free"]), 1)).toBeUndefined();
 	expect(undrawnNote(manifest, 3)).toBe(
 		"Some files weren't analyzed, so there may be more connections.",

@@ -1,9 +1,10 @@
-//! The built executable, over real pipes: `mergemap-engine` with no adapter, and
-//! `examples/with-adapter.rs`, the same executable with two.
+//! The built executable, over real pipes: `mergemap-engine`, and `examples/with-adapter.rs`, the
+//! same one with two adapters for a made-up language.
 
 use std::{
     collections::BTreeSet,
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -120,6 +121,13 @@ fn blob(digit: char) -> String {
     digit.to_string().repeat(40)
 }
 
+/// A blob for a text. Two texts never share one, since the engine reads each blob once.
+fn blob_of(text: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:040x}", hasher.finish())
+}
+
 fn analyze() -> Value {
     json!({ "type": "analyze", "requestId": "req_1", "protocolVersion": 1, "base": blob('a'), "head": blob('b') })
 }
@@ -144,7 +152,9 @@ fn cancel() -> Value {
 fn request(files: &[(&str, &str, &str, &str)]) -> String {
     let mut messages = vec![analyze()];
     for (id, side, path, text) in files {
-        messages.push(file(id, side, path, "text"));
+        let mut announced = file(id, side, path, "text");
+        announced["blob"] = json!(blob_of(text));
+        messages.push(announced);
         messages.push(chunk(id, side, 0, true, text));
     }
     messages.push(end(files.len()));
@@ -155,21 +165,21 @@ fn request(files: &[(&str, &str, &str, &str)]) -> String {
 fn answers_every_file() {
     let input = lines(&[
         analyze(),
-        file("added", "new", "src/added.ts", "text"),
-        chunk("added", "new", 0, true, "export {};\n"),
-        file("removed", "old", "src/removed.ts", "text"),
-        chunk("removed", "old", 0, true, "export {};\n"),
-        file("renamed", "old", "src/before.ts", "text"),
-        chunk("renamed", "old", 0, true, "export {};\n"),
-        file("renamed", "new", "src/after.ts", "text"),
-        chunk("renamed", "new", 0, true, "export {};\n"),
+        file("added", "new", "src/added.txt", "text"),
+        chunk("added", "new", 0, true, "text\n"),
+        file("removed", "old", "src/removed.txt", "text"),
+        chunk("removed", "old", 0, true, "text\n"),
+        file("renamed", "old", "src/before.txt", "text"),
+        chunk("renamed", "old", 0, true, "text\n"),
+        file("renamed", "new", "src/after.txt", "text"),
+        chunk("renamed", "new", 0, true, "text\n"),
         file("binary", "new", "logo.png", "binary"),
         file("empty", "new", "empty.txt", "text"),
         chunk("empty", "new", 0, true, ""),
         file("unknown", "new", "data.zzz", "text"),
         chunk("unknown", "new", 0, true, "?"),
         file("large", "new", "large.json", "truncated"),
-        file("hidden", "old", "hidden.ts", "inaccessible"),
+        file("hidden", "old", "hidden.txt", "inaccessible"),
         end(9),
     ]);
     let answer = run(ENGINE, &input);
@@ -551,17 +561,20 @@ fn answers_with_standard_error_closed() {
     assert_eq!(after.messages()[0]["type"], "failed");
 }
 
-/// More files an adapter panics on than a pipe holds lines for.
-fn breaking_files() -> Vec<String> {
-    (0..3000).map(|n| format!("{n}.toy")).collect()
+/// More files an adapter panics on than a pipe holds lines for, each `(path, text)`. No two texts
+/// are the same, or the adapter would read only one of them.
+fn breaking_files() -> Vec<(String, String)> {
+    (0..3000)
+        .map(|n| (format!("{n}.toy"), format!("break\n{n}\n")))
+        .collect()
 }
 
 #[test]
 fn answers_with_standard_error_full_and_unread() {
-    let paths = breaking_files();
-    let files: Vec<_> = paths
+    let breaking = breaking_files();
+    let files: Vec<_> = breaking
         .iter()
-        .map(|path| (&**path, "new", &**path, "break\n"))
+        .map(|(path, text)| (&**path, "new", &**path, &**text))
         .collect();
     let mut child = start(with_adapter());
     child
@@ -579,15 +592,18 @@ fn answers_with_standard_error_full_and_unread() {
     wait_within(&mut child, Duration::from_secs(20));
     assert_eq!(child.wait().unwrap().code(), Some(0));
     let answer = reader.join().unwrap();
-    assert_eq!(answer.matches("\"type\":\"coverage\"").count(), paths.len());
+    assert_eq!(
+        answer.matches("\"type\":\"coverage\"").count(),
+        breaking.len()
+    );
 }
 
 #[test]
 fn stops_on_cancel_with_standard_error_full_and_unread() {
-    let paths = breaking_files();
-    let mut files: Vec<_> = paths
+    let breaking = breaking_files();
+    let mut files: Vec<_> = breaking
         .iter()
-        .map(|path| (&**path, "new", &**path, "break\n"))
+        .map(|(path, text)| (&**path, "new", &**path, &**text))
         .collect();
     files.push(("spin", "new", "spin.toy", "spin\n"));
     let mut child = start(with_adapter());

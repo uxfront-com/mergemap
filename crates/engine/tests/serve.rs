@@ -1,9 +1,11 @@
 //! The engine over streams in memory, with adapters that misbehave on purpose.
 
 use std::{
+    hash::{DefaultHasher, Hash, Hasher},
     io::{self, BufReader, Cursor, Read, Write},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
         mpsc::{self, Receiver, Sender},
     },
     time::Duration,
@@ -164,6 +166,20 @@ fn file(id: &str, side: &str, path: &str) -> Value {
     json!({ "type": "file", "requestId": "r", "fileId": id, "side": side, "path": path, "blob": COMMIT, "content": "text" })
 }
 
+/// A blob for a text. Two texts never share one, since the engine reads each blob once.
+fn blob_of(text: &str) -> String {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("{:040x}", hasher.finish())
+}
+
+/// The messages of one whole text file.
+fn text_file(id: &str, side: &str, path: &str, text: &str) -> [Value; 2] {
+    let mut announced = file(id, side, path);
+    announced["blob"] = json!(blob_of(text));
+    [announced, chunk(id, side, 0, true, text)]
+}
+
 fn chunk(id: &str, side: &str, index: usize, last: bool, data: &str) -> Value {
     json!({ "type": "source", "requestId": "r", "fileId": id, "side": side, "index": index, "last": last, "data": data })
 }
@@ -183,8 +199,7 @@ fn lines(messages: &[Value]) -> String {
 fn request(files: &[(&str, &str)]) -> String {
     let mut messages = vec![analyze()];
     for (path, text) in files {
-        messages.push(file(path, "new", path));
-        messages.push(chunk(path, "new", 0, true, text));
+        messages.extend(text_file(path, "new", path, text));
     }
     messages.push(end(files.len()));
     lines(&messages)
@@ -606,6 +621,178 @@ fn a_reason_two_adapters_share_is_given_once() {
     assert_eq!(capability(&messages, "a.x", "syntax"), &expected);
 }
 
+#[test]
+fn extracts_a_blob_once_for_each_kind() {
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let extract: Extract = |file| {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        let mut extraction = extracts(file)?;
+        extraction.facts.declarations[0].name = text(file.kind);
+        Ok(extraction)
+    };
+    let fails: Extract = |_| {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        Err(AdapterError {
+            message: "It can't be parsed.".to_owned(),
+        })
+    };
+    let calls_of = |extract, files: &[[Value; 2]]| {
+        CALLS.store(0, Ordering::Relaxed);
+        let adapter = Fake {
+            id: "a",
+            kinds: vec![kind("x", &["x"], &[]), kind("y", &["y"], &[])],
+            extract,
+            resolve: resolves,
+        };
+        let input = [&[analyze()], files.as_flattened(), &[end(files.len())]].concat();
+        let messages = answered(vec![Box::new(adapter)], lines(&input));
+        (CALLS.load(Ordering::Relaxed), messages)
+    };
+    let both_sides = [
+        text_file("a", "old", "a.x", "text"),
+        text_file("a", "new", "a.x", "text"),
+    ];
+    let (calls, messages) = calls_of(extract, &both_sides);
+    assert_eq!(calls, 1);
+    assert_eq!(about(&messages, "facts", "a").len(), 2);
+
+    let two_kinds = [
+        text_file("a", "new", "a.x", "text"),
+        text_file("b", "new", "b.y", "text"),
+    ];
+    let (calls, messages) = calls_of(extract, &two_kinds);
+    assert_eq!(calls, 2);
+    for (file, kind) in [("a", "x"), ("b", "y")] {
+        let facts = about(&messages, "facts", file)[0];
+        assert_eq!(facts["declarations"][0]["name"], kind);
+    }
+
+    // A failure is as final, and each side still says it.
+    let (calls, messages) = calls_of(fails, &both_sides);
+    assert_eq!(calls, 1);
+    assert_eq!(about(&messages, "diagnostic", "a").len(), 2);
+}
+
+#[test]
+fn one_text_at_two_paths_gives_equal_facts() {
+    let files = [("src/a.x", "text"), ("other/b.x", "text")];
+    let messages = answered(vec![fake("a", extracts, resolves)], request(&files));
+    let [first, second] = files.map(|(path, _)| {
+        let mut facts = about(&messages, "facts", path)[0].clone();
+        facts.as_object_mut().unwrap().remove("fileId");
+        assert!(!facts.to_string().contains(path), "{facts}");
+        facts
+    });
+    assert_eq!(first, second);
+}
+
+#[test]
+fn splits_facts_into_lines_that_fit() {
+    /// More than one line holds, of each list.
+    const COUNT: usize = 20_000;
+    let extract: Extract = |file| {
+        let mut extraction = extracts(file)?;
+        let facts = &mut extraction.facts;
+        facts.declarations = vec![facts.declarations[0].clone(); COUNT];
+        facts.references = vec![facts.references[0].clone(); COUNT];
+        for (n, declaration) in facts.declarations.iter_mut().enumerate() {
+            declaration.name = text(&format!("d{n}"));
+        }
+        for (n, reference) in facts.references.iter_mut().enumerate() {
+            reference.name = text(&format!("r{n}"));
+        }
+        Ok(extraction)
+    };
+    let resolve: Resolve = |project| {
+        let source = &project.files[0];
+        let count = source.facts.map_or(0, |facts| facts.references.len());
+        edges(
+            (0..count)
+                .map(|n| link(source.id.clone(), n, ResolvedTarget::Unresolved))
+                .collect(),
+        )
+    };
+    let messages = answered(
+        vec![fake("a", extract, resolve)],
+        request(&[("a.x", "text")]),
+    );
+    let facts = about(&messages, "facts", "a.x");
+    assert!(facts.len() > 3, "{}", facts.len());
+    for message in &messages {
+        assert!(message.to_string().len() <= Limits::default().line);
+    }
+    let names = |list: &str, name: fn(&Value) -> &Value| -> Vec<String> {
+        let items = facts.iter().flat_map(|it| it[list].as_array().unwrap());
+        items
+            .map(|it| name(it).as_str().unwrap().to_owned())
+            .collect()
+    };
+    let numbered =
+        |letter: &str| -> Vec<String> { (0..COUNT).map(|n| format!("{letter}{n}")).collect() };
+    assert_eq!(names("declarations", |it| &it["name"]), numbered("d"));
+    assert_eq!(names("references", |it| &it["name"]), numbered("r"));
+    let mut linked = names("edges", |it| &it["edge"]["target"]["reference"]);
+    let mut expected = numbered("r");
+    linked.sort();
+    expected.sort();
+    assert_eq!(linked, expected);
+    for name in ["syntax", "semantics"] {
+        assert_eq!(capability(&messages, "a.x", name)["status"], "available");
+    }
+}
+
+#[test]
+fn says_when_a_fact_is_longer_than_a_line() {
+    let declares: Extract = |file| {
+        let mut extraction = extracts(file)?;
+        let mut long = extraction.facts.declarations[0].clone();
+        long.name = text(&"n".repeat(Limits::default().line));
+        extraction.facts.declarations.insert(0, long);
+        Ok(extraction)
+    };
+    // The reference fits in a line, and its edge repeats the name.
+    let refers: Extract = |file| {
+        let mut extraction = extracts(file)?;
+        extraction.facts.references[0].name = text(&"n".repeat(Limits::default().line / 2));
+        Ok(extraction)
+    };
+    let unresolved: Resolve = |project| {
+        edges(vec![link(
+            project.files[0].id.clone(),
+            0,
+            ResolvedTarget::Unresolved,
+        )])
+    };
+    let input = || request(&[("a.x", "text")]);
+
+    let messages = answered(vec![fake("a", declares, resolves)], input());
+    let facts = about(&messages, "facts", "a.x");
+    assert_eq!(facts.len(), 1);
+    assert_eq!(facts[0]["declarations"].as_array().unwrap().len(), 1);
+    assert_eq!(facts[0]["references"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        capability(&messages, "a.x", "syntax"),
+        &json!({ "status": "partial", "reason": "Something in this file has a name that is too long to report." })
+    );
+    assert_eq!(
+        capability(&messages, "a.x", "semantics")["status"],
+        "available"
+    );
+
+    let messages = answered(vec![fake("a", refers, unresolved)], input());
+    let facts = about(&messages, "facts", "a.x");
+    assert_eq!(facts[0]["references"].as_array().unwrap().len(), 1);
+    assert_eq!(facts[0]["edges"], json!([]));
+    assert_eq!(
+        capability(&messages, "a.x", "syntax")["status"],
+        "available"
+    );
+    assert_eq!(
+        capability(&messages, "a.x", "semantics"),
+        &json!({ "status": "partial", "reason": "A dependency of this file is too long to report." })
+    );
+}
+
 /// An output that panics.
 struct Breaks;
 
@@ -684,8 +871,7 @@ fn a_resolution_cannot_make_a_failed_file_available() {
 fn an_edge_has_one_id_on_both_sides() {
     let mut messages = vec![analyze()];
     for side in ["old", "new"] {
-        messages.push(file("a", side, "a.x"));
-        messages.push(chunk("a", side, 0, true, side));
+        messages.extend(text_file("a", side, "a.x", side));
     }
     messages.push(end(2));
     let messages = answered(vec![fake("a", extracts, links)], lines(&messages));

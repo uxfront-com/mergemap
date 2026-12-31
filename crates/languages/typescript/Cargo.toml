@@ -1,0 +1,15 @@
+[package]
+name = "mergemap-language-typescript"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mergemap-language-core = { path = "../core" }
+mergemap-parser-tree-sitter = { path = "../../parsers/tree-sitter" }
+tree-sitter-javascript = "0.25.0"
+tree-sitter-typescript = "0.23.2"

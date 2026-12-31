@@ -3,6 +3,8 @@
 //! handed, and knows no language itself.
 
 mod analysis;
+mod cache;
+mod facts;
 mod registry;
 mod request;
 mod serve;
