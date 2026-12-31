@@ -144,7 +144,7 @@ impl TypeScript {
     fn read_component(
         &self,
         text: &str,
-        source: &Source<'_>,
+        source: &Source,
         found: &mut Findings,
     ) -> Result<bool, AdapterError> {
         let component = vue::component(text);

@@ -45,7 +45,10 @@ fn hostile_sources_end_no_process() {
                 let took = started.elapsed();
                 assert!(took < limits.time + SLACK, "{name} took {took:?}");
                 assert!(
-                    matches!(parsed, Ok(_) | Err(ParseError::TooSlow { .. })),
+                    matches!(
+                        parsed,
+                        Ok(_) | Err(ParseError::TooSlow { .. } | ParseError::TooMuchMemory { .. })
+                    ),
                     "{name}: {parsed:?}"
                 );
             });
@@ -82,6 +85,22 @@ fn a_parse_stops_at_the_time_limit() {
 }
 
 #[test]
+fn a_parse_stops_at_the_memory_limit() {
+    let limits = Limits {
+        memory: 16 * 1024 * 1024,
+        ..Limits::default()
+    };
+    // Without the limit it takes 365 MiB, which no machine minds. More repeats of it take gigabytes
+    // within a second, so they're no test for a suite.
+    let error = parse(&format!("x={}c", "a<b,".repeat(2_000)), limits).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "It takes too much memory to parse: the limit is 16 MiB."
+    );
+    assert!(parse("f()", limits).is_ok());
+}
+
+#[test]
 fn the_parts_of_a_source_share_its_time() {
     let limits = Limits {
         time: Duration::from_millis(100),
@@ -109,4 +128,11 @@ fn a_part_keeps_its_place_in_the_whole() {
         (call.start_position().row, call.start_position().column),
         (1, 2)
     );
+}
+
+#[test]
+#[should_panic(expected = "out of bounds")]
+fn a_panic_of_a_parse_reaches_its_caller() {
+    let source = Source::new("f()", Limits::default()).unwrap();
+    let _ = source.parse_part(&typescript(), 0..9);
 }

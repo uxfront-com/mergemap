@@ -2,15 +2,18 @@
 //! a language adapter hands it a grammar.
 //!
 //! Tree-sitter is C. A stack it overflows ends the whole process, and a short text can keep it busy
-//! for minutes, so every parse has a stack, a size and a time of its own.
+//! for minutes or take gigabytes, so every parse has a stack, a size, a time and a memory of its own.
+
+mod memory;
 
 use std::{
     fmt, io,
     ops::{ControlFlow, Range},
-    panic,
-    thread::{Builder, scope},
+    sync::Arc,
     time::{Duration, Instant},
 };
+
+use memory::{Allowance, Stop, within};
 
 use tree_sitter::{ParseOptions, Parser, Point};
 
@@ -21,9 +24,11 @@ pub use tree_sitter::{Language, Node, Tree, TreeCursor};
 pub struct Limits {
     /// The bytes of the source.
     pub size: usize,
-    /// How long all the parses of the source can take together. Tree-sitter looks at the clock
-    /// only now and then, so a parse can end a little later.
+    /// How long all the parses of the source can take together. A parse looks at the clock only now
+    /// and then, so it can end a little later.
     pub time: Duration,
+    /// The bytes Tree-sitter can hold for one parse.
+    pub memory: usize,
 }
 
 impl Default for Limits {
@@ -31,6 +36,7 @@ impl Default for Limits {
         Self {
             size: 2 * MIB,
             time: Duration::from_secs(5),
+            memory: 256 * MIB,
         }
     }
 }
@@ -53,6 +59,9 @@ pub enum ParseError {
     TooSlow {
         limit: Duration,
     },
+    TooMuchMemory {
+        limit: usize,
+    },
     /// The system gave no thread to parse on.
     NoThread(io::ErrorKind),
 }
@@ -67,6 +76,13 @@ impl fmt::Display for ParseError {
                 let seconds = limit.as_secs_f32();
                 write!(f, "It takes too long to parse: the limit is {seconds} s.")
             }
+            Self::TooMuchMemory { limit } => {
+                let mebibytes = limit / MIB;
+                write!(
+                    f,
+                    "It takes too much memory to parse: the limit is {mebibytes} MiB."
+                )
+            }
             Self::NoThread(kind) => write!(f, "It has no thread to parse on: {kind}."),
         }
     }
@@ -75,22 +91,24 @@ impl fmt::Display for ParseError {
 impl std::error::Error for ParseError {}
 
 /// A text to parse, as a whole or in parts, whose limits count all of its parses.
-pub struct Source<'t> {
-    text: &'t str,
+#[derive(Clone)]
+pub struct Source {
+    // Owned, since the thread of a parse that goes past a limit keeps it.
+    text: Arc<str>,
     started: Instant,
-    time: Duration,
+    limits: Limits,
 }
 
-impl<'t> Source<'t> {
+impl Source {
     /// Starts the clock of a text, or refuses one that is too large.
-    pub fn new(text: &'t str, limits: Limits) -> Result<Self, ParseError> {
+    pub fn new(text: &str, limits: Limits) -> Result<Self, ParseError> {
         if text.len() > limits.size {
             return Err(ParseError::TooLarge { limit: limits.size });
         }
         Ok(Self {
-            text,
+            text: text.into(),
             started: Instant::now(),
-            time: limits.time,
+            limits,
         })
     }
 
@@ -105,22 +123,27 @@ impl<'t> Source<'t> {
     ///
     /// When the part isn't one of the text, or the grammar is for another version of Tree-sitter.
     pub fn parse_part(&self, language: &Language, part: Range<usize>) -> Result<Tree, ParseError> {
-        let too_slow = ParseError::TooSlow { limit: self.time };
+        let too_slow = ParseError::TooSlow {
+            limit: self.limits.time,
+        };
         if self.is_late() {
             return Err(too_slow);
         }
+        let allowance = Allowance {
+            memory: self.limits.memory,
+            until: self.started + self.limits.time,
+        };
         let stack = BASE_STACK + STACK_PER_BYTE * part.len();
-        scope(|threads| {
-            // The parser is made and dropped in there, since dropping it takes as much stack.
-            let parsing = Builder::new()
-                .stack_size(stack)
-                .spawn_scoped(threads, || self.parse_here(language, part))
-                .map_err(|error| ParseError::NoThread(error.kind()))?;
-            let tree = parsing
-                .join()
-                .unwrap_or_else(|panicked| panic::resume_unwind(panicked));
-            tree.ok_or(too_slow)
-        })
+        let (source, language) = (self.clone(), language.clone());
+        // The parser is made and dropped in there, since dropping it takes as much stack.
+        match within(allowance, stack, move || source.parse_here(&language, part)) {
+            Ok(tree) => tree.ok_or(too_slow),
+            Err(Stop::Time) => Err(too_slow),
+            Err(Stop::Memory) => Err(ParseError::TooMuchMemory {
+                limit: allowance.memory,
+            }),
+            Err(Stop::NoThread(kind)) => Err(ParseError::NoThread(kind)),
+        }
     }
 
     /// Parses on this thread's own stack. Gives nothing when the time is up.
@@ -153,7 +176,7 @@ impl<'t> Source<'t> {
     }
 
     fn is_late(&self) -> bool {
-        self.started.elapsed() >= self.time
+        self.started.elapsed() >= self.limits.time
     }
 
     fn point(&self, offset: usize) -> Point {
