@@ -1,0 +1,1 @@
+exports.boil = (water) => water;

@@ -1,0 +1,160 @@
+{
+	"about": "Each kind of declaration, an import and calls, all after characters of several bytes.",
+	"files": {
+		"src/round.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "round",
+					"line": 2,
+					"text": "function round(value: number): number {\n\treturn Math.round(value * 100) / 100;\n}"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "round",
+					"line": 3,
+					"text": "round"
+				}
+			]
+		},
+		"src/till.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "type",
+					"name": "Price",
+					"line": 4,
+					"text": "type Price = { amount: number };"
+				},
+				{
+					"kind": "type",
+					"name": "Basket",
+					"line": 6,
+					"text": "interface Basket {\n\tprices: Array<Price>;\n}"
+				},
+				{
+					"kind": "value",
+					"name": "currency",
+					"line": 10,
+					"text": "currency = \"€\""
+				},
+				{
+					"kind": "value",
+					"name": "label",
+					"line": 10,
+					"text": "label = \"🛒 Basket\""
+				},
+				{
+					"kind": "class",
+					"name": "Till",
+					"line": 12,
+					"text": "class Till {\n\topen = false;\n\n\ttotal({ prices }: Basket): number {\n\t\treturn round(prices.reduce((sum, price) => sum + price.amount, 0));\n\t}\n}"
+				},
+				{
+					"kind": "value",
+					"name": "open",
+					"line": 13,
+					"text": "open = false"
+				},
+				{
+					"kind": "function",
+					"name": "total",
+					"line": 15,
+					"text": "total({ prices }: Basket): number {\n\t\treturn round(prices.reduce((sum, price) => sum + price.amount, 0));\n\t}"
+				},
+				{
+					"kind": "function",
+					"name": "join",
+					"line": 20,
+					"text": "join = (...parts: Array<string>) =>\n\tparts.join(\"/\")"
+				},
+				{
+					"kind": "function",
+					"name": "receipt",
+					"line": 23,
+					"text": "function receipt(basket: Basket): string {\n\treturn join(label, currency, String(new Till().total(basket)));\n}"
+				},
+				{
+					"kind": "module",
+					"name": "till",
+					"line": 27,
+					"text": "module \"till\" {\n\texport const version: string;\n}"
+				},
+				{
+					"kind": "value",
+					"name": "version",
+					"line": 28,
+					"text": "version: string"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./round",
+					"line": 2,
+					"text": "import { round } from \"./round\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "src/round.ts"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "round",
+					"line": 16,
+					"text": "round"
+				},
+				{
+					"kind": "call",
+					"name": "reduce",
+					"line": 16,
+					"text": "reduce"
+				},
+				{
+					"kind": "call",
+					"name": "join",
+					"line": 21,
+					"text": "join"
+				},
+				{
+					"kind": "call",
+					"name": "join",
+					"line": 24,
+					"text": "join"
+				},
+				{
+					"kind": "call",
+					"name": "String",
+					"line": 24,
+					"text": "String"
+				},
+				{
+					"kind": "call",
+					"name": "Till",
+					"line": 24,
+					"text": "Till"
+				},
+				{
+					"kind": "call",
+					"name": "total",
+					"line": 24,
+					"text": "total"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

@@ -1,0 +1,54 @@
+{
+	"about": "A file read in part and one not read at all say so, and the file beside them keeps its fact and its link.",
+	"files": {
+		"cut.ts": {
+			"syntax": "partial: The parser couldn't read part of this file.",
+			"semantics": "partial: Part of this file couldn't be read, so it may import more.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "kept",
+					"line": 1,
+					"text": "kept = 1"
+				}
+			]
+		},
+		"good.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "whole",
+					"line": 2,
+					"text": "whole = true"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./cut",
+					"line": 1,
+					"text": "import \"./cut\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "cut.ts"
+						}
+					]
+				}
+			]
+		},
+		"lost.ts": {
+			"syntax": "unavailable: The adapter \"typescript\" failed on this file.",
+			"semantics": "unavailable: The adapter \"typescript\" failed on this file."
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "partial: 1 file couldn't be read. 1 file could only be read in part.",
+			"semantics": "partial: 1 file couldn't be read, so there may be more imports. 1 file could only be read in part, so there may be more imports."
+		}
+	}
+}

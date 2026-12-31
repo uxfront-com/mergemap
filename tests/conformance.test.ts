@@ -1,0 +1,315 @@
+import { mkdirSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+
+import { beforeEach, expect, test } from "vitest";
+
+import type { AnalyzerMessage, FactsMessage, SpannedEdge } from "../packages/contracts/src";
+import { temporaryFolder, useHome, write } from "../packages/git/src/test-support";
+import { changeProblems, foldersIn, problemsOf, readCase } from "./conformance";
+import type { Case } from "./conformance";
+import { askAboutHead, buildTime, shipped, snapshotOf } from "./engine";
+import { languagesFolder } from "./fixtures";
+
+const root = join(import.meta.dirname, "..");
+
+/** Each folder of cases, and the engine that has the adapter they're for. */
+const suites = foldersIn(root, languagesFolder).map((folder) => ({ folder, engine: shipped }));
+const cases = suites.flatMap(({ folder, engine }) =>
+	foldersIn(root, folder).map((name) => ({ name, engine })),
+);
+
+beforeEach(() => {
+	useHome();
+});
+
+test.each(cases)("$name", { timeout: buildTime }, async ({ name, engine }) => {
+	const read = readCase(root, name);
+	const problems = problemsOf(read, await askAboutHead(read.head, engine));
+	if (read.base !== undefined) {
+		const { manifest } = await snapshotOf(read.base, read.head, engine);
+		problems.push(...changeProblems(read, manifest));
+	}
+	expect(problems).toEqual([]);
+});
+
+const component = `${languagesFolder}/typescript/facts-vue`;
+const gap = `${languagesFolder}/typescript/gap-generated-config`;
+
+/** The first item of a list that has to have one. */
+function first<T>(items: Array<T>): T {
+	const [item] = items;
+	if (item === undefined) {
+		throw new Error("There is nothing to plant the fault in.");
+	}
+	return item;
+}
+
+const linkTo = (link: SpannedEdge, fileId: string): SpannedEdge => ({
+	...link,
+	edge: { ...link.edge, target: { kind: "file", fileId } },
+});
+
+// Each fault is one change to the engine's real answer, in one file.
+test.each<{
+	fault: string;
+	name?: string;
+	file?: string;
+	plant: (facts: FactsMessage, messages: Array<AnalyzerMessage>, read: Case) => void;
+	detail: string;
+}>([
+	{
+		fault: "a span one byte off",
+		plant: ({ declarations }) => {
+			first(declarations).span.end -= 1;
+		},
+		detail: "has the declaration value `beds` at line 3",
+	},
+	{
+		fault: "a link to the wrong file",
+		plant: ({ edges }) => {
+			edges.push(linkTo(first(edges.splice(0)), "Garden.vue"));
+		},
+		detail: "to Garden.vue, resolved",
+	},
+	{
+		fault: "a missing fact",
+		plant: ({ declarations }) => {
+			declarations.shift();
+		},
+		detail: "lacks the declaration value `beds` at line 3",
+	},
+	{
+		fault: "a missing reference",
+		plant: ({ references }) => {
+			references.pop();
+		},
+		detail: "lacks the reference call `sprout` at line 9",
+	},
+	{
+		fault: "a missing link",
+		plant: ({ edges }) => {
+			edges.shift();
+		},
+		detail: "lacks the link imports from Garden.vue to sprout.ts, resolved, at line 7",
+	},
+	{
+		fault: "an extra fact",
+		plant: ({ declarations }) => {
+			declarations.push({ ...first(declarations), name: "weeds" });
+		},
+		detail: "has the declaration value `weeds`",
+	},
+	{
+		fault: "a fact given twice",
+		plant: ({ declarations }) => {
+			declarations.push(first(declarations));
+		},
+		detail: "has the declaration value `beds`",
+	},
+	{
+		fault: "an extra link",
+		plant: ({ edges }) => {
+			edges.push(linkTo(first(edges), "Garden.vue"));
+		},
+		detail: "has the link imports from Garden.vue to Garden.vue",
+	},
+	{
+		fault: "a link at the place of another fact",
+		plant: ({ edges, declarations }) => {
+			first(edges).spans = [first(declarations).span];
+		},
+		detail: "has the link imports from Garden.vue to sprout.ts, resolved, at line 3",
+	},
+	{
+		fault: "a link at no place",
+		plant: ({ edges }) => {
+			edges.push({ ...first(edges), spans: [] });
+		},
+		detail: "at no place in the text",
+	},
+	{
+		fault: "a file with no coverage",
+		plant: (_, messages) => {
+			const at = messages.findIndex(
+				(it) =>
+					it.type === "coverage" &&
+					it.coverage.scope.kind === "file" &&
+					it.coverage.scope.fileId === "Garden.vue",
+			);
+			messages.splice(at, 1);
+		},
+		detail: 'lacks the coverage syntax "available", semantics "available"',
+	},
+	{
+		// The case is changed to agree, so only the rule on gaps is left to catch it.
+		fault: "a gap reported as `available`",
+		name: gap,
+		file: "app/page.ts",
+		plant: (_, messages, { expected }) => {
+			for (const it of messages) {
+				if (
+					it.type === "coverage" &&
+					it.coverage.scope.kind === "file" &&
+					it.coverage.scope.fileId === "app/page.ts"
+				) {
+					it.coverage.capabilities.semantics = { status: "available" };
+				}
+			}
+			expected.files["app/page.ts"] = {
+				...expected.files["app/page.ts"],
+				syntax: "available",
+				semantics: "available",
+			};
+		},
+		detail: 'hides a gap: it has 2 unresolved, and its semantics say "available"',
+	},
+	{
+		fault: "a gap with another count",
+		name: gap,
+		file: "app/page.ts",
+		plant: ({ edges }) => {
+			edges.pop();
+		},
+		detail: "hides a gap: it has 1 unresolved",
+	},
+	{
+		fault: "a file the case doesn't list",
+		plant: (_, __, { expected }) => {
+			delete expected.files["Garden.vue"];
+		},
+		detail: "isn't in the `files` of expected.json",
+	},
+	{
+		fault: "a file the case doesn't hold",
+		plant: (_, __, { head }) => {
+			delete head["Garden.vue"];
+		},
+		detail: "isn't in source/head/",
+	},
+	{
+		fault: "a text that is on its line twice",
+		plant: (_, __, { expected }) => {
+			expected.files["Garden.vue"]?.references?.push({
+				kind: "call",
+				name: "s",
+				line: 9,
+				text: "s",
+			});
+		},
+		detail: `the case's text "s" has to start on line 9 once, and starts there 5 times`,
+	},
+	{
+		fault: "a text that isn't on its line",
+		plant: (_, __, { expected }) => {
+			first(expected.files["Garden.vue"]?.declarations ?? []).line = 4;
+		},
+		detail: `the case's text "beds = 3" has to start on line 4 once, and starts there 0 times`,
+	},
+])(
+	"$fault is a problem that names the case and the file",
+	{ timeout: buildTime },
+	async ({ name = component, file = "Garden.vue", plant, detail }) => {
+		const read = readCase(root, name);
+		const messages = await askAboutHead(read.head, shipped);
+		expect(problemsOf(read, messages)).toEqual([]);
+		const facts = messages.flatMap((it) => (it.type === "facts" && it.fileId === file ? [it] : []));
+		plant(first(facts), messages, read);
+
+		const problems = problemsOf(read, messages);
+		expect(problems.map(({ detail: found }) => found).join("\n")).toContain(detail);
+		for (const problem of problems) {
+			expect(problem).toMatchObject({ case: name, file });
+		}
+	},
+);
+
+test("a project root that says something else is a problem", { timeout: buildTime }, async () => {
+	const read = readCase(root, `${languagesFolder}/typescript/nested-roots`);
+	const messages = await askAboutHead(read.head, shipped);
+	read.expected.roots = {
+		shop: { syntax: "available", semantics: "partial: Why." },
+		gone: first(Object.values(read.expected.roots)),
+	};
+	const problems = problemsOf(read, messages);
+	expect(problems.map(({ file, detail }) => `${file}: ${detail}`)).toEqual([
+		`shop: lacks the root's coverage syntax "available", semantics "partial: Why."`,
+		`shop: has the root's coverage syntax "available", semantics "available", which the case doesn't list`,
+		`gone: lacks the root's coverage syntax "available", semantics "available"`,
+		`shop/admin: has the root's coverage syntax "available", semantics "available", which the case doesn't list`,
+	]);
+});
+
+test("an answer that isn't whole is a problem", { timeout: buildTime }, async () => {
+	const read = readCase(root, component);
+	const messages = await askAboutHead(read.head, shipped);
+	for (const cut of [messages.slice(0, -1), []]) {
+		expect(problemsOf(read, cut)).toEqual([
+			{
+				case: component,
+				file: "source/head",
+				detail: expect.stringContaining("has no whole answer"),
+			},
+		]);
+	}
+});
+
+test("a dependency falsely shown as removed is a problem", { timeout: buildTime }, async () => {
+	const read = readCase(root, `${languagesFolder}/typescript/change-not-parsed`);
+	const { manifest } = await snapshotOf(read.base ?? {}, read.head);
+	expect(changeProblems(read, manifest)).toEqual([]);
+	const { oldStatus: _, ...edge } = first(manifest.edges);
+	const removed = { ...manifest, edges: [{ ...edge, status: "resolved" as const }] };
+	const [on, end] = [{ case: read.name, file: "a.ts" }, "on old"];
+	expect(changeProblems(read, removed)).toEqual([
+		{
+			...on,
+			detail: `lacks the edge of the review imports to b.ts, resolved before and unresolved, ${end}`,
+		},
+		{
+			...on,
+			detail: `has the edge of the review imports to b.ts, resolved, ${end}, which the case doesn't list`,
+		},
+	]);
+});
+
+test("a case that is missing a part is refused", () => {
+	const folder = temporaryFolder();
+	mkdirSync(join(folder, "empty"));
+	expect(() => foldersIn(folder, "empty")).toThrow("empty holds no case.");
+
+	const whole = { about: "Nothing.", files: {}, roots: {} };
+	const inCase = (path: string, content: string | Buffer) => write(folder, `case/${path}`, content);
+	inCase("source/head/a.txt", "a\n");
+	inCase("expected.json", JSON.stringify({ ...whole, roots: undefined }));
+	expect(() => readCase(folder, "case")).toThrow("case/expected.json has no `roots`.");
+	inCase("expected.json", JSON.stringify({ ...whole, change: [] }));
+	expect(() => readCase(folder, "case")).toThrow("needs a `change` with a source/base/");
+	inCase("source/base/a.txt", "a\n");
+	inCase("expected.json", JSON.stringify(whole));
+	expect(() => readCase(folder, "case")).toThrow("needs a `change` with a source/base/");
+	inCase("expected.json", JSON.stringify({ ...whole, change: [] }));
+	expect(readCase(folder, "case").base).toEqual({ "a.txt": "a\n" });
+	inCase("source/head/a.txt", Buffer.from([0xff]));
+	expect(() => readCase(folder, "case")).toThrow("case/source/head/a.txt isn't UTF-8 text.");
+});
+
+test("the checks name no language, extension or adapter", { timeout: buildTime }, async () => {
+	const checks = readFileSync(join(root, "tests/conformance.ts"), "utf8").toLowerCase();
+	for (const { folder, engine } of suites) {
+		const last = (await askAboutHead({}, engine)).at(-1);
+		const adapters = last?.type === "complete" ? last.analyzers.map(({ id }) => id) : [];
+		// A kind of file is the language's own when a case expects a fact in one.
+		const extensions = foldersIn(root, folder).flatMap((name) =>
+			Object.entries(readCase(root, name).expected.files).flatMap(([path, file]) =>
+				file.declarations !== undefined || file.references !== undefined
+					? [path.slice(path.lastIndexOf("."))]
+					: [],
+			),
+		);
+		expect(adapters).not.toEqual([]);
+		expect(extensions).not.toEqual([]);
+		for (const word of [basename(folder), ...adapters, ...extensions]) {
+			expect(checks).not.toMatch(new RegExp(`${word.replace(".", String.raw`\.`)}(?!\\w)`));
+		}
+	}
+});

@@ -54,6 +54,10 @@ const sourceFolders = { base: "source/base/", head: "source/head/" } as const;
 type SourceSide = keyof typeof sourceFolders;
 /** Where it holds a text that only a commit in between has, by that commit's comparison. */
 const commitSources = /^source\/commit\/([^/]+)\/(.+)$/;
+/** Where the cases that a language adapter has to pass are. `tests/conformance.ts` reads them. */
+export const languagesFolder = "fixtures/languages";
+/** A file of one of those cases, by its path from there. */
+const languageCaseFile = /^[^/]+\/[^/]+\/(?:expected\.json|source\/(?:base|head)\/.+)$/;
 
 const url = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
 const emailAddress = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
@@ -61,7 +65,7 @@ const emailAddress = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
 const isRecord = (name: string): name is RecordName => Object.hasOwn(references, name);
 
 /** Every file under a folder, by its path from `root`. */
-function filesIn(root: string, folder: string): Array<string> {
+export function filesIn(root: string, folder: string): Array<string> {
 	return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
 		const path = `${folder}/${entry.name}`;
 		return entry.isDirectory() ? filesIn(root, path) : [path];
@@ -96,7 +100,19 @@ interface CaseFiles {
 }
 
 /** Sorts each file into its fixture by the layout rule, and reports the ones the rule has no place for. */
-function layout(files: Array<string>) {
+function layout(allFiles: Array<string>) {
+	const problems: Array<Problem> = [];
+	const files: Array<string> = [];
+	for (const file of allFiles) {
+		if (!file.startsWith(`${languagesFolder}/`)) {
+			files.push(file);
+		} else if (!languageCaseFile.test(file.slice(languagesFolder.length + 1))) {
+			problems.push({
+				file,
+				detail: `is in no case: a case is ${languagesFolder}/<language>/<case>/, with an ${expectedName}, a source/head/ and maybe a source/base/`,
+			});
+		}
+	}
 	const cases = new Map<string, CaseFiles>();
 	for (const file of files) {
 		if (file.endsWith(`/${manifestName}`)) {
@@ -110,7 +126,6 @@ function layout(files: Array<string>) {
 			});
 		}
 	}
-	const problems: Array<Problem> = [];
 	for (const file of files) {
 		if (file === readme) {
 			continue;

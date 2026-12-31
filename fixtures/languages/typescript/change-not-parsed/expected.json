@@ -1,0 +1,29 @@
+{
+	"about": "The source can't be parsed any more, so nobody can say its import is gone.",
+	"files": {
+		"a.ts": {
+			"syntax": "unavailable: The adapter \"typescript\" failed on this file.",
+			"semantics": "unavailable: The adapter \"typescript\" failed on this file."
+		},
+		"b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "partial: 1 file couldn't be read.",
+			"semantics": "partial: 1 file couldn't be read, so there may be more imports."
+		}
+	},
+	"change": [
+		{
+			"from": "a.ts",
+			"kind": "imports",
+			"to": "b.ts",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}
