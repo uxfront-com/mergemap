@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { inspect } from "node:util";
 
@@ -36,6 +37,22 @@ export function endWithReader(): void {
 
 /** Whether there is a person to ask. */
 export const canAsk = (): boolean => process.stdin.isTTY && process.stdout.isTTY;
+
+/** Asks a yes or no question. Anything but a yes is a no. Fails once the signal is aborted. */
+export async function askYesNo(question: string, signal: AbortSignal): Promise<boolean> {
+	const lines = createInterface({ input: process.stdin, terminal: false });
+	process.stdout.write(`${printable(question)} [y/N] `);
+	try {
+		// The input can end without a line, like after Ctrl+D.
+		const line = await Promise.race([
+			once(lines, "line").then(([text]) => String(text)),
+			once(lines, "close", { signal }).then(() => ""),
+		]);
+		return /^\s*y(es)?\s*$/i.test(line);
+	} finally {
+		lines.close();
+	}
+}
 
 /** Asks for a number from 1 to `last`, again until it gets one. Nothing once the input ends. */
 export async function askNumber(question: string, last: number): Promise<number | undefined> {

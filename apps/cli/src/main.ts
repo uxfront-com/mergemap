@@ -1,11 +1,11 @@
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { SnapshotManifest } from "@mergemap/contracts";
 import { openRepository } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { openDraft } from "@mergemap/snapshot";
 import type { SnapshotDraft } from "@mergemap/snapshot";
-import { openStore } from "@mergemap/sqlite";
 import type { LocalStore } from "@mergemap/sqlite";
 
 import { analyzeDraft } from "./analysis";
@@ -14,13 +14,17 @@ import { openBrowser } from "./browser";
 import { dataFolder } from "./data-folder";
 import { aborted, INTERRUPTED, takeSignals } from "./ending";
 import { messageOf } from "./error";
-import { LOCAL, localHost } from "./local-host";
-import { readOptions } from "./options";
+import { findKeychain } from "./keychain";
+import { localHost } from "./local-host";
+import { readCommand } from "./options";
 import type { Options } from "./options";
 import { chooseComparison, shortCommit } from "./revisions";
 import type { ChosenComparison } from "./revisions";
 import { serve } from "./server";
-import { complain, endWithReader, say } from "./terminal";
+import { openCurrentStore } from "./session";
+import { signIn } from "./sign-in";
+import { signOut } from "./sign-out";
+import { askYesNo, canAsk, complain, endWithReader, say } from "./terminal";
 import { startTimes } from "./times";
 import type { Times } from "./times";
 
@@ -32,20 +36,20 @@ const notPushed = "This head isn't on any remote-tracking branch, so it isn't pu
 /** Where the build puts the review app, beside this file. */
 const appFolder = join(import.meta.dirname, "web");
 
-async function openLocalStore(): Promise<LocalStore> {
+async function openStoreHere(options?: { alone: boolean }) {
 	const timer = setTimeout(
 		() => say("Another Mergemap is using the store. Waiting for it to finish."),
 		QUIET_WAIT_MS,
 	);
 	try {
-		return await openStore({ directory: dataFolder(), accountId: LOCAL, workspaceId: LOCAL });
+		return await openCurrentStore(dataFolder(), say, options);
 	} finally {
 		clearTimeout(timer);
 	}
 }
 
 async function clearCache(): Promise<number> {
-	const store = await openLocalStore();
+	const { store } = await openStoreHere();
 	try {
 		await store.snapshots.clear();
 	} finally {
@@ -150,7 +154,10 @@ async function review(options: Options): Promise<number> {
 		return 0;
 	}
 
-	const store = await openLocalStore();
+	const { store, session } = await openStoreHere();
+	if (session !== undefined) {
+		say(`Signed in as ${session.name}.`);
+	}
 	const signal = takeSignals();
 	try {
 		const made = await Promise.race([
@@ -186,9 +193,38 @@ async function review(options: Options): Promise<number> {
 	}
 }
 
+/** What signing in and out both need from this machine. */
+function accountTools() {
+	const signal = takeSignals();
+	return {
+		directory: dataFolder(),
+		findKeychain: () => findKeychain(say),
+		ask: canAsk() ? (question: string) => askYesNo(question, signal) : undefined,
+		say,
+		now: Date.now,
+		signal,
+	};
+}
+
 async function run(): Promise<number> {
-	const options = readOptions(process.argv.slice(2));
-	return options.clearCache ? clearCache() : review(options);
+	const command = readCommand(process.argv.slice(2));
+	switch (command.name) {
+		case "sign-in":
+			return signIn({
+				...accountTools(),
+				address: process.env.MERGEMAP_SERVICE,
+				open: command.open ? (page) => openBrowser(page) : undefined,
+				wait: (ms, signal) => sleep(ms, undefined, { signal }),
+			});
+		case "sign-out":
+			return signOut({
+				...accountTools(),
+				discardUnsent: command.discardUnsent,
+				openStore: () => openStoreHere({ alone: true }),
+			});
+		case "review":
+			return command.options.clearCache ? clearCache() : review(command.options);
+	}
 }
 
 endWithReader();

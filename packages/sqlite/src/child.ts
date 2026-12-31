@@ -1,7 +1,9 @@
+import fs from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 
-import { openStore } from "./store";
-import { addMark, locationIn, manifestOf } from "./test-support";
+import { moveStore, openStore } from "./store";
+import { addMark, locationIn, manifestOf, movedLocationIn } from "./test-support";
 
 const killSelf = (): void => {
 	process.kill(process.pid, "SIGKILL");
@@ -36,6 +38,18 @@ export const tasks = {
 			await addMark(store.marks, `op_${name}_${index}`, { file: `${name}_${index}` });
 		}
 		await store.close();
+	},
+	/** Moves a store, and is killed just before or just after its folder is renamed. */
+	async dieMoving(directory: string, moment: string) {
+		const { renameSync } = fs;
+		fs.renameSync = (from, to) => {
+			if (moment === "after") {
+				renameSync(from, to);
+			}
+			killSelf();
+		};
+		syncBuiltinESMExports();
+		await moveStore(locationIn(directory), movedLocationIn(directory));
 	},
 	/** Sets a file's version to 9, and is killed with that only in its `-wal`. */
 	async raiseVersionAndDie(path: string) {

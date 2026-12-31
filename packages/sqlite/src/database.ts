@@ -32,6 +32,8 @@ export type Database = DatabaseSync;
 export interface FileSetup {
 	/** The pragmas that say what a commit survives. */
 	settings: string;
+	/** Whether to keep every other connection out while the file is open. */
+	alone?: boolean;
 	/** What brings the file from each version to the next. Its length is the latest version. */
 	migrations: Array<string>;
 }
@@ -64,7 +66,7 @@ export const isDamage = (error: unknown): boolean =>
 async function retry<T>(
 	attempt: () => T,
 	passes: (error: unknown) => boolean,
-	givenUp?: (error: unknown) => Error,
+	givenUp?: (error: unknown) => Error | undefined,
 ): Promise<T> {
 	const deadline = performance.now() + PATIENCE_MS;
 	for (;;) {
@@ -82,22 +84,20 @@ async function retry<T>(
 	}
 }
 
-/** Runs `attempt` once no other connection is in its way. */
-const whenFree = <T>(
+const stillInUse = (
 	path: string,
-	attempt: () => T,
+	cause: unknown,
 	consequence = "Nothing was changed.",
-): Promise<T> =>
-	retry(
-		attempt,
-		isBusy,
-		(cause) =>
-			new StoreError(
-				"busy",
-				`${path} was in use for more than ${PATIENCE_MS / 1000} seconds. ${consequence}`,
-				{ cause },
-			),
+): StoreError =>
+	new StoreError(
+		"busy",
+		`${path} was in use for more than ${PATIENCE_MS / 1000} seconds. ${consequence}`,
+		{ cause },
 	);
+
+/** Runs `attempt` once no other connection is in its way. */
+const whenFree = <T>(path: string, attempt: () => T, consequence?: string): Promise<T> =>
+	retry(attempt, isBusy, (cause) => stillInUse(path, cause, consequence));
 
 const hasCode = (error: unknown, code: string): boolean =>
 	error instanceof Error && "code" in error && error.code === code;
@@ -212,6 +212,8 @@ export async function checkVersion(path: string, setup: FileSetup): Promise<void
 			isBusy(error) ||
 			codeOf(error) === SQLITE_READONLY_RECOVERY ||
 			primaryCodeOf(error) === SQLITE_CANTOPEN,
+		// A connection that has the file alone keeps every other one out for as long as it's open.
+		(error) => (isBusy(error) ? stillInUse(path, error) : undefined),
 	);
 	refuseNewer(path, version, setup);
 }
@@ -238,7 +240,9 @@ export class DatabaseFile {
 		const file = new DatabaseFile(path);
 		try {
 			await file.run((database) => {
-				database.exec(`PRAGMA journal_mode = WAL; ${setup.settings}`);
+				// SQLite takes the file for itself only when the mode is set before its first read.
+				const mode = setup.alone ? "PRAGMA locking_mode = EXCLUSIVE; " : "";
+				database.exec(`${mode}PRAGMA journal_mode = WAL; ${setup.settings}`);
 				const result = database.prepare("PRAGMA quick_check(1)").get()?.quick_check;
 				if (result !== "ok") {
 					throw failure(SQLITE_CORRUPT, `${path} is damaged: ${result}`);
