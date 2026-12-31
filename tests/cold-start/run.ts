@@ -39,6 +39,8 @@ import { changedPaths, checkOut, patchRows, renames } from "./source";
 const RUN_LIMIT_MS = 180_000;
 /** How long the command may take to end once it's told to. */
 const END_LIMIT_MS = 10_000;
+/** How long a recorded run shows the useful view and the page it ends on, so a person can see them. */
+const SHOWN_MS = 2000;
 const HOSTS_HOOK = join(import.meta.dirname, "hosts.mjs");
 const VIEWPORT = { width: 1440, height: 900 };
 
@@ -437,11 +439,14 @@ export async function playRun(stage: Stage, number: number, video?: string): Pro
 			}),
 		);
 
+		const show = () => (video === undefined ? undefined : sleep(SHOWN_MS));
+		await show();
 		const devtools = await context.newCDPSession(page);
 		const { product } = await devtools.send("Browser.getVersion");
 		played.browser = `${product.replace("/", " ")}, headless`;
 
 		const first = await checkPage(page, manifest, { source, pinned }, run);
+		await show();
 		run.sharedMs = await shared;
 		run.access = await askForReview(stage, project, first);
 		run.failures.push(...accessProblems(run.access));
