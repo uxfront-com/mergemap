@@ -9,3 +9,5 @@ dist/
 .nuxt/
 test-results/
 playwright-report/
+# The cold start's results, and the repositories it fetched.
+.cold-start/
