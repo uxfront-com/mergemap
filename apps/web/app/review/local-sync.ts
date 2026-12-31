@@ -7,7 +7,7 @@ import { isRefusedAs } from "./answered";
 import type { LocalSync } from "./local-routes";
 import type { Review, ReviewSync, SyncItem } from "./provider";
 
-/** How long the page waits before it asks again about what's pending. */
+/** How long the page waits before it asks again about what the command still sends. */
 const POLL_MS = 5000;
 
 const secret = (what: string): string =>
@@ -31,12 +31,17 @@ const reasonTexts: Record<Reason, string> = {
 	"unusable-id": unusable,
 	"file-not-in-snapshot": "It's about a file that this review doesn't have.",
 	"newer-snapshot": "Mergemap has a newer revision of this review. Run mergemap again.",
-	conflict: "Another run was sending this review at the same time. Run mergemap again.",
+	conflict:
+		"Another Mergemap is sending this review at the same time. This one tries again by itself.",
 	"no-access": "Your account can't reach this review on Mergemap.",
 	refused: "Mergemap refused it.",
 	"marks-only": "These marks were saved in a way that can't be sent.",
 	unreadable: "It can't be read on this machine anymore.",
 };
+
+/** Whether the command still tries to send it. After a conflict it does, though the item failed. */
+const isUnsettled = ({ state, reason }: LocalSync["items"][number]): boolean =>
+	state === "pending" || reason === "conflict";
 
 /** What tells whether someone looks at the page. */
 export interface Watched {
@@ -134,7 +139,7 @@ export function localSync(asks: Asks, page: Watched) {
 			}
 		}
 		isAsking = false;
-		if (standing.value?.items.some(({ state }) => state === "pending")) {
+		if (standing.value?.items.some(isUnsettled)) {
 			timer = setTimeout(() => page.isVisible() && ask(), POLL_MS);
 		}
 	}

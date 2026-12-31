@@ -276,8 +276,8 @@ watch(
 							<UiButton label="Sign in" @click="signIn" />
 						</template>
 						<template v-else>
-							You aren't signed in to Mergemap, so your work waits on this machine. Run
-							<code>mergemap sign-in</code>.
+							Your sign-in to Mergemap has ended, so your work waits on this machine. Run
+							<code>mergemap</code> again to renew it.
 						</template>
 					</p>
 					<p v-if="sync.isBehind" role="alert">

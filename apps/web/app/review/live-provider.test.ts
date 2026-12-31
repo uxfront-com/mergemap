@@ -620,6 +620,27 @@ test("C21 the page asks when someone comes back to it, and not while nobody look
 	}
 });
 
+test("C21 a report that another command sends too is asked about until it's settled", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		const report = { kind: "snapshot", id: "snap_1" } as const;
+		const { command, items, asked } = await syncedPage([
+			{ ...report, state: "failed", reason: "conflict" },
+		]);
+		expect(items()).toMatchObject([
+			{ state: "failed", reason: expect.stringContaining("tries again by itself") },
+		]);
+		const before = asked();
+		command.setSync(() => ({ ...shares, items: [{ ...report, state: "synced" }] }));
+		await vi.advanceTimersByTimeAsync(5100);
+		await vi.waitFor(() => expect(items()).toEqual([]));
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(asked()).toBe(before + 1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 test("C21 a question that fails keeps what was pending, and is asked again", async () => {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 	try {

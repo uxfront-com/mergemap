@@ -526,11 +526,14 @@ test("C21 each action and the report show the state that the command gives", asy
 	await expect(dialog.getByRole("button", { name: /Try again|Discard/ })).toHaveCount(0);
 });
 
-test("C21 work that waits for a sign-in says which command to run", async ({ page }) => {
+test("C21 work that waits for a sign-in says to run the command again", async ({ page }) => {
 	const { command } = await serve(page);
 	command.setSync(() => ({ ...shares, signInNeeded: true }));
 	await page.goto(changes);
-	await expect(alert(page, "aren't signed in to Mergemap")).toContainText("mergemap sign-in");
+	// The run has stopped sending, so a sign-in on its own wouldn't send the work.
+	await expect(alert(page, "Your sign-in to Mergemap has ended")).toContainText(
+		"Run mergemap again to renew it.",
+	);
 	await expect(button(page, "Sign in")).toHaveCount(0);
 });
 
