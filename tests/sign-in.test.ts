@@ -109,7 +109,7 @@ async function review({ folder }: TestRepository, setup: Setup = {}) {
 	const read = async (): Promise<ReviewAnswer> => JSON.parse((await session.call(path)).text);
 	const { manifest } = await read();
 	const [file] = manifest.files;
-	const anchorOf = `/api/v1/snapshots/${manifest.snapshotId}/files/${file?.fileId}/anchor?side=new&line=1`;
+	const anchorOf = `/api/v1/snapshots/${manifest.snapshotId}/files/${file?.fileId}/anchor?review=${session.reviewId}&side=new&line=1`;
 	return {
 		command,
 		session,

@@ -302,8 +302,8 @@ test("C5: uncommitted work is in no answer", { timeout: TIME_LIMIT }, async () =
 	const files = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}`;
 	for (const path of [
 		`/api/v1/reviews/${session.reviewId}`,
-		`${files}/patch`,
-		`${files}/anchor?side=new&line=1`,
+		`${files}/patch?review=${session.reviewId}`,
+		`${files}/anchor?review=${session.reviewId}&side=new&line=1`,
 	]) {
 		const { status, text } = await session.call(path);
 		expect(status, path).toBe(200);
@@ -394,7 +394,7 @@ test("C6: a full run runs nothing of the repository's", { timeout: TIME_LIMIT },
 	const session = await enter(link);
 	const { manifest } = await reviewOf(session);
 	for (const { fileId } of manifest.files) {
-		const patch = `/api/v1/snapshots/${manifest.snapshotId}/files/${fileId}/patch`;
+		const patch = `/api/v1/snapshots/${manifest.snapshotId}/files/${fileId}/patch?review=${session.reviewId}`;
 		expect((await session.call(patch)).status).toBe(200);
 	}
 	if (process.platform !== "darwin") {
@@ -437,7 +437,7 @@ test.each([
 		expect(notices).toEqual([expect.stringMatching(reason), earlier]);
 		const { manifest } = await reviewOf(later);
 		expect(manifest).toEqual(saved.manifest);
-		const patch = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}/patch`;
+		const patch = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}/patch?review=${later.reviewId}`;
 		expect((await later.call(patch)).text).toContain("export const a = 2;");
 	},
 );
@@ -577,24 +577,30 @@ test(
 		const { manifest } = await reviewOf(session);
 		const [file] = manifest.files;
 		const files = `/api/v1/snapshots/${manifest.snapshotId}/files`;
+		const through = `?review=${session.reviewId}`;
 		const unknown = await session.call("/api/v1/reviews/rev_x");
 		expect(expectError(unknown, "not_found")).toBe(404);
 
 		for (const path of [
 			`/api/v1/reviews/${elsewhere.reviewId}`,
 			`/api/v1/reviews/${elsewhere.reviewId}/events?after=0`,
-			`/api/v1/snapshots/${hidden.snapshotId}/files/${hidden.files[0]?.fileId}/patch`,
-			`/api/v1/snapshots/${hidden.snapshotId}/files/${hidden.files[0]?.fileId}/anchor`,
+			...[session, elsewhere].flatMap(({ reviewId }) =>
+				["patch", "anchor"].map(
+					(part) =>
+						`/api/v1/snapshots/${hidden.snapshotId}/files/${hidden.files[0]?.fileId}/${part}?review=${reviewId}`,
+				),
+			),
+			`${files}/${file?.fileId}/patch?review=${elsewhere.reviewId}`,
 			`/api/local/reviews/${elsewhere.reviewId}/drafts`,
 			"/api/v1/reviews/x/../../../nothing",
 			"/api/v1/reviews/..%2F..%2Fetc%2Fpasswd",
 			"/api/v1/reviews/%2e%2e/%2e%2e/etc/passwd",
-			`${files}/../../../package.json/patch`,
-			`${files}/..%2f..%2fpackage.json/patch`,
-			`${files}/%2e%2e%2fpackage.json/patch`,
-			`${files}/..%5cpackage.json/patch`,
-			`${files}/src%2Fa.ts/patch`,
-			`${files}/${file?.newBlob}/patch`,
+			`${files}/../../../package.json/patch${through}`,
+			`${files}/..%2f..%2fpackage.json/patch${through}`,
+			`${files}/%2e%2e%2fpackage.json/patch${through}`,
+			`${files}/..%5cpackage.json/patch${through}`,
+			`${files}/src%2Fa.ts/patch${through}`,
+			`${files}/${file?.newBlob}/patch${through}`,
 			"/api/v1",
 			"/api",
 			"/api/v2/reviews",
@@ -621,7 +627,7 @@ test("C13: a draft or a milestone that isn't one is refused", { timeout: TIME_LI
 	const session = await enter(await start(checkout).link());
 	const { manifest } = await reviewOf(session);
 	const drafts = `/api/local/reviews/${session.reviewId}/drafts`;
-	const anchorPath = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}/anchor?side=new&line=1`;
+	const anchorPath = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}/anchor?review=${session.reviewId}&side=new&line=1`;
 	const anchor = JSON.parse((await session.call(anchorPath)).text);
 	const refused = [
 		undefined,
@@ -811,7 +817,9 @@ test(
 		const { manifest } = await reviewOf(session);
 		const drafts = `/api/local/reviews/${session.reviewId}/drafts`;
 		const file = `/api/v1/snapshots/${manifest.snapshotId}/files/${manifest.files[0]?.fileId}`;
-		const anchor = JSON.parse((await session.call(`${file}/anchor?side=new&line=1`)).text);
+		const anchor = JSON.parse(
+			(await session.call(`${file}/anchor?review=${session.reviewId}&side=new&line=1`)).text,
+		);
 		expect((await session.call(drafts, "PUT", { anchor, body: "a" })).status).toBe(204);
 		const [log = ""] = globSync("*/log.sqlite", { cwd: data });
 		const other = new DatabaseSync(join(data, log));

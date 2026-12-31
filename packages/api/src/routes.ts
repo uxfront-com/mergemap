@@ -8,6 +8,7 @@ import { bodyLimit } from "hono/body-limit";
 
 import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
 import { applyEvent } from "./events";
+import type { Outcome } from "./events";
 import type { ReviewHost } from "./host";
 
 /** The largest body of a request. A comment is the longest thing a reviewer sends. */
@@ -26,13 +27,12 @@ const invalid = (c: Context, message: string): Response =>
 const notFound = (c: Context): Response =>
 	answerError(c, 404, { code: "not_found", message: "Nothing was found here." });
 
-/** The body as an event request, or nothing when it isn't one. */
-async function readRequest(c: Context): Promise<ReviewEventRequest | undefined> {
-	const [mediaType] = (c.req.header("content-type") ?? "").split(";");
+/** A body as an event request, or nothing when it isn't one. */
+function requestIn(text: string, contentType = ""): ReviewEventRequest | undefined {
+	const [mediaType] = contentType.split(";");
 	if (mediaType?.trim().toLowerCase() !== "application/json") {
 		return undefined;
 	}
-	const text = await c.req.text();
 	let document: unknown;
 	try {
 		document = JSON.parse(text);
@@ -43,6 +43,9 @@ async function readRequest(c: Context): Promise<ReviewEventRequest | undefined> 
 	const result = validate("review-event-request", document);
 	return result.ok ? result.value : undefined;
 }
+
+/** What a query without a review is told, for a snapshot is read only through one. */
+const noReview = "The review the snapshot is read through has to be in “review”.";
 
 /** The line a query asks for, nothing when it asks for none, or `invalid`. */
 function lineOf(
@@ -80,6 +83,11 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 				found,
 				supported,
 			});
+		}
+		if ("getResponse" in error) {
+			// Made on the context, so it keeps the headers a program in front of the routes has set.
+			const response = error.getResponse();
+			return c.newResponse(response.body, response);
 		}
 		host.report(error);
 		const message = "Something went wrong. Try again.";
@@ -132,16 +140,17 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 		if (after === undefined || !/^\d+$/.test(after)) {
 			return invalid(c, "The cursor in “after” has to be a whole number.");
 		}
-		const held = await host.review(c.get("viewer"), c.req.param("reviewId"));
-		if (held === undefined) {
+		// Past this a number isn't exact, and a host's storage may refuse it.
+		const sequence = Math.min(Number(after), Number.MAX_SAFE_INTEGER);
+		const answer = await host.events(c.get("viewer"), c.req.param("reviewId"), sequence);
+		if (answer === undefined) {
 			return notFound(c);
 		}
-		const cursor = held.events.at(-1)?.sequence ?? 0;
-		if (Number(after) > cursor) {
+		const { events, cursor } = answer;
+		if (sequence > cursor) {
 			const message = "That cursor is after the review's last event. Read the review again.";
 			return answerError(c, 410, { code: "cursor_expired", message });
 		}
-		const events = held.events.filter(({ sequence }) => sequence > Number(after));
 		return c.json({ events, cursor } satisfies EventsAnswer);
 	});
 
@@ -153,16 +162,19 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 				answerError(c, 413, { code: "invalid_request", message: "The request is too large." }),
 		}),
 		async (c) => {
-			const request = await readRequest(c);
-			if (request === undefined) {
-				return invalid(c, "The body has to be a review event request, as application/json.");
-			}
+			const text = await c.req.text();
 			const viewer = c.get("viewer");
 			const reviewId = c.req.param("reviewId");
 			const session = { reviewId, actorId: viewer.id, at: new Date().toISOString() };
-			const outcome = await host.transaction(viewer, reviewId, (held) =>
-				applyEvent(request, session, held),
-			);
+			// The host decides on access first, so a bad body never tells that a review is there.
+			const outcome = await host.transaction(viewer, reviewId, async (held): Promise<Outcome> => {
+				const request = requestIn(text, c.req.header("content-type"));
+				if (request === undefined) {
+					const message = "The body has to be a review event request, as application/json.";
+					return { ok: false, code: "invalid_request", message };
+				}
+				return applyEvent(request, session, held);
+			});
 			if (outcome === undefined) {
 				return notFound(c);
 			}
@@ -176,7 +188,11 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 	);
 
 	app.get("/snapshots/:snapshotId/files/:fileId/patch", async (c) => {
-		const held = await host.snapshot(c.get("viewer"), c.req.param("snapshotId"));
+		const reviewId = c.req.query("review");
+		if (!reviewId) {
+			return invalid(c, noReview);
+		}
+		const held = await host.snapshot(c.get("viewer"), reviewId, c.req.param("snapshotId"));
 		const fileId = c.req.param("fileId");
 		const file = held?.manifest.files.find((changed) => changed.fileId === fileId);
 		if (held === undefined || file === undefined) {
@@ -194,11 +210,15 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 	});
 
 	app.get("/snapshots/:snapshotId/files/:fileId/anchor", async (c) => {
+		const reviewId = c.req.query("review");
+		if (!reviewId) {
+			return invalid(c, noReview);
+		}
 		const line = lineOf(c.req.query("side"), c.req.query("line"));
 		if (line === "invalid") {
 			return invalid(c, "A line needs “side”, as old or new, and “line”, from 1.");
 		}
-		const held = await host.snapshot(c.get("viewer"), c.req.param("snapshotId"));
+		const held = await host.snapshot(c.get("viewer"), reviewId, c.req.param("snapshotId"));
 		if (held === undefined) {
 			return notFound(c);
 		}

@@ -1,12 +1,14 @@
-import type { ReviewEventRequest } from "@mergemap/contracts";
+import type { PullRequest, ReviewEventRequest } from "@mergemap/contracts";
 import { Hono } from "hono";
-import { expect, test } from "vitest";
+import { HTTPException } from "hono/http-exception";
+import { describe, expect, test } from "vitest";
 
+import type { ReviewAnswer } from "./answers";
 import { hostCases, sharedHostCases } from "./host-cases";
-import { madeUpReview } from "./made-up-review";
+import { madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { headersOf, memoryHost } from "./memory-host";
-import type { MemoryReview } from "./memory-host";
+import type { MemoryReview, MemoryUser } from "./memory-host";
 import { reviewRoutes } from "./routes";
 
 const reviewer = { id: "user_1", headers: headersOf("user_1") };
@@ -16,6 +18,7 @@ async function setup(review: MadeUpReview, viewerIds?: MemoryReview["viewerIds"]
 	const host = memoryHost([{ ...review, viewerIds }]);
 	return {
 		host,
+		reviewId: review.reviewId,
 		reviewer,
 		other,
 		move: async (manifest: MemoryReview["manifest"]) => host.move(review.reviewId, manifest),
@@ -25,6 +28,29 @@ async function setup(review: MadeUpReview, viewerIds?: MemoryReview["viewerIds"]
 hostCases((review) => setup(review));
 sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["user_1"]));
 
+describe("C18 a review under the host's own ID, behind what a program puts in front", () => {
+	hostCases<MemoryUser>(async (review) => {
+		const opened = await setup({ ...review, reviewId: "team/rev 7" });
+		/** Who called, as only the program in front of the routes knows. */
+		const callers = new WeakMap<Request, MemoryUser>();
+		const { host } = opened;
+		return {
+			...opened,
+			host: { ...host, viewer: async (context) => callers.get(context.req.raw) },
+			serve: (served) =>
+				new Hono()
+					.use(async (c, next) => {
+						const user = await host.viewer(c);
+						if (user !== undefined) {
+							callers.set(c.req.raw, user);
+						}
+						await next();
+					})
+					.route("/api/v1", reviewRoutes(served)),
+		};
+	});
+});
+
 test("C9: a request with no session is refused on every route, before its body is read", async () => {
 	const app = new Hono().route("/api/v1", reviewRoutes(memoryHost([await madeUpReview()])));
 	const large = { method: "POST", body: "x".repeat(300 * 1024) };
@@ -33,8 +59,9 @@ test("C9: a request with no session is refused on every route, before its body i
 		["/reviews/rev_x", {}],
 		["/reviews/rev_1/events?after=0", {}],
 		["/reviews/rev_1/events", large],
+		["/snapshots/snap_1/files/file_changed/patch?review=rev_1", {}],
 		["/snapshots/snap_1/files/file_changed/patch", {}],
-		["/snapshots/snap_1/files/file_changed/anchor", {}],
+		["/snapshots/snap_1/files/file_changed/anchor?review=rev_1", {}],
 		["/nothing", {}],
 	] as const) {
 		for (const user of [[], [["x-user", "someone"]]] satisfies Array<Array<[string, string]>>) {
@@ -109,4 +136,77 @@ test("C12: an operation ID used on another review is a conflict there", async ()
 
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "conflict" });
+});
+
+test("C17 a review answers the pull request, the checks and the commits its host gives", async () => {
+	const host = memoryHost([await madeUpReview()]);
+	const pullRequest: PullRequest = {
+		id: "pr_7",
+		number: 7,
+		title: "Retry three times",
+		intent: "",
+		author: "mira",
+		openedAt: "2026-01-02T09:00:00Z",
+		commitsUrl: "https://example.com/pull/7/commits",
+	};
+	for (const given of [
+		{ checks: null, commits: null },
+		{ pullRequest, checks: null, commits: [] },
+		{ pullRequest, checks: [], commits: null },
+	]) {
+		const app = new Hono().route(
+			"/api/v1",
+			reviewRoutes({
+				...host,
+				async review(viewer, reviewId) {
+					const held = await host.review(viewer, reviewId);
+					return held && { ...held, ...given };
+				},
+			}),
+		);
+		const response = await app.request("/api/v1/reviews/rev_1", { headers: reviewer.headers });
+		const { checks, commits, pullRequest: answered }: ReviewAnswer = await response.json();
+		expect({ checks, commits, pullRequest: answered }).toEqual(given);
+	}
+});
+
+test("C18 a snapshot of one review isn't read through another, and an earlier one still is", async () => {
+	const [first, second] = [await madeUpReview("rev_1"), await madeUpReview("rev_2")];
+	const host = memoryHost([first, { ...second, manifest: movedOn(second) }]);
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const statusOf = async (snapshotId: string, reviewId: string) => {
+		const path = `/api/v1/snapshots/${snapshotId}/files/file_changed/patch?review=${reviewId}`;
+		return (await app.request(path, { headers: reviewer.headers })).status;
+	};
+
+	expect(await statusOf("snap_1", "rev_1")).toBe(200);
+	expect(await statusOf("snap_2", "rev_2")).toBe(200);
+	expect(await statusOf("snap_2", "rev_1")).toBe(404);
+	expect(await statusOf("snap_1", "rev_2")).toBe(404);
+	host.move("rev_1", movedOn(first));
+	expect(await statusOf("snap_1", "rev_1")).toBe(200);
+});
+
+test("C18 a host that asks to sign in again is heard before any route", async () => {
+	const host = memoryHost([await madeUpReview()]);
+	const refusal = { code: "unauthenticated", message: "Sign in again." };
+	const refusing = {
+		...host,
+		viewer: async () => {
+			throw new HTTPException(401, { res: Response.json(refusal) });
+		},
+	};
+	const app = new Hono()
+		.use((c, next) => {
+			c.header("x-request-id", "request_1");
+			return next();
+		})
+		.route("/api/v1", reviewRoutes(refusing));
+
+	const response = await app.request("/api/v1/reviews/rev_1");
+
+	expect(response.status).toBe(401);
+	expect(await response.json()).toEqual(refusal);
+	expect(response.headers.get("x-request-id")).toBe("request_1");
+	expect(host.reported).toEqual([]);
 });

@@ -108,18 +108,26 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				events: eventsOn(events, reviewId),
 			};
 		},
-		async snapshot(viewer, snapshotId) {
-			const review = [...held.values()].find(
-				({ reviewId, snapshots }) =>
-					snapshots.has(snapshotId) && seenBy(viewer, reviewId) !== undefined,
-			);
-			return (
-				review && {
-					manifest: readSnapshotManifest(review.snapshots.get(snapshotId)),
-					patch: async (fileId) => review.patches.find((patch) => patch.fileId === fileId),
-					text: async (blob) => review.texts[blob],
-				}
-			);
+		async events(viewer, reviewId, after) {
+			if (seenBy(viewer, reviewId) === undefined) {
+				return undefined;
+			}
+			const all = eventsOn(events, reviewId);
+			return {
+				events: all.filter(({ sequence }) => sequence > after),
+				cursor: all.at(-1)?.sequence ?? 0,
+			};
+		},
+		async snapshot(viewer, reviewId, snapshotId) {
+			const review = seenBy(viewer, reviewId);
+			if (!review?.snapshots.has(snapshotId)) {
+				return undefined;
+			}
+			return {
+				manifest: readSnapshotManifest(review.snapshots.get(snapshotId)),
+				patch: async (fileId) => review.patches.find((patch) => patch.fileId === fileId),
+				text: async (blob) => review.texts[blob],
+			};
 		},
 		transaction(viewer, reviewId, work) {
 			const run = async () => {

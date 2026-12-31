@@ -57,7 +57,7 @@ export function localHost(
 				...done,
 				manifest,
 				title,
-				checks: [],
+				checks: null,
 				commits: null,
 				evidence: [],
 				behaviorChanges: [],
@@ -65,8 +65,18 @@ export function localHost(
 				paths: [],
 			};
 		},
-		async snapshot(_viewer, id) {
-			if (id !== snapshotId) {
+		async events(_viewer, id, after) {
+			if (id !== reviewId) {
+				return undefined;
+			}
+			const events = await store.reviews.transaction(reviewId, async (held) => held.events);
+			return {
+				events: events.filter(({ sequence }) => sequence > after),
+				cursor: events.at(-1)?.sequence ?? 0,
+			};
+		},
+		async snapshot(_viewer, id, askedId) {
+			if (id !== reviewId || askedId !== snapshotId) {
 				return undefined;
 			}
 			return {

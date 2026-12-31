@@ -8,6 +8,7 @@ import type {
 } from "@mergemap/contracts";
 import { checkAnchor } from "@mergemap/review";
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { expect, test } from "vitest";
 
 import type { EventAnswer, EventsAnswer, ReviewAnswer } from "./answers";
@@ -22,9 +23,20 @@ export interface HostCaller {
 	headers: Record<string, string>;
 }
 
+/** What a request goes to. A Hono app fits it. */
+type Served = Pick<Hono, "request">;
+
 /** A host that holds one made-up review, with nothing done on it yet. */
 export interface HostSetup<V extends { id: string }> {
 	host: ReviewHost<V>;
+	/** The ID the host holds the review under. */
+	reviewId: string;
+	/**
+	 * The app that serves a host's routes under `/api/v1`, for a program that puts more in front of
+	 * them. It takes the host, since a case may replace some of its calls. By default, the routes
+	 * alone.
+	 */
+	serve?(host: ReviewHost<V>): Served;
 	/** Someone who may see the review. */
 	reviewer: HostCaller;
 	/** Makes another snapshot the review's current one. */
@@ -64,12 +76,21 @@ const requestOf = (
 const decide = (body: string): string =>
 	JSON.stringify(requestOf("op_1", { kind: "decide", decision: "comment", body }));
 
-/** Calls a host's routes as one person. */
-function callerOf<V extends { id: string }>(host: ReviewHost<V>, { headers }: HostCaller) {
-	const app = new Hono().route("/api/v1", reviewRoutes(host));
+const served = <V extends { id: string }>(host: ReviewHost<V>): Served =>
+	new Hono().route("/api/v1", reviewRoutes(host));
+
+const pathOf = (reviewId: string) => `/reviews/${encodeURIComponent(reviewId)}`;
+
+/** Calls the routes a host is served by as one person, on the review it holds. */
+function callerOf<V extends { id: string }>(
+	{ reviewId, serve = served }: Pick<HostSetup<V>, "reviewId" | "serve">,
+	host: ReviewHost<V>,
+	{ headers }: HostCaller,
+) {
+	const app = serve(host);
 	const get = async (path: string) => app.request(`/api/v1${path}`, { headers });
-	const post = async (body: string, init: Record<string, string> = {}, reviewId = "rev_1") =>
-		app.request(`/api/v1/reviews/${reviewId}/events`, {
+	const post = async (body: string, init: Record<string, string> = {}, id = reviewId) =>
+		app.request(`/api/v1${pathOf(id)}/events`, {
 			method: "POST",
 			headers: { "content-type": "application/json", ...headers, ...init },
 			body,
@@ -80,6 +101,13 @@ function callerOf<V extends { id: string }>(host: ReviewHost<V>, { headers }: Ho
 		expect(response.status, path).toBe(200);
 		return response.json();
 	};
+	/** Asks for a part of a file as its path has it, read through a review. */
+	const getOf =
+		(part: "patch" | "anchor") =>
+		async (fileId: string, { line = "", snapshotId = "snap_1", through = reviewId } = {}) =>
+			get(
+				`/snapshots/${snapshotId}/files/${fileId}/${part}?review=${encodeURIComponent(through)}${line}`,
+			);
 	return {
 		get,
 		post,
@@ -90,8 +118,21 @@ function callerOf<V extends { id: string }>(host: ReviewHost<V>, { headers }: Ho
 			expect(response.status, JSON.stringify(request)).toBe(201);
 			return response.json();
 		},
-		review: () => read<ReviewAnswer>("/reviews/rev_1"),
-		events: (after = 0) => read<EventsAnswer>(`/reviews/rev_1/events?after=${after}`),
+		review: () => read<ReviewAnswer>(pathOf(reviewId)),
+		events: (after = 0) => read<EventsAnswer>(`${pathOf(reviewId)}/events?after=${after}`),
+		getEvents: (query: string, id = reviewId) => get(`${pathOf(id)}/events${query}`),
+		getPatch: getOf("patch"),
+		/** `line` is the rest of the query, like `&side=new&line=1`. */
+		getAnchor: getOf("anchor"),
+		/** Each route once. */
+		everyRoute: () =>
+			Promise.all([
+				get(pathOf(reviewId)),
+				get(`${pathOf(reviewId)}/events?after=0`),
+				getOf("patch")(files.changed),
+				getOf("anchor")(files.changed),
+				send(requestOf("op_every", markChanged)),
+			]),
 	};
 }
 
@@ -118,38 +159,28 @@ const withCalls = <V extends { id: string }>(
 ): ReviewHost<V> => ({
 	viewer: (context) => host.viewer(context),
 	review: (viewer, reviewId) => host.review(viewer, reviewId),
-	snapshot: (viewer, snapshotId) => host.snapshot(viewer, snapshotId),
+	events: (viewer, reviewId, after) => host.events(viewer, reviewId, after),
+	snapshot: (viewer, reviewId, snapshotId) => host.snapshot(viewer, reviewId, snapshotId),
 	transaction: (viewer, reviewId, work) => host.transaction(viewer, reviewId, work),
 	report: () => {},
 	...calls,
 });
 
-/** A host whose every read and write throws. */
-function throwing<V extends { id: string }>(host: ReviewHost<V>, error: unknown) {
+/** A host whose every read and write throws what `errorOf` makes. */
+function throwing<V extends { id: string }>(host: ReviewHost<V>, errorOf: () => Error) {
 	const reported: Array<unknown> = [];
 	const fail = async () => {
-		throw error;
+		throw errorOf();
 	};
 	const failing = withCalls(host, {
 		review: fail,
+		events: fail,
 		snapshot: fail,
 		transaction: fail,
 		report: (given) => void reported.push(given),
 	});
 	return { failing, reported };
 }
-
-/** Each route once, on the made-up review. */
-const everyRoute = <V extends { id: string }>(host: ReviewHost<V>, caller: HostCaller) => {
-	const { get, send } = callerOf(host, caller);
-	return Promise.all([
-		get("/reviews/rev_1"),
-		get("/reviews/rev_1/events?after=0"),
-		get(`/snapshots/snap_1/files/${files.changed}/patch`),
-		get(`/snapshots/snap_1/files/${files.changed}/anchor`),
-		send(requestOf("op_every", markChanged)),
-	]);
-};
 
 /**
  * Registers the cases every host has to pass, for one person who calls it: what each route
@@ -163,20 +194,25 @@ export function hostCases<V extends { id: string }>(
 	const opened = async () => {
 		const review = await madeUpReview();
 		const setup = await open(review);
-		return { ...setup, content: review, caller: callerOf(setup.host, setup.reviewer) };
+		/** Calls a host in place of the one that was opened, as the reviewer. */
+		const callerOn = (host: ReviewHost<V>) => callerOf(setup, host, setup.reviewer);
+		return { ...setup, content: review, callerOn, caller: callerOn(setup.host) };
 	};
 
 	test("C11: a review answers its manifest, and nothing done on it yet", async () => {
-		const { caller, content, reviewer } = await opened();
+		const { caller, content, reviewId, reviewer } = await opened();
 
 		const { manifest, title } = content;
-		expect(await caller.review()).toEqual({
-			id: "rev_1",
+		const answer = await caller.review();
+		expect(answer).toEqual({
+			// What a host knows of the pull request is its own to test.
+			pullRequest: answer.pullRequest,
+			checks: answer.checks,
+			commits: answer.commits,
+			id: reviewId,
 			viewerId: reviewer.id,
 			manifest,
 			title,
-			checks: [],
-			commits: null,
 			evidence: [],
 			behaviorChanges: [],
 			patterns: [],
@@ -251,13 +287,12 @@ export function hostCases<V extends { id: string }>(
 
 	test("C11: a patch is its record, and a file with none says why", async () => {
 		const { caller, content } = await opened();
-		const at = (fileId: string) => caller.get(`/snapshots/snap_1/files/${fileId}/patch`);
 
-		const complete = await at(files.changed);
+		const complete = await caller.getPatch(files.changed);
 		expect(complete.status).toBe(200);
 		expect(await complete.json()).toEqual(content.patches[0]);
 
-		const binary = await at(files.binary);
+		const binary = await caller.getPatch(files.binary);
 		expect(binary.status).toBe(200);
 		const record = await binary.json();
 		expect(validate("file-patch", record).ok).toBe(true);
@@ -266,13 +301,13 @@ export function hostCases<V extends { id: string }>(
 
 	test("C11: an anchor is on a line, or on the whole file", async () => {
 		const { caller } = await opened();
-		const at = async (fileId: string, query = "") => {
-			const response = await caller.get(`/snapshots/snap_1/files/${fileId}/anchor${query}`);
+		const at = async (fileId: string, line = "") => {
+			const response = await caller.getAnchor(fileId, { line });
 			expect(response.status).toBe(200);
 			return response.json();
 		};
 
-		const line = await at(files.changed, "?side=old&line=3");
+		const line = await at(files.changed, "&side=old&line=3");
 		expect(checkAnchor(line).ok).toBe(true);
 		expect(line).toMatchObject({
 			blob: blobs.changedOld,
@@ -280,7 +315,7 @@ export function hostCases<V extends { id: string }>(
 		});
 		expect(await at(files.changed)).toEqual(anchor);
 		expect(await at(files.binary)).toMatchObject({ blob: blobs.binaryNew });
-		expect(await at(files.unchanged, "?side=new&line=1")).toMatchObject({ blob: blobs.unchanged });
+		expect(await at(files.unchanged, "&side=new&line=1")).toMatchObject({ blob: blobs.unchanged });
 		// The line's anchor is one a comment can be on.
 		await caller.apply(requestOf("op_1", comment("comment_1", line)));
 	});
@@ -305,14 +340,12 @@ export function hostCases<V extends { id: string }>(
 		const request = JSON.stringify(requestOf("op_1", markChanged));
 
 		for (const response of [
-			await caller.get("/reviews/rev_x/events?after=0"),
+			await caller.getEvents("?after=0", "rev_x"),
 			await caller.post(request, {}, "rev_x"),
 			await caller.get(`/reviews/${encodeURIComponent("../../etc/passwd")}`),
-			await caller.get(`/snapshots/snap_x/files/${files.changed}/patch`),
-			await caller.get(`/snapshots/snap_x/files/${files.changed}/anchor`),
-			await caller.get(
-				`/snapshots/${encodeURIComponent("../snap_1")}/files/${files.changed}/patch`,
-			),
+			await caller.getPatch(files.changed, { snapshotId: "snap_x" }),
+			await caller.getAnchor(files.changed, { snapshotId: "snap_x" }),
+			await caller.getPatch(files.changed, { snapshotId: encodeURIComponent("../snap_1") }),
 			...(await Promise.all(
 				[
 					"file_x",
@@ -323,11 +356,11 @@ export function hostCases<V extends { id: string }>(
 					"%252e%252e%252fsrc",
 					"%00",
 					"%E0%A4%A",
-				].map((fileId) => caller.get(`/snapshots/snap_1/files/${fileId}/patch`)),
+				].map((fileId) => caller.getPatch(fileId)),
 			)),
-			await caller.get("/snapshots/snap_1/files/file_x/anchor"),
-			await caller.get(`/snapshots/snap_1/files/${blobs.changedNew}/anchor?side=new&line=1`),
-			await caller.get(`/snapshots/snap_1/files/${files.changed}/anchor?side=new&line=99`),
+			await caller.getAnchor("file_x"),
+			await caller.getAnchor(blobs.changedNew, { line: "&side=new&line=1" }),
+			await caller.getAnchor(files.changed, { line: "&side=new&line=99" }),
 		]) {
 			expect(await expectError(response, 404, "not_found")).toBe(body);
 		}
@@ -414,7 +447,7 @@ export function hostCases<V extends { id: string }>(
 	});
 
 	test("C12: the actor and the time come from the server, whatever the body says", async () => {
-		const { caller, reviewer } = await opened();
+		const { caller, reviewId, reviewer } = await opened();
 		const forged = { actorId: "someone", at: "2001-01-01T00:00:00Z", sequence: 99 };
 
 		const response = await caller.post(
@@ -433,12 +466,12 @@ export function hostCases<V extends { id: string }>(
 		expect(event).toMatchObject({
 			sequence: 1,
 			actorId: reviewer.id,
-			reviewId: "rev_1",
+			reviewId,
 			comparisonId: "cmp_1",
 			action: markChanged,
 		});
 		expect(event.at > "2026").toBe(true);
-		expect(JSON.stringify([event, marks])).not.toMatch(/someone|2001|_x/);
+		expect(JSON.stringify([event, marks])).not.toMatch(/someone|2001-01-01|_x/);
 	});
 
 	test("C12: no action is saved with a field the contract doesn't name, wherever it is", async () => {
@@ -526,10 +559,10 @@ export function hostCases<V extends { id: string }>(
 	});
 
 	test("C12: an event that can't be saved leaves no mark behind", async () => {
-		const { caller, host, reviewer } = await opened();
+		const { caller, callerOn, host } = await opened();
 		const failing = withCalls(host, {
-			transaction: (viewer, reviewId, work) =>
-				host.transaction(viewer, reviewId, (held) =>
+			transaction: (viewer, id, work) =>
+				host.transaction(viewer, id, (held) =>
 					work({
 						...held,
 						append: async () => {
@@ -540,7 +573,7 @@ export function hostCases<V extends { id: string }>(
 		});
 		const request = requestOf("op_1", markChanged);
 
-		const response = await callerOf(failing, reviewer).send(request);
+		const response = await callerOn(failing).send(request);
 
 		await expectError(response, 500, "internal_error");
 		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
@@ -583,11 +616,11 @@ export function hostCases<V extends { id: string }>(
 	test("C13: a cursor or a line that isn't one is refused", async () => {
 		const { caller } = await opened();
 		for (const query of ["", "?after=", "?after=-1", "?after=1.5", "?after=1e3", "?after=x"]) {
-			const response = await caller.get(`/reviews/rev_1/events${query}`);
+			const response = await caller.getEvents(query);
 			await expectError(response, 400, "invalid_request");
 		}
-		for (const query of ["?side=new", "?line=1", "?side=both&line=1", "?side=new&line=0"]) {
-			const response = await caller.get(`/snapshots/snap_1/files/${files.changed}/anchor${query}`);
+		for (const line of ["&side=new", "&line=1", "&side=both&line=1", "&side=new&line=0"]) {
+			const response = await caller.getAnchor(files.changed, { line });
 			await expectError(response, 400, "invalid_request");
 		}
 	});
@@ -595,29 +628,32 @@ export function hostCases<V extends { id: string }>(
 	test("C13: a cursor after the last event has expired", async () => {
 		const { caller } = await opened();
 		for (const after of ["1", "9".repeat(400)]) {
-			const response = await caller.get(`/reviews/rev_1/events?after=${after}`);
+			const response = await caller.getEvents(`?after=${after}`);
 			await expectError(response, 410, "cursor_expired");
 		}
 	});
 
 	test("C13: a complete patch the host lost is unavailable, and says it's missing", async () => {
 		const { caller } = await opened();
-		const response = await caller.get(`/snapshots/snap_1/files/${files.lost}/patch`);
+		const response = await caller.getPatch(files.lost);
 		expect(JSON.parse(await expectError(response, 404, "unavailable")).reason).toBe("missing");
 	});
 
 	test("C13: with no viewer, every route is unauthenticated", async () => {
-		const { host, reviewer } = await opened();
+		const { callerOn, host } = await opened();
 		const nobody = withCalls(host, { viewer: async () => undefined });
-		for (const response of await everyRoute(nobody, reviewer)) {
+		for (const response of await callerOn(nobody).everyRoute()) {
 			await expectError(response, 401, "unauthenticated");
 		}
 	});
 
 	test("C13: a snapshot of another major version names both versions on every route", async () => {
-		const { host, reviewer } = await opened();
-		const { failing, reported } = throwing(host, new IncompatibleSchemaVersionError("99.0.0"));
-		for (const response of await everyRoute(failing, reviewer)) {
+		const { callerOn, host } = await opened();
+		const { failing, reported } = throwing(
+			host,
+			() => new IncompatibleSchemaVersionError("99.0.0"),
+		);
+		for (const response of await callerOn(failing).everyRoute()) {
 			const text = await expectError(response, 409, "incompatible_schema_version");
 			expect(JSON.parse(text)).toMatchObject({ found: "99.0.0", supported: SCHEMA_VERSION });
 		}
@@ -625,14 +661,87 @@ export function hostCases<V extends { id: string }>(
 	});
 
 	test("C13: any other failure gets one same body on every route, and is reported", async () => {
-		const { host, reviewer } = await opened();
-		const { failing, reported } = throwing(host, failure);
+		const { callerOn, host } = await opened();
+		const { failing, reported } = throwing(host, () => failure);
 		const bodies = new Set<string>();
-		for (const response of await everyRoute(failing, reviewer)) {
+		for (const response of await callerOn(failing).everyRoute()) {
 			bodies.add(await expectError(response, 500, "internal_error"));
 		}
 		expect(bodies.size).toBe(1);
 		expect(reported).toEqual(Array.from({ length: 5 }, () => failure));
+	});
+
+	test("C18 a bad body on an unknown review gets the bytes an unknown ID gets", async () => {
+		const { caller } = await opened();
+		const body = await expectError(await caller.get("/reviews/rev_x"), 404, "not_found");
+		const valid = JSON.stringify(requestOf("op_1", markChanged));
+
+		for (const response of [
+			await caller.post("{", {}, "rev_x"),
+			await caller.post("{}", {}, "rev_x"),
+			await caller.post(valid, { "content-type": "text/plain" }, "rev_x"),
+		]) {
+			expect(await expectError(response, 404, "not_found")).toBe(body);
+		}
+		await expectError(await caller.post("{"), 400, "invalid_request");
+	});
+
+	test("C18 a snapshot is read only through a review that had it", async () => {
+		const { caller } = await opened();
+		const body = await expectError(await caller.get("/reviews/rev_x"), 404, "not_found");
+
+		for (const ask of [caller.getPatch, caller.getAnchor]) {
+			expect((await ask(files.changed)).status).toBe(200);
+			const elsewhere = await ask(files.changed, { through: "rev_x" });
+			expect(await expectError(elsewhere, 404, "not_found")).toBe(body);
+			await expectError(await ask(files.changed, { through: "" }), 400, "invalid_request");
+		}
+		for (const part of ["patch", "anchor"]) {
+			const response = await caller.get(`/snapshots/snap_1/files/${files.changed}/${part}`);
+			await expectError(response, 400, "invalid_request");
+		}
+	});
+
+	test("C18 new events are read without the review", async () => {
+		const { caller, callerOn, host } = await opened();
+		const { event } = await caller.apply(requestOf("op_1", comment("comment_1")));
+		const asked: Array<number> = [];
+		const alone = callerOn(
+			withCalls(host, {
+				review: async () => {
+					throw failure;
+				},
+				events: (viewer, id, after) => {
+					asked.push(after);
+					return host.events(viewer, id, after);
+				},
+			}),
+		);
+
+		expect(await alone.events()).toEqual({ events: [event], cursor: event.sequence });
+		expect(await alone.events(event.sequence)).toEqual({ events: [], cursor: event.sequence });
+		// However large a cursor is, the host gets a number that it can count with.
+		const large = await alone.getEvents(`?after=${"9".repeat(400)}`);
+		await expectError(large, 410, "cursor_expired");
+		expect(asked).toEqual([0, event.sequence, Number.MAX_SAFE_INTEGER]);
+	});
+
+	test("C18 a host's own refusal reaches the caller on every route, and isn't reported", async () => {
+		const { callerOn, host } = await opened();
+		const refusal = { code: "unavailable", message: "GitHub doesn't answer.", reason: "missing" };
+		const { failing, reported } = throwing(
+			host,
+			() =>
+				new HTTPException(503, {
+					res: Response.json(refusal, { headers: { "retry-after": "30" } }),
+				}),
+		);
+		for (const response of await callerOn(failing).everyRoute()) {
+			expect(response.status).toBe(503);
+			expect(response.headers.get("retry-after")).toBe("30");
+			expect(await response.json()).toEqual(refusal);
+		}
+		expect(reported).toEqual([]);
 	});
 }
 
@@ -649,16 +758,16 @@ export function sharedHostCases<V extends { id: string }>(
 		const setup = await open(await madeUpReview(), { shared });
 		return {
 			...setup,
-			mine: callerOf(setup.host, setup.reviewer),
-			theirs: callerOf(setup.host, setup.other),
+			mine: callerOf(setup, setup.host, setup.reviewer),
+			theirs: callerOf(setup, setup.host, setup.other),
 		};
 	};
 
 	test("C10: a review someone may not see gets the bytes an unknown one gets", async () => {
-		const { host, other, mine, theirs } = await opened(false);
+		const { mine, theirs } = await opened(false);
 		const body = await expectError(await theirs.get("/reviews/rev_x"), 404, "not_found");
 
-		for (const response of await everyRoute(host, other)) {
+		for (const response of [...(await theirs.everyRoute()), await theirs.post("{")]) {
 			expect(await expectError(response, 404, "not_found")).toBe(body);
 		}
 		expect((await mine.review()).cursor).toBe(0);

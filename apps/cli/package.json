@@ -17,6 +17,7 @@
 		"@mergemap/api": "workspace:*",
 		"@mergemap/contracts": "workspace:*",
 		"@mergemap/git": "workspace:*",
+		"@mergemap/review": "workspace:*",
 		"@mergemap/snapshot": "workspace:*",
 		"@mergemap/sqlite": "workspace:*",
 		"@mergemap/web": "workspace:*",
