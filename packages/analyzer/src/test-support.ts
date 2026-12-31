@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -36,9 +36,14 @@ export const requestOf = (files: number): AnalysisRequest => ({
 	read: async () => ({ content: "text", text: "export {};\n" }),
 });
 
-/** Waits for a file an engine writes into its folder. */
+/**
+ * Waits for a file an engine writes into its folder. `pid` counts once it holds the ID, since the
+ * file is there, empty, a moment before. `read` never holds anything.
+ */
 export async function written(folder: string, name: "pid" | "read"): Promise<void> {
-	while (!existsSync(join(folder, name))) {
+	const leastBytes = name === "pid" ? 1 : 0;
+	const bytes = () => statSync(join(folder, name), { throwIfNoEntry: false })?.size ?? -1;
+	while (bytes() < leastBytes) {
 		await sleep(POLL_MS);
 	}
 }
@@ -46,8 +51,9 @@ export async function written(folder: string, name: "pid" | "read"): Promise<voi
 /** Whether the engine that wrote its ID into a folder still runs. */
 export function engineRuns(folder: string): boolean {
 	try {
-		process.kill(Number(readFileSync(join(folder, "pid"), "utf8")), 0);
-		return true;
+		const id = Number(readFileSync(join(folder, "pid"), "utf8"));
+		// An empty file gives 0, which is this process's own group and always answers.
+		return id > 0 && process.kill(id, 0);
 	} catch {
 		return false;
 	}
