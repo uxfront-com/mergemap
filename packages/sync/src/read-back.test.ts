@@ -1,6 +1,7 @@
 import type { ReviewAction } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
+import { fileIdsOf } from "./project";
 import { readBack } from "./read-back";
 import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
@@ -73,6 +74,7 @@ test.each(["metadata-only", "structured-evidence", "selective-source", "full-ana
 test("C12 an event on another comparison or an unknown file keeps its own IDs", async () => {
 	const hosted = await standIn();
 	const manifest = await exampleManifest();
+	const [knownFile = ""] = fileIdsOf(manifest).local.keys();
 	const event = {
 		sequence: 1,
 		operationId: "op_old",
@@ -83,9 +85,14 @@ test("C12 an event on another comparison or an unknown file keeps its own IDs", 
 		comparisonId: "cmp_old",
 		at: "2026-01-05T10:00:00Z",
 	};
-	const events = [event, { ...event, sequence: 2, comparisonId: manifest.comparison.id }];
+	const events = [
+		event,
+		{ ...event, sequence: 2, comparisonId: manifest.comparison.id },
+		// The ID of a file here, on a comparison that this manifest says nothing of.
+		{ ...event, sequence: 3, action: { kind: "unmark-file", fileId: knownFile } },
+	];
 	hosted.before = ({ path }) =>
-		path.endsWith("/events") ? Response.json({ events, cursor: 2 }) : undefined;
+		path.endsWith("/events") ? Response.json({ events, cursor: 3 }) : undefined;
 
 	expect((await read(hosted)).events).toEqual(
 		events.map((it) => ({ ...it, actorId: "local", reviewId: LOCAL_REVIEW })),

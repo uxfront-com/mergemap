@@ -390,6 +390,8 @@ test.each([
 test.each<[string, () => Response, { retryAfter?: number }]>([
 	["a 429 with a wait", () => answer(429, { "retry-after": "30" }), { retryAfter: 30 }],
 	["a 429 with a date", () => answer(429, { "retry-after": "Wed, 21 Oct 2026 07:28:00 GMT" }), {}],
+	["a 429 with no wait", () => answer(429, { "retry-after": "0" }), {}],
+	["a 429 with a wait of years", () => answer(429, { "retry-after": "99999999" }), {}],
 	["a 503", () => answer(503), {}],
 	["a page in place of an answer", () => new Response("<html>Sign in to the Wi-Fi</html>"), {}],
 	["an answer that is null", () => new Response("null"), {}],

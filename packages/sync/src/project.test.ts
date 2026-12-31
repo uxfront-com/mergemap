@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 
 import { readSnapshotManifest, validate } from "@mergemap/contracts";
 import type { ReviewAction, ReviewEvent, SnapshotManifest } from "@mergemap/contracts";
-import { patchDigest } from "@mergemap/review";
+import { behaviorDigest, patchDigest } from "@mergemap/review";
 import { expect, test } from "vitest";
 
 import type { DataPolicy } from "./policy";
-import { fileIdsOf, projectEvent, projectSnapshot } from "./project";
+import { fileIdsOf, isPinned, projectEvent, projectSnapshot } from "./project";
 import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
 import {
@@ -477,3 +477,63 @@ test.each(["", "0.1.0 beta", "secret\nline", "a".repeat(201)])(
 		).toEqual({ failed: "unusable-id" });
 	},
 );
+
+test.each([
+	["ID", { id: "cmp_other" }],
+	["repository", { repositoryId: "repo_other" }],
+	["base", { base: "e".repeat(40) }],
+	["head", { head: "e".repeat(40) }],
+])("a comparison with another %s isn't the pinned one", async (_, fields) => {
+	const { comparison } = await exampleManifest();
+	expect(isPinned(comparison, { ...comparison, targetTip: "f".repeat(40) })).toBe(true);
+	expect(isPinned({ ...comparison, ...fields }, comparison)).toBe(false);
+});
+
+test("a mark carries the digest of no behavior, since none is sent with it", async () => {
+	const local = await exampleManifest();
+	const [sent] = await sentEvents(local, [eventOf(local, markOn(local))]);
+	expect(sent).toMatchObject({
+		request: { action: { kind: "mark-file", contextDigest: await behaviorDigest([]) } },
+	});
+});
+
+test("a rename with a secret in its old path alone loses both paths, for that reason", async () => {
+	const local = await exampleManifest();
+	const renamed = local.files[1];
+	if (renamed === undefined) {
+		throw new Error("The example has no renamed file.");
+	}
+	renamed.oldPath = "src/password=hunter2.ts";
+	const { manifest, withheld } = await project(local, "full-analysis");
+
+	expect(manifest.files[1]).toMatchObject({
+		oldPath: "withheld/file-2-old",
+		newPath: "withheld/file-2",
+	});
+	expect(manifest.files[1]?.patchDigest).not.toBe(await patchDigest(renamed));
+	expect(withheld.filter(({ reason }) => reason !== "policy")).toEqual([
+		{ field: "file.oldPath", id: renamed.fileId, reason: "secret" },
+		{ field: "file.newPath", id: renamed.fileId, reason: "secret" },
+	]);
+});
+
+test("a manifest of 20,000 files and 40,000 edges is projected in a few seconds", async () => {
+	const local = await exampleManifest();
+	const [file] = local.files;
+	const [, edge] = local.edges;
+	if (file === undefined || edge === undefined) {
+		throw new Error("The example has no file or no edge.");
+	}
+	const files = Array.from({ length: 20_000 }, (_, index) => ({
+		...file,
+		fileId: `file_${index}`,
+	}));
+	const edges = Array.from({ length: 40_000 }, () => ({ ...edge, sourceFileId: "file_1" }));
+	const start = performance.now();
+	const { manifest } = await project(
+		{ ...local, files, edges, unchangedFiles: [], coverage: [] },
+		"structured-evidence",
+	);
+	expect(performance.now() - start).toBeLessThan(5000);
+	expect(new Set(manifest.files.map(({ fileId }) => fileId)).size).toBe(20_000);
+});
