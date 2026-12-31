@@ -88,7 +88,12 @@ test("C14 the command's own manifest is a valid one under every policy", async (
 		"selective-source",
 		"full-analysis",
 	] as const) {
-		const projected = await projectSnapshot(local, pinned, policy, fileIdsOf(local));
+		const projected = await projectSnapshot(
+			{ manifest: local, behaviorChanges: [] },
+			pinned,
+			policy,
+			fileIdsOf(local, pinned),
+		);
 		if ("failed" in projected) {
 			throw new Error(projected.failed);
 		}

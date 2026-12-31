@@ -11,6 +11,7 @@ import {
 	connectTo,
 	decide,
 	exampleManifest,
+	examplePull,
 	HOSTED_REVIEW,
 	LOCAL_REVIEW,
 	markOn,
@@ -71,10 +72,32 @@ test.each(["metadata-only", "structured-evidence", "selective-source", "full-ana
 	},
 );
 
+test("events come back under the local IDs of a comparison that is called otherwise here", async () => {
+	const store = await temporaryStore();
+	const hosted = await standIn();
+	const manifest = await exampleManifest({}, { ...examplePull, repositoryId: "repo_local" });
+	const comment = commentOn(manifest, "Is this rounded twice?");
+	await act(store, manifest, comment);
+	await syncTo(hosted, store, manifest);
+	const service = connectTo(hosted);
+
+	const { events } = await readBack({
+		service,
+		pinned: await pinPullRequest(service, pull),
+		accountId: "user_1",
+		review: { reviewId: LOCAL_REVIEW, manifest },
+		after: 0,
+	});
+
+	expect(events).toMatchObject([
+		{ comparisonId: manifest.comparison.id, snapshotId: "snap_local", action: comment },
+	]);
+});
+
 test("C12 an event on another comparison or an unknown file keeps its own IDs", async () => {
 	const hosted = await standIn();
 	const manifest = await exampleManifest();
-	const [knownFile = ""] = fileIdsOf(manifest).local.keys();
+	const [knownFile = ""] = fileIdsOf(manifest, manifest.comparison).local.keys();
 	const event = {
 		sequence: 1,
 		operationId: "op_old",

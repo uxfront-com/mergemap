@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 
 import type {
 	Anchor,
+	BehaviorChange,
+	BehaviorEntity,
 	Capabilities,
 	Comparison,
 	Coverage,
@@ -14,8 +16,8 @@ import type {
 	ReviewEventRequest,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { behaviorDigest, patchDigest } from "@mergemap/review";
-import { snapshotIdOf } from "@mergemap/snapshot";
+import { behaviorAround, behaviorDigest, patchDigest } from "@mergemap/review";
+import { behaviorChangeIdOf, snapshotIdOf } from "@mergemap/snapshot";
 
 import type { DataPolicy } from "./policy";
 import { isPlainId, reviewerTextProblem, textProblem } from "./text";
@@ -25,7 +27,13 @@ import type { TextKind, TextProblem } from "./text";
 // So a field that isn't named below stays, one that a later contract adds included.
 
 /** Goes up when a rule changes what is sent, so the same snapshot is sent again. */
-export const PROJECTION_VERSION = 1;
+export const PROJECTION_VERSION = 2;
+
+/** The most bytes of behavior changes that the service takes with one snapshot. */
+export const MAX_BEHAVIOR_BYTES = 10 * 1024 * 1024;
+
+/** What a mark carries when it was outdated here already. No behavior has this digest. */
+const OUTDATED_DIGEST = `sha256:${"0".repeat(64)}`;
 
 /** 128 bits, which no two inputs share by chance. */
 const ID_DIGITS = 32;
@@ -39,17 +47,24 @@ export interface Withheld {
 	field: string;
 	/**
 	 * The record. A file has its local ID. Any other one has a name for its place in the manifest,
-	 * like `edge_2`, `withheld-system-1` or `withheld/root-1`, since its own can hold the text.
+	 * like `edge_2`, `behavior_1`, `withheld-system-1` or `withheld/root-1`, since its own can hold
+	 * the text.
 	 */
 	id: string;
-	reason: "policy" | "secret" | "shape" | "too-long";
+	/** `not-in-snapshot` is for behavior of a file that the snapshot doesn't list. */
+	reason: "policy" | "secret" | "shape" | "too-long" | "not-in-snapshot";
 }
 
 /** Why a record can't be sent at all. */
 export type Unsendable = "unusable-snapshot" | "unusable-id" | "file-not-in-snapshot";
 
-export interface ProjectedSnapshot {
+/** A snapshot and what changed in the descriptions of its behavior. */
+export interface SnapshotContent {
 	manifest: SnapshotManifest;
+	behaviorChanges: Array<BehaviorChange>;
+}
+
+export interface ProjectedSnapshot extends SnapshotContent {
 	withheld: Array<Withheld>;
 }
 
@@ -87,15 +102,14 @@ export interface FileIds {
  * path would confirm. This one is made from what is sent beside it, so everyone with the comparison
  * makes the same one, under any policy.
  */
-export function fileIdsOf({
-	comparison,
-	files,
-	unchangedFiles,
-}: Pick<SnapshotManifest, "comparison" | "files" | "unchangedFiles">): FileIds {
+export function fileIdsOf(
+	{ files, unchangedFiles }: Pick<SnapshotManifest, "files" | "unchangedFiles">,
+	pinned: Pick<Comparison, "id">,
+): FileIds {
 	const counts = new Map<string, number>();
 	const ids: FileIds = { sent: new Map(), local: new Map() };
 	const add = (fileId: string, ...facts: Array<string | null>) => {
-		const key = JSON.stringify([comparison.id, ...facts]);
+		const key = JSON.stringify([pinned.id, ...facts]);
 		// Tells identical files apart.
 		const count = (counts.get(key) ?? 0) + 1;
 		counts.set(key, count);
@@ -115,17 +129,18 @@ export function fileIdsOf({
 	return ids;
 }
 
-/** Whether a comparison is the pinned one, whose revisions the provider has. */
-export const isPinned = (comparison: Comparison, pinned: Comparison): boolean =>
-	comparison.id === pinned.id &&
-	comparison.repositoryId === pinned.repositoryId &&
-	comparison.base === pinned.base &&
-	comparison.head === pinned.head;
+/**
+ * Whether a comparison is the pinned one, whose revisions the provider has. The two SHAs name the
+ * exact content, so the same two are the same comparison, whatever this machine calls the
+ * repository.
+ */
+export const isPinned = ({ base, head }: Comparison, pinned: Comparison): boolean =>
+	base === pinned.base && head === pinned.head;
 
 /** The comparison as it's sent: the pinned one, with the versions of the local analysis. */
 const projectComparison = (local: Comparison, pinned: Comparison): Comparison => ({
-	id: plain(local.id),
-	repositoryId: plain(local.repositoryId),
+	id: pinned.id,
+	repositoryId: pinned.repositoryId,
 	targetTip: pinned.targetTip,
 	base: local.base,
 	head: local.head,
@@ -159,8 +174,7 @@ export function sentSnapshotIdOf(
 	{ comparison, analyzers }: Pick<SnapshotManifest, "comparison" | "analyzers">,
 	pinned: Comparison,
 ): string {
-	const { targetTip, method, permissions } = pinned;
-	return snapshotIdOf({ ...comparison, targetTip, method, permissions }, analyzers);
+	return snapshotIdOf(projectComparison(comparison, pinned), analyzers);
 }
 
 /** Keeps or replaces each text of one snapshot, and lists what was replaced. */
@@ -260,8 +274,105 @@ function projectCapabilities(
 	};
 }
 
-async function buildManifest(
-	manifest: SnapshotManifest,
+/**
+ * Stand-ins for the IDs of a list. One steps over every ID that is really there, by the length of
+ * the list, so no two records share one.
+ */
+const standInsOf =
+	(kind: "system" | "subsystem", total: number, taken: Set<string>) =>
+	(position: number): string => {
+		let place = position;
+		while (taken.has(`withheld-${kind}-${place}`)) {
+			place += total;
+		}
+		return `withheld-${kind}-${place}`;
+	};
+
+/** What tells whether a behavior change can be sent, beside the rules for its texts. */
+interface BehaviorScope {
+	comparisonId: string;
+	/** The sent ID of each file, system and subsystem of the manifest. */
+	sentIds: Record<BehaviorEntity["kind"], Map<string, string>>;
+}
+
+/** One behavior change as it's sent, or why it isn't. */
+function projectBehavior(
+	{ entity, sectionId, baseText, proposedText, ...rest }: BehaviorChange,
+	{ comparisonId, sentIds }: BehaviorScope,
+	{ problemOf }: Keeper,
+): { sent: BehaviorChange } | { problem: Withheld["reason"] } {
+	const { origin, evidenceIds, verification, anchors } = rest;
+	if (origin !== "authored") {
+		return { problem: "policy" };
+	}
+	const known = sentIds[entity.kind].get(entity.id);
+	if (known === undefined && entity.kind === "file") {
+		return { problem: problemOf("section", sectionId) ?? "not-in-snapshot" };
+	}
+	const problem =
+		// An owner that no file has isn't in the manifest, so its ID is checked here.
+		(known === undefined ? problemOf("name", entity.id) : undefined) ??
+		problemOf("section", sectionId) ??
+		[baseText, proposedText]
+			.map((text) => (text === null ? undefined : problemOf("behavior", text)))
+			.find((it) => it !== undefined) ??
+		(evidenceIds.every(isPlainId) ? undefined : "shape");
+	if (problem !== undefined) {
+		return { problem };
+	}
+	const on: Array<Anchor> = [];
+	for (const anchor of anchors) {
+		const fileId = sentIds.file.get(anchor.fileId);
+		if (fileId === undefined) {
+			return { problem: "not-in-snapshot" };
+		}
+		on.push(projectAnchor(anchor, comparisonId, fileId));
+	}
+	const owner = { kind: entity.kind, id: known ?? entity.id };
+	return {
+		sent: {
+			id: behaviorChangeIdOf(owner, sectionId),
+			entity: owner,
+			sectionId,
+			baseText,
+			proposedText,
+			origin,
+			evidenceIds: [...evidenceIds],
+			verification,
+			anchors: on,
+		},
+	};
+}
+
+/**
+ * The behavior changes that may leave. One that can't is left out whole: with an empty text it
+ * would read as undocumented, which it isn't.
+ */
+function projectBehaviors(
+	changes: Array<BehaviorChange>,
+	scope: BehaviorScope,
+	keeper: Keeper,
+): Array<BehaviorChange> {
+	const sent: Array<BehaviorChange> = [];
+	// The brackets of the list, then each change with its comma.
+	let bytes = 2;
+	for (const [index, change] of changes.entries()) {
+		const projected = projectBehavior(change, scope, keeper);
+		const size = "sent" in projected ? Buffer.byteLength(JSON.stringify(projected.sent)) + 1 : 0;
+		const isTooMuch = bytes + size > MAX_BEHAVIOR_BYTES;
+		if ("problem" in projected || isTooMuch) {
+			const reason = "problem" in projected ? projected.problem : "too-long";
+			keeper.withhold("behaviorChange", `behavior_${index + 1}`, reason);
+			continue;
+		}
+		bytes += size;
+		sent.push(projected.sent);
+	}
+	return sent;
+}
+
+async function buildSnapshot(
+	{ manifest, behaviorChanges }: SnapshotContent,
 	pinned: Comparison,
 	policy: DataPolicy,
 	{ sent }: FileIds,
@@ -271,10 +382,22 @@ async function buildManifest(
 	const analyzers = manifest.analyzers.map(projectProducer);
 	const fileIdOf = (fileId: string) => valueIn(sent, fileId, "unusable-snapshot");
 
+	/** Every ID of a kind that is really there, on an owner that no file has too. */
+	const takenBy = (kind: BehaviorEntity["kind"], owners: Array<{ id: string }>) =>
+		new Set([
+			...owners.map(({ id }) => id),
+			...behaviorChanges.flatMap(({ entity }) => (entity.kind === kind ? [entity.id] : [])),
+		]);
+
 	// An ID holds a folder or a name of `codespace.json`, so it's checked as a name is.
 	const systemIds = new Map<string, string>();
+	const systemStandIn = standInsOf(
+		"system",
+		manifest.systems.length,
+		takenBy("system", manifest.systems),
+	);
 	const systems = manifest.systems.map(({ id, name }, index) => {
-		const standIn = `withheld-system-${index + 1}`;
+		const standIn = systemStandIn(index + 1);
 		const sentId = keeper.text("name", id, standIn, "system.id", standIn);
 		systemIds.set(id, sentId);
 		return {
@@ -283,8 +406,13 @@ async function buildManifest(
 		};
 	});
 	const subsystemIds = new Map<string, string>();
+	const subsystemStandIn = standInsOf(
+		"subsystem",
+		manifest.subsystems.length,
+		takenBy("subsystem", manifest.subsystems),
+	);
 	const subsystems = manifest.subsystems.map(({ id, name, systemId }, index) => {
-		const standIn = `withheld-subsystem-${index + 1}`;
+		const standIn = subsystemStandIn(index + 1);
 		const sentId = keeper.text("name", id, standIn, "subsystem.id", standIn);
 		subsystemIds.set(id, sentId);
 		return {
@@ -387,7 +515,16 @@ async function buildManifest(
 	});
 
 	const { ownership } = manifest;
+	const behavior = projectBehaviors(
+		behaviorChanges,
+		{
+			comparisonId: comparison.id,
+			sentIds: { system: systemIds, subsystem: subsystemIds, file: sent },
+		},
+		keeper,
+	);
 	return {
+		behaviorChanges: behavior,
 		manifest: {
 			schemaVersion: plain(manifest.schemaVersion),
 			snapshotId: snapshotIdOf(comparison, analyzers),
@@ -418,13 +555,13 @@ async function buildManifest(
  * @param pinned The comparison the service pinned, which `isPinned` says this one is.
  */
 export async function projectSnapshot(
-	manifest: SnapshotManifest,
+	content: SnapshotContent,
 	pinned: Comparison,
 	policy: DataPolicy,
 	fileIds: FileIds,
 ): Promise<ProjectedSnapshot | { failed: Unsendable }> {
 	try {
-		return await buildManifest(manifest, pinned, policy, fileIds);
+		return await buildSnapshot(content, pinned, policy, fileIds);
 	} catch (error) {
 		if (error instanceof RefusalError) {
 			return { failed: error.reason };
@@ -433,20 +570,46 @@ export async function projectSnapshot(
 	}
 }
 
-async function projectAction(
-	action: ReviewAction,
-	comparisonId: string,
-	{ sent }: FileIds,
-): Promise<ReviewAction> {
-	const fileIdOf = (fileId: string) => valueIn(sent, fileId, "file-not-in-snapshot");
+/** What an event is sent on: the review here, and what of it the service has. */
+export interface EventScope {
+	local: SnapshotContent;
+	sent: SnapshotContent;
+	fileIds: FileIds;
+}
+
+/** The digest of the behavior around a file, or nothing when the snapshot doesn't list it. */
+async function behaviorDigestAt(
+	content: SnapshotContent,
+	fileId: string,
+): Promise<string | undefined> {
+	const { files, unchangedFiles } = content.manifest;
+	const file = [files, unchangedFiles]
+		.flatMap((list) => list.find((it) => it.fileId === fileId) ?? [])
+		.at(0);
+	return file && behaviorDigest(behaviorAround(content, file));
+}
+
+/**
+ * A mark's digest on the service, where a reader finds only what was sent. It says there what the
+ * mark's own says here: that the behavior is the one the reviewer saw, or that it isn't.
+ */
+async function sentContextDigest(
+	{ fileId, contextDigest }: { fileId: string; contextDigest: string },
+	{ local, sent, fileIds }: EventScope,
+): Promise<string> {
+	return contextDigest === (await behaviorDigestAt(local, fileId))
+		? ((await behaviorDigestAt(sent, fileIds.sent.get(fileId) ?? "")) ?? OUTDATED_DIGEST)
+		: OUTDATED_DIGEST;
+}
+
+async function projectAction(action: ReviewAction, scope: EventScope): Promise<ReviewAction> {
+	const fileIdOf = (fileId: string) => valueIn(scope.fileIds.sent, fileId, "file-not-in-snapshot");
 	switch (action.kind) {
 		case "mark-file":
 			return {
 				kind: action.kind,
 				fileId: fileIdOf(action.fileId),
-				// The service has no behavior changes yet. With the local digest, a reader there would
-				// find another behavior than the one marked, and call the mark outdated.
-				contextDigest: await behaviorDigest([]),
+				contextDigest: await sentContextDigest(action, scope),
 			};
 		case "unmark-file":
 			return { kind: action.kind, fileId: fileIdOf(action.fileId) };
@@ -454,7 +617,11 @@ async function projectAction(
 			return {
 				kind: action.kind,
 				commentId: plain(action.commentId),
-				anchor: projectAnchor(action.anchor, comparisonId, fileIdOf(action.anchor.fileId)),
+				anchor: projectAnchor(
+					action.anchor,
+					scope.sent.manifest.comparison.id,
+					fileIdOf(action.anchor.fileId),
+				),
 				body: action.body,
 			};
 		case "remove-comment":
@@ -473,9 +640,8 @@ export type ProjectedEvent =
 
 /** An event as a request to the service, which sets who did it and when. */
 export async function projectEvent(
-	{ operationId, comparisonId, action }: ReviewEvent,
-	snapshotId: string,
-	fileIds: FileIds,
+	{ operationId, action }: ReviewEvent,
+	scope: EventScope,
 ): Promise<ProjectedEvent> {
 	const problem = "body" in action ? reviewerTextProblem(action.body) : undefined;
 	if (problem !== undefined) {
@@ -485,8 +651,8 @@ export async function projectEvent(
 		return {
 			request: {
 				operationId: plain(operationId),
-				snapshotId,
-				action: await projectAction(action, comparisonId, fileIds),
+				snapshotId: scope.sent.manifest.snapshotId,
+				action: await projectAction(action, scope),
 			},
 		};
 	} catch (error) {

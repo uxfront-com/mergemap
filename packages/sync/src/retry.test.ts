@@ -8,7 +8,17 @@ import { temporaryFolder } from "@mergemap/git/test-support";
 import { expect, onTestFinished, test } from "vitest";
 
 import { temporaryStore } from "./store-support";
-import { act, decide, exampleManifest, standIn, summaryOf, syncTo } from "./test-support";
+import {
+	act,
+	answer,
+	behaviorOn,
+	decide,
+	exampleManifest,
+	MAX_UPLOADS,
+	standIn,
+	summaryOf,
+	syncTo,
+} from "./test-support";
 import type { StandIn } from "./test-support";
 
 /** Puts the stand-in on a port of this machine, for another process to call. */
@@ -112,4 +122,79 @@ test("C13 a run that another process completed meanwhile is synced", async () =>
 
 	expect(summaryOf((await syncTo(hosted, store, manifest)).items)).toEqual(["snap_local synced"]);
 	expect(hosted.to(/\/complete$/)).toHaveLength(1);
+});
+
+const uploadsTo = ({ requests }: StandIn) => requests.filter(({ method }) => method === "PUT");
+
+const operationsOn = (hosted: StandIn): Array<unknown> =>
+	hosted.to(/\/runs$/).map(({ body }) => JSON.parse(body).operationId);
+
+test("C14: a run past its uploads completes under another operation", async () => {
+	const hosted = await standIn();
+	const store = await temporaryStore();
+	const manifest = await exampleManifest();
+	// Something else used the run's operation, and filled it.
+	hosted.after = async ({ path }, response) => {
+		const [run] = hosted.runs.values();
+		if (path.endsWith("/runs") && hosted.runs.size === 1) {
+			for (let index = 0; index < MAX_UPLOADS; index += 1) {
+				run?.uploads.set(`sha256:${index}`, { size: 0, changes: [] });
+			}
+		}
+		return response;
+	};
+
+	const { items } = await syncTo(hosted, store, manifest, {
+		behaviorChanges: [behaviorOn(manifest)],
+	});
+
+	expect(summaryOf(items)).toEqual(["snap_local synced"]);
+	expect(new Set(operationsOn(hosted)).size).toBe(2);
+	expect(uploadsTo(hosted)).toHaveLength(2);
+	expect((await hosted.shown()).behaviorChanges).toHaveLength(1);
+});
+
+test("C14: an upload that is refused each time is given up after 3 runs", async () => {
+	const hosted = await standIn();
+	const store = await temporaryStore();
+	const manifest = await exampleManifest();
+	hosted.before = ({ method }) => (method === "PUT" ? answer(400) : undefined);
+
+	const { items } = await syncTo(hosted, store, manifest, {
+		behaviorChanges: [behaviorOn(manifest)],
+	});
+
+	expect(summaryOf(items)).toEqual(["snap_local failed refused"]);
+	expect(uploadsTo(hosted)).toHaveLength(3);
+	expect(new Set(operationsOn(hosted)).size).toBe(3);
+	expect(hosted.manifests()).toEqual([]);
+});
+
+test("a lease that ends at the completion sends the upload again too, under the new one", async () => {
+	const hosted = await standIn();
+	const store = await temporaryStore();
+	const manifest = await exampleManifest();
+	hosted.expiredLeases = 1;
+
+	const { items } = await syncTo(hosted, store, manifest, {
+		behaviorChanges: [behaviorOn(manifest)],
+	});
+
+	expect(summaryOf(items)).toEqual(["snap_local synced"]);
+	expect(uploadsTo(hosted).map(({ headers }) => headers["mergemap-lease"])).toEqual([
+		"lease_1",
+		"lease_2",
+	]);
+	expect(hosted.manifests()).toHaveLength(1);
+});
+
+test("an answer that names another upload isn't a receipt", async () => {
+	const hosted = await standIn();
+	const manifest = await exampleManifest();
+	hosted.before = ({ method }) =>
+		method === "PUT" ? Response.json({ digest: "sha256:other" }) : undefined;
+	const { items } = await syncTo(hosted, await temporaryStore(), manifest, {
+		behaviorChanges: [behaviorOn(manifest)],
+	});
+	expect(summaryOf(items)).toEqual(["snap_local pending"]);
 });

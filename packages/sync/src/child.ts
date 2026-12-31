@@ -13,7 +13,7 @@ export async function syncOnce(directory: string, origin: string): Promise<void>
 		pinned: await pinPullRequest(service, pull),
 		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest: await exampleManifest() },
+		review: { reviewId: LOCAL_REVIEW, manifest: await exampleManifest(), behaviorChanges: [] },
 		pending: store.pending,
 	});
 	await store.close();
