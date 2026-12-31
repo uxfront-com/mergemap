@@ -23,6 +23,7 @@ import BehaviorDiff from "./BehaviorDiff.vue";
 import CodeDiff from "./CodeDiff.vue";
 import GroupDialog from "./GroupDialog.vue";
 import ImpactMap from "./ImpactMap.vue";
+import { useMeasuredHeight } from "./measured-height";
 import ReviewNavigator from "./ReviewNavigator.vue";
 
 const { review, selected } = defineProps<{
@@ -59,6 +60,8 @@ const message = ref("");
 const reader = useTemplateRef("reader");
 const code = useTemplateRef("code");
 const navigator = useTemplateRef("navigator");
+const columns = useTemplateRef("columns");
+useMeasuredHeight(useTemplateRef("bar"), "--bar-height");
 /** On a narrow page the navigator and the reader take turns. A wide one always shows both. */
 const isNavigatorOpen = ref(fileId.value === undefined);
 
@@ -67,30 +70,62 @@ function loadPatch(): void {
 		void patches.open(review, fileId.value);
 	}
 }
+/** Scrolls a page that's past the start of the columns back to it. A wide page never is. */
+function showStart(): void {
+	const element = columns.value;
+	if (element !== null) {
+		const covered = Number.parseFloat(getComputedStyle(element).scrollMarginBlockStart);
+		if (element.getBoundingClientRect().top < covered) {
+			element.scrollIntoView({ block: "start", behavior: "instant" });
+		}
+	}
+}
 // Only another file loads a diff. Another scope or view leaves the open one as it is.
 watch(
 	fileId,
-	() => {
+	async (_, before) => {
 		loadPatch();
 		reader.value?.scrollTo({ top: 0 });
+		if (before !== undefined) {
+			await nextTick();
+			showStart();
+		}
 	},
 	{ immediate: true },
 );
 
-/** Goes to the reader, where it took the navigator's place. */
-async function showReader(): Promise<void> {
+/** Where a narrow page was when the navigator took the reader's place. */
+let readingAt: number | undefined;
+async function showNavigator(): Promise<void> {
+	if (!isNavigatorOpen.value) {
+		readingAt = window.scrollY;
+		isNavigatorOpen.value = true;
+		await nextTick();
+		showStart();
+	}
+}
+async function hideNavigator(): Promise<void> {
 	isNavigatorOpen.value = false;
 	await nextTick();
+	if (readingAt !== undefined) {
+		window.scrollTo({ top: readingAt, behavior: "instant" });
+		readingAt = undefined;
+	}
+}
+/** Goes to the reader, where it takes the navigator's place. */
+async function showReader(): Promise<void> {
+	await hideNavigator();
 	if (navigator.value?.offsetParent === null) {
-		reader.value?.focus();
+		reader.value?.focus({ preventScroll: true });
 	}
 }
 async function open(change: Partial<Selection>): Promise<void> {
 	message.value = "";
-	await selection.select(change);
 	if (change.fileId !== undefined) {
+		// First, since a diff can only show its place where the reader shows.
 		await showReader();
 	}
+	await selection.select(change);
 }
 function openPoint(point: TerrainPoint): void {
 	const opened = mapSelection(review.manifest, point, fileId.value);
@@ -101,8 +136,7 @@ function openPoint(point: TerrainPoint): void {
 /** Opens Tree, and goes to it: its button is in the navigator, which a narrow page may hide. */
 async function openTree(): Promise<void> {
 	await selection.select({ view: "tree" });
-	isNavigatorOpen.value = true;
-	await nextTick();
+	await showNavigator();
 	navigator.value?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
 }
 /** Follows a statement or a finding to its line, and takes the focus along. */
@@ -136,13 +170,15 @@ async function markAndGoOn(): Promise<void> {
 async function openNext(following: string): Promise<void> {
 	const { pathId, patternId } = selection.address.selection;
 	const context = contextOf(selected.view, review, following, { pathId, patternId });
-	await selection.select({ fileId: following, ...context });
 	await showReader();
+	await selection.select({ fileId: following, ...context });
 }
-function start(): void {
+/** Its button goes away with the empty reader, so the focus goes to what took its place. */
+async function start(): Promise<void> {
 	const first = next(work.marked);
 	if (first !== undefined) {
-		void openNext(first);
+		await openNext(first);
+		reader.value?.focus({ preventScroll: true });
 	}
 }
 
@@ -162,21 +198,35 @@ function refresh(): void {
 		show(pattern);
 	}
 }
+/** Goes to a part of a group or, when the group is gone, to the filter that took it away. */
+function focusGroup(pattern: string, part: string): void {
+	const group = `[data-pattern="${CSS.escape(pattern)}"] ${part}`;
+	const place =
+		navigator.value?.querySelector<HTMLElement>(group) ??
+		navigator.value?.querySelector<HTMLElement>(".nav-unreviewed");
+	place?.focus();
+}
 async function confirmGroup(): Promise<void> {
 	if (preview.value === undefined) {
 		return;
 	}
+	const { id } = preview.value.pattern;
 	const result = await work.markGroup(preview.value);
 	if (result.ok) {
 		preview.value = undefined;
 		message.value = `${filesText(result.inserted.length)} marked as reviewed.`;
+		// The button that opened the group is gone, and the one that takes it back is in its place.
+		await nextTick();
+		focusGroup(id, `[data-batch="${result.inserted[0]?.batchId}"]`);
 	} else {
 		isStale.value = true;
 	}
 }
-async function undo(batchId: string): Promise<void> {
+async function undo(batchId: string, pattern: string): Promise<void> {
 	const count = await work.undoGroup(batchId);
 	message.value = `The marks of ${filesText(count)} were removed.`;
+	await nextTick();
+	focusGroup(pattern, ".nav-group-review");
 }
 const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
 
@@ -196,7 +246,7 @@ const isDone = computed(() => reviewed.value === files.length);
 			@drawn="provider.reached('map')"
 			@tree="openTree"
 		/>
-		<div class="review-columns">
+		<div ref="columns" class="review-columns">
 			<div ref="navigator" class="review-navigator">
 				<ReviewNavigator
 					v-model:filter="filter"
@@ -208,9 +258,17 @@ const isDone = computed(() => reviewed.value === files.length);
 					@select="open"
 					@group="show"
 					@undo="undo"
+					@tree="openTree"
 				/>
 			</div>
-			<div ref="reader" class="reader" tabindex="-1">
+			<!-- It takes the focus as a file opens, and its name says which. -->
+			<div
+				ref="reader"
+				class="reader"
+				role="group"
+				:aria-label="names.get(fileId ?? '') ?? 'No open file'"
+				tabindex="-1"
+			>
 				<div v-if="file === undefined" class="reader-empty">
 					<p>No file is open. Choose one from the navigator or the map.</p>
 					<UiButton v-if="!isDone" label="Open the first unreviewed file" @click="start" />
@@ -251,14 +309,14 @@ const isDone = computed(() => reviewed.value === files.length);
 				</template>
 			</div>
 		</div>
-		<footer class="review-bar">
+		<footer ref="bar" class="review-bar">
 			<UiButton
 				class="review-bar-navigator"
 				:label="isNavigatorOpen ? 'Hide the navigator' : 'Show the navigator'"
 				:aria-expanded="isNavigatorOpen"
 				variant="quiet"
 				icon-only
-				@click="isNavigatorOpen = !isNavigatorOpen"
+				@click="isNavigatorOpen ? hideNavigator() : showNavigator()"
 			>
 				<template #icon><PanelLeft :size="16" /></template>
 			</UiButton>
@@ -267,6 +325,8 @@ const isDone = computed(() => reviewed.value === files.length);
 				<span>{{ reviewed }} of {{ files.length }}<span class="review-wide"> reviewed</span></span>
 			</p>
 			<p class="review-status" role="status">{{ message }}</p>
+			<!-- On a narrow page the alert that says this can be scrolled away. Its reader heard it. -->
+			<p v-if="work.problem" class="review-problem" aria-hidden="true">{{ work.problem }}</p>
 			<p v-if="decided" class="review-decision">{{ decided }}</p>
 			<UiButton
 				:label="decided ? 'Update decision' : 'Finish review'"
@@ -337,6 +397,13 @@ const isDone = computed(() => reviewed.value === files.length);
 	overflow-wrap: anywhere;
 }
 
+/* Each starts right under the header, with no room above it. */
+.review-columns,
+.reader,
+.diff {
+	scroll-margin-block: var(--header-cover, 0px) 0;
+}
+
 .reader-empty {
 	display: grid;
 	justify-items: start;
@@ -345,9 +412,12 @@ const isDone = computed(() => reviewed.value === files.length);
 }
 
 .diff-head {
+	/* Its own controls are never under it. */
+	--diff-head: 0px;
+	--focus-room: 0px;
 	position: sticky;
 	z-index: 1;
-	inset-block-start: 0;
+	inset-block-start: var(--header-cover, 0px);
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -465,15 +535,31 @@ const isDone = computed(() => reviewed.value === files.length);
 	color: var(--ui--base--muted);
 }
 
+.review-problem {
+	display: none;
+	color: var(--ui--severity--warning);
+}
+
 @media (pointer: coarse) {
 	.text-button {
 		min-block-size: 2.75rem;
 	}
 }
 
+/* The page scrolls as a whole, so the header folds and the map leaves the lines its room. */
 @media (max-width: 56rem) {
+	.review-changes {
+		display: flex;
+		flex-direction: column;
+	}
+
 	.review-columns {
+		flex: 1;
 		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.reader {
+		overflow-y: visible;
 	}
 
 	.review-changes:not([data-navigator]) .review-navigator,
@@ -491,9 +577,14 @@ const isDone = computed(() => reviewed.value === files.length);
 
 	/* The words of the last action and the decision get a line of their own, above the buttons. */
 	.review-status,
+	.review-problem,
 	.review-decision {
 		flex-basis: 100%;
 		order: -1;
+	}
+
+	.review-problem {
+		display: block;
 	}
 
 	.review-status:empty {
@@ -518,8 +609,47 @@ const isDone = computed(() => reviewed.value === files.length);
 		clip-path: inset(50%);
 	}
 
-	.diff-head:has(> .diff-tools) {
-		flex-wrap: nowrap;
+	/* Large text still wraps it, or the path would have no room at all. */
+	.diff-head > .diff-path {
+		flex-basis: 2rem;
+	}
+}
+
+@media (max-width: 56rem) and (min-height: 30rem) {
+	.review-changes {
+		--bar-cover: var(--bar-height);
+	}
+
+	/* As tall as the page shows, so another file can start at the top before its diff is here. */
+	.review-columns {
+		min-block-size: calc(100dvh - var(--header-cover, 0px) - var(--bar-cover, 0px));
+	}
+
+	.review-bar {
+		position: sticky;
+		z-index: 2;
+		inset-block-end: 0;
+	}
+}
+
+/*
+ * With large text the bar would take a third of a phone. A `rem` here follows the text's size,
+ * which it doesn't in a media query.
+ */
+@container reading (max-inline-size: 18rem) {
+	.review-changes {
+		--bar-cover: 0px;
+	}
+
+	.review-bar {
+		position: static;
+	}
+}
+
+/* A low window has no room for anything that stays. */
+@media (max-width: 56rem) and (max-height: 29.99rem) {
+	.diff-head {
+		position: static;
 	}
 }
 </style>

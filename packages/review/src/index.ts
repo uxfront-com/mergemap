@@ -8,7 +8,7 @@ export type { BatchRequest, BatchResult, MarkRequest } from "./marks";
 export { memoryMarkStore } from "./memory";
 export { notesOf } from "./notes";
 export type { ReviewComment, ReviewDecision, ReviewNotes } from "./notes";
-export { changedLinesOf, filePatch, locate } from "./patch";
+export { changedLinesOf, filePatch, isOnOtherRevision, locate } from "./patch";
 export type { Location } from "./patch";
 export { exceptionReasons, matchPatterns } from "./patterns";
 export type { PatternRule, RuleEdit } from "./patterns";

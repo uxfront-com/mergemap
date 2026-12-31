@@ -114,22 +114,32 @@ function rangeOn(side: LinesTarget["side"], { oldStart, newStart, lines }: Patch
 	return { start, end: start + lines.filter(({ kind }) => kind !== other).length };
 }
 
+/** Whether an anchor of the file is on neither revision of this change that it could be on. */
+export function isOnOtherRevision(
+	{ oldBlob, newBlob }: FileChange,
+	{ blob, target }: Anchor,
+): boolean {
+	if (target.kind === "file") {
+		return blob !== oldBlob && blob !== newBlob;
+	}
+	return blob !== (target.side === "old" ? oldBlob : newBlob);
+}
+
 /**
  * Finds an anchor of the file in its patch. The blob is compared first, so an anchor on another
  * revision never lands on a line that only has the same number.
  *
  * @returns For a range the hunks show only a part of, its first and its last line that show.
  */
-export function locate(patch: FilePatch, file: FileChange, { blob, target }: Anchor): Location {
-	if (target.kind === "file") {
-		return blob === file.oldBlob || blob === file.newBlob
-			? { at: "file" }
-			: { at: "other-revision" };
-	}
-	const { side } = target;
-	if (blob !== (side === "old" ? file.oldBlob : file.newBlob)) {
+export function locate(patch: FilePatch, file: FileChange, anchor: Anchor): Location {
+	if (isOnOtherRevision(file, anchor)) {
 		return { at: "other-revision" };
 	}
+	const { target } = anchor;
+	if (target.kind === "file") {
+		return { at: "file" };
+	}
+	const { side } = target;
 	const hunks = patch.content.kind === "hunks" ? patch.content.hunks : [];
 	const shown = hunks
 		.map((hunk) => rangeOn(side, hunk))

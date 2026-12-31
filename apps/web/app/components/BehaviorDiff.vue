@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ArrowDownRight, ChevronRight } from "@lucide/vue";
 import type { BehaviorChange } from "@mergemap/contracts";
-import { computed } from "vue";
+import { computed, useTemplateRef } from "vue";
 
 import type { Scope } from "../review/address";
 import { behaviorAt } from "../review/behavior";
@@ -11,6 +11,7 @@ import type { Review } from "../review/provider";
 import { entitiesAt } from "../review/selection";
 import type { SelectedFile } from "../review/selection";
 import BehaviorText from "./BehaviorText.vue";
+import { useMeasuredHeight } from "./measured-height";
 
 const { review, file, scope, names } = defineProps<{
 	review: Review;
@@ -20,6 +21,8 @@ const { review, file, scope, names } = defineProps<{
 	names: Map<string, string>;
 }>();
 const emit = defineEmits<{ scope: [scope: Scope]; follow: [place: CitedPlace] }>();
+
+useMeasuredHeight(useTemplateRef("head"), "--diff-head");
 
 const documents = computed(() => behaviorAt(review, file, scope));
 
@@ -51,7 +54,7 @@ function placesOf({ id, anchors, evidenceIds }: BehaviorChange) {
 
 <template>
 	<section class="diff" aria-labelledby="behavior-diff-title">
-		<header class="diff-head">
+		<header ref="head" class="diff-head">
 			<h3 id="behavior-diff-title">Behavior diff</h3>
 			<nav class="crumbs" aria-label="Behavior scope">
 				<template v-for="({ level, text, isOwned }, index) in crumbs" :key="level">

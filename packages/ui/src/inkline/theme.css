@@ -45,3 +45,13 @@
 	border-color: var(--ui--base--onAction);
 	color: var(--ui--base--onAction);
 }
+
+/* The box around a field shows the focus, so the field in it shows no second ring. */
+:root[data-theme="dark"] :is(.input-field, .textarea-field):focus-visible {
+	outline: none;
+}
+
+/* Inkline places a dialog on the page, so one opened further down would scroll the page to its top. */
+:root[data-theme="dark"] .dialog:modal {
+	position: fixed;
+}

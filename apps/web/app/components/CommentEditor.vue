@@ -82,7 +82,6 @@ function closeOnEscape(event: KeyboardEvent): void {
 	display: grid;
 	gap: var(--ui--spacing--sm);
 	padding: var(--ui--spacing--md);
-	scroll-margin-block: var(--ui--spacing--sm);
 	border: 1px solid var(--ui--base--edge);
 	border-radius: var(--ui--base--radius);
 	background: var(--ui--base--panel);

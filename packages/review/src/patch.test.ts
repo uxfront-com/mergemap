@@ -3,7 +3,7 @@ import type { Anchor, FilePatch, LinesTarget, PatchHunk } from "@mergemap/contra
 import { expect, test } from "vitest";
 
 import { splitLines } from "./digest";
-import { changedLinesOf, filePatch, locate } from "./patch";
+import { changedLinesOf, filePatch, isOnOtherRevision, locate } from "./patch";
 import { digestOf, fileChange, objectId, sourceProvider } from "./test-support";
 
 const [oldBlob, newBlob] = [objectId("1"), objectId("2")];
@@ -254,6 +254,18 @@ test("locate places a whole-file anchor on either blob of the file, and on no ot
 	expect(locate(patch, fileChange("a"), onFile(oldBlob))).toEqual({ at: "file" });
 	expect(locate(patch, fileChange("a"), onFile(newBlob))).toEqual({ at: "file" });
 	expect(locate(patch, fileChange("a"), onFile(objectId("9")))).toEqual({ at: "other-revision" });
+});
+
+test("an anchor is on another revision when its blob isn't its own side's, whatever its line", () => {
+	const file = fileChange("a");
+	const others = [
+		anchorAt(objectId("9"), "new", 10),
+		anchorAt(oldBlob, "new", 10),
+		onFile(objectId("9")),
+	];
+	expect(others.map((anchor) => isOnOtherRevision(file, anchor))).toEqual([true, true, true]);
+	const here = [anchorAt(newBlob, "new", 999), anchorAt(oldBlob, "old", 10), onFile(oldBlob)];
+	expect(here.map((anchor) => isOnOtherRevision(file, anchor))).toEqual([false, false, false]);
 });
 
 test("locate finds no line in a patch with no text, or on a side the hunk adds nothing to", async () => {

@@ -31,7 +31,7 @@ Mergemap's public repository: the review client, the CLI, the runner and the ana
 
 ## Commands
 
-The gate, which CI runs on every pull request beside two more jobs, `Inkline` and `Benchmark`. CI reads this line from this file, so a check added to it reaches CI with no other edit:
+The gate, which CI runs on every pull request beside three more jobs, `Inkline`, `Browsers` and `Benchmark`. CI reads this line from this file, so a check added to it reaches CI with no other edit:
 
 ```bash
 pnpm install --frozen-lockfile && pnpm --filter @mergemap/ui exec playwright install --only-shell chromium && pnpm run build && pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && cargo test --locked --workspace  # the gate
@@ -44,7 +44,7 @@ The first run downloads Node and the Rust toolchain, at the versions the reposit
 - **pnpm** is `packageManager` in the root `package.json`.
 - **Chromium** is the build Playwright pins. The gate line installs it, and the control suite of `packages/ui` and the browser tests in `tests/e2e/` run in it.
 
-CI's `Inkline` job runs both on Inkline 5, outside the gate: the control suite, then the browser tests on an app built with it.
+CI's `Inkline` job runs both on Inkline 5, outside the gate: the control suite, then the browser tests on an app built with it. Its `Browsers` job runs the small-screen tests and the whole-review journeys in WebKit and Firefox.
 
 `packages/git` and its tests run the `git` on your `PATH`: 2.34 or later, and 2.45 or later for the tests, since they read a partial clone. macOS and Linux are covered, and Windows isn't tested.
 
@@ -72,6 +72,7 @@ The narrower loops:
 - **The terrain suite:** `pnpm exec vitest run tests/terrain.test.ts`, which lays out and draws the fixtures. The tests on made-up reviews are in the package.
 - **The review app:** `pnpm --filter @mergemap/web run dev` serves it, and `run test` runs its stores and its address on a made-up review. A test that needs a fixture goes in `tests/`, since Turborepo would miss a changed one.
 - **The browser tests:** `pnpm run build && pnpm exec playwright test`. They open the built app and the development server, and never build it themselves. Add `--project=built` or `-g` for fewer. `live-review` in place of both runs the app on a made-up command, and `--project=cli` the built one.
+- **The other browsers:** `pnpm --filter @mergemap/ui exec playwright install webkit firefox` once, then `pnpm run build && pnpm exec playwright test --config playwright.browsers.config.ts`.
 - **The benchmark:** `pnpm run benchmark`, which builds the app, plays one recorded route over the impact map and times three heavy cases, each beside its budget. Add `--project=desktop` for the route in your installed Chrome, `--project=constrained` for the same with the processor slowed 4 times, or `--project=ci` for what CI's `Benchmark` job runs, in Playwright's Chromium. Run it with nothing else going. `MERGEMAP_BENCHMARK_DELAY=<ms>` holds up each drawing of the map, to show that a slower map fails.
 - **The boundary test:** `pnpm exec vitest run tests/boundary.test.ts`. Add `-t` with `import`, `lockfile`, `"source map"` or `workflow` for one rule.
 
@@ -115,6 +116,7 @@ The test reads the files in your checkout and never your own npm settings. CI ch
 - **The impact map in the review app:** `apps/web/app/components/ImpactMap.vue`, which every screen with a map uses. The screen keeps the camera's `View`, and gives the selected file or area and each point's marker. In Review changes, `apps/web/app/review/map-selection.ts` says what a chosen point opens. On Overview, a point selects its system, subsystem or file, and `apps/web/app/review/impact.ts` says what Impact details lists for it. The layout stays out of every store, in `map-layout.ts` beside it.
 - **Review changes in the review app:** `apps/web/app/components/ReviewChanges.vue`, which puts together the map, the navigator, both diffs and the bar. What each part shows is worked out without Vue in `apps/web/app/review/`: `navigator.ts` holds the tree, the search, the order that `Mark & next` follows and the rule for which path is a test's, and `placement.ts` says where evidence and comments go in a diff.
 - **The other tabs in the review app:** `OverviewTab.vue`, `FindingsTab.vue`, `ChecksTab.vue`, `CommitsTab.vue` and `ActivityTab.vue` in `apps/web/app/components/`. The words they share for a status or a kind are in `apps/web/app/review/words.ts`, and `activity.ts` beside it puts the events in order.
+- **The review app's header on a small screen:** `apps/web/app/components/folding-header.ts`, which measures it and keeps how much of the page it covers in `--header-cover`. Whatever sticks under it, or scrolls to a place, reads that variable. `apps/web/app/review/header-fold.ts` works out how far it folds.
 - **Whether a finding is open:** `apps/web/app/stores/findings.ts`, the one place that reads and changes it, so every tab, the map and the decision agree.
 - **What a reviewer does in the review app:** an action of `ReviewWork` in `apps/web/app/review/provider.ts`, then `browser-work.ts` beside it, which saves it for the recorded reviews, and `live-provider.ts`, which sends it as a review event. `apps/web/app/stores/work.ts` is the one place that calls them, except for findings, and says whether an action was saved. None of it enters the address.
 - **Where the review app's data comes from:** `apps/web/app/plugins/provider.ts`, which gives the app its `ReviewProvider`: the one that the page's `mergemap-provider` tag names, `recorded` in the build and `local` once the `mergemap` command serves it. A screen or a store reads a review through that interface only. The pull request, its commits and its checks can be missing from a review, so a screen says when they are.

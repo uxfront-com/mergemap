@@ -63,6 +63,17 @@ a {
 	color: var(--ui--base--muted);
 }
 
+.top-title {
+	display: flex;
+	align-items: center;
+	min-inline-size: 0;
+}
+
+/* Only a header that folds offers to open again. */
+.top-opener {
+	display: none;
+}
+
 .top h1 {
 	color: var(--ui--base--text);
 	font-size: 1rem;
@@ -82,6 +93,27 @@ a {
 	padding: 0 var(--inset);
 	border-bottom: 1px solid var(--ui--base--line);
 	overflow-x: auto;
+	/* A tab with the focus is never under a fade. */
+	scroll-padding-inline: var(--fade);
+	--fade: 1.5rem;
+}
+
+/* An edge that hides a tab fades, above the line below the tabs. */
+.tabs[data-more] {
+	--from: 0px;
+	--to: 0px;
+	mask:
+		linear-gradient(to right, transparent, black var(--from) calc(100% - var(--to)), transparent)
+			top / 100% calc(100% - 1px) no-repeat,
+		linear-gradient(black, black) bottom / 100% 1px no-repeat;
+}
+
+.tabs[data-more~="start"] {
+	--from: var(--fade);
+}
+
+.tabs[data-more~="end"] {
+	--to: var(--fade);
 }
 
 .tabs a {
@@ -228,21 +260,100 @@ code {
 }
 
 /*
- * The reader fills the window, and only its two columns scroll. A window too low for that, or a
- * page zoomed in, scrolls as a whole.
+ * The room a control keeps around it as it takes the focus, clear of what sticks to the page's
+ * edges. It's a margin of each control and no padding of the page, which would make the page jump
+ * for a control in one of the parts that stick.
+ */
+:where(.commit-strip, main) :where(a, button, input, select, textarea, summary, form, [tabindex]) {
+	scroll-margin-block: calc(
+			var(--header-cover, 0px) + var(--diff-head, 0px) + var(--focus-room, 0.5rem)
+		)
+		calc(var(--bar-cover, 0px) + var(--focus-room, 0.5rem));
+}
+
+/* These two are above the page, so nothing covers what's in them. */
+.review-bar,
+dialog {
+	--header-cover: 0px;
+	--bar-cover: 0px;
+	--focus-room: 0px;
+}
+
+/*
+ * The reader fills a wide window, and only its two columns scroll. A window too low for that
+ * scrolls as a whole, and so does a narrow one.
  */
 .app.is-fixed {
 	display: flex;
 	flex-direction: column;
-	block-size: 100dvh;
-	min-block-size: 42rem;
+	min-block-size: 100dvh;
 }
 
-.app.is-fixed > :is(.top, .tabs) {
+@media not all and (max-width: 56rem) {
+	.app.is-fixed {
+		block-size: 100dvh;
+		min-block-size: 42rem;
+	}
+}
+
+/*
+ * The reader places the page itself, and nothing above what's read changes its height. The
+ * browser's own correction would take the page past the start of a file as its diff loads.
+ */
+:root:has(.app.is-fixed) {
+	overflow-anchor: none;
+}
+
+.masthead {
 	flex-shrink: 0;
 }
 
+/* The row above the title folds away, and the title and the tabs stay. */
+@media (max-width: 56rem) {
+	.top {
+		row-gap: 0;
+		padding-block: 0;
+	}
+
+	.top:has(+ .tabs) {
+		border-block-end: 0;
+	}
+
+	.home,
+	.top-title {
+		display: flex;
+		align-items: center;
+		min-block-size: 2.75rem;
+	}
+
+	.top-title {
+		flex-basis: 100%;
+		order: 1;
+		justify-content: space-between;
+	}
+
+	.top-opener {
+		display: block;
+		flex-shrink: 0;
+	}
+
+	.top-opener:not(.is-offered) {
+		visibility: hidden;
+	}
+}
+
+/* A low window has no room for a header that stays. */
+@media (max-width: 56rem) and (min-height: 30rem) {
+	.masthead {
+		position: sticky;
+		z-index: 3;
+		inset-block-start: calc(-1 * var(--header-fold, 0px));
+		background: var(--ui--base--page);
+	}
+}
+
 .reading {
+	container: reading / inline-size;
 	position: relative;
 	display: flex;
 	flex: 1;

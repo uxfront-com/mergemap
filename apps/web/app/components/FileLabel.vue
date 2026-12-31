@@ -46,15 +46,12 @@ defineProps<{
 	display: grid;
 	flex: 1;
 	min-inline-size: 0;
+	overflow-wrap: anywhere;
 }
 
 .file-text > small {
 	color: var(--ui--base--muted);
 	font-size: var(--ui--typography--small);
-}
-
-.file-name {
-	overflow-wrap: anywhere;
 }
 
 .file-findings {

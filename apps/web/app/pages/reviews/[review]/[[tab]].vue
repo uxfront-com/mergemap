@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import { PanelTopOpen } from "@lucide/vue";
 import type { View } from "@mergemap/terrain";
+import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 
@@ -9,6 +11,7 @@ import CommitsTab from "../../../components/CommitsTab.vue";
 import CommitStrip from "../../../components/CommitStrip.vue";
 import DecisionDialog from "../../../components/DecisionDialog.vue";
 import FindingsTab from "../../../components/FindingsTab.vue";
+import { useFoldingHeader } from "../../../components/folding-header";
 import OverviewTab from "../../../components/OverviewTab.vue";
 import ReviewChanges from "../../../components/ReviewChanges.vue";
 import ReviewTabs from "../../../components/ReviewTabs.vue";
@@ -89,6 +92,28 @@ async function decide(kind: Decision["kind"], body: string): Promise<void> {
 	}
 }
 
+const header = useTemplateRef("header");
+const { isFolded, open: openHeader } = useFoldingHeader(header, useTemplateRef("title"));
+const focusHome = () =>
+	header.value?.querySelector<HTMLElement>(".home")?.focus({ preventScroll: true });
+function showHeader(): void {
+	openHeader();
+	focusHome();
+}
+/** A press gives the link the focus too, and it would move away before the click. */
+function onHomeFocus({ target }: FocusEvent): void {
+	if ((target as HTMLElement).matches(":focus-visible")) {
+		openHeader();
+	}
+}
+const opener = useTemplateRef("opener");
+// Scrolling to the top opens the header too, and takes the button away with its focus.
+watch(isFolded, (now) => {
+	if (!now && opener.value?.contains(document.activeElement)) {
+		focusHome();
+	}
+});
+
 /** Whether the page is the reader, whose parts stay in place around what scrolls. */
 const isReading = computed(
 	() => tab.value === "review-changes" && !ambiguous.value && selection.selected !== undefined,
@@ -160,13 +185,31 @@ watch(
 
 <template>
 	<div class="app" :class="{ 'is-fixed': isReading }">
-		<header class="top">
-			<RouterLink class="home" to="/">Mergemap</RouterLink>
-			<h1>{{ review?.title ?? selection.address.reviewId }}</h1>
-			<p v-if="revisions && !ambiguous">
-				From <code>{{ revisions[0] }}</code> to <code>{{ revisions[1] }}</code>
-			</p>
-		</header>
+		<!-- On a narrow page it folds down to the title and the tabs. -->
+		<div ref="header" class="masthead">
+			<header class="top">
+				<RouterLink class="home" to="/" @focus="onHomeFocus">Mergemap</RouterLink>
+				<div ref="title" class="top-title">
+					<h1>{{ review?.title ?? selection.address.reviewId }}</h1>
+					<!-- Hidden, it keeps its room, so the title never wraps anew as the header folds. -->
+					<span ref="opener" class="top-opener" :class="{ 'is-offered': isFolded }">
+						<UiButton
+							label="Show the full header"
+							title="Show the full header"
+							variant="quiet"
+							icon-only
+							@click="showHeader"
+						>
+							<template #icon><PanelTopOpen :size="16" /></template>
+						</UiButton>
+					</span>
+				</div>
+				<p v-if="revisions && !ambiguous">
+					From <code>{{ revisions[0] }}</code> to <code>{{ revisions[1] }}</code>
+				</p>
+			</header>
+			<ReviewTabs v-if="isReady && review" :address="selection.address" :review="review" />
+		</div>
 		<main v-if="ambiguous" class="page">
 			<p role="alert">{{ ambiguous.message }}</p>
 		</main>
@@ -179,7 +222,6 @@ watch(
 			<p><a :href="route.fullPath">Try again</a></p>
 		</main>
 		<template v-else-if="review && selection.selected && isReady">
-			<ReviewTabs :address="selection.address" :review="review" />
 			<CommitStrip v-if="review.manifest !== review.full" :review="review" />
 			<main ref="main" tabindex="-1" :class="isReading ? 'reading' : 'page'">
 				<div v-if="alerts.length > 0 || ownersNote" class="alerts">
