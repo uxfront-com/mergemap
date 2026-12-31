@@ -1,8 +1,11 @@
+import { createHash } from "node:crypto";
+
 import type { EventsAnswer } from "@mergemap/api";
 import { requestsTo, reviewClient } from "@mergemap/api/client";
 import type { Fetch, ReviewClient } from "@mergemap/api/client";
 import { validate } from "@mergemap/contracts";
 import type {
+	BehaviorChange,
 	Comparison,
 	ReviewEvent,
 	ReviewEventRequest,
@@ -12,10 +15,11 @@ import type {
 const API = "/api/v1";
 /** How long one request may take. */
 const TIME_LIMIT_MS = 10_000;
-/** A completion carries the whole manifest, which can be some megabytes. */
-const COMPLETION_LIMIT_MS = 60_000;
+/** How long a request may take that carries a whole snapshot, which can be some megabytes. */
+const SNAPSHOT_LIMIT_MS = 60_000;
 /** The longest wait the service can ask for, about 23 days. A timer takes no longer one. */
 const LONGEST_WAIT_S = 2_000_000;
+const HTTP_BAD_REQUEST = 400;
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_CONFLICT = 409;
 const HTTP_TOO_MANY = 429;
@@ -55,6 +59,11 @@ export class SyncServiceError extends Error {
 		return this.status === HTTP_CONFLICT;
 	}
 
+	/** Whether the service found something wrong in the request itself. */
+	get isInvalid(): boolean {
+		return this.status === HTTP_BAD_REQUEST;
+	}
+
 	/** Whether the same request can work later, with nothing wrong in it. */
 	get isPassing(): boolean {
 		return (
@@ -65,13 +74,25 @@ export class SyncServiceError extends Error {
 
 /** What the service's own routes take, apart from those of the review API. */
 type RequestBody =
+	| { name: string }
+	| { provider: "github"; repository: string }
 	| { projectRepositoryId: string; pullNumber: number }
 	| { operationId: string; runner: "personal"; model: null; profile: "standard" }
-	| { lease: string; manifest: SnapshotManifest };
+	| { lease: string; manifest: SnapshotManifest; artifacts?: Array<Artifact> };
+
+/** An upload that a completion names. */
+interface Artifact {
+	kind: "behavior-change";
+	digest: string;
+	/** In bytes. */
+	size: number;
+}
 
 /** What those routes can answer, none of it checked yet. */
 interface Answer {
+	projects?: unknown;
 	id?: unknown;
+	name?: unknown;
 	reviewId?: unknown;
 	comparison?: unknown;
 	policy?: { data?: unknown } | null;
@@ -79,12 +100,19 @@ interface Answer {
 	status?: unknown;
 	lease?: unknown;
 	snapshotId?: unknown;
+	digest?: unknown;
+	manifest?: unknown;
+	behaviorChanges?: unknown;
 }
 
 /** The hosted service, as one signed-in account calls it. */
 export interface SyncService {
 	/** Posts a document, and gives the answer's. */
 	post(path: Array<string>, body: RequestBody, timeLimit?: number): Promise<Answer>;
+	/** Gets a document. */
+	get(path: Array<string>, timeLimit?: number): Promise<Answer>;
+	/** Puts a file under a run's lease. */
+	put(path: Array<string>, file: string, lease: string): Promise<Answer>;
 	reviews: ReviewClient;
 }
 
@@ -131,6 +159,7 @@ export function connectSync({
 				response = await fetch(url, {
 					...init,
 					headers: {
+						...Object.fromEntries(new Headers(init?.headers)),
 						accept: "application/json",
 						"content-type": "application/json",
 						authorization: `Bearer ${credential}`,
@@ -154,12 +183,21 @@ export function connectSync({
 			return new Response(text, { status: response.status });
 		};
 	const base = `${origin}${API}`;
+	const call = async (
+		path: Array<string>,
+		timeLimit: number,
+		init?: RequestInit,
+	): Promise<Answer> => (await requestsTo(within(timeLimit), base)(path, "", init)).json();
 	return {
-		async post(path, body, timeLimit = TIME_LIMIT_MS) {
-			const request = requestsTo(within(timeLimit), base);
-			const response = await request(path, "", { method: "POST", body: JSON.stringify(body) });
-			return response.json();
-		},
+		post: (path, body, timeLimit = TIME_LIMIT_MS) =>
+			call(path, timeLimit, { method: "POST", body: JSON.stringify(body) }),
+		get: (path, timeLimit = TIME_LIMIT_MS) => call(path, timeLimit),
+		put: (path, file, lease) =>
+			call(path, SNAPSHOT_LIMIT_MS, {
+				method: "PUT",
+				headers: { "mergemap-lease": lease },
+				body: file,
+			}),
 		reviews: reviewClient(within(TIME_LIMIT_MS), base),
 	};
 }
@@ -169,6 +207,52 @@ function textOf(value: unknown): string {
 		throw new SyncServiceError();
 	}
 	return value;
+}
+
+/** A project of a workspace. */
+export interface Project {
+	id: string;
+	name: string;
+}
+
+const projectFrom = ({ id, name }: Answer): Project => ({ id: textOf(id), name: textOf(name) });
+
+/** The projects of a workspace, oldest first. */
+export async function listProjects(
+	service: SyncService,
+	workspaceId: string,
+): Promise<Array<Project>> {
+	const { projects } = await service.get(["workspaces", workspaceId, "projects"]);
+	if (!Array.isArray(projects)) {
+		throw new SyncServiceError();
+	}
+	return projects.map((project: Answer | null) => projectFrom(project ?? {}));
+}
+
+/** Creates a project, each time it's called. */
+export const createProject = async (
+	service: SyncService,
+	workspaceId: string,
+	name: string,
+): Promise<Project> =>
+	projectFrom(await service.post(["workspaces", workspaceId, "projects"], { name }));
+
+/**
+ * Binds a GitHub repository to a project, and gives the binding's ID. A repository that is bound
+ * already keeps its binding.
+ *
+ * @param repository Its owner and name, like `acme/widgets`.
+ */
+export async function bindRepository(
+	service: SyncService,
+	projectId: string,
+	repository: string,
+): Promise<string> {
+	const { id } = await service.post(["projects", projectId, "repositories"], {
+		provider: "github",
+		repository,
+	});
+	return textOf(id);
 }
 
 /** A pull request's comparison as the service pinned it, from what the provider says. */
@@ -227,16 +311,64 @@ export async function startRun(
 	return status === "completed" ? status : { runId: textOf(runId), lease: textOf(lease) };
 }
 
-/** Completes a run with its snapshot. Returning means that the service has it. */
+/** Uploads the behavior changes of a run, for its completion to name. */
+export async function uploadBehavior(
+	service: SyncService,
+	{ runId, lease }: { runId: string; lease: string },
+	{ text, digest }: BehaviorFile,
+): Promise<void> {
+	const { digest: received } = await service.put(
+		["runs", runId, "artifacts", "behavior-change", digest],
+		text,
+		lease,
+	);
+	if (received !== digest) {
+		throw new SyncServiceError();
+	}
+}
+
+/** The behavior changes of a snapshot as one file. */
+export interface BehaviorFile {
+	text: string;
+	digest: string;
+}
+
+export function behaviorFileOf(changes: Array<BehaviorChange>): BehaviorFile {
+	const text = JSON.stringify(changes);
+	return { text, digest: `sha256:${createHash("sha256").update(text).digest("hex")}` };
+}
+
+/** What a review shows now, none of it checked. */
+export async function readShown(
+	service: SyncService,
+	reviewId: string,
+): Promise<{ manifest: unknown; behaviorChanges: unknown }> {
+	const { manifest, behaviorChanges } = await service.get(["reviews", reviewId], SNAPSHOT_LIMIT_MS);
+	return { manifest, behaviorChanges };
+}
+
+/**
+ * Completes a run with its snapshot. Returning means that the service has it.
+ *
+ * @param behavior The file of its behavior changes, uploaded already. Nothing when it has none.
+ */
 export async function completeRun(
 	service: SyncService,
 	{ runId, lease }: { runId: string; lease: string },
 	manifest: SnapshotManifest,
+	behavior?: BehaviorFile,
 ): Promise<void> {
+	const artifacts = behavior && [
+		{
+			kind: "behavior-change" as const,
+			digest: behavior.digest,
+			size: Buffer.byteLength(behavior.text),
+		},
+	];
 	const { snapshotId } = await service.post(
 		["runs", runId, "complete"],
-		{ lease, manifest },
-		COMPLETION_LIMIT_MS,
+		{ lease, manifest, ...(artifacts && { artifacts }) },
+		SNAPSHOT_LIMIT_MS,
 	);
 	if (snapshotId !== manifest.snapshotId) {
 		throw new SyncServiceError();

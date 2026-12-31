@@ -5,6 +5,7 @@ import type {
 	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
+import { behaviorEntitiesOf } from "@mergemap/review";
 
 import { lineName, missing } from "./address";
 import type { Address, FileLine, Problem, Scope, View } from "./address";
@@ -93,23 +94,14 @@ export function entitiesAt(
 	file: SelectedFile,
 	scope: Scope,
 ): Array<ScopeEntity> {
-	if (scope === "file") {
-		return [{ kind: scope, id: file.fileId, name: file.path }];
-	}
-	const owners = file.ownerIds.map(
-		(id) => manifest.subsystems.find((subsystem) => subsystem.id === id) ?? { id, name: id },
-	);
-	if (scope === "subsystem") {
-		return owners.map(({ id, name }) => ({ kind: scope, id, name }));
-	}
-	const systemIds = new Set(
-		owners.map((owner) => ("systemId" in owner ? owner.systemId : owner.id)),
-	);
-	return [...systemIds].map((id) => ({
-		kind: scope,
-		id,
-		name: manifest.systems.find((system) => system.id === id)?.name ?? id,
-	}));
+	const named = { system: manifest.systems, subsystem: manifest.subsystems };
+	return behaviorEntitiesOf(manifest, file)
+		.filter(({ kind }) => kind === scope)
+		.map(({ kind, id }) => ({
+			kind,
+			id,
+			name: kind === "file" ? file.path : (named[kind].find((it) => it.id === id)?.name ?? id),
+		}));
 }
 
 /** An evidence or a behavior change record by its ID. An ID in both kinds means the evidence. */

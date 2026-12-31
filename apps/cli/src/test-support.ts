@@ -6,17 +6,20 @@ import type { AddressInfo } from "node:net";
 import { delimiter, isAbsolute, join } from "node:path";
 
 import { temporaryFolder, writeProgram } from "@mergemap/git/test-support";
+import { credentials as credentialsThere } from "@mergemap/sync/test-support";
+import type { StandIn } from "@mergemap/sync/test-support";
 import { onTestFinished } from "vitest";
 
 // A made-up service and a made-up keychain, for the tests of signing in and out. The root suite
 // uses them on the built command too.
 
 export interface Person {
-	id: string;
+	/** The stand-in of `@mergemap/sync` knows these two. */
+	id: keyof typeof credentialsThere;
 	name: string;
 }
-export const ada: Person = { id: "user_ada", name: "Ada" };
-export const eve: Person = { id: "user_eve", name: "Eve" };
+export const ada: Person = { id: "user_1", name: "Ada" };
+export const eve: Person = { id: "user_2", name: "Eve" };
 
 export const CODE_PATH = "/api/auth/device/code";
 export const TOKEN_PATH = "/api/auth/device/token";
@@ -46,8 +49,16 @@ export const refusal = (error: string, status = 400): Reply => ({
 	body: { error, error_description: "Made up." },
 });
 
-/** A service on this machine that signs in whoever a test approves. It stops when the test ends. */
-export async function startService({ interval = 1, expiresIn = 600 } = {}) {
+/**
+ * A service on this machine that signs in whoever a test approves. It stops when the test ends.
+ *
+ * @param hosted Answers for the reviews, projects and runs, which the service doesn't have without it.
+ */
+export async function startService({
+	interval = 1,
+	expiresIn = 600,
+	hosted,
+}: { interval?: number; expiresIn?: number; hosted?: Pick<StandIn, "fetch"> } = {}) {
 	const requests: Array<Received> = [];
 	const planned = new Map<string, Array<Reply>>();
 	const codes = new Map<string, { userCode: string; person?: Person }>();
@@ -56,7 +67,7 @@ export async function startService({ interval = 1, expiresIn = 600 } = {}) {
 	let everyone: Person | undefined;
 	let asked = 0;
 
-	function answer({ path, headers, body }: Received): Reply {
+	async function answer({ method, path, headers, body }: Received): Promise<Reply> {
 		const plan = planned.get(path)?.shift();
 		if (plan !== undefined) {
 			return plan;
@@ -113,7 +124,24 @@ export async function startService({ interval = 1, expiresIn = 600 } = {}) {
 			credentials.delete(credential);
 			return { status: 200, body: { success: true } };
 		}
-		return { status: 404 };
+		if (hosted !== undefined && person !== undefined && path.startsWith("/api/v1/")) {
+			const lease = headers["mergemap-lease"];
+			const response = await hosted.fetch(`${origin}${path}`, {
+				method,
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${credentialsThere[person.id]}`,
+					...(typeof lease === "string" && { "mergemap-lease": lease }),
+				},
+				body: body === "" ? undefined : body,
+			});
+			return {
+				status: response.status,
+				headers: Object.fromEntries(response.headers),
+				body: await response.text(),
+			};
+		}
+		return { status: person === undefined && hosted !== undefined ? 401 : 404 };
 	}
 
 	const server = createServer((request, response) => {
@@ -128,14 +156,21 @@ export async function startService({ interval = 1, expiresIn = 600 } = {}) {
 				at: Date.now(),
 			};
 			requests.push(received);
-			const { status, headers, body } = answer(received);
-			response.writeHead(status, { "content-type": "application/json", ...headers });
-			response.end(typeof body === "string" ? body : JSON.stringify(body));
+			void answer(received).then(
+				({ status, headers, body }) => {
+					response.writeHead(status, { "content-type": "application/json", ...headers });
+					response.end(typeof body === "string" ? body : JSON.stringify(body));
+				},
+				// A test can make an answer get lost.
+				() => response.destroy(),
+			);
 		});
 	});
-	await new Promise<void>((resolve) => {
-		server.listen(0, "127.0.0.1", resolve);
-	});
+	const listen = (at: number) =>
+		new Promise<void>((resolve) => {
+			server.listen(at, "127.0.0.1", resolve);
+		});
+	await listen(0);
 	const { port } = server.address() as AddressInfo;
 	const origin = `http://127.0.0.1:${port}`;
 	const stop = () =>
@@ -151,6 +186,8 @@ export async function startService({ interval = 1, expiresIn = 600 } = {}) {
 		/** Every credential it has given, in order. */
 		issued,
 		stop,
+		/** Starts again at the same address, with everything it had. */
+		restart: () => listen(port),
 		/** Gives these answers to the next requests on a path, before its own. */
 		plan: (path: string, ...replies: Array<Reply>) => {
 			planned.set(path, [...(planned.get(path) ?? []), ...replies]);

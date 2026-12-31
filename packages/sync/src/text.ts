@@ -1,8 +1,12 @@
+import { holdsSource } from "./prose";
+
 /** The most characters of each kind of text. A longer one is withheld before any pattern reads it. */
 const limits = {
 	name: 200,
 	reference: 500,
 	path: 4096,
+	section: 200,
+	behavior: 64 * 1024,
 	/** The most the review API takes in one request. */
 	reviewer: 256 * 1024,
 };
@@ -53,6 +57,8 @@ const name = /^(?!#)(?!\S*(?:\+\+|--)$)[\p{L}\p{N}\p{M} &(),.'/:#+_@[\]-]+$/u;
 const statement =
 	/^\s*(?:import|from|export|if|else|elif|for|while|switch|case|match|return|yield|throw|raise|await|async|const|let|var|def|fn|func|function|class|struct|enum|impl|trait|interface|type|pub|use|mod|with|try|catch|finally|except|new|delete|package|namespace|using|print|echo|assert|del|goto|do|end)[\s:]/;
 const call = /\w\(/;
+/** The ID of a section, made of its heading or written after it. */
+const section = /^[\p{L}\p{N}_.:-]+$/u;
 
 /** What each kind of text looks like when it isn't a line of source. */
 const shapes = {
@@ -60,11 +66,14 @@ const shapes = {
 	path: () => true,
 	reference: (text: string) => reference.test(text),
 	name: (text: string) => name.test(text) && !statement.test(text) && !call.test(text),
+	section: (text: string) => section.test(text),
+	/** A description, which is prose in Markdown. */
+	behavior: (text: string) => !holdsSource(text),
 };
 
 export type TextKind = keyof typeof shapes;
 
-/** Why a path, a reference or a name can't be sent, or nothing when it can. */
+/** Why a text of one of these kinds can't be sent, or nothing when it can. */
 export function textProblem(
 	kind: TextKind,
 	text: string,

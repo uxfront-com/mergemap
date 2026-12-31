@@ -1,7 +1,8 @@
 import type { EventsAnswer } from "@mergemap/api";
-import type { ReviewAction, SnapshotManifest } from "@mergemap/contracts";
+import type { ReviewAction } from "@mergemap/contracts";
 
-import { fileIdsOf, sentSnapshotIdOf } from "./project";
+import { fileIdsOf, isPinned, sentSnapshotIdOf } from "./project";
+import type { SnapshotContent } from "./project";
 import { readEvents } from "./service";
 import type { Pinned, SyncService } from "./service";
 
@@ -9,14 +10,16 @@ import type { Pinned, SyncService } from "./service";
 const LOCAL_ACTOR = "local";
 
 /** A review as this machine holds it. */
-export interface LocalReview {
+export interface LocalReview extends SnapshotContent {
 	reviewId: string;
-	/** Its current snapshot. */
-	manifest: SnapshotManifest;
 }
 
-/** An action with the local ID of its file, where this machine knows the file. */
-function withLocalFile(action: ReviewAction, localIds: Map<string, string>): ReviewAction {
+/** An action with the local IDs of its comparison and its file, where this machine knows the file. */
+function withLocalIds(
+	action: ReviewAction,
+	comparisonId: string,
+	localIds: Map<string, string>,
+): ReviewAction {
 	const idOf = (fileId: string) => localIds.get(fileId) ?? fileId;
 	switch (action.kind) {
 		case "mark-file":
@@ -25,7 +28,7 @@ function withLocalFile(action: ReviewAction, localIds: Map<string, string>): Rev
 		case "add-comment":
 			return {
 				...action,
-				anchor: { ...action.anchor, fileId: idOf(action.anchor.fileId) },
+				anchor: { ...action.anchor, comparisonId, fileId: idOf(action.anchor.fileId) },
 			};
 		default:
 			return action;
@@ -50,11 +53,12 @@ export async function readBack({
 	service: SyncService;
 	pinned: Pinned;
 	accountId: string;
-	review: LocalReview;
+	review: Pick<LocalReview, "reviewId" | "manifest">;
 	after: number;
 }): Promise<EventsAnswer> {
 	const { events, cursor } = await readEvents(service, pinned.reviewId, after);
-	const { local } = fileIdsOf(manifest);
+	const { comparison } = manifest;
+	const { local } = fileIdsOf(manifest, pinned.comparison);
 	const sentSnapshotId = sentSnapshotIdOf(manifest, pinned.comparison);
 	return {
 		events: events.map((event) => {
@@ -63,13 +67,14 @@ export async function readBack({
 				reviewId,
 				actorId: event.actorId === accountId ? LOCAL_ACTOR : event.actorId,
 			};
-			if (event.comparisonId !== manifest.comparison.id) {
+			if (event.comparisonId !== pinned.comparison.id || !isPinned(comparison, pinned.comparison)) {
 				return known;
 			}
 			return {
 				...known,
+				comparisonId: comparison.id,
 				snapshotId: event.snapshotId === sentSnapshotId ? manifest.snapshotId : event.snapshotId,
-				action: withLocalFile(event.action, local),
+				action: withLocalIds(event.action, comparison.id, local),
 			};
 		}),
 		cursor,

@@ -1,5 +1,8 @@
 import { parseArgs } from "node:util";
 
+import { isDataPolicy, policies } from "@mergemap/sync";
+import type { DataPolicy } from "@mergemap/sync";
+
 import { CommandError } from "./error";
 
 /** What a run was asked for. Each revision is as it was typed. */
@@ -10,6 +13,10 @@ export interface Options {
 	/** Whether to open the browser. */
 	open: boolean;
 	clearCache: boolean;
+	/** The number of the pull request to share the review on. */
+	pull?: number;
+	/** The widest policy to share under. */
+	policy?: DataPolicy;
 }
 
 /** What the command was asked to do. */
@@ -19,6 +26,7 @@ export type Command =
 	| { name: "sign-out"; discardUnsent: boolean };
 
 const usage = `Usage: mergemap [--target <ref>] [--head <ref>] [--base <commit>] [--no-open] [--clear-cache]
+                [--pull <number>] [--policy <name>]
        mergemap sign-in [--no-open]
        mergemap sign-out [--discard-unsent]`;
 
@@ -32,6 +40,14 @@ function orUsage<T>(read: () => T): T {
 	}
 }
 
+const pullNumber = /^#?([1-9]\d{0,8})$/;
+
+/** The number of a pull request as a person types it, like `12` or `#12`. */
+export function readPull(given: string): number | undefined {
+	const [, digits] = pullNumber.exec(given.trim()) ?? [];
+	return digits === undefined ? undefined : Number(digits);
+}
+
 /** @throws CommandError for an argument the command doesn't take. */
 export function readOptions(args: Array<string>): Options {
 	return orUsage(() => {
@@ -43,10 +59,20 @@ export function readOptions(args: Array<string>): Options {
 				base: { type: "string" },
 				"no-open": { type: "boolean", default: false },
 				"clear-cache": { type: "boolean", default: false },
+				pull: { type: "string" },
+				policy: { type: "string" },
 			},
 		});
-		const { target, head, base } = values;
-		return { target, head, base, open: !values["no-open"], clearCache: values["clear-cache"] };
+		const { target, head, base, policy } = values;
+		const pull = values.pull === undefined ? undefined : readPull(values.pull);
+		if (values.pull !== undefined && pull === undefined) {
+			throw new Error("--pull takes the number of a pull request, like --pull 12.");
+		}
+		if (policy !== undefined && !isDataPolicy(policy)) {
+			throw new Error(`--policy takes one of ${policies.join(", ")}.`);
+		}
+		const [open, clearCache] = [!values["no-open"], values["clear-cache"]];
+		return { target, head, base, open, clearCache, pull, policy };
 	});
 }
 

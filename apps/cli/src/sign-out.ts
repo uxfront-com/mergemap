@@ -1,13 +1,16 @@
 import { StoreError } from "@mergemap/sqlite";
 import type { LocalStore } from "@mergemap/sqlite";
 
+import { removeBindings } from "./bindings";
 import { INTERRUPTED } from "./ending";
 import { CommandError } from "./error";
 import type { Keychain } from "./keychain";
 import { connect, ServiceError } from "./service";
 import { isCurrent, readSession, removeSession } from "./session";
 import type { Session } from "./session";
+import { counted } from "./share-words";
 import { untilWhen } from "./times";
+import { removeWithheld } from "./withheld-list";
 
 /** What a sign-out needs from outside, for a test to stand in for. */
 export interface SignOutTools {
@@ -25,8 +28,6 @@ export interface SignOutTools {
 	/** Aborted by Ctrl+C. */
 	signal: AbortSignal;
 }
-
-const counted = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
 
 /** What signing out would lose, in words, or nothing. */
 async function unsentWork({ pending, drafts }: LocalStore): Promise<string | undefined> {
@@ -96,6 +97,8 @@ async function signOutOf(
 		throw changedMeanwhile("Your work is still here.");
 	}
 	await store.erase({ discardUnsent: true });
+	removeBindings(directory);
+	removeWithheld(directory);
 	if (!removeSession(directory, session)) {
 		throw changedMeanwhile("You're still signed in, and the work is removed.");
 	}

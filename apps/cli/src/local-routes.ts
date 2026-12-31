@@ -8,6 +8,7 @@ import { bodyLimit } from "hono/body-limit";
 
 import { notFound, refuse } from "./answers";
 import { LOCAL } from "./local-host";
+import type { LocalSync } from "./sync-loop";
 import type { Milestone } from "./times";
 
 /** The review API's own limit for a comment. */
@@ -21,6 +22,8 @@ export interface LocalRun {
 	notices: Array<string>;
 	drafts: LocalStore["drafts"];
 	reached(milestone: Milestone): void;
+	/** Whether the run shares its review, and where each item stands. */
+	sync(): Promise<LocalSync>;
 }
 
 /** What a body may hold, none of it checked yet. */
@@ -59,7 +62,14 @@ const invalid = (c: Context, message: string): Response =>
 	refuse(c, 400, { code: "invalid_request", message });
 
 /** The routes only the command has, to mount at `/api/local`. What they hold never leaves here. */
-export function localRoutes({ reviewId, manifest, notices, drafts, reached }: LocalRun): Hono {
+export function localRoutes({
+	reviewId,
+	manifest,
+	notices,
+	drafts,
+	reached,
+	sync,
+}: LocalRun): Hono {
 	const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
 	const app = new Hono();
 	app.use(
@@ -70,6 +80,7 @@ export function localRoutes({ reviewId, manifest, notices, drafts, reached }: Lo
 		}),
 	);
 	app.get("/launch", (c) => c.json({ reviewId, notices }));
+	app.get("/sync", async (c) => c.json(await sync()));
 	app.get("/reviews/:reviewId/drafts", async (c) =>
 		c.req.param("reviewId") === reviewId ? c.json(await drafts.list(scope)) : notFound(c),
 	);

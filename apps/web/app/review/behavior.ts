@@ -1,7 +1,10 @@
 import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
+import { behaviorOf } from "@mergemap/review";
 
 import { entitiesAt } from "./selection";
 import type { ScopeEntity, SelectedFile } from "./selection";
+
+export { behaviorAround } from "@mergemap/review";
 
 /** What a review says about one file, subsystem or system, section by section. */
 export interface BehaviorDocument extends ScopeEntity {
@@ -17,9 +20,7 @@ export function behaviorAt(
 	scope: ScopeEntity["kind"],
 ): Array<BehaviorDocument> {
 	return entitiesAt(manifest, file, scope).flatMap((entity) => {
-		const sections = behaviorChanges.filter(
-			({ entity: { kind, id } }) => kind === entity.kind && id === entity.id,
-		);
+		const sections = behaviorOf(behaviorChanges, entity);
 		return sections.length === 0
 			? []
 			: [{ ...entity, isNew: sections.every(({ baseText }) => baseText === null), sections }];
@@ -30,11 +31,4 @@ export function behaviorAt(
 export interface BehaviorSource {
 	manifest: SnapshotManifest;
 	behaviorChanges: Array<BehaviorChange>;
-}
-
-/** Every behavior change a reviewer of the file can read: its own, and those of its owners. */
-export function behaviorAround(source: BehaviorSource, file: SelectedFile): Array<BehaviorChange> {
-	return (["system", "subsystem", "file"] as const).flatMap((scope) =>
-		behaviorAt(source, file, scope).flatMap(({ sections }) => sections),
-	);
 }

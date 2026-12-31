@@ -65,7 +65,7 @@ export function follow(child: ChildProcess): RunningCommand {
 		child,
 		output: () => output,
 		printed,
-		link: async () => (await printed(/http:\/\/\S+\/launch\/\S+(?=\n)/))[0],
+		link: async () => (await printed(/http:\/\/\S+\/launch\/\S+(?=\r?\n)/))[0],
 		async ended(signal) {
 			if (signal !== undefined) {
 				child.kill(signal);

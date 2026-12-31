@@ -1,4 +1,4 @@
-import { globSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, globSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -8,6 +8,7 @@ import { temporaryFolder } from "@mergemap/git/test-support";
 import { openStore } from "@mergemap/sqlite";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
+import { saveBinding } from "./bindings";
 import { findKeychain } from "./keychain";
 import { LOCAL } from "./local-host";
 import { openCurrentStore, readSession, storeOf } from "./session";
@@ -24,6 +25,7 @@ import {
 	startService,
 } from "./test-support";
 import type { FakeKeychain, FakeService } from "./test-support";
+import { writeWithheld } from "./withheld-list";
 
 /** Longer than a store waits for one that is in use. */
 const TIME_LIMIT = 30_000;
@@ -375,4 +377,38 @@ test("C5: Ctrl+C while the keychain is read tells the service nothing", async ()
 	expect(await leave({ findKeychain: findStoppedKeychain })).toBe(130);
 	expect(service.requests).toEqual([]);
 	expect(readSession(directory)?.name).toBe("Ada");
+});
+
+/** Where a checkout's reviews go, and what the policy withholds of one. */
+function shareSomething(): Array<string> {
+	saveBinding(directory, temporaryFolder(), {
+		service: service.origin,
+		accountId: ada.id,
+		workspaceId: "workspace_1",
+		remote: "github.com/acme/widgets",
+		projectId: "project_1",
+		projectName: "Widgets",
+		workspaceName: "Personal",
+		projectRepositoryId: "binding_1",
+		repository: "acme/widgets",
+		policy: "metadata-only",
+		offered: "metadata-only",
+		pulls: {},
+	});
+	writeWithheld(directory, reviewId, []);
+	return ["bindings", "withheld"].map((name) => join(directory, name));
+}
+
+test("signing out removes the bindings and the lists of what was withheld", async () => {
+	const folders = shareSomething();
+	expect(folders.map(existsSync)).toEqual([true, true]);
+	await leave();
+	expect(folders.map(existsSync)).toEqual([false, false]);
+});
+
+test("a sign-out that is refused keeps the bindings", async () => {
+	const folders = shareSomething();
+	await work("op_1");
+	await expect(leave()).rejects.toThrow("1 unsent action");
+	expect(folders.map(existsSync)).toEqual([true, true]);
 });

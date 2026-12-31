@@ -1,5 +1,4 @@
-import { randomUUID } from "node:crypto";
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { moveStore, openStore, StoreError } from "@mergemap/sqlite";
@@ -7,6 +6,7 @@ import type { LocalStore, StoreLocation } from "@mergemap/sqlite";
 
 import { CommandError } from "./error";
 import { LOCAL } from "./local-host";
+import { writeOwnerOnly } from "./owner-only";
 import { readAddress } from "./service";
 import type { Account } from "./service";
 
@@ -25,8 +25,6 @@ export interface Session extends Account {
 	movesLocal: boolean;
 }
 
-const OWNER_ONLY_FOLDER = 0o700;
-const OWNER_ONLY_FILE = 0o600;
 const uuid = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/;
 
 const pathIn = (directory: string): string => join(directory, "session.json");
@@ -79,23 +77,14 @@ export function readSession(directory: string): Session | undefined {
 	);
 }
 
-/** Writes a session beside its place, whole, for `place` to put it there in one step. */
-function writeThen(directory: string, session: Session, place: (written: string) => void): void {
-	mkdirSync(directory, { recursive: true, mode: OWNER_ONLY_FOLDER });
-	const written = `${pathIn(directory)}.${randomUUID()}`;
-	try {
-		writeFileSync(written, `${JSON.stringify(session)}\n`, { mode: OWNER_ONLY_FILE });
-		place(written);
-	} finally {
-		rmSync(written, { force: true });
-	}
-}
+const textOf = (session: Session): string => `${JSON.stringify(session)}\n`;
 
 /** Makes a session the machine's own. Says no, and changes nothing, when there is one already. */
 export function claimSession(directory: string, session: Session): boolean {
+	const path = pathIn(directory);
 	try {
 		// A link fails when its name is taken, where a rename would replace the other sign-in.
-		writeThen(directory, session, (written) => linkSync(written, pathIn(directory)));
+		writeOwnerOnly(path, textOf(session), (written) => linkSync(written, path));
 		return true;
 	} catch (error) {
 		if (isTaken(error)) {
@@ -114,7 +103,7 @@ export function replaceSession(directory: string, credentialId: string, session:
 	if (!isCurrent(directory, credentialId)) {
 		return false;
 	}
-	writeThen(directory, session, (written) => renameSync(written, pathIn(directory)));
+	writeOwnerOnly(pathIn(directory), textOf(session));
 	return true;
 }
 

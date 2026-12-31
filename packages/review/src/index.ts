@@ -1,5 +1,6 @@
 export { anchorAt, blobsOf, checkAnchor, resolveAnchor } from "./anchors";
 export type { AnchorResult, FileLine } from "./anchors";
+export { behaviorAround, behaviorEntitiesOf, behaviorOf } from "./behavior";
 export { compareRevisions, ReviewInputError } from "./comparison";
 export type { Inventory } from "./comparison";
 export { behaviorDigest, contextDigest, patchDigest, splitLines } from "./digest";
