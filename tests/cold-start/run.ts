@@ -368,9 +368,8 @@ export async function playRun(stage: Stage, number: number, video?: string): Pro
 	const run: Run = { number, failures: [], hosts: { command: [], page: [] } };
 	const played: Played = { run };
 	const folder = temporaryFolder();
-	const [data, profile, checkout, hosts] = ["data", "profile", "checkout", "hosts"].map((name) =>
-		join(folder, name),
-	) as [string, string, string, string];
+	const [data, profile] = [join(folder, "data"), join(folder, "profile")];
+	const [checkout, hosts] = [join(folder, "checkout"), join(folder, "hosts")];
 	let command: Terminal | undefined;
 	let context: BrowserContext | undefined;
 	try {

@@ -102,7 +102,7 @@ export function clockProblems({
 	return problems;
 }
 
-type ChangedFile = SnapshotManifest["files"][number];
+type ChangedFile = Pick<SnapshotManifest["files"][number], "status" | "oldPath" | "newPath">;
 
 /** A file's changed paths, with a rename as its two, like `D old.ts` and `A new.ts`. */
 export function pathsOf({ status, oldPath, newPath }: ChangedFile): Array<string> {

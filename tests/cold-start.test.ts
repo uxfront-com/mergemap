@@ -215,7 +215,7 @@ const file = (
 	status: SnapshotManifest["files"][number]["status"],
 	oldPath: string | null,
 	newPath: string | null,
-) => pathsOf({ status, oldPath, newPath } as SnapshotManifest["files"][number]);
+) => pathsOf({ status, oldPath, newPath });
 
 describe("C8: the paths", () => {
 	test("the page's paths equal Git's, and each one that is missing is named", () => {
