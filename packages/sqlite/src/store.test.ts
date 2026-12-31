@@ -14,7 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
-import type { BehaviorChange, ReviewMark } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, ReviewMark } from "@mergemap/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { PendingAction } from "./log";
@@ -164,6 +164,66 @@ test("a behavior change that the contract refuses is neither saved nor read", as
 		await expect(snapshots.behaviorChanges("snap_1")).rejects.toMatchObject({
 			code: "invalid-record",
 		});
+	}
+});
+
+const evidenceOf = (id: string): Evidence => ({
+	id,
+	kind: "rule",
+	revision: "b".repeat(40),
+	source: "personal-runner",
+	recordedAt: "2026-01-02T03:04:05.000Z",
+	summary: `The section cites ${SECRET}.`,
+	anchors: [],
+});
+
+test("reopens a snapshot's evidence in its order, and the last save wins", async () => {
+	const first = await open();
+	const evidence = [evidenceOf("ev_2"), evidenceOf("ev_1")];
+	await first.snapshots.save(manifestOf("snap_1"), patches, [], evidence);
+	await first.snapshots.save(manifestOf("snap_2"), []);
+	await first.close();
+
+	const { snapshots } = await open();
+	expect(await snapshots.evidence("snap_1")).toEqual(evidence);
+	expect(await snapshots.evidence("snap_2")).toEqual([]);
+	expect(await snapshots.evidence("snap_3")).toBeUndefined();
+	await snapshots.save(manifestOf("snap_1"), [], [], [evidenceOf("ev_3")]);
+	expect(await snapshots.evidence("snap_1")).toEqual([evidenceOf("ev_3")]);
+	await snapshots.clear();
+	expect(await snapshots.evidence("snap_1")).toBeUndefined();
+	expect(holdsSecret()).toBe(false);
+});
+
+test("a snapshot saved before there was evidence has none, and keeps the rest", async () => {
+	const written = await open();
+	await written.snapshots.save(manifestOf("snap_1"), patches, [behaviorChange("bc_1")]);
+	await written.close();
+	const added = indexMigrations.findIndex((sql) => sql.includes("COLUMN evidence"));
+	change(
+		"index.sqlite",
+		`ALTER TABLE snapshots DROP COLUMN evidence; PRAGMA user_version = ${added}`,
+	);
+
+	const { snapshots } = await open();
+	expect(await snapshots.evidence("snap_1")).toEqual([]);
+	expect(await snapshots.behaviorChanges("snap_1")).toEqual([behaviorChange("bc_1")]);
+	await snapshots.save(manifestOf("snap_1"), [], [], [evidenceOf("ev_1")]);
+	expect(await snapshots.evidence("snap_1")).toEqual([evidenceOf("ev_1")]);
+});
+
+test("evidence that the contract refuses is neither saved nor read", async () => {
+	const { snapshots } = await open();
+	const bad = { ...evidenceOf("ev_1"), id: "" };
+	await expect(snapshots.save(manifestOf("snap_1"), patches, [], [bad])).rejects.toMatchObject({
+		code: "invalid-record",
+	});
+	expect(await snapshots.manifest("snap_1")).toBeUndefined();
+
+	await snapshots.save(manifestOf("snap_1"), patches, [], [evidenceOf("ev_1")]);
+	for (const text of [JSON.stringify([bad]), "{"]) {
+		change("index.sqlite", `UPDATE snapshots SET evidence = '${text.replaceAll("'", "''")}'`);
+		await expect(snapshots.evidence("snap_1")).rejects.toMatchObject({ code: "invalid-record" });
 	}
 });
 

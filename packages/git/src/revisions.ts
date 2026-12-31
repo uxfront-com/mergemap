@@ -65,6 +65,25 @@ export async function resolveRevision(git: Git, revision: string): Promise<strin
 	return id;
 }
 
+const MS_PER_SECOND = 1000;
+/** The last second of the year 9999, the last one that RFC 3339 can write. */
+const LAST_SECOND = 253_402_300_799;
+
+/**
+ * When a commit was committed, as the commit itself says. A time that RFC 3339 can't write gives
+ * the nearest one it can.
+ */
+export async function findCommitTime(git: Git, commit: string): Promise<string> {
+	checkObjectId(commit);
+	// `git log` would read settings of the repository, and one of them runs a program.
+	const text = (await git.read(["cat-file", "commit", commit])).toString();
+	// The message comes after the first blank line, and may have a line like the header's.
+	const [header = ""] = text.split("\n\n", 1);
+	const seconds = Number(/^committer .*> (-?\d+) [+-]\d+$/m.exec(header)?.[1] ?? 0);
+	const known = Math.min(Math.max(seconds, 0), LAST_SECOND);
+	return new Date(known * MS_PER_SECOND).toISOString();
+}
+
 const linesOf = (output: Buffer): Array<string> => output.toString().split("\n").filter(Boolean);
 
 /** The commits a shallow clone's history was cut at. None in a full clone. */

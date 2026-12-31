@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { schemas } from "@mergemap/contracts";
@@ -250,4 +250,26 @@ test("pins the merge base of a shallow clone that holds all the history it needs
 	expect(
 		await (await openRepository(shallow.folder)).compare({ target: "origin/target", head: "head" }),
 	).toMatchObject({ status: "pinned", revisions: { base } });
+});
+
+test("a commit's time is its committer's, in UTC", async () => {
+	const repository = createRepository();
+	const tree = repository.git("rev-parse", `${commit(repository, "root")}^{tree}`);
+	const opened = await openRepository(repository.folder);
+	const timeOf = (committed: string) => {
+		const text = `tree ${tree}\nauthor A <a@example.com> 1 +0000\ncommitter B <b@example.com> ${committed}\n\ncommitter C <c@example.com> 5 +0000\n`;
+		const file = join(repository.folder, "commit-object");
+		writeFileSync(file, text);
+		const id = repository.git("hash-object", "-t", "commit", "-w", "--literally", file);
+		return opened.committedAt(id);
+	};
+
+	expect(await timeOf("1767603600 +0530")).toBe("2026-01-05T09:00:00.000Z");
+	expect(await timeOf("1767603600 -0800")).toBe("2026-01-05T09:00:00.000Z");
+	// Git takes both of these, and RFC 3339 can write neither.
+	expect(await timeOf("-5 +0000")).toBe("1970-01-01T00:00:00.000Z");
+	expect(await timeOf("99999999999999 +0000")).toBe("9999-12-31T23:59:59.000Z");
+	expect(await timeOf("never")).toBe("1970-01-01T00:00:00.000Z");
+	await expect(opened.committedAt("--help")).rejects.toThrow();
+	await expect(opened.committedAt("f".repeat(40))).rejects.toThrow();
 });

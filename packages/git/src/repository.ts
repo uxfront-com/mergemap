@@ -12,7 +12,13 @@ import {
 	isOnRemote,
 	listRemotes,
 } from "./references";
-import { checkObjectId, objectIdPattern, pinComparison, resolveRevision } from "./revisions";
+import {
+	checkObjectId,
+	findCommitTime,
+	objectIdPattern,
+	pinComparison,
+	resolveRevision,
+} from "./revisions";
 import type { AmbiguousComparison, ComparisonRequest, PinnedComparison } from "./revisions";
 import { listFiles } from "./tree";
 import type { ListedFile } from "./tree";
@@ -42,6 +48,8 @@ export interface GitRepository extends Pick<ChangeProvider, "changes">, SourcePr
 	commonFolder(): Promise<string>;
 	/** Whether a remote-tracking branch contains a commit, as of the last fetch or push. */
 	isPushed(commit: string): Promise<boolean>;
+	/** When a commit was committed, in UTC as RFC 3339 writes it. */
+	committedAt(commit: string): Promise<string>;
 	/** Pins the revisions to commits. With `base`, that commit is the base, unchanged. */
 	compare(request: ComparisonRequest): Promise<PinnedComparison | AmbiguousComparison>;
 	/** The blob of a file at a path of a commit, or nothing when the path has no file there. */
@@ -105,6 +113,7 @@ export async function openRepository(directory: string): Promise<GitRepository> 
 		remoteAddress: (remote) => findRemoteAddress(git, remote),
 		commonFolder: () => findCommonFolder(git),
 		isPushed: (commit) => isOnRemote(git, commit),
+		committedAt: (commit) => findCommitTime(git, commit),
 		compare: (request) => pinComparison(git, request),
 		changes: (comparison) => listChanges(git, comparison),
 		async text(blob) {

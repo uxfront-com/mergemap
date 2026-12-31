@@ -6,6 +6,7 @@ import type {
 	Coverage,
 	CoverageMessage,
 	DiagnosticMessage,
+	Evidence,
 	FileChange,
 	SnapshotManifest,
 	UnchangedFile,
@@ -23,6 +24,7 @@ import { readDescriptions } from "./descriptions";
 import { assembleEdges } from "./edges";
 import type { SideFile } from "./edges";
 import { SnapshotError } from "./error";
+import { citeStatements } from "./evidence";
 import { comparisonIdOf, configurationVersionOf, fileIdOf, snapshotIdOf } from "./ids";
 import { readAnswer } from "./messages";
 import type { Side } from "./messages";
@@ -55,10 +57,11 @@ export interface SnapshotDraft {
 	/** Each behavior description that isn't used, in one sentence with its path and the reason. */
 	descriptionProblems: Array<string>;
 	/**
-	 * Assembles the snapshot from the engine's answer and saves it with its patches and its behavior
-	 * changes. An error leaves what was saved before as it was. The changes and the diagnostics come
-	 * back apart, since the manifest has no place for them. So does `leftOutLinks`: how many links
-	 * between unchanged files the change affects beyond those the manifest holds.
+	 * Assembles the snapshot from the engine's answer and saves it with its patches, its behavior
+	 * changes and its evidence. An error leaves what was saved before as it was. What the manifest
+	 * has no place for comes back apart. So does `citationProblems`, a sentence for each citation of
+	 * a description that gives no link, and `leftOutLinks`: how many links between unchanged files
+	 * the change affects beyond those the manifest holds.
 	 *
 	 * @throws SnapshotError when the answer isn't whole, or points where the comparison has nothing.
 	 */
@@ -68,6 +71,8 @@ export interface SnapshotDraft {
 	): Promise<{
 		manifest: SnapshotManifest;
 		behaviorChanges: Array<BehaviorChange>;
+		evidence: Array<Evidence>;
+		citationProblems: Array<string>;
 		diagnostics: Array<DiagnosticMessage>;
 		leftOutLinks: number;
 	}>;
@@ -113,7 +118,7 @@ function assembleCoverage(
  * const { manifest } = await draft.finish(await analyze(draft.files), store.snapshots);
  */
 export async function openDraft(
-	repository: Pick<GitRepository, "changes" | "filesAt" | "texts">,
+	repository: Pick<GitRepository, "changes" | "filesAt" | "texts" | "committedAt">,
 	{ repositoryId, revisions }: DraftRequest,
 ): Promise<SnapshotDraft> {
 	const [baseTree, headTree] = await Promise.all([
@@ -204,12 +209,31 @@ export async function openDraft(
 				(side, fileId) => bySide[side].get(fileId),
 			);
 
+			const cited = await citeStatements(
+				repository,
+				{
+					comparisonId: comparison.id,
+					head: revisions.head,
+					// The time of the run would make each run another report.
+					recordedAt: await repository.committedAt(revisions.head),
+				},
+				behavior.statements,
+				{
+					old: { tree: baseTree, files: [...bySide.old.values()] },
+					new: { tree: headTree, files: [...bySide.new.values()] },
+				},
+				answer,
+			);
+
 			// An anchor's file is the source of its edge, so the two ends are all an edge refers to.
 			const referred = new Set([
 				...edges.flatMap(({ sourceFileId, target }) =>
 					target.kind === "file" ? [sourceFileId, target.fileId] : [sourceFileId],
 				),
-				...behavior.changes.flatMap(({ entity }) => (entity.kind === "file" ? [entity.id] : [])),
+				...cited.changes.flatMap(({ entity }) => (entity.kind === "file" ? [entity.id] : [])),
+				...[...cited.changes, ...cited.evidence].flatMap(({ anchors }) =>
+					anchors.map(({ fileId }) => fileId),
+				),
 			]);
 			const unchangedFiles = [...referred]
 				.flatMap((fileId): Array<UnchangedFile> => {
@@ -249,12 +273,14 @@ export async function openDraft(
 					[...changes, ...unchangedFiles].map((file) => file.fileId),
 					(side, fileId) => bySide[side].has(fileId),
 				),
-				evidenceIds: [],
+				evidenceIds: cited.evidence.map(({ id }) => id),
 			};
-			await snapshots.save(manifest, patches.texts, behavior.changes);
+			await snapshots.save(manifest, patches.texts, cited.changes, cited.evidence);
 			return {
 				manifest,
-				behaviorChanges: behavior.changes,
+				behaviorChanges: cited.changes,
+				evidence: cited.evidence,
+				citationProblems: cited.problems,
 				diagnostics,
 				leftOutLinks: leftOut,
 			};
