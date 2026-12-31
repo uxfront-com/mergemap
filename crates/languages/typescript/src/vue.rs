@@ -20,7 +20,11 @@ pub struct Script<'t> {
 }
 
 const COMMENT: (&str, &str) = ("<!--", "-->");
+const INTERPOLATION: (&str, &str) = ("{{", "}}");
 const TEMPLATE: &str = "template";
+
+/// The elements in a template whose content is text up to their end tag.
+const TEXT_ELEMENTS: [&str; 4] = ["script", "style", "textarea", "title"];
 
 pub fn component(text: &str) -> Component<'_> {
     let mut found = Component::default();
@@ -69,9 +73,14 @@ fn block<'t>(text: &'t str, start: usize, scripts: &mut Vec<Script<'t>>) -> Opti
 /// The start of the end tag of a template, which can hold others.
 fn template_end(text: &str, mut at: usize) -> Option<usize> {
     let mut depth = 1;
+    // The element with a `v-pre`, and how many of its name are open. It has no interpolation.
+    let mut verbatim: Option<(&str, usize)> = None;
     loop {
-        let start = find(text, at, "<")?;
-        at = if text[start..].starts_with(COMMENT.0) {
+        let start = at + text[at..].find(['<', '{'])?;
+        at = if text[start..].starts_with(INTERPOLATION.0) && verbatim.is_none() {
+            // Vue reads no tag in there, as in `{{ a<b }}`.
+            find(text, start, INTERPOLATION.1)? + INTERPOLATION.1.len()
+        } else if text[start..].starts_with(COMMENT.0) {
             comment_end(text, start)?
         } else if is_end_tag(text, start, TEMPLATE) {
             depth -= 1;
@@ -79,14 +88,33 @@ fn template_end(text: &str, mut at: usize) -> Option<usize> {
                 return Some(start);
             }
             start + 2
-        } else if starts_name(text, start + 1) {
+        } else if text[start..].starts_with('<') && starts_name(text, start + 1) {
             // Read whole, since the value of an attribute can hold a tag.
             let tag = Tag::read(text, start)?;
-            depth += usize::from(tag.name == TEMPLATE && !tag.closes_itself);
-            tag.end
+            if !tag.closes_itself {
+                depth += usize::from(tag.name == TEMPLATE);
+                match &mut verbatim {
+                    Some((name, open)) => *open += usize::from(*name == tag.name),
+                    None if tag.has("v-pre") => verbatim = Some((tag.name, 1)),
+                    None => {}
+                }
+            }
+            if TEXT_ELEMENTS.contains(&tag.name) && !tag.closes_itself {
+                end_tag(text, tag.end, tag.name)?
+            } else {
+                tag.end
+            }
         } else {
             start + 1
         };
+        if let Some((name, open)) = &mut verbatim
+            && is_end_tag(text, start, name)
+        {
+            *open -= 1;
+            if *open == 0 {
+                verbatim = None;
+            }
+        }
     }
 }
 
@@ -169,6 +197,10 @@ impl<'t> Tag<'t> {
             };
             attributes.push((key, value));
         }
+    }
+
+    fn has(&self, name: &str) -> bool {
+        self.attributes.iter().any(|(key, _)| *key == name)
     }
 
     /// The value of an attribute, or nothing when it's empty or missing.

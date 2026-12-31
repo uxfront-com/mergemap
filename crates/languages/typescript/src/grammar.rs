@@ -10,6 +10,7 @@ pub enum Kind {
     Ambient,
     ArrayPattern,
     AssignmentPattern,
+    Binary,
     Call,
     Class,
     ClassBody,
@@ -19,6 +20,8 @@ pub enum Kind {
     Function,
     FunctionValue,
     Global,
+    /// An expression in parentheses.
+    Group,
     Identifier,
     Import,
     ImportRequire,
@@ -31,6 +34,8 @@ pub enum Kind {
     Module,
     New,
     ObjectPattern,
+    /// An expression that ends with another one, which nothing closes.
+    Open,
     PairPattern,
     RestPattern,
     StaticBlock,
@@ -66,7 +71,7 @@ enum In {
     TypeScript,
 }
 
-const KINDS: [(&str, Kind, In); 49] = [
+const KINDS: [(&str, Kind, In); 57] = [
     ("abstract_class_declaration", Kind::Class, In::TypeScript),
     ("abstract_method_signature", Kind::Method, In::TypeScript),
     ("ambient_declaration", Kind::Ambient, In::TypeScript),
@@ -74,6 +79,10 @@ const KINDS: [(&str, Kind, In); 49] = [
     ("arrow_function", Kind::FunctionValue, In::All),
     ("as_expression", Kind::Wrapper, In::TypeScript),
     ("assignment_pattern", Kind::AssignmentPattern, In::All),
+    ("assignment_expression", Kind::Open, In::All),
+    ("augmented_assignment_expression", Kind::Open, In::All),
+    ("await_expression", Kind::Open, In::All),
+    ("binary_expression", Kind::Binary, In::All),
     ("call_expression", Kind::Call, In::All),
     ("class_body", Kind::ClassBody, In::All),
     ("class_declaration", Kind::Class, In::All),
@@ -109,7 +118,7 @@ const KINDS: [(&str, Kind, In); 49] = [
     ),
     ("object_pattern", Kind::ObjectPattern, In::All),
     ("pair_pattern", Kind::PairPattern, In::All),
-    ("parenthesized_expression", Kind::Wrapper, In::All),
+    ("parenthesized_expression", Kind::Group, In::All),
     ("public_field_definition", Kind::ClassField, In::TypeScript),
     ("rest_pattern", Kind::RestPattern, In::All),
     ("satisfies_expression", Kind::Wrapper, In::TypeScript),
@@ -122,8 +131,12 @@ const KINDS: [(&str, Kind, In); 49] = [
     ("super", Kind::Super, In::All),
     ("template_string", Kind::Template, In::All),
     ("template_substitution", Kind::Substitution, In::All),
+    ("ternary_expression", Kind::Open, In::All),
     ("type_alias_declaration", Kind::Type, In::TypeScript),
+    ("unary_expression", Kind::Open, In::All),
+    ("update_expression", Kind::Open, In::All),
     ("variable_declarator", Kind::Variable, In::All),
+    ("yield_expression", Kind::Open, In::All),
 ];
 
 const FIELDS: [(&str, Field); 9] = [
@@ -141,6 +154,8 @@ const FIELDS: [(&str, Field); 9] = [
 /// One grammar, with its numbers for the names above.
 pub struct Grammar {
     pub language: Language,
+    /// Whether `f<T>(x)` is a call, and no comparison as in JavaScript.
+    pub has_types: bool,
     /// By the grammar's number of the node's kind.
     kinds: Vec<Option<Kind>>,
     /// By `Field`.
@@ -185,6 +200,7 @@ impl Grammar {
         });
         Self {
             language,
+            has_types: dialect == In::TypeScript,
             kinds,
             fields,
         }

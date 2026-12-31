@@ -509,6 +509,170 @@ const view = <Panel onOpen={() => open(1)} {...spread()}>{list.map((it) => <Item
     assert_refers("vue", &component, &typed_facts);
 }
 
+/// With type arguments, the grammar takes the operators before a call into its callee.
+#[test]
+fn finds_a_call_with_type_arguments_after_an_operator() {
+    let source = r#"
+async function f() {
+  const user = await api.get<User>("/u");
+  const module = await require<M>("./m");
+  void load<T>(); !loaded<T>(); typeof a.type<T>(); -minus<T>(); delete gone<T>();
+  void run!(1);
+  one<T>(1) + two<T>(2);
+  found ?? make<T>();
+  await (await outer<T>()).inner<U>();
+  await optional?.chain<T>();
+  await (g)<T>();
+  await /* a note */ noted<T>();
+  await plain();
+  (await unnamed)<T>();
+  (left + right)<T>();
+  (void 0, sequence)<T>();
+  const later = async () => arrow<T>`x`;
+  value = assigned<T>(1); value += added<T>(1);
+  value ? first<T>() : second<T>();
+}
+"#;
+    let facts = [
+        (Call, "get", "get"),
+        (Import, "./m", r#"require<M>("./m")"#),
+        (Call, "load", "load"),
+        (Call, "loaded", "loaded"),
+        (Call, "type", "«type»<T>"),
+        (Call, "minus", "minus"),
+        (Call, "gone", "gone"),
+        (Call, "run", "run"),
+        (Call, "one", "one"),
+        (Call, "two", "two"),
+        (Call, "make", "make"),
+        (Call, "outer", "outer"),
+        (Call, "inner", "inner"),
+        (Call, "chain", "chain"),
+        (Call, "g", "(«g»)<T>"),
+        (Call, "noted", "noted"),
+        (Call, "plain", "plain"),
+        (Call, "arrow", "arrow"),
+        (Call, "assigned", "assigned"),
+        (Call, "added", "added"),
+        (Call, "first", "first"),
+        (Call, "second", "second"),
+    ];
+    for kind in ["ts", "tsx"] {
+        assert_refers(kind, source, &facts);
+        assert_eq!(
+            syntax(&extract(kind, source).unwrap()),
+            &Capability::Available
+        );
+    }
+}
+
+/// The grammar reads some type arguments as comparisons, with no error.
+#[test]
+fn finds_a_call_the_grammar_reads_as_comparisons() {
+    for (source, name) in [
+        ("const Box = styled.div<Props>`color: red`;", "div"),
+        ("const Box = styled.div<A | B>`red`;", "div"),
+        ("const Box = styled.div<A & { b: C }>`red`;", "div"),
+        ("const Box = styled.div<Pick<A>>`red`;", "div"),
+        ("const Box = styled.div<Pick<A, 'b>'>>\n`red`;", "div"),
+        ("gql<A, B>`red`;", "gql"),
+        ("const q = await sql<Row>`select`;", "sql"),
+        ("const q = first + sql<Row>`select`;", "sql"),
+        ("const Box = styled.div<Props>`red`.trim;", "div"),
+        ("const Box = styled.div<`a>`>`red`;", "div"),
+        ("const Box = styled.div<A | ((b) => C)>`red`;", "div"),
+    ] {
+        for kind in ["ts", "tsx"] {
+            assert_refers(kind, source, &[(Call, name, name)]);
+        }
+    }
+    let source = r#"
+const a = await vi.importActual<typeof import("./a")>("./a");
+const b = require<typeof import("./b")>("./b");
+const c = await require<P<P<A, B>>>( './c' );
+const d = require<typeof import("./d")>(name);
+const e = require<typeof import("./e")>(`./${name}`);
+const f = other<typeof import("./f")>("./f");
+const g = require<typeof import("./g")>("./g", 1);
+"#;
+    let facts = [
+        (Call, "importActual", "importActual"),
+        (Import, "./a", r#"import("./a")"#),
+        (Import, "./b", r#"require<typeof import("./b")>("./b")"#),
+        (Import, "./b", r#"import("./b")"#),
+        (Import, "./c", "require<P<P<A, B>>>( './c' )"),
+        (Call, "require", "«require»<typeof import(\"./d"),
+        (Import, "./d", r#"import("./d")"#),
+        (Call, "require", "«require»<typeof import(\"./e"),
+        (Import, "./e", r#"import("./e")"#),
+        (Call, "other", "other"),
+        (Import, "./f", r#"import("./f")"#),
+        (Call, "require", "«require»<typeof import(\"./g"),
+        (Import, "./g", r#"import("./g")"#),
+    ];
+    for kind in ["ts", "tsx"] {
+        assert_refers(kind, source, &facts);
+    }
+    assert_refers("js", "a<b>(c); a<b>`x`;", &[]);
+    for source in [
+        "a < b;",
+        "a < b && c > (d);",
+        "a < b - 1 || c > (d);",
+        "a < b == c > (d);",
+        "a < b >= (c);",
+        "a < b >> (c);",
+        "a << b >> (c);",
+        "(a < b)(c);",
+        "f(a < b - 1, c > (d));",
+        "a < b / 2, c > (d);",
+        "a < b && c > `x`;",
+        "a < b ? c > `x` : d;",
+        "a < b; c > `x`;",
+        "a > `x`;",
+        "f(a < b), c > `x`;",
+        "a < `b` && b > `x`;",
+        "a < (b) > c;",
+    ] {
+        let extraction = extract("ts", source).unwrap();
+        let calls = extraction.facts.references.iter();
+        assert!(
+            calls.map(|it| it.name.as_str()).all(|name| name == "f"),
+            "{source}"
+        );
+    }
+}
+
+/// The JavaScript grammar reads `await (…)` as a call when more follows it.
+#[test]
+fn takes_no_await_for_a_call() {
+    let source = r#"
+async function f() {
+  const info = await (await fetch("x")).json();
+  await (a)(1);
+  await (load.b)`x`;
+  await (require)("./m");
+  await (1, c)();
+  await (d);
+  await (e)?.f();
+  await (await (g).h)();
+  awaited(); (await$.i)();
+}
+"#;
+    let facts = [
+        (Call, "fetch", "fetch"),
+        (Call, "json", "json"),
+        (Call, "a", "(«a»)"),
+        (Call, "b", "load.«b»"),
+        (Import, "./m", r#"(require)("./m")"#),
+        (Call, "f", "?.«f»"),
+        (Call, "awaited", "awaited"),
+        (Call, "i", ".«i»)()"),
+    ];
+    for kind in ["js", "ts", "tsx"] {
+        assert_refers(kind, source, &facts);
+    }
+}
+
 #[test]
 fn keeps_the_imports_the_grammar_has_no_rule_for() {
     // Both are valid TypeScript, which the grammar reads with an error.
@@ -616,6 +780,42 @@ function open() { shared; }\r
     );
 }
 
+/// Vue reads no tag in an interpolation or in the text of some elements.
+#[test]
+fn finds_the_script_after_any_template() {
+    for template in [
+        "{{ count<limit ? 'a' : 'b' }}",
+        "<p>{{ a<b }}</p>",
+        "<template #title>{{ a<b }}</template>",
+        "{{ '</template>' }}",
+        "{ {{ a<b }} }",
+        "<code v-pre>{{ a</code>",
+        "<p v-pre><p>{{</p>{{</p>{{ a<b }}",
+        "<p v-pre><p></p>{{</p>",
+        "<p v-pre />{{ a<b }}",
+        "<textarea /><p></p>",
+        "<textarea><b a=\"</textarea>",
+        "<textarea><b </textarea>",
+        "<title></template></title>",
+        "<style>a<b</style>",
+        "<script>if (a<b) '</template>'</script>",
+        "<titles><template></template></titles>",
+    ] {
+        let script = "<script setup>one()</script>";
+        for source in [
+            format!("<template>{template}</template>{script}"),
+            format!("{script}<template>{template}</template>"),
+        ] {
+            assert_refers("vue", &source, &[(Call, "one", "one")]);
+            assert_eq!(
+                syntax(&extract("vue", &source).unwrap()),
+                &Capability::Available,
+                "{source}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_component_says_the_language_of_each_script() {
     // Each body is one only its own grammars read without an error.
@@ -694,6 +894,7 @@ fn a_component_that_is_cut_short_is_never_available() {
             22,
         ),
         ("<script>one()</script><p", 22),
+        ("<script>one()</script><template>{{ a </template>", 22),
     ] {
         let extraction = extract("vue", source).unwrap();
         assert_eq!(extraction.facts.references.len(), 1, "{source}");
