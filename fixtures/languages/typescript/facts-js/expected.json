@@ -1,0 +1,89 @@
+{
+	"about": "JavaScript's own ways to load a file: a `require`, an import for its side effect, and one whose name is only known at run time.",
+	"files": {
+		"beans.js": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"kettle.js": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"brew.js": {
+			"syntax": "available",
+			"semantics": "partial: 1 import is only known at run time.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "boil",
+					"line": 4,
+					"text": "{ boil } = require(\"./kettle\")"
+				},
+				{
+					"kind": "class",
+					"name": "Brew",
+					"line": 6,
+					"text": "class Brew {\n\tpour() {\n\t\treturn boil(this.water);\n\t}\n}"
+				},
+				{
+					"kind": "function",
+					"name": "pour",
+					"line": 7,
+					"text": "pour() {\n\t\treturn boil(this.water);\n\t}"
+				},
+				{
+					"kind": "function",
+					"name": "recipe",
+					"line": 12,
+					"text": "recipe = (name) =>\n\timport(name)"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./beans.js",
+					"line": 2,
+					"text": "import \"./beans.js\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "beans.js"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "./kettle",
+					"line": 4,
+					"text": "require(\"./kettle\")",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "kettle.js"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "boil",
+					"line": 8,
+					"text": "boil"
+				},
+				{
+					"kind": "call",
+					"name": "import",
+					"line": 13,
+					"text": "import"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 1 import is only known at run time."
+		}
+	}
+}

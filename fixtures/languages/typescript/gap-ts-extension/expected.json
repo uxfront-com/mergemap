@@ -1,0 +1,65 @@
+{
+	"about": "A known gap: an import written `x.ts` where only `x.d.ts`, `x.tsx` or `x.js` exists.",
+	"files": {
+		"a.ts": {
+			"syntax": "available",
+			"semantics": "partial: 3 unresolved references.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "./one.ts",
+					"line": 1,
+					"text": "import \"./one.ts\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "./two.ts",
+					"line": 2,
+					"text": "import \"./two.ts\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "./three.ts",
+					"line": 3,
+					"text": "import \"./three.ts\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		},
+		"one.d.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"three.js": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"two.tsx": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 3 unresolved references."
+		}
+	}
+}

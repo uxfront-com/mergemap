@@ -464,6 +464,25 @@ const plantedProblems: Array<{
 		expected: [["fixtures/scale/evidence/ev_1.json", "is in no fixture"]],
 	},
 	{
+		name: "a file in no case of a language",
+		changes: {
+			"fixtures/languages/notes.txt": "A note.\n",
+			"fixtures/languages/made-up/expected.json": "{}",
+			"fixtures/languages/made-up/case/source/a.txt": "In neither side.\n",
+			"fixtures/languages/made-up/case/source/head/a.txt": "In its place.\n",
+		},
+		expected: [
+			["fixtures/languages/made-up/case/source/a.txt", "is in no case"],
+			["fixtures/languages/made-up/expected.json", "is in no case"],
+			["fixtures/languages/notes.txt", "is in no case"],
+		],
+	},
+	{
+		name: "an e-mail address in a case of a language",
+		changes: { "fixtures/languages/made-up/case/source/head/a.txt": "someone@example.com\n" },
+		expected: [["fixtures/languages/made-up/case/source/head/a.txt", "holds an e-mail address"]],
+	},
+	{
 		name: "a fixture with no expected projection",
 		changes: { [flowkitExpected]: null },
 		expected: [[flowkitManifest, "has no expected.json beside it"]],
