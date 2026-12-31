@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { Flag, LocateFixed, RotateCcw, Waypoints, ZoomIn, ZoomOut } from "@lucide/vue";
+import {
+	Flag,
+	FlaskConical,
+	LocateFixed,
+	RotateCcw,
+	Waypoints,
+	ZoomIn,
+	ZoomOut,
+} from "@lucide/vue";
 import type { SnapshotManifest } from "@mergemap/contracts";
+import { changedEdges } from "@mergemap/graph";
 import {
 	draw,
 	edgesAt,
@@ -15,6 +24,7 @@ import {
 	pinch,
 	pointsAt,
 	projectionOf,
+	visibleOwner,
 	zoomAt,
 } from "@mergemap/terrain";
 import type {
@@ -29,6 +39,7 @@ import { UiButton } from "@mergemap/ui";
 import { tokens } from "@mergemap/ui/tokens";
 import {
 	computed,
+	nextTick,
 	onBeforeUnmount,
 	onMounted,
 	shallowRef,
@@ -43,7 +54,10 @@ import { placeLabels } from "../review/map-labels";
 import { layoutOf } from "../review/map-layout";
 import { fileNames, pointText, undrawnConnections } from "../review/map-text";
 import type { PointText } from "../review/map-text";
+import { edgesByShown, testFiles } from "../review/test-files";
+import { useMapStore } from "../stores/map";
 import { mapGestures, panByArrow } from "./map-gestures";
+import MapLegend from "./MapLegend.vue";
 import UndrawnConnections from "./UndrawnConnections.vue";
 
 /** The most canvas pixels for each CSS pixel. More costs time and shows no difference. */
@@ -91,10 +105,51 @@ const canvas = useTemplateRef("canvas");
 const layout = shallowRef<TerrainLayout>();
 const viewport = shallowRef<Viewport>({ width: 0, height: 0, pixelRatio: 1 });
 const failed = shallowRef(false);
-/** What a choice that opened nothing says. */
-const notice = shallowRef("");
 
-const status = computed(() => (layout.value === undefined ? "Drawing the map…" : notice.value));
+/** What the status says, and whether showing the test files would help. */
+interface Message {
+	text: string;
+	offersTests?: boolean;
+}
+/** What a choice that opened nothing says. */
+const notice = shallowRef<Message>();
+
+const settings = useMapStore();
+const names = fileNames(manifest);
+const connections = changedEdges(manifest);
+const tests = testFiles(manifest);
+const hidden = computed<ReadonlySet<string>>(() => (settings.showsTests ? new Set() : tests));
+// Only what's drawn leaves the tests out. The layout has them, so nothing moves.
+const byShown = computed(() => edgesByShown(connections, hidden.value));
+const isFileHidden = computed(
+	() =>
+		selectedAreaId === undefined &&
+		selectedFileId !== undefined &&
+		hidden.value.has(selectedFileId),
+);
+
+const isAllHidden = computed(
+	() => manifest.files.length > 0 && manifest.files.every(({ fileId }) => hidden.value.has(fileId)),
+);
+const hiddenMessage = computed<Message | undefined>(() => {
+	if (isAllHidden.value) {
+		return {
+			text: "This change only touches test files, and the map hides them.",
+			offersTests: true,
+		};
+	}
+	const name = isFileHidden.value && names.get(selectedFileId ?? "");
+	return name
+		? { text: `${name} is a test, and the map hides tests.`, offersTests: true }
+		: undefined;
+});
+/** What's hidden is known before the map is drawn, so its longer sentence never moves the page. */
+const status = computed<Message | undefined>(
+	() =>
+		notice.value ??
+		hiddenMessage.value ??
+		(layout.value === undefined ? { text: "Drawing the map…" } : undefined),
+);
 
 function fail(error: unknown): void {
 	// oxlint-disable-next-line no-console -- the sentence on the page doesn't say why, and nothing else would.
@@ -142,11 +197,12 @@ const level = computed<Level>((before) =>
 		: levelAt(shown.value.layout, shown.value.view, shown.value.viewport, before),
 );
 const edges = computed(
-	() => layout.value && edgesAt(layout.value, manifest.edges, level.value, selectedFileId),
+	() => layout.value && edgesAt(layout.value, byShown.value.shown, level.value, selectedFileId),
 );
 
-const names = computed(() => fileNames(manifest));
-const undrawn = computed(() => edges.value && undrawnConnections(edges.value, names.value));
+const undrawn = computed(
+	() => edges.value && undrawnConnections(edges.value, names, byShown.value.hidden),
+);
 
 /** Whether a point is a system or a subsystem, and not a file or a group of them. */
 const isArea = ({ kind }: TerrainPoint): boolean => kind === "system" || kind === "subsystem";
@@ -165,8 +221,8 @@ const places = computed<Array<Place>>(() => {
 		return [];
 	}
 	const regionNames = new Map(layout.value.regions.map((region) => [region.id, region.name]));
-	return pointsAt(layout.value, level.value, selectedFileId).map((point) => {
-		const named = point.kind === "file" ? names.value : regionNames;
+	return pointsAt(layout.value, level.value, selectedFileId, hidden.value).map((point) => {
+		const named = point.kind === "file" ? names : regionNames;
 		const text = pointText(point, named.get(point.id) ?? point.id);
 		const marker = markerOf?.(point);
 		return {
@@ -177,7 +233,8 @@ const places = computed<Array<Place>>(() => {
 			title: [text.name, text.detail, marker].filter(Boolean).join(", "),
 			isSelected:
 				selectedAreaId === undefined
-					? selectedFileId !== undefined && point.fileIds.includes(selectedFileId)
+					? selectedFileId !== undefined &&
+						[...point.fileIds, ...point.hiddenFileIds].includes(selectedFileId)
 					: isArea(point) && point.id === selectedAreaId,
 		};
 	});
@@ -282,6 +339,7 @@ watch(
 			level: level.value,
 			edges: edges.value,
 			palette: tokens.terrain,
+			hiddenFileIds: hidden.value,
 			...(selectedFileId !== undefined && { selectedFileId }),
 			...(selectedAreaId !== undefined && { selectedAreaId }),
 		});
@@ -315,8 +373,15 @@ const middle = (): ScreenPoint => ({
 	x: viewport.value.width / 2,
 	y: viewport.value.height / 2,
 });
+/** What the camera goes to: the selected area, or the closest one on the map to a hidden file. */
+const targetArea = computed(() =>
+	isFileHidden.value && layout.value !== undefined
+		? visibleOwner(layout.value, selectedFileId ?? "", hidden.value)
+		: selectedAreaId,
+);
+const targetFile = computed(() => (isFileHidden.value ? undefined : selectedFileId));
 function center(): void {
-	const [fileId, areaId] = [selectedFileId, selectedAreaId];
+	const [fileId, areaId] = [targetFile.value, targetArea.value];
 	if (areaId !== undefined) {
 		look((now) => frameArea(now.layout, now.view, now.viewport, areaId));
 	} else if (fileId !== undefined) {
@@ -324,18 +389,17 @@ function center(): void {
 	}
 }
 function fit(): void {
-	const [fileId, areaId] = [selectedFileId, selectedAreaId];
+	const [fileId, areaId] = [targetFile.value, targetArea.value];
+	const { shown: drawn } = byShown.value;
 	if (areaId !== undefined) {
-		look((now) => fitArea(now.layout, now.view, now.viewport, manifest.edges, areaId, FIT_MARGIN));
+		look((now) => fitArea(now.layout, now.view, now.viewport, drawn, areaId, FIT_MARGIN));
 	} else if (fileId !== undefined) {
-		look((now) =>
-			fitConnections(now.layout, now.view, now.viewport, manifest.edges, fileId, FIT_MARGIN),
-		);
+		look((now) => fitConnections(now.layout, now.view, now.viewport, drawn, fileId, FIT_MARGIN));
 	}
 }
 
 const tools = computed(() => {
-	const needsSelection = selectedFileId === undefined && selectedAreaId === undefined;
+	const needsSelection = targetFile.value === undefined && targetArea.value === undefined;
 	return [
 		{ label: "Zoom in", icon: ZoomIn, run: () => moves.zoom(ZOOM_STEP, middle()) },
 		{ label: "Zoom out", icon: ZoomOut, run: () => moves.zoom(1 / ZOOM_STEP, middle()) },
@@ -349,17 +413,46 @@ const tools = computed(() => {
 const isInView = ({ point, isSelected, isInside }: (typeof onScreen.value)[number]): boolean =>
 	isSelected && isInside && (level.value === scope || (scope === "file" && point.kind === "file"));
 
-// A selection made on the map is already in view, and the camera stays. Any other is brought in.
-watch([() => selectedFileId, () => scope], () => {
-	notice.value = "";
+/** Brings the selection in, where the camera follows it and it isn't in view already. */
+function follow(): void {
 	if (scope !== undefined && !onScreen.value.some(isInView)) {
 		center();
 	}
+}
+
+// A selection made on the map is already in view, and the camera stays. Any other is brought in.
+watch([() => selectedFileId, () => scope], () => {
+	notice.value = undefined;
+	follow();
 });
+
+const testsButton = useTemplateRef("testsButton");
+function showTests(shows: boolean): void {
+	settings.showTests(shows);
+	notice.value = undefined;
+	// The open file comes or goes with the other tests. The camera stays for any other.
+	if (selectedFileId !== undefined && tests.has(selectedFileId)) {
+		follow();
+	}
+}
+/** The offer goes away with its message, so the focus goes to the button that takes it back. */
+async function acceptOffer(): Promise<void> {
+	showTests(true);
+	await nextTick();
+	testsButton.value?.querySelector("button")?.focus();
+}
 
 function choose({ point, name }: Place): void {
 	const opensNothing = scope !== undefined && point.fileIds.length === 0;
-	notice.value = opensNothing ? `${name} has no changed files to open.` : "";
+	const hidesSome = point.hiddenFileIds.length > 0;
+	notice.value = opensNothing
+		? {
+				text: hidesSome
+					? `Only hidden tests changed in ${name}.`
+					: `${name} has no changed files to open.`,
+				offersTests: hidesSome,
+			}
+		: undefined;
 	emit("select", point);
 }
 
@@ -378,6 +471,18 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 		<header class="impact-map-head" @keydown="panByArrow($event, moves)">
 			<h3 :id="`${id}-title`">Impact map</h3>
 			<div v-if="!failed" class="impact-map-tools">
+				<span v-if="tests.size > 0" ref="testsButton" class="impact-map-tests">
+					<UiButton
+						label="Show test files"
+						title="Show test files"
+						:pressed="settings.showsTests"
+						variant="quiet"
+						icon-only
+						@click="showTests(!settings.showsTests)"
+					>
+						<template #icon><FlaskConical :size="16" /></template>
+					</UiButton>
+				</span>
 				<UiButton
 					v-for="{ label, icon, run, disabled } in tools"
 					:key="label"
@@ -438,14 +543,16 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 		</div>
 		<footer class="impact-map-foot">
 			<!-- It holds its place while the map loads, so nothing below moves. -->
-			<UndrawnConnections
-				v-if="!failed"
-				:class="{ 'is-waiting': undrawn === undefined }"
-				:manifest="manifest"
-				:groups="undrawn ?? []"
-			/>
+			<div v-if="!failed" class="impact-map-lists">
+				<UndrawnConnections
+					:class="{ 'is-waiting': undrawn === undefined }"
+					:manifest="manifest"
+					:groups="undrawn ?? []"
+				/>
+				<MapLegend />
+			</div>
 			<!-- The status stays in the page while it is empty, or a screen reader would miss its text. -->
-			<div>
+			<div class="impact-map-says">
 				<p v-show="!status && !failed" :id="`${id}-help`">
 					<span class="impact-map-mouse">
 						Drag to turn, scroll or pinch to zoom, Shift-drag or arrow keys to move.
@@ -461,7 +568,17 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 							reach every changed file.
 						</slot>
 					</template>
-					<template v-else>{{ status }}</template>
+					<template v-else-if="status">
+						{{ status.text }}
+						<button
+							v-if="status.offersTests"
+							type="button"
+							class="impact-map-offer"
+							@click="acceptOffer"
+						>
+							Show test files
+						</button>
+					</template>
 				</p>
 			</div>
 		</footer>
@@ -542,7 +659,7 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 	position: absolute;
 	inset-block-start: 50%;
 	inset-inline-start: 50%;
-	max-inline-size: 16rem;
+	max-inline-size: 22rem;
 	visibility: hidden;
 }
 
@@ -578,6 +695,10 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
  * with a marker is as wide without it, and reads as the button's name does.
  */
 @container (max-inline-size: 30rem) {
+	.impact-map-label {
+		max-inline-size: 16rem;
+	}
+
 	.impact-map-label small:not(:has(+ .impact-map-marker)) {
 		display: none;
 	}
@@ -594,7 +715,7 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 .impact-map-foot {
 	display: flex;
 	flex-wrap: wrap;
-	align-items: start;
+	align-items: baseline;
 	justify-content: space-between;
 	gap: 0 var(--ui--spacing--xl);
 	color: var(--ui--base--muted);
@@ -608,15 +729,31 @@ function reach({ key, at, isInside }: (typeof onScreen.value)[number]): void {
 	}
 }
 
-.impact-map-foot > .is-waiting {
+.impact-map-lists {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--ui--spacing--xl);
+	min-inline-size: 0;
+}
+
+/* An open list takes a row of its own, so its lines aren't squeezed beside the other. */
+.impact-map-lists > [open] {
+	flex-basis: 100%;
+}
+
+.impact-map-lists > .is-waiting {
 	visibility: hidden;
 }
 
-.impact-map-foot > div {
+.impact-map-says {
 	padding-block: var(--ui--spacing--xs);
 }
 
-.impact-map-tree {
+.impact-map-tests {
+	display: inline-flex;
+}
+
+:is(.impact-map-tree, .impact-map-offer) {
 	min-inline-size: 1.5rem;
 	min-block-size: 1.5rem;
 	padding: 0;

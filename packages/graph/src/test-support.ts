@@ -1,4 +1,6 @@
-import type { DependencyEdge, FileChange, SnapshotManifest } from "@mergemap/contracts";
+import type { FileChange, SnapshotManifest } from "@mergemap/contracts";
+
+import type { ReviewEdge } from "./edge-change";
 
 const objectId = (digit: string): string => digit.repeat(40);
 
@@ -20,13 +22,13 @@ export function fileChange(fileId: string, path: string, ownerIds: Array<string>
 	};
 }
 
-/** An edge between two files, resolved and an import unless a field says otherwise. */
+/** An edge between two files, a resolved import the change kept unless a field says otherwise. */
 export function edge(
 	id: string,
 	sourceFileId: string,
 	targetFileId: string,
-	fields: Partial<DependencyEdge> = {},
-): DependencyEdge {
+	fields: Partial<ReviewEdge> = {},
+): ReviewEdge {
 	return {
 		id,
 		kind: "imports",
@@ -35,6 +37,7 @@ export function edge(
 		status: "resolved",
 		producer: { id: "typescript", version: "0.1.0" },
 		anchors: [],
+		change: "kept",
 		...fields,
 	};
 }
@@ -43,7 +46,7 @@ export function edge(
  * Two systems and three subsystems. The scheduler imports the database, one file has two owners
  * in one system, one has two owners in two systems, and one has none.
  */
-export const manifest: SnapshotManifest = {
+export const manifest: SnapshotManifest & { edges: Array<ReviewEdge> } = {
 	schemaVersion: "4.0.0",
 	snapshotId: "snap_1",
 	comparison: {

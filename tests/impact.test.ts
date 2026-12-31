@@ -90,7 +90,10 @@ test("C3: Execution reads its findings, its behavior and its connections in word
 		"used-by Webhooks",
 	]);
 	expect(dependencies[2]?.connections).toEqual([
-		{ id: "edge_scheduler_database", sentence: "scheduler.ts imports database.ts" },
+		{
+			id: "edge_scheduler_database",
+			sentence: "scheduler.ts imports database.ts (may be on the base too)",
+		},
 	]);
 	expect(internal).toBe(5);
 	const queries = impactOf(review, { kind: "subsystem", id: "sub_queries", name: "Queries" });

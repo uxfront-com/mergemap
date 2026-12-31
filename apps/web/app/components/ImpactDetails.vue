@@ -4,7 +4,7 @@ import { computed, useId, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
 import type { Selection } from "../review/address";
-import { dependenciesNote, unanalyzed } from "../review/coverage";
+import { dependenciesNote, fileCoverage, unanalyzed } from "../review/coverage";
 import { filesIn, findingsOn, impactOf, sharedFiles } from "../review/impact";
 import type { Place } from "../review/impact";
 import type { Review } from "../review/provider";
@@ -43,6 +43,8 @@ const dependencies = computed(() => {
 	return dependenciesNote(review.manifest, filesIn(review, place), shown);
 });
 const unanalyzedNote = computed(() => unanalyzed(review.manifest).get(file?.fileId ?? ""));
+
+const coverage = computed(() => file && fileCoverage(review.manifest, file.fileId));
 
 /** One system, subsystem or file to go to. */
 interface Row {
@@ -142,6 +144,7 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 				<h4 ref="heading" tabindex="-1" class="impact-place">{{ place.name }}</h4>
 				<p class="impact-kind">{{ kindText }}</p>
 				<p v-if="file" class="impact-kind impact-path">{{ file.path }}</p>
+				<p v-if="coverage" class="impact-kind">{{ coverage }}</p>
 				<p v-if="unanalyzedNote" class="impact-kind">{{ unanalyzedNote }}</p>
 				<RouterLink
 					v-if="file"

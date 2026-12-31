@@ -71,5 +71,9 @@ export const tokens = {
 		pointActive: "#fffff1",
 		edge: "#7fdbcc",
 		edgeActive: "#adff86",
+		/** What the change did to a connection, in the hues of a diff's lines. */
+		edgeAdded: "#4be38a",
+		edgeRemoved: "#ff8a96",
+		edgeEvidence: "#c8a8ff",
 	},
 } as const;

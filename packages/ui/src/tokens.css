@@ -44,6 +44,9 @@
 	--ui--terrain--pointActive: #fffff1;
 	--ui--terrain--edge: #7fdbcc;
 	--ui--terrain--edgeActive: #adff86;
+	--ui--terrain--edgeAdded: #4be38a;
+	--ui--terrain--edgeRemoved: #ff8a96;
+	--ui--terrain--edgeEvidence: #c8a8ff;
 }
 
 :root {

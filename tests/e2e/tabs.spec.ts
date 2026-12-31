@@ -514,7 +514,7 @@ test("C11 a finding has one status in Findings, the details, the map and the dec
 		// The file is selected, and its system's point has the marker.
 		const words = `1 ${status} finding`;
 		await expect(
-			map(page).getByRole("button", { name: `Core Engine, 6 files, ${words}` }),
+			map(page).getByRole("button", { name: `Core Engine, 6 files, 1 test hidden, ${words}` }),
 		).toBeVisible();
 		await expect(map(page).locator(".impact-map-point", { hasText: "Core Engine" })).toContainText(
 			words,

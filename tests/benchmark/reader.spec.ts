@@ -86,6 +86,8 @@ test("the route over the impact map", async ({ page, browser, channel, slowdown,
 	const devtools = await page.context().newCDPSession(page);
 	await devtools.send("Emulation.setCPUThrottlingRate", { rate: slowdown });
 	await open(page);
+	// The recorded review has a test, and the route counts all of its files.
+	await page.getByRole("button", { name: "Show test files" }).click();
 	await page.getByRole("button", { name: "Reset the map" }).click();
 
 	const frames = await play(page);

@@ -6,6 +6,7 @@ import type { View } from "./address";
 import { behaviorAround } from "./behavior";
 import type { BehaviorSource } from "./behavior";
 import { entitiesAt, pathOf } from "./selection";
+import { isTestPath } from "./test-files";
 
 /** A group of Tree: a system, a subsystem, or the files with no single owner. */
 export interface TreeGroup {
@@ -127,13 +128,6 @@ export const noFilter = (): Filter => ({ text: "", unreviewed: false, tests: fal
 
 export const isFiltering = ({ text, unreviewed, tests }: Filter): boolean =>
 	text.trim() !== "" || unreviewed || tests;
-
-/** Whether a path is a test's, which only its name says: the contract has no field for it. */
-export function isTestPath(path: string): boolean {
-	return /(?:^|\/)(?:tests?|specs?|__tests__|e2e)\/|(?:^|\/)test_[^/]+$|[._-](?:test|spec)\.[^/.]+$/i.test(
-		path,
-	);
-}
 
 /** What a search reads for each changed file: its path, its owners' names and all their behavior. */
 export function searchTexts(source: BehaviorSource): Map<string, string> {

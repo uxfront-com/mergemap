@@ -1,5 +1,4 @@
-import type { DependencyEdge } from "@mergemap/contracts";
-import type { Level } from "@mergemap/graph";
+import type { Level, ReviewEdge } from "@mergemap/graph";
 import { OrthographicCamera, Vector3 } from "three";
 
 import { SUBSYSTEM_SIZE } from "./layout";
@@ -359,7 +358,7 @@ export function fitConnections(
 	layout: TerrainLayout,
 	view: View,
 	viewport: Viewport,
-	edges: Array<DependencyEdge>,
+	edges: Array<ReviewEdge>,
 	fileId: string,
 	margin: number,
 ): View {
@@ -385,7 +384,7 @@ export function fitArea(
 	layout: TerrainLayout,
 	view: View,
 	viewport: Viewport,
-	edges: Array<DependencyEdge>,
+	edges: Array<ReviewEdge>,
 	areaId: string,
 	margin: number,
 ): View {

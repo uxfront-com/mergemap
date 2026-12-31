@@ -1,5 +1,6 @@
 import type { DependencyEdge } from "@mergemap/contracts";
 
+import type { EdgeChange, ReviewEdge } from "./edge-change";
 import { byCodePoint } from "./order";
 import type { FileOwnership, Ownership } from "./ownership";
 
@@ -9,19 +10,20 @@ export interface Endpoint {
 	id: string;
 }
 
-/** Every file edge of one kind and one status between two endpoints, with its file pairs. */
+/** Every file edge of one kind, status and change between two endpoints, with its file pairs. */
 export interface AggregateEdge {
 	source: Endpoint;
 	target: Endpoint;
 	kind: DependencyEdge["kind"];
 	status: DependencyEdge["status"];
+	change: EdgeChange;
 	pairs: Array<{ edgeId: string; sourceFileId: string; targetFileId: string }>;
 }
 
 /** The edges by visible endpoint, and those whose target no file is. */
 export interface Aggregation {
 	edges: Array<AggregateEdge>;
-	unresolved: Array<DependencyEdge>;
+	unresolved: Array<ReviewEdge>;
 }
 
 /** How closely a reviewer looks: at whole systems, at their subsystems or at single files. */
@@ -44,13 +46,14 @@ function endpointOf(fileId: string, owners: FileOwnership | undefined, level: Le
 }
 
 /** What two edges share when they are one aggregate edge, in the order the result is sorted by. */
-const groupOf = ({ source, target, kind, status }: AggregateEdge): Array<string> => [
+const groupOf = ({ source, target, kind, status, change }: AggregateEdge): Array<string> => [
 	source.kind,
 	source.id,
 	target.kind,
 	target.id,
 	kind,
 	status,
+	change,
 ];
 
 function byGroup(a: AggregateEdge, b: AggregateEdge): number {
@@ -62,18 +65,18 @@ function byGroup(a: AggregateEdge, b: AggregateEdge): number {
 }
 
 /**
- * Groups file edges by the endpoints a reviewer sees at a level, by kind and by evidence status.
- * Each group lists its file pairs. An edge inside one endpoint is kept, and direction is never
+ * Groups file edges by the endpoints a reviewer sees at a level, by kind, by evidence status and by
+ * what the change did to them. Each group lists its file pairs. An edge inside one endpoint is kept, and direction is never
  * reversed. An edge with an unresolved target is returned apart, untouched.
  */
 export function aggregateEdges(
-	edges: Array<DependencyEdge>,
+	edges: Array<ReviewEdge>,
 	ownership: Pick<Ownership, "files">,
 	level: Level,
 ): Aggregation {
 	const owners = new Map(ownership.files.map((file) => [file.fileId, file]));
 	const groups = new Map<string, AggregateEdge>();
-	const unresolved: Array<DependencyEdge> = [];
+	const unresolved: Array<ReviewEdge> = [];
 	for (const edge of edges) {
 		if (edge.target.kind !== "file") {
 			unresolved.push(edge);
@@ -86,6 +89,7 @@ export function aggregateEdges(
 			target: endpointOf(targetFileId, owners.get(targetFileId), level),
 			kind: edge.kind,
 			status: edge.status,
+			change: edge.change,
 			pairs: [],
 		};
 		const key = JSON.stringify(groupOf(group));
