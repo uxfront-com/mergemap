@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { temporaryFolder } from "@mergemap/git/test-support";
@@ -353,6 +353,30 @@ test("C8: of two sign-ins at once the second one ends only its own credential", 
 	expect(service.issued.map(service.accepts)).toEqual([true, false]);
 	expect(keychain.secrets()).toEqual([service.issued[0]]);
 	expect(readSession(directory)?.name).toBe("Ada");
+	expect(readdirSync(directory).filter((name) => name.includes("session"))).toEqual([
+		"session.json",
+	]);
+});
+
+test("C16: a renewal gives way to another one, and to a sign-out, that came first", async () => {
+	service.approveAll(ada);
+	await run();
+	service.endAll();
+	let first: Promise<number> | undefined;
+	const second = run({
+		async wait() {
+			first ??= run();
+			await first;
+		},
+	});
+	await expect(second).rejects.toThrow("Ada signed in on this machine meanwhile");
+	expect(service.issued.map(service.accepts)).toEqual([false, true, false]);
+	expect(keychain.secrets()).toEqual([service.issued[1]]);
+
+	service.endAll();
+	const third = run({ wait: async () => rmSync(join(directory, "session.json")) });
+	await expect(third).rejects.toThrow("Someone signed out on this machine meanwhile");
+	expect(readSession(directory)).toBeUndefined();
 });
 
 test("C6: who is signed in is in a file for its owner only, without the credential", async () => {

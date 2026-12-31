@@ -1,5 +1,6 @@
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 import type { Anchor } from "@mergemap/contracts";
 import { temporaryFolder } from "@mergemap/git/test-support";
@@ -252,4 +253,19 @@ test("C12: the next account starts with none of the last one's work", async () =
 	await enter();
 	expect(readSession(directory)?.name).toBe("Eve");
 	expect(await amount()).toEqual({ actions: 0, drafts: 0 });
+});
+
+test("C12: a run that waited for the store while someone signed out opens nobody's", async () => {
+	const session = readSession(directory);
+	const held = await openCurrentStore(directory, say, { alone: true });
+	const waiting = openCurrentStore(directory, say);
+	await sleep(100);
+	rmSync(join(directory, "session.json"));
+	await held.store.close();
+
+	const opened = await waiting;
+	await opened.store.close();
+
+	expect(session?.name).toBe("Ada");
+	expect(opened.session).toBeUndefined();
 });
