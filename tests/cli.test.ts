@@ -24,6 +24,8 @@ import type { RunningCommand } from "./command";
 
 /** Longer than the 10 seconds the command waits for a store that is in use. */
 const TIME_LIMIT = 60_000;
+/** How long after the command's end the system may take to clear away an engine it killed. */
+const GONE_MS = 1000;
 
 let data: string;
 let started: Array<RunningCommand>;
@@ -728,7 +730,8 @@ test.each(["SIGINT", "SIGTERM"] as const)(
 		expect(code).toBe(130);
 		expect(output).toContain("The analysis was stopped.");
 		expect(output).not.toMatch(/failed|\/launch\//);
-		expect(isRunning(pid)).toBe(false);
+		// The command kills the engine and ends without waiting for the system to clear it away.
+		await expect.poll(() => isRunning(pid), { timeout: GONE_MS }).toBe(false);
 		expect(leftovers()).toEqual([]);
 	},
 );
