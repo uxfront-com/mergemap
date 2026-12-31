@@ -33,7 +33,14 @@ const isHere = (service: string): boolean =>
 	["localhost", "127.0.0.1", "[::1]"].includes(new URL(service).hostname);
 
 let workplace: Workplace | undefined;
-// A hook runs after Ctrl+C too, where the test's own `finally` doesn't.
+// Playwright's worker outlives a Ctrl+C, and by itself dies of a closed window or a Ctrl+\ before
+// any hook. The hook sets this in the worker alone: the main process has to end, or runs go on.
+test.beforeAll(() => {
+	for (const signal of ["SIGHUP", "SIGQUIT"] as const) {
+		process.on(signal, () => {});
+	}
+});
+// A hook runs after an interrupt too, where the test's own `finally` doesn't.
 test.afterEach(() => workplace?.close());
 
 test("a pull request, from the yes to a usable map and a first patch", async () => {

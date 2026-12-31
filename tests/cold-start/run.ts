@@ -423,6 +423,10 @@ export async function playRun(stage: Stage, number: number, video?: string): Pro
 			headless: true,
 			viewport: VIEWPORT,
 			timeout: left(),
+			// The workplace ends Chrome. If Playwright closes it on the same signal, neither one returns.
+			handleSIGHUP: false,
+			handleSIGINT: false,
+			handleSIGTERM: false,
 			...(video !== undefined && { recordVideo: { dir: join(folder, "video"), size: VIEWPORT } }),
 		});
 		const context = await launching;
