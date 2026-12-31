@@ -20,6 +20,8 @@ const reasonTexts: Record<Reason, string> = {
 		"The base and the head of this review aren't the pull request's. Push your commits, then run mergemap again.",
 	"removed-before-sync": "The comment was removed before it was sent, so it stays on this machine.",
 	"comment-not-synced": "It's about a comment that Mergemap doesn't have.",
+	"finding-not-synced":
+		"It's about a finding that Mergemap doesn't have, so it stays on this machine.",
 	"too-long": "The text is too long to send, so it stays on this machine.",
 	"holds-a-private-key": secret("a private key"),
 	"holds-an-access-token": secret("an access token"),
@@ -34,6 +36,8 @@ const reasonTexts: Record<Reason, string> = {
 	conflict:
 		"Another Mergemap is sending this review at the same time. This one tries again by itself.",
 	"no-access": "Your account can't reach this review on Mergemap.",
+	"incompatible-version":
+		"Mergemap has another version than this command, so it can't take the review. Update the older one, then run mergemap again.",
 	refused: "Mergemap refused it.",
 	"marks-only": "These marks were saved in a way that can't be sent.",
 	unreadable: "It can't be read on this machine anymore.",

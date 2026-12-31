@@ -2,6 +2,7 @@
 import { MessageSquarePlus, MessageSquareText, Square, SquareCheck } from "@lucide/vue";
 import type { Anchor, Evidence } from "@mergemap/contracts";
 import { isOnOtherRevision } from "@mergemap/review";
+import type { FileLines, LineRange } from "@mergemap/review";
 import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from "vue";
 
@@ -11,7 +12,7 @@ import { codeHunks, patchMessage } from "../review/code-lines";
 import type { CodeLine } from "../review/code-lines";
 import { unanalyzed } from "../review/coverage";
 import { linesAt, placeNotes } from "../review/placement";
-import { citedPlaces, lineText } from "../review/places";
+import { citedPlaces, linesOn, lineText } from "../review/places";
 import type { CitedPlace } from "../review/places";
 import type { Place, Review, ReviewProvider, Spot } from "../review/provider";
 import type { Selected, SelectedFile } from "../review/selection";
@@ -19,6 +20,7 @@ import type { PatchState } from "../stores/patch";
 import { useSyncStore } from "../stores/sync";
 import { isSamePlace } from "../stores/work";
 import type { Comment } from "../stores/work";
+import CitedLines from "./CitedLines.vue";
 import CommentEditor from "./CommentEditor.vue";
 import CommentNote from "./CommentNote.vue";
 import EvidenceNote from "./EvidenceNote.vue";
@@ -38,6 +40,7 @@ const {
 	unsaved,
 	isMarked,
 	anchorOf,
+	linesOf,
 	keepDraft,
 	addComment,
 } = defineProps<{
@@ -60,6 +63,8 @@ const {
 	addComment: (anchor: Place, body: string) => Promise<boolean>;
 	/** Gives the anchor of a line, or of the whole file. It rejects a line the file doesn't have. */
 	anchorOf: (line?: FileLine) => Promise<Anchor>;
+	/** Reads some lines of the file, which the diff may not have. */
+	linesOf: (range: LineRange) => Promise<FileLines>;
 }>();
 const emit = defineEmits<{
 	retry: [];
@@ -101,7 +106,7 @@ const whereOf = (anchor: Anchor): string => lineText(anchor) ?? "this file";
 
 const evidenceNotes = computed(() =>
 	review.evidence.flatMap((evidence) => {
-		const places = citedPlaces(evidence, names, review.full.files);
+		const places = citedPlaces(evidence, names, review.full);
 		return places
 			.filter(({ anchor }) => onFile(anchor))
 			.map(({ anchor }, index) => ({
@@ -284,10 +289,49 @@ const cited = computed(() => {
 		review.behaviorChanges.find((behavior) => behavior.id === id);
 	return record?.anchors.find(onFile) ?? stepElsewhere.value;
 });
-const citedLines = computed(() =>
-	cited.value === undefined || ready.value === undefined || change.value === undefined
+const citedLines = computed(() => {
+	if (change.value === undefined) {
+		// It has no diff to be in. Its lines show in the block, and as a whole it's just open.
+		return cited.value?.target.kind === "file" ? {} : undefined;
+	}
+	return cited.value === undefined || ready.value === undefined
 		? undefined
-		: linesAt(ready.value, change.value, cited.value),
+		: linesAt(ready.value, change.value, cited.value);
+});
+/** What the address selects, as lines of a revision that the review has. */
+const citedRange = computed((): LineRange | undefined => {
+	const { line } = selected;
+	if (change.value !== undefined || line === undefined) {
+		return cited.value && linesOn(cited.value, review.manifest);
+	}
+	// The block itself says whether an unchanged file has the line.
+	const place = followed.value?.target;
+	const isFollowed =
+		place?.kind === "lines" && place.side === line.side && place.startLine === line.number;
+	return isFollowed ? place : { side: line.side, startLine: line.number, endLine: line.number };
+});
+/** The cited lines to show in a block of their own, since the diff doesn't have them all. */
+const blockRange = computed(() => {
+	const range = citedRange.value;
+	if (range === undefined || (change.value !== undefined && ready.value === undefined)) {
+		return undefined;
+	}
+	const { side, startLine, endLine } = range;
+	const inDiff = lines.value.filter(({ oldNumber, newNumber }) => {
+		const number = side === "old" ? oldNumber : newNumber;
+		return number !== undefined && number >= startLine && number <= endLine;
+	});
+	return inDiff.length === endLine - startLine + 1 ? undefined : range;
+});
+const blockKey = computed(() => {
+	const range = blockRange.value;
+	return range && [range.side, range.startLine, range.endLine].join(" ");
+});
+/** The block whose lines are on the page. */
+const shownBlock = ref<string>();
+/** The file's path on the side that the block shows. */
+const blockPath = computed(
+	() => change.value?.[blockRange.value?.side === "old" ? "oldPath" : "newPath"] ?? file.path,
 );
 /** Why the selected place has no line here. Evidence says so itself. */
 const citedMessage = computed(() => {
@@ -318,6 +362,10 @@ let takesFocus = false;
 /** Brings what the address selects into view. A place with no line shows from the top. */
 async function reveal(): Promise<void> {
 	await nextTick();
+	if (blockKey.value !== undefined && blockKey.value !== shownBlock.value) {
+		// The block calls this again once it has its lines.
+		return;
+	}
 	if (takesFocus && selected.line === undefined && selected.anchor === undefined) {
 		// What's on no line of the diff is above its first one.
 		section.value?.scrollIntoView({ block: "start" });
@@ -326,6 +374,9 @@ async function reveal(): Promise<void> {
 		return;
 	}
 	const target =
+		section.value?.querySelector<HTMLElement>(
+			".cited-lines tr[aria-current], .cited-lines .cited-reason",
+		) ??
 		section.value?.querySelector<HTMLElement>("tr[data-cited]") ??
 		section.value?.querySelector<HTMLElement>(".evidence-note[aria-current], .cited-message");
 	target?.scrollIntoView({ block: "center" });
@@ -334,7 +385,16 @@ async function reveal(): Promise<void> {
 	if ((takesFocus || isArriving) && target) {
 		takesFocus = false;
 		target.focus({ preventScroll: true });
+	} else if (takesFocus) {
+		// A statement can cite the whole file, which is no line of it.
+		takesFocus = false;
+		section.value?.scrollIntoView({ block: "start" });
+		section.value?.focus({ preventScroll: true });
 	}
+}
+function onBlockShown(): void {
+	shownBlock.value = blockKey.value;
+	void reveal();
 }
 watch(
 	[citedLines, lineError],
@@ -356,7 +416,8 @@ defineExpose({
 		followed.value = anchor;
 		takesFocus = true;
 		const isAnywhere = selected.line === undefined && selected.anchor === undefined;
-		if (citedLines.value !== undefined || isAnywhere) {
+		const isBlockShown = blockKey.value !== undefined && blockKey.value === shownBlock.value;
+		if (citedLines.value !== undefined || isBlockShown || isAnywhere) {
 			void reveal();
 		}
 	},
@@ -405,6 +466,14 @@ defineExpose({
 
 		<div v-if="change === undefined" class="diff-message">
 			<p>This file isn't changed here.</p>
+			<CitedLines
+				v-if="blockRange"
+				:key="blockKey"
+				:path="blockPath"
+				:range="blockRange"
+				:load="linesOf"
+				@shown="onBlockShown"
+			/>
 		</div>
 		<p v-else-if="patch.status === 'restricted'" class="diff-message">
 			This diff is restricted. GitHub doesn't let your account read this file.
@@ -466,6 +535,14 @@ defineExpose({
 					@close="close"
 				/>
 			</div>
+			<CitedLines
+				v-if="blockRange"
+				:key="blockKey"
+				:path="blockPath"
+				:range="blockRange"
+				:load="linesOf"
+				@shown="onBlockShown"
+			/>
 			<table v-if="lines.length > 0" class="code" @keydown="stepTo($event, '.code-comment')">
 				<caption class="visually-hidden">
 					Changed lines of

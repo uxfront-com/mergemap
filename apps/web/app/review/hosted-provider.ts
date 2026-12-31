@@ -12,7 +12,7 @@ import { isOnComment, reviewQueue } from "./hosted-queue";
 import type { ReviewQueue } from "./hosted-queue";
 import { hostedStore } from "./hosted-store";
 import type { ActionRow, DraftRow, Failure, Owner } from "./hosted-store";
-import { anchorIn, spotKey, spotOf } from "./notes";
+import { anchorIn, spotKey, spotOf, withResolved } from "./notes";
 import {
 	NotFoundError,
 	NotSavedError,
@@ -160,6 +160,12 @@ async function withAction(
 			const { head } = manifest.comparison;
 			const decision = { kind: action.decision, body: action.body, comparisonId, head, at };
 			return { marks, notes: { ...notes, decision } };
+		}
+		case "resolve-finding":
+		case "reopen-finding": {
+			const { kind, evidenceId } = action;
+			const isResolved = kind === "resolve-finding";
+			return { marks, notes: withResolved(notes, { evidenceId, at }, isResolved) };
 		}
 	}
 }
@@ -569,7 +575,7 @@ export function hostedReviews({
 		start: ref(),
 		savedWhere: "in this browser",
 		marksGroups: false,
-		resolvesFindings: false,
+		resolvesFindings: true,
 		// Nothing times a hosted review.
 		reached: () => {},
 		lost,
@@ -649,6 +655,7 @@ export function hostedReviews({
 		},
 		patch: (review, fileId) => readOf(review, reads.patch(review, fileId)),
 		anchor: (review, fileId, line) => readOf(review, reads.anchor(review, fileId, line)),
+		lines: (review, fileId, range) => readOf(review, reads.lines(review, fileId, range)),
 		work: {
 			async read(review, comparisonId = review.scope.comparisonId) {
 				if (comparisonId !== review.scope.comparisonId) {
@@ -694,9 +701,10 @@ export function hostedReviews({
 			undoGroup: async () => {
 				throw new Error("The service marks no group of files.");
 			},
-			setResolved: async () => {
-				throw new Error("The service resolves no finding.");
-			},
+			setResolved: (review, evidenceId, isResolved) =>
+				notesAfter(review, () =>
+					add(review, { kind: isResolved ? "resolve-finding" : "reopen-finding", evidenceId }),
+				),
 		},
 	};
 }

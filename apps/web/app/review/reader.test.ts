@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 
 import { codeHunks, patchMessage } from "./code-lines";
 import { placeNotes } from "./placement";
-import { citedPlaces } from "./places";
+import { citedPlaces, citedText, linesOn, lineText } from "./places";
 import { madeUpReview } from "./test-support";
 
 // What the code diff shows: its lines, its words for a patch with none, and where notes go.
@@ -120,6 +120,31 @@ test("C3: with no text, a note says nothing of its line, and still names another
 	]);
 });
 
+test("a cited line of an unchanged file, and of its old side, is one an address can name", () => {
+	const blob = "d".repeat(40);
+	const on = {
+		files: [file],
+		unchangedFiles: [{ fileId: "file_same", path: "same.ts", blob, ownerIds: [] }],
+	};
+	const anchors = (["old", "new"] as const).map((side) => ({
+		...onLines(side, 5, 6, blob),
+		fileId: "file_same",
+	}));
+	const [, second] = citedPlaces({ id: "bc", anchors }, new Map([["file_same", "same.ts"]]), on);
+	expect(second).toMatchObject({
+		label: "same.ts, lines 5 to 6",
+		change: { fileId: "file_same", line: { side: "new", number: 5 } },
+	});
+	const [stale] = anchors.map((anchor) => linesOn({ ...anchor, blob: "e".repeat(40) }, on));
+	expect(stale).toBeUndefined();
+});
+
+test("a comment is on a removed line, and a citation on an old one", () => {
+	const anchor = onLines("old", 12, 12);
+	expect(lineText(anchor)).toBe("removed line 12");
+	expect(citedText({ side: "old", startLine: 12, endLine: 12 })).toBe("old line 12");
+});
+
 test("a cited place names its file, its side and its lines, and a second one goes by its line", () => {
 	const anchors = [
 		onLines("new", 4, 4),
@@ -127,10 +152,13 @@ test("a cited place names its file, its side and its lines, and a second one goe
 		onLines("new", 6, 6, "c".repeat(40)),
 		{ ...onLines("new", 9, 9), fileId: "file_b" },
 	];
-	const places = citedPlaces({ id: "ev", anchors }, new Map([[file.fileId, "a.ts"]]), [file]);
+	const places = citedPlaces({ id: "ev", anchors }, new Map([[file.fileId, "a.ts"]]), {
+		files: [file],
+		unchangedFiles: [],
+	});
 	expect(places.map(({ label }) => label)).toEqual([
 		"a.ts, line 4",
-		"a.ts, removed lines 2 to 3",
+		"a.ts, old lines 2 to 3",
 		"a.ts, line 6",
 		"file_b, line 9",
 	]);

@@ -8,6 +8,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import AccountBar from "../../../components/AccountBar.vue";
 import ActivityTab from "../../../components/ActivityTab.vue";
 import ChecksTab from "../../../components/ChecksTab.vue";
+import CitationProblems from "../../../components/CitationProblems.vue";
 import CommitsTab from "../../../components/CommitsTab.vue";
 import CommitStrip from "../../../components/CommitStrip.vue";
 import DecisionDialog from "../../../components/DecisionDialog.vue";
@@ -267,7 +268,13 @@ watch(
 			<CommitStrip v-if="review.manifest !== review.full" :review="review" />
 			<main ref="main" tabindex="-1" :class="isReading ? 'reading' : 'page'">
 				<div
-					v-if="alerts.length > 0 || ownersNote || sync.signInNeeded || sync.isBehind"
+					v-if="
+						alerts.length > 0 ||
+						ownersNote ||
+						work.citationProblems.length > 0 ||
+						sync.signInNeeded ||
+						sync.isBehind
+					"
 					class="alerts"
 				>
 					<p v-if="sync.signInNeeded" role="alert">
@@ -286,6 +293,10 @@ watch(
 					</p>
 					<p v-for="message in alerts" :key="message" role="alert">{{ message }}</p>
 					<p v-if="ownersNote">{{ ownersNote }}</p>
+					<CitationProblems
+						v-if="work.citationProblems.length > 0"
+						:problems="work.citationProblems"
+					/>
 				</div>
 				<template v-if="tab">
 					<!-- The reader needs the room, Overview starts with a title, and their tabs name them. -->

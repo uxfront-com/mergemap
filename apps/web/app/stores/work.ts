@@ -199,6 +199,7 @@ export const useWorkStore = defineStore("work", () => {
 		marksGroups: provider.marksGroups,
 		problem: provider.problem,
 		notices: provider.notices,
+		citationProblems: computed(() => provider.citationProblems?.value ?? []),
 		marks,
 		marked,
 		notes,

@@ -10,6 +10,8 @@ import type { Review } from "../review/provider";
 import { counted, kindWords, timeText } from "../review/words";
 import { useFindingsStore } from "../stores/findings";
 import { useSelectionStore } from "../stores/selection";
+import { useSyncStore } from "../stores/sync";
+import SyncStatus from "./SyncStatus.vue";
 import type { FindingFilter } from "./tabs";
 
 const { review, chosenId } = defineProps<{
@@ -21,6 +23,7 @@ const filter = defineModel<FindingFilter>("filter", { required: true });
 
 const findings = useFindingsStore();
 const selection = useSelectionStore();
+const sync = useSyncStore();
 
 const names = computed(() => reviewNames(review));
 const statusOf = (id: string): FindingFilter["status"] =>
@@ -42,7 +45,7 @@ const items = computed(() =>
 		return {
 			evidence,
 			status,
-			places: citedPlaces(evidence, names.value, review.full.files),
+			places: citedPlaces(evidence, names.value, review.full),
 		};
 	}),
 );
@@ -54,6 +57,9 @@ const shown = computed(() =>
 );
 const chosen = computed(() => items.value.find(({ evidence }) => evidence.id === chosenId));
 const isResolved = computed(() => chosen.value?.status === "resolved");
+const standing = computed(() =>
+	chosenId === undefined ? undefined : sync.ofFinding(chosenId, isResolved.value),
+);
 const checks = computed(() =>
 	(review.checks ?? []).filter(({ evidenceIds }) => evidenceIds.includes(chosenId ?? "")),
 );
@@ -169,12 +175,15 @@ async function choose(anchorId: string): Promise<void> {
 					</template>
 				</dl>
 				<!-- One button for both, so the focus stays on it. -->
-				<UiButton
-					v-if="findings.canResolve"
-					:label="isResolved ? 'Reopen finding' : 'Resolve finding'"
-					:variant="isResolved ? 'secondary' : 'primary'"
-					@click="findings.setResolved(chosen.evidence.id, !isResolved)"
-				/>
+				<div class="finding-actions">
+					<UiButton
+						v-if="findings.canResolve"
+						:label="isResolved ? 'Reopen finding' : 'Resolve finding'"
+						:variant="isResolved ? 'secondary' : 'primary'"
+						@click="findings.setResolved(chosen.evidence.id, !isResolved)"
+					/>
+					<SyncStatus v-if="standing" :standing="standing" />
+				</div>
 			</template>
 		</section>
 	</div>
@@ -254,6 +263,13 @@ async function choose(anchorId: string): Promise<void> {
 	position: sticky;
 	inset-block-start: var(--ui--spacing--lg);
 	justify-items: start;
+}
+
+.finding-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ui--spacing--sm) var(--ui--spacing--md);
 }
 
 .finding-detail > h3 {

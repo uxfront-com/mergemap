@@ -42,6 +42,10 @@ export function itemText({ about }: SyncItem, names: Map<string, string>): ItemT
 			return { title: "A comment removed" };
 		case "restore-comment":
 			return { title: "A comment put back" };
+		case "resolve-finding":
+			return { title: "A finding resolved" };
+		case "reopen-finding":
+			return { title: "A finding opened again" };
 		case "decide":
 			return { title: `Decision: ${decisionWords[action.decision]}`, body: action.body };
 	}

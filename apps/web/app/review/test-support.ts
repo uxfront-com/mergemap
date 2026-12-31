@@ -4,7 +4,7 @@ import { ref } from "vue";
 
 import { browserLock, browserStore } from "./browser-store";
 import { browserWork } from "./browser-work";
-import { NotFoundError } from "./provider";
+import { NotFoundError, NoTextError } from "./provider";
 import type { Review, ReviewProvider } from "./provider";
 
 const digest = `sha256:${"0".repeat(64)}`;
@@ -150,6 +150,9 @@ export const inMemory = (reviews: Array<Review>, storage = memoryStorage()): Rev
 		return filePatch(file, review.manifest.comparison.id, { text: async () => undefined });
 	},
 	anchor: async (_, fileId, line) => anchorAt(fileId, line?.number),
+	lines: async () => {
+		throw new NoTextError("No text.");
+	},
 	...browserWork(
 		browserStore(
 			() => storage,
