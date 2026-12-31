@@ -76,6 +76,7 @@ export function fixtureReviews(
 				pullRequest: review.pullRequest,
 				checks: review.checks,
 				commits: review.commits,
+				opensCommits: true,
 				evidence: review.evidence,
 				behaviorChanges: review.behaviorChanges,
 				patterns: review.patterns,

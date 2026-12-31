@@ -1,0 +1,442 @@
+import "fake-indexeddb/auto";
+import type { Fetch } from "@mergemap/api/client";
+import { files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
+import { isActive } from "@mergemap/review";
+import { IDBFactory as MemoryFactory } from "fake-indexeddb";
+import { expect, test, vi } from "vitest";
+
+import { browserLock } from "./browser-store";
+import { hostedReviews } from "./hosted-provider";
+import type { Message } from "./hosted-provider";
+import { faults, madeUpService } from "./hosted-support";
+import type { Fault } from "./hosted-support";
+import type { Received } from "./live-support";
+import {
+	NotFoundError,
+	NotSavedError,
+	OtherRevisionError,
+	RestrictedError,
+	SignInNeededError,
+} from "./provider";
+
+type Service = Awaited<ReturnType<typeof madeUpService>>;
+
+const digest = `sha256:${"5".repeat(64)}`;
+const line = { side: "new", number: 2 } as const;
+const gone = "There is no review “rev_1”.";
+const isSend = ({ method, path }: Received): boolean =>
+	method === "POST" && path.endsWith("/events");
+
+/** A browser whose tabs share its database, its locks and its channel, as real ones do. */
+function browserOn(service: Service, database: IDBFactory = new MemoryFactory()) {
+	const lock = browserLock(undefined);
+	const hearing = new Set<(message: Message) => void>();
+	return {
+		database,
+		/** A tab with nothing open yet. */
+		tab(fetch: Fetch = service.fetch) {
+			let hear: ((message: Message) => void) | undefined;
+			const waking: Array<() => void> = [];
+			const provider = hostedReviews({
+				fetch,
+				database: () => database,
+				lock,
+				signIn: { remember: () => {}, start: async () => {}, arrive: () => undefined },
+				channel: {
+					post(message) {
+						for (const other of hearing) {
+							if (other !== hear) {
+								other(structuredClone(message));
+							}
+						}
+					},
+					listen(heard) {
+						hear = heard;
+						hearing.add(heard);
+					},
+				},
+				onWake: (wake) => void waking.push(wake),
+			});
+			const { sync, account, work } = provider;
+			if (sync === undefined || account === undefined) {
+				throw new Error("A hosted provider has both.");
+			}
+			return {
+				provider,
+				sync,
+				account,
+				work,
+				wake: () => {
+					for (const wake of waking) {
+						wake();
+					}
+				},
+				states: () => (sync.items.value ?? []).map(({ state }) => state),
+			};
+		},
+	};
+}
+/** Every text a browser's database holds. */
+async function textsIn(database: IDBFactory): Promise<string> {
+	const opened = database.open("mergemap");
+	await new Promise((resolve) => {
+		opened.addEventListener("success", resolve);
+	});
+	const kept: Array<unknown> = [];
+	for (const table of opened.result.objectStoreNames) {
+		const request = opened.result.transaction(table).objectStore(table).getAll();
+		await new Promise((resolve) => {
+			request.addEventListener("success", resolve);
+		});
+		kept.push(request.result);
+	}
+	opened.result.close();
+	return JSON.stringify(kept);
+}
+const opened = async (service: Service, database?: IDBFactory) => {
+	const browser = browserOn(service, database);
+	const tab = browser.tab();
+	return { browser, ...tab, review: await tab.provider.open("rev_1") };
+};
+
+test("C2 everything the reviewer did is there for a browser that holds nothing", async () => {
+	const service = await madeUpService();
+	const { provider, review, work, states } = await opened(service);
+	const anchor = provider.anchor(review, files.changed, line);
+	await work.mark(review, files.changed, digest);
+	await work.mark(review, files.binary, digest);
+	await work.unmark(review, files.binary);
+	await work.addComment(review, { fileId: files.changed, line, anchor }, "Why 3?");
+	const notes = await work.addComment(review, await anchor, "Gone.");
+	const [kept, other] = notes.comments;
+	await work.removeComment(review, other?.id ?? "");
+	await work.removeComment(review, kept?.id ?? "");
+	if (kept !== undefined) {
+		await work.restoreComment(review, kept);
+	}
+	await work.decide(review, "approve", "Good.");
+	await vi.waitFor(() => expect(states()).toEqual([]));
+
+	const next = await opened(service);
+	const { marks, notes: read } = await next.work.read(next.review);
+	expect(marks.filter(isActive).map(({ fileId }) => fileId)).toEqual([files.changed]);
+	expect(read).toMatchObject({
+		comments: [{ id: kept?.id, body: "Why 3?", anchor: await anchor }],
+		decision: { kind: "approve", body: "Good.", comparisonId: "cmp_1" },
+	});
+	expect((await next.provider.patch(next.review, files.changed)).content.kind).toBe("hunks");
+	expect(service.received.every(({ path }) => path.startsWith("/api/v1/"))).toBe(true);
+});
+
+test("C3 work shows at once and pending, and only an answer makes it synced", async () => {
+	const service = await madeUpService();
+	const { review, work, states, wake } = await opened(service);
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	const marks = await work.mark(review, files.changed, digest);
+	expect(marks.filter(isActive)).toHaveLength(1);
+	expect((await work.decide(review, "approve", "")).decision?.kind).toBe("approve");
+	expect(states()).toEqual(["pending", "pending"]);
+	service.failing(undefined);
+	wake();
+	await vi.waitFor(() => expect(states()).toEqual([]));
+	expect((await work.read(review)).notes.decision?.kind).toBe("approve");
+	expect(await service.events()).toHaveLength(2);
+});
+
+test("C3 what was refused isn't shown as done, but a refused comment keeps its text", async () => {
+	const service = await madeUpService();
+	const { provider, review, work, states, sync } = await opened(service);
+	service.failing((request) => (isSend(request) ? faults.refused : undefined));
+	await work.mark(review, files.changed, digest);
+	await work.addComment(review, await provider.anchor(review, files.changed), "Why 3?");
+	await vi.waitFor(() => expect(states()).toEqual(["failed", "failed"]));
+	const { marks, notes } = await work.read(review);
+	expect(marks.filter(isActive)).toEqual([]);
+	expect(notes.comments.map(({ body }) => body)).toEqual(["Why 3?"]);
+	const [mark, comment] = sync.items.value ?? [];
+	expect(mark).toMatchObject({
+		reason: "Mergemap refused this. The file isn't in this review.",
+		canRetry: true,
+		canDiscard: true,
+	});
+	service.failing(undefined);
+	await sync.retry?.(mark?.id ?? "");
+	await sync.discard?.(comment?.id ?? "");
+	await vi.waitFor(() => expect(states()).toEqual([]));
+	expect((await work.read(review)).notes.comments).toEqual([]);
+	expect(await service.events()).toHaveLength(1);
+});
+
+test("C3 a comment taken back before it was sent can be put back, and is sent once", async () => {
+	const service = await madeUpService();
+	const { provider, review, work, states, wake } = await opened(service);
+	const anchor = await provider.anchor(review, files.changed);
+	service.failing(() => "down");
+	wake();
+	await work.mark(review, files.changed, digest);
+	const [comment] = (await work.addComment(review, anchor, "Why 3?")).comments;
+	if (comment === undefined) {
+		throw new Error("The comment doesn't show.");
+	}
+	expect((await work.removeComment(review, comment.id)).comments).toEqual([]);
+	expect(states()).toEqual(["pending"]);
+	expect((await work.restoreComment(review, comment)).comments).toMatchObject([
+		{ id: comment.id, body: "Why 3?" },
+	]);
+	service.failing(undefined);
+	wake();
+	await vi.waitFor(async () => expect(await service.events()).toHaveLength(2), 8000);
+}, 10_000);
+
+test("C5 a draft needs no network, and a comment that couldn't be made leaves it", async () => {
+	const service = await madeUpService();
+	const { browser, provider, review, work } = await opened(service);
+	service.failing(() => "down");
+	const place = { fileId: files.changed, line };
+	const anchor = provider.anchor(review, files.changed, line);
+	anchor.catch(() => {});
+	await work.keepDraft(review, { ...place, anchor }, "Half a thought");
+	expect(provider.problem.value).toBeUndefined();
+	await expect(work.addComment(review, { ...place, anchor }, "Half a thought")).rejects.toThrow(
+		NotSavedError,
+	);
+	expect(provider.problem.value).toBe(
+		"This wasn't saved. Mergemap can't be reached. Check your connection, then try again.",
+	);
+	service.failing(undefined);
+	const next = browser.tab();
+	const again = await next.provider.open("rev_1");
+	const [draft] = (await next.work.read(again)).notes.drafts;
+	expect(draft).toMatchObject({
+		body: "Half a thought",
+		anchor: { fileId: files.changed, target: { side: "new", startLine: 2 } },
+	});
+	// The draft's own place has no digest, so the comment gets the service's anchor.
+	const { comments, drafts } = await next.work.addComment(
+		again,
+		draft?.anchor ?? (await next.provider.anchor(again, files.changed)),
+		"A whole thought",
+	);
+	expect(comments[0]?.anchor).toEqual(await next.provider.anchor(again, files.changed, line));
+	expect(drafts).toEqual([]);
+});
+
+test("C5 a draft of an earlier revision is in no editor of the new one, and isn't lost", async () => {
+	const service = await madeUpService();
+	const { browser, provider, review, work } = await opened(service);
+	await work.keepDraft(review, await provider.anchor(review, files.changed), "Old thought");
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	const next = browser.tab();
+	const moved = await next.provider.open("rev_1");
+	expect((await next.work.read(moved)).notes.drafts).toEqual([]);
+	const [old] = next.sync.oldDrafts?.value ?? [];
+	expect(old).toMatchObject({ spot: { fileId: files.changed }, body: "Old thought" });
+	await next.sync.discard?.(old?.id ?? "");
+	expect(next.sync.oldDrafts?.value).toEqual([]);
+	expect(await textsIn(browser.database)).not.toContain("Old thought");
+});
+
+test("C7 signing out removes the account's rows, in every tab, and leaves another's", async () => {
+	const service = await madeUpService();
+	const first = await opened(service);
+	const { browser } = first;
+	service.signIn("user_2");
+	const theirs = browser.tab();
+	const theirReview = await theirs.provider.open("rev_1");
+	const anchor = await theirs.provider.anchor(theirReview, files.changed);
+	await theirs.work.keepDraft(theirReview, anchor, "Theirs.");
+	service.signIn("user_1");
+	const second = browser.tab();
+	const review = await second.provider.open("rev_1");
+	await second.work.keepDraft(review, anchor, "Mine, a draft.");
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	await second.work.decide(review, "comment", "Mine, unsent.");
+	await vi.waitFor(() => expect(second.account.viewer.value?.name).toBe("First Reviewer"));
+	expect(await second.account.unsent()).toEqual([{ reviewId: "rev_1", count: 2 }]);
+	service.failing(undefined);
+
+	await second.account.signOut();
+	const texts = await textsIn(browser.database);
+	expect(texts).not.toContain("Mine");
+	expect(texts).toContain("Theirs.");
+	expect(second.account.viewer.value).toBeUndefined();
+	expect(first.provider.lost?.value?.reviewId).toBe("rev_1");
+	expect(second.provider.lost?.value?.reviewId).toBe("rev_1");
+	expect(theirs.provider.lost?.value).toBeUndefined();
+});
+
+test("C7 a sign-out that fails removes nothing, and says so", async () => {
+	const service = await madeUpService();
+	const { browser, provider, account, review, work } = await opened(service);
+	await work.keepDraft(review, await provider.anchor(review, files.changed), "Mine.");
+	for (const fault of ["down", faults.unavailable] as const) {
+		service.failing(() => fault);
+		await expect(account.signOut()).rejects.toThrow("You're still signed in");
+	}
+	expect(await textsIn(browser.database)).toContain("Mine.");
+	expect(provider.lost?.value).toBeUndefined();
+});
+
+test("C7 a review that was lost goes from every tab, with only this account's rows on it", async () => {
+	const service = await madeUpService();
+	const first = await opened(service);
+	const { browser } = first;
+	service.signIn("user_2");
+	const theirs = browser.tab();
+	const theirReview = await theirs.provider.open("rev_1");
+	const anchor = await theirs.provider.anchor(theirReview, files.changed);
+	await theirs.work.keepDraft(theirReview, anchor, "Theirs.");
+	service.signIn("user_1");
+	const second = browser.tab();
+	const review = await second.provider.open("rev_1");
+	await second.work.keepDraft(review, anchor, "Mine.");
+
+	service.revoke("user_1");
+	await second.work.decide(review, "approve", "Mine too.");
+	await vi.waitFor(() =>
+		expect(second.provider.lost?.value).toEqual({ reviewId: "rev_1", message: gone }),
+	);
+	expect(first.provider.lost?.value).toEqual({ reviewId: "rev_1", message: gone });
+	await vi.waitFor(async () => expect(await textsIn(browser.database)).not.toContain("Mine"));
+	expect(await textsIn(browser.database)).toContain("Theirs.");
+	expect(second.sync.items.value).toEqual([]);
+	await expect(second.work.read(review)).rejects.toThrow(gone);
+	expect(await service.events()).toEqual([]);
+});
+
+test("C7 a review that can't be opened any more leaves no row behind", async () => {
+	const service = await madeUpService();
+	const { browser, provider, review, work } = await opened(service);
+	await work.keepDraft(review, await provider.anchor(review, files.changed), "Mine.");
+	service.revoke("user_1");
+	await expect(browser.tab().provider.open("rev_1")).rejects.toThrow(NotFoundError);
+	expect(await textsIn(browser.database)).not.toContain("Mine.");
+});
+
+test("C7 a file that isn't there asks about the review before anything goes", async () => {
+	const service = await madeUpService();
+	const { provider, review } = await opened(service);
+	await expect(provider.patch(review, "file_9")).rejects.toThrow(NotFoundError);
+	expect(provider.lost?.value).toBeUndefined();
+	service.revoke("user_1");
+	await expect(provider.patch(review, files.changed)).rejects.toThrow(NotFoundError);
+	expect(provider.lost?.value?.message).toBe(gone);
+});
+
+test("C7 no failure but a 404 of the review removes anything", async () => {
+	const service = await madeUpService();
+	const { browser, provider, review, work, wake, sync } = await opened(service);
+	await work.keepDraft(review, await provider.anchor(review, files.changed), "Mine.");
+	const notOurs: Fault = {
+		status: 404,
+		error: { code: "internal_error", message: "No route." },
+	};
+	const { unavailable, tooMany, noSession } = faults;
+	const failures: Array<Fault> = ["down", unavailable, tooMany, notOurs, noSession];
+	for (const fault of failures) {
+		service.failing(() => fault);
+		await expect(browser.tab().provider.open("rev_1")).rejects.toThrow();
+		await expect(provider.patch(review, files.changed)).rejects.toThrow();
+		wake();
+	}
+	expect(sync.signInNeeded.value).toBe(true);
+	expect(provider.lost?.value).toBeUndefined();
+	expect(await textsIn(browser.database)).toContain("Mine.");
+});
+
+test("C7 another account's session deletes nothing of the first one's", async () => {
+	const service = await madeUpService();
+	const { browser, provider, review, work, sync } = await opened(service);
+	await work.keepDraft(review, await provider.anchor(review, files.changed), "Mine.");
+	service.revoke("user_2");
+	service.signIn("user_2");
+	await expect(provider.patch(review, files.changed)).rejects.toThrow();
+	expect(sync.signInNeeded.value).toBe(true);
+	expect(provider.lost?.value).toBeUndefined();
+	expect(await textsIn(browser.database)).toContain("Mine.");
+});
+
+test("C10 the page says that the review moved on, and keeps showing what it has", async () => {
+	const service = await madeUpService();
+	const { provider, review, work, states, wake, sync } = await opened(service);
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	await work.addComment(
+		review,
+		{
+			fileId: files.changed,
+			anchor: provider.anchor(review, files.changed),
+		},
+		"On the old code.",
+	);
+	await vi.waitFor(() => expect(states()).toEqual(["failed"]));
+	expect(sync.items.value?.[0]).toMatchObject({
+		reason: expect.stringContaining("moved to another revision"),
+		canRetry: false,
+		canDiscard: true,
+		isElsewhere: false,
+	});
+	expect(provider.notices.value.join(" ")).toContain("This review has moved on");
+	expect((await work.read(review)).notes.comments.map(({ body }) => body)).toEqual([
+		"On the old code.",
+	]);
+	const again = await provider.open("rev_1");
+	expect(sync.items.value?.[0]?.isElsewhere).toBe(true);
+	expect((await work.read(again)).notes.comments).toEqual([]);
+	wake();
+	expect(await service.events()).toEqual([]);
+});
+
+test("C11 with no session, opening a review says to sign in", async () => {
+	const service = await madeUpService();
+	service.signIn(undefined);
+	await expect(browserOn(service).tab().provider.open("rev_1")).rejects.toThrow(SignInNeededError);
+});
+
+test("C12 each failure to open says what it is", async () => {
+	const service = await madeUpService();
+	const { provider } = browserOn(service).tab();
+	for (const [fault, message] of [
+		["down", "Mergemap can't be reached. Check your connection, then try again."],
+		[faults.unavailable, "GitHub can't be reached right now."],
+		[faults.tooMany, "Mergemap got too many requests. Wait 30 seconds, then try again."],
+	] as const) {
+		service.failing(() => fault);
+		await expect(provider.open("rev_1")).rejects.toThrow(message);
+	}
+	service.failing(undefined);
+	await expect(provider.open("rev_1", "cmp_0")).rejects.toThrow(OtherRevisionError);
+	await expect(provider.open("rev_9")).rejects.toThrow("There is no review “rev_9”.");
+});
+
+test("C4 a file the viewer may not read is restricted, and not missing", async () => {
+	const service = await madeUpService();
+	const { provider, review } = await opened(service);
+	service.failing(() => ({
+		status: 403,
+		error: { code: "unavailable", reason: "restricted", message: "You may not read this file." },
+	}));
+	await expect(provider.patch(review, files.changed)).rejects.toThrow(RestrictedError);
+});
+
+test("C9 an acknowledgment that comes while the review is read isn't lost from the page", async () => {
+	const service = await madeUpService();
+	const { browser, review, work, states } = await opened(service);
+	const path = "/api/v1/reviews/rev_1";
+	const held = Promise.withResolvers<void>();
+	const slow = browser.tab(async (url, init) => {
+		const answer = await service.fetch(url, init);
+		if (url === path) {
+			await held.promise;
+		}
+		return answer;
+	});
+	service.received.length = 0;
+	const opening = slow.provider.open("rev_1");
+	await vi.waitFor(() => expect(service.received.map((request) => request.path)).toContain(path));
+	await work.decide(review, "approve", "");
+	await vi.waitFor(() => expect(states()).toEqual([]));
+	held.resolve();
+	const again = await opening;
+	expect(slow.states()).toEqual([]);
+	expect((await slow.work.read(again)).notes.decision?.kind).toBe("approve");
+});

@@ -83,6 +83,7 @@ export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 		full: manifest,
 		checks: [],
 		commits: null,
+		opensCommits: true,
 		evidence: [
 			{
 				id: "ev_two",

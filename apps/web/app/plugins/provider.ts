@@ -17,6 +17,36 @@ const providers = {
 		const { liveReviews } = await import("../review/live-provider");
 		return liveReviews((url, init) => fetch(url, init));
 	},
+	async hosted() {
+		const [{ hostedReviews }, { browserLock }, { gitHubSignIn }] = await Promise.all([
+			import("../review/hosted-provider"),
+			import("../review/browser-store"),
+			import("../review/sign-in"),
+		]);
+		const channel = new BroadcastChannel("mergemap");
+		return hostedReviews({
+			fetch: (url, init) => fetch(url, init),
+			database: () => indexedDB,
+			lock: browserLock(navigator.locks),
+			signIn: gitHubSignIn(
+				(url, init) => fetch(url, init),
+				() => sessionStorage,
+				(url) => location.assign(url),
+			),
+			channel: {
+				post: (message) => channel.postMessage(message),
+				listen: (hear) => channel.addEventListener("message", ({ data }) => hear(data)),
+			},
+			onWake(wake) {
+				window.addEventListener("online", wake);
+				document.addEventListener("visibilitychange", () => {
+					if (document.visibilityState === "visible") {
+						wake();
+					}
+				});
+			},
+		});
+	},
 } satisfies Record<string, () => Promise<ReviewProvider>>;
 
 const isProvider = (name: string): name is keyof typeof providers => Object.hasOwn(providers, name);

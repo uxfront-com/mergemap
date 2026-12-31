@@ -1,10 +1,10 @@
 import { ReviewApiError, reviewClient } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
 import type { ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
-import { blobsOf } from "@mergemap/review";
 import { computed, ref, shallowRef } from "vue";
 
-import { missing, missingAt } from "./address";
+import { missing } from "./address";
+import { isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
 import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
 import { anchorIn, spotKey, spotOf, withComment, withDraft, withoutComment } from "./notes";
@@ -17,9 +17,6 @@ const noSession = "This page has no session. Run mergemap again and open its lin
 class StoppedError extends Error {
 	override readonly name = "StoppedError";
 }
-
-const isRefusedAs = (error: unknown, code: ReviewApiError["code"]): error is ReviewApiError =>
-	error instanceof ReviewApiError && error.code === code;
 
 /** What the page says about an action that wasn't saved, or nothing for a fault of the page's own. */
 function unsavedText(error: unknown): string | undefined {
@@ -199,73 +196,20 @@ export function liveReviews(fetch: Fetch): ReviewProvider {
 		async open(reviewId, comparisonId) {
 			try {
 				const answer = await answerTo(client.review(reviewId));
-				const { manifest, viewerId } = answer;
-				const { id: openId, head } = manifest.comparison;
+				const { manifest } = answer;
+				const { id: openId } = manifest.comparison;
 				if (comparisonId !== undefined && comparisonId !== openId) {
 					throw new NotFoundError(missing("comparison", comparisonId));
 				}
-				const { decision } = answer;
-				held.set(manifest.snapshotId, {
-					marks: answer.marks,
-					notes: {
-						// The reader calls every comment the reviewer's own, so it shows no one else's.
-						comments: answer.comments
-							.filter(({ actorId }) => actorId === viewerId)
-							.map(({ id, anchor, body, at }) => ({ id, anchor, body, at })),
-						drafts: await answerTo(local.drafts(reviewId)),
-						...(decision && {
-							decision: {
-								kind: decision.kind,
-								body: decision.body,
-								comparisonId: openId,
-								head,
-								at: decision.at,
-							},
-						}),
-					},
-				});
-				return {
-					id: answer.id,
-					title: answer.title,
-					scope: { reviewId: answer.id, reviewerId: viewerId, comparisonId: openId },
-					manifest,
-					full: manifest,
-					pullRequest: answer.pullRequest,
-					checks: answer.checks,
-					commits: answer.commits,
-					evidence: answer.evidence,
-					behaviorChanges: answer.behaviorChanges,
-					patterns: answer.patterns,
-					paths: answer.paths,
-				};
+				held.set(manifest.snapshotId, workIn(answer, await answerTo(local.drafts(reviewId))));
+				return reviewIn(answer);
 			} catch (error) {
 				throw isRefusedAs(error, "not_found")
 					? new NotFoundError(`There is no review “${reviewId}”.`)
 					: error;
 			}
 		},
-		async patch({ id, manifest }, fileId) {
-			try {
-				return await answerTo(client.patch(id, manifest.snapshotId, fileId));
-			} catch (error) {
-				throw isRefusedAs(error, "not_found")
-					? new NotFoundError(missing("changed file", fileId))
-					: error;
-			}
-		},
-		async anchor({ id, manifest }, fileId, line) {
-			try {
-				return await answerTo(client.anchor(id, manifest.snapshotId, fileId, line));
-			} catch (error) {
-				if (!isRefusedAs(error, "not_found")) {
-					throw error;
-				}
-				const blobs = blobsOf(manifest, fileId);
-				const hasSide = line === undefined || blobs?.[line.side] !== null;
-				const part = blobs === undefined ? "file" : hasSide ? "line" : "side";
-				throw new NotFoundError(missingAt(part, fileId, line));
-			}
-		},
+		...snapshotReads(client, answerTo),
 		reached(milestone) {
 			if (shown.has(milestone)) {
 				return;

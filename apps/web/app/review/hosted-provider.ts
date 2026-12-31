@@ -1,0 +1,701 @@
+import type { ReviewAnswer } from "@mergemap/api";
+import { ReviewApiError, requestsTo, reviewClient } from "@mergemap/api/client";
+import type { Fetch } from "@mergemap/api/client";
+import type { Anchor } from "@mergemap/contracts";
+import { blobsOf, markFile, memoryMarkStore, unmarkFile } from "@mergemap/review";
+import { computed, ref, shallowRef } from "vue";
+
+import { missing } from "./address";
+import { isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
+import type { Lock } from "./browser-store";
+import { isOnComment, reviewQueue } from "./hosted-queue";
+import type { ReviewQueue } from "./hosted-queue";
+import { hostedStore } from "./hosted-store";
+import type { ActionRow, DraftRow, Failure, Owner } from "./hosted-store";
+import { anchorIn, spotKey, spotOf } from "./notes";
+import {
+	NotFoundError,
+	NotSavedError,
+	OtherRevisionError,
+	RestrictedError,
+	SignInNeededError,
+} from "./provider";
+import type {
+	Account,
+	Notes,
+	Place,
+	Review,
+	ReviewProvider,
+	SavedWork,
+	SignIn,
+	Spot,
+	SyncItem,
+} from "./provider";
+import { waitText } from "./words";
+
+const HTTP_UNAUTHORIZED = 401;
+const HTTP_TOO_MANY = 429;
+
+/** How long a send may take. */
+const SEND_LIMIT_MS = 10_000;
+/** How long a read may take, since the service asks GitHub meanwhile. */
+const READ_LIMIT_MS = 30_000;
+
+/** What one tab tells the others. */
+export type Message =
+	| { kind: "changed"; accountId: string; reviewId: string }
+	| { kind: "settled"; accountId: string; reviewId: string; row: ActionRow }
+	| { kind: "lost"; accountId: string; reviewId: string }
+	| { kind: "signed-out"; accountId: string };
+
+/** What the provider takes from the browser. */
+export interface Surroundings {
+	fetch: Fetch;
+	/** Gives the browser's IndexedDB. It may throw, as a browser does that blocks it. */
+	database: () => IDBFactory;
+	/** Shared by the browser's tabs, where it can. */
+	lock: Lock;
+	signIn: SignIn;
+	/** Tells the other tabs, and hears them. */
+	channel: { post(message: Message): void; listen(hear: (message: Message) => void): void };
+	/** Calls back when the connection or the page is back. */
+	onWake(wake: () => void): void;
+}
+
+const signInText = "Your session has ended. Sign in again to go on.";
+const unreachable = "Mergemap can't be reached. Check your connection, then try again.";
+const outdatedService =
+	"This service can't tell which workspace the review is in, so it has to be updated first.";
+const lostText = (reviewId: string): string => `There is no review “${reviewId}”.`;
+const signedOutText = "You signed out, so this review is closed.";
+const movedText =
+	"This review has moved on since this page opened. What you do here now isn't sent. Load the page again for the newest revision.";
+const unreadableText =
+	"Some unsent work in this browser can't be read, so it isn't shown and isn't sent.";
+const noStorageText =
+	"This browser can't keep your unsent work. It's sent as usual, and what isn't sent yet ends with this page.";
+
+/** What a failure to read means, for the page. */
+function readingError(error: unknown): Error {
+	if (!(error instanceof ReviewApiError)) {
+		return new Error(unreachable, { cause: error });
+	}
+	if (error.status === HTTP_UNAUTHORIZED) {
+		return new SignInNeededError(signInText, { cause: error });
+	}
+	if (error.status === HTTP_TOO_MANY) {
+		return new Error(`Mergemap got too many requests. ${waitText(error.retryAfter)}`, {
+			cause: error,
+		});
+	}
+	const record = error.error;
+	return record.code === "unavailable" && record.reason === "restricted"
+		? new RestrictedError(record.message, { cause: error })
+		: error;
+}
+
+/** Why an action waits for the reviewer. */
+const failureTexts: Record<Failure["kind"], string> = {
+	"other-revision":
+		"The review moved to another revision before this was sent, and it's never moved to code you didn't see.",
+	"newer-report": "This revision got a newer report before this was sent.",
+	"stricter-policy": "The workspace's data policy got stricter before this was sent.",
+	refused: "Mergemap refused this.",
+};
+const failureText = ({ kind, message }: Failure): string =>
+	[failureTexts[kind], message].filter(Boolean).join(" ");
+
+type Comment = Notes["comments"][number];
+
+/** A review that this page has read. */
+interface Opened {
+	owner: Owner;
+	review: Review;
+	/** The viewer's work that the service has, on the open comparison. */
+	held: SavedWork;
+	/** Every comment this page has seen, for one that's put back. */
+	known: Map<string, Comment>;
+	/** The comments the service has, or had until they were removed. */
+	arrived: Set<string>;
+	/** Where to read the events on from, which is the smallest thing to ask about access. */
+	cursor: number;
+	/** Whether the review has gone on to another snapshot. */
+	isBehind: boolean;
+	queue: ReviewQueue;
+}
+
+/** The work with one more action on it, as the service will have it. */
+async function withAction(
+	{ marks, notes }: SavedWork,
+	{ operationId, action, at }: ActionRow,
+	{ review: { manifest, scope }, known }: Pick<Opened, "review" | "known">,
+): Promise<SavedWork> {
+	const { reviewId, reviewerId, comparisonId } = scope;
+	const withOne = (comment: Comment | undefined): SavedWork =>
+		comment === undefined || notes.comments.some(({ id }) => id === comment.id)
+			? { marks, notes }
+			: { marks, notes: { ...notes, comments: [...notes.comments, comment] } };
+	const by = { reviewId, reviewerId, actorId: reviewerId, operationId, at };
+	switch (action.kind) {
+		case "mark-file": {
+			const { fileId, contextDigest } = action;
+			const file = manifest.files.find((changed) => changed.fileId === fileId);
+			const store = memoryMarkStore(marks);
+			if (file !== undefined) {
+				await markFile({ ...by, contextDigest }, file, comparisonId, store);
+			}
+			return { marks: store.marks(scope), notes };
+		}
+		case "unmark-file": {
+			const store = memoryMarkStore(marks);
+			await unmarkFile({ ...by, comparisonId, fileId: action.fileId }, store);
+			return { marks: store.marks(scope), notes };
+		}
+		case "add-comment": {
+			const comment = { id: action.commentId, anchor: action.anchor, body: action.body, at };
+			known.set(comment.id, comment);
+			return withOne(comment);
+		}
+		case "restore-comment":
+			return withOne(known.get(action.commentId));
+		case "remove-comment": {
+			const comments = notes.comments.filter(({ id }) => id !== action.commentId);
+			return { marks, notes: { ...notes, comments } };
+		}
+		case "decide": {
+			const { head } = manifest.comparison;
+			const decision = { kind: action.decision, body: action.body, comparisonId, head, at };
+			return { marks, notes: { ...notes, decision } };
+		}
+	}
+}
+
+/** What a draft goes by on the page. */
+const draftId = (draft: DraftRow): string => JSON.stringify([draft.comparisonId, spotKey(draft)]);
+
+/** Where an action on a review is made. */
+const atOf = ({ manifest }: Review) => ({
+	snapshotId: manifest.snapshotId,
+	comparisonId: manifest.comparison.id,
+});
+
+/** In an anchor made here, which has no text to make a digest of. */
+const NO_DIGEST = "";
+const isSendable = ({ target }: Anchor): boolean =>
+	target.kind === "file" || target.contextDigest !== NO_DIGEST;
+
+/** Where a draft is. A line's only says where, and its comment gets the anchor the service makes. */
+function placeOf({ manifest }: Review, { fileId, line }: Spot): Anchor {
+	const side = line?.side ?? "new";
+	const blobs = blobsOf(manifest, fileId);
+	return {
+		comparisonId: manifest.comparison.id,
+		fileId,
+		blob: (line === undefined ? (blobs?.new ?? blobs?.old) : blobs?.[side]) ?? "",
+		state: "current",
+		target:
+			line === undefined
+				? { kind: "file" }
+				: {
+						kind: "lines",
+						side,
+						startLine: line.number,
+						endLine: line.number,
+						contextDigest: NO_DIGEST,
+					},
+	};
+}
+
+/**
+ * Serves the reviews of the hosted service, and sends the reviewer's work to it. An action shows at
+ * once, and is kept in this browser until the service acknowledges it. The report, the patches and
+ * the source are only ever in the page's memory.
+ */
+export function hostedReviews({
+	fetch,
+	database,
+	lock,
+	signIn,
+	channel,
+	onWake,
+}: Surroundings): ReviewProvider {
+	const within: Fetch = (url, init) =>
+		fetch(url, {
+			...init,
+			signal: AbortSignal.timeout(init?.method === "POST" ? SEND_LIMIT_MS : READ_LIMIT_MS),
+		});
+	const client = reviewClient(within);
+	const service = requestsTo(within, "/api");
+	const store = hostedStore(database);
+
+	const viewer = shallowRef<{ id: string; name: string }>();
+	/** The reviews this page has read. Each one's queue goes on while another is open. */
+	const reviews = new Map<string, Opened>();
+	const openId = shallowRef<string>();
+	const items = shallowRef<Array<SyncItem>>([]);
+	const oldDrafts = shallowRef<Array<{ id: string; spot: Spot; body: string }>>([]);
+	const signInNeeded = ref(false);
+	const lost = shallowRef<{ reviewId: string; message: string }>();
+	/** Why the last action wasn't even kept. */
+	const unsaved = ref<string>();
+	const isBehind = ref(false);
+
+	/** Asks who is signed in. Nothing when nobody is, or when it can't be told. */
+	async function askViewer(): Promise<typeof viewer.value> {
+		try {
+			const { user }: { user?: { id?: unknown; name?: unknown } } = await (
+				await service(["v1", "me"])
+			).json();
+			if (typeof user?.id !== "string") {
+				return undefined;
+			}
+			viewer.value = { id: user.id, name: typeof user.name === "string" ? user.name : "" };
+			return viewer.value;
+		} catch (error) {
+			// Not swallowed: whatever the page asks for next says what's wrong.
+			if (error instanceof ReviewApiError && error.status === HTTP_UNAUTHORIZED) {
+				viewer.value = undefined;
+			}
+			return undefined;
+		}
+	}
+	void askViewer();
+
+	/** Closes a review for good, with everything the page's memory has of it. */
+	function close(reviewId: string, message: string): void {
+		reviews.get(reviewId)?.queue.stop();
+		reviews.delete(reviewId);
+		if (openId.value === reviewId) {
+			openId.value = undefined;
+			items.value = [];
+			oldDrafts.value = [];
+			isBehind.value = false;
+			lost.value = { reviewId, message };
+		}
+	}
+
+	/**
+	 * Takes in that the service has no such review for whoever is signed in now. Their rows on it go,
+	 * and nobody else's: another account may still have the review.
+	 */
+	async function lose(reviewId: string): Promise<void> {
+		const opened = reviews.get(reviewId);
+		const now = await askViewer();
+		if (now !== undefined && opened !== undefined && now.id !== opened.owner.accountId) {
+			signInNeeded.value = true;
+			return;
+		}
+		close(reviewId, lostText(reviewId));
+		if (now !== undefined) {
+			channel.post({ kind: "lost", accountId: now.id, reviewId });
+			// A browser that refuses this keeps rows that the next visit deletes.
+			await store.forget(now.id, reviewId).catch(() => {});
+		}
+	}
+
+	/** Shows where each action of the open review stands. */
+	async function refresh(reviewId: string): Promise<void> {
+		const opened = reviews.get(reviewId);
+		if (opened === undefined || openId.value !== reviewId) {
+			return;
+		}
+		const { owner, review } = opened;
+		const { comparisonId } = review.scope;
+		const [rows, drafts] = await Promise.all([store.actions(owner), store.drafts(owner)]);
+		if (reviews.get(reviewId) !== opened || openId.value !== reviewId) {
+			return;
+		}
+		items.value = rows.map((row) => ({
+			id: row.operationId,
+			about: { kind: "action", action: row.action },
+			state: row.failure === undefined ? "pending" : "failed",
+			...(row.failure !== undefined && { reason: failureText(row.failure) }),
+			isElsewhere: row.comparisonId !== comparisonId,
+			canRetry: row.failure !== undefined && row.failure.kind !== "other-revision",
+			canDiscard: row.failure !== undefined,
+		}));
+		oldDrafts.value = drafts
+			.filter((draft) => draft.comparisonId !== comparisonId)
+			.map((draft) => ({ id: draftId(draft), spot: draft, body: draft.body }));
+	}
+
+	/** What was acknowledged while a review is read, since the answer may be from before it. */
+	const reading = new Set<{ reviewId: string; rows: Array<ActionRow> }>();
+
+	/** Adds an acknowledged action to what the service has. */
+	async function acknowledge(reviewId: string, row: ActionRow): Promise<void> {
+		for (const read of reading) {
+			if (read.reviewId === reviewId) {
+				read.rows.push(row);
+			}
+		}
+		const opened = reviews.get(reviewId);
+		if (
+			opened?.owner.accountId === row.accountId &&
+			row.comparisonId === opened.review.scope.comparisonId
+		) {
+			if (row.action.kind === "add-comment") {
+				opened.arrived.add(row.action.commentId);
+			}
+			opened.held = await withAction(opened.held, row, opened);
+		}
+	}
+
+	/** Takes an answer in as what the service has, unless it's of another comparison. */
+	function take(opened: Opened, answer: ReviewAnswer): void {
+		const { manifest } = opened.review;
+		opened.cursor = answer.cursor;
+		if (answer.manifest.comparison.id === manifest.comparison.id) {
+			opened.held = workIn(answer, []);
+			for (const comment of opened.held.notes.comments) {
+				opened.known.set(comment.id, comment);
+				opened.arrived.add(comment.id);
+			}
+		}
+		opened.isBehind = answer.manifest.snapshotId !== manifest.snapshotId;
+		if (openId.value === answer.id) {
+			isBehind.value = opened.isBehind;
+		}
+	}
+
+	function openedFrom(answer: ReviewAnswer, owner: Owner): Opened {
+		const { reviewId, accountId } = owner;
+		const queue = reviewQueue({
+			client,
+			store,
+			lock,
+			owner,
+			answer,
+			events: {
+				changed() {
+					channel.post({ kind: "changed", accountId, reviewId });
+					void refresh(reviewId);
+				},
+				async settled(row) {
+					await acknowledge(reviewId, row);
+					channel.post({ kind: "settled", accountId, reviewId, row });
+				},
+				answered(again) {
+					take(opened, again);
+					void refresh(reviewId);
+				},
+				signIn: (isNeeded) => (signInNeeded.value = isNeeded),
+				gone: () => lose(reviewId),
+			},
+		});
+		const opened: Opened = {
+			owner,
+			review: reviewIn(answer),
+			held: workIn(answer, []),
+			known: new Map(),
+			arrived: new Set(),
+			cursor: answer.cursor,
+			isBehind: false,
+			queue,
+		};
+		return opened;
+	}
+
+	const openedOf = ({ id }: Review): Opened => {
+		const opened = reviews.get(id);
+		if (opened === undefined) {
+			throw new NotSavedError(lostText(id));
+		}
+		return opened;
+	};
+
+	/** The viewer's work: what the service has, and what's on its way there. */
+	async function workOn(review: Review): Promise<SavedWork> {
+		const opened = openedOf(review);
+		const { comparisonId } = review.scope;
+		const [rows, drafts] = await Promise.all([
+			store.actions(opened.owner),
+			store.drafts({ ...opened.owner, comparisonId }),
+		]);
+		let work = opened.held;
+		for (const row of rows) {
+			// What failed didn't happen, except that a comment keeps its text and its place.
+			const shows = row.failure === undefined || row.action.kind === "add-comment";
+			if (shows && row.comparisonId === comparisonId) {
+				work = await withAction(work, row, opened);
+			}
+		}
+		return {
+			marks: work.marks,
+			notes: {
+				...work.notes,
+				drafts: drafts.map((draft) => ({ anchor: placeOf(review, draft), body: draft.body })),
+			},
+		};
+	}
+
+	/** Runs an action, and says on the page why one couldn't be kept. */
+	async function kept(review: Review, action: () => Promise<void>): Promise<SavedWork> {
+		try {
+			await action();
+			unsaved.value = undefined;
+			return await workOn(review);
+		} catch (error) {
+			const text = error instanceof Error ? error.message : String(error);
+			unsaved.value = `This wasn't saved. ${text}`;
+			throw new NotSavedError(unsaved.value, { cause: error });
+		}
+	}
+	const add = (
+		review: Review,
+		action: Parameters<ReviewQueue["add"]>[2],
+		operationId: string = crypto.randomUUID(),
+	) => openedOf(review).queue.add(atOf(review), operationId, action);
+	/** The same ID for the comment and its operation makes one sent twice count once. */
+	const addComment = (review: Review, commentId: string, anchor: Anchor, body: string) =>
+		add(review, { kind: "add-comment", commentId, anchor, body }, commentId);
+	const keepDraft = (review: Review, place: Place, body: string) =>
+		store.keepDraft({
+			...openedOf(review).owner,
+			comparisonId: review.scope.comparisonId,
+			...spotOf(place),
+			body,
+		});
+	const marksAfter = async (review: Review, action: () => Promise<void>) =>
+		(await kept(review, action)).marks;
+	const notesAfter = async (review: Review, action: () => Promise<void>) =>
+		(await kept(review, action)).notes;
+
+	const reads = snapshotReads(client, async (asked) => {
+		try {
+			return await asked;
+		} catch (error) {
+			if (isRefusedAs(error, "not_found")) {
+				throw error;
+			}
+			const said = readingError(error);
+			if (said instanceof SignInNeededError) {
+				signInNeeded.value = true;
+			}
+			throw said;
+		}
+	});
+	/** Asks for the review's next events, and only takes in when the whole review isn't there. */
+	async function confirmAccess(reviewId: string): Promise<void> {
+		try {
+			await client.events(reviewId, reviews.get(reviewId)?.cursor ?? 0);
+		} catch (error) {
+			// Not swallowed: any other failure says nothing of the access, and the read's own one shows.
+			if (isRefusedAs(error, "not_found")) {
+				await lose(reviewId);
+			}
+		}
+	}
+	/** Waits for a read. One that finds nothing may mean that the whole review is gone. */
+	async function readOf<T>(review: Review, asked: Promise<T>): Promise<T> {
+		try {
+			return await asked;
+		} catch (error) {
+			if (error instanceof NotFoundError) {
+				await confirmAccess(review.id);
+			}
+			throw error;
+		}
+	}
+
+	channel.listen((message) => {
+		const { accountId } = message;
+		if (message.kind === "signed-out") {
+			for (const [reviewId, { owner }] of reviews) {
+				if (owner.accountId === accountId) {
+					close(reviewId, signedOutText);
+				}
+			}
+			if (viewer.value?.id === accountId) {
+				viewer.value = undefined;
+			}
+			return;
+		}
+		const { reviewId } = message;
+		if (message.kind === "settled") {
+			void acknowledge(reviewId, message.row).then(() => refresh(reviewId));
+			return;
+		}
+		const opened = reviews.get(reviewId);
+		if (opened?.owner.accountId !== accountId) {
+			return;
+		}
+		if (message.kind === "lost") {
+			close(reviewId, lostText(reviewId));
+		} else {
+			opened.queue.noticed();
+			void refresh(reviewId);
+		}
+	});
+	onWake(() => {
+		for (const { queue } of reviews.values()) {
+			queue.wake();
+		}
+	});
+
+	const account: Account = {
+		viewer,
+		signIn,
+		unsent: async () => (viewer.value === undefined ? [] : store.unsent(viewer.value.id)),
+		async signOut() {
+			const accountId = (viewer.value ?? (await askViewer()))?.id;
+			try {
+				await service(["auth", "sign-out"], "", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: "{}",
+				});
+			} catch (error) {
+				throw new Error("You're still signed in, since Mergemap didn't answer. Try again.", {
+					cause: error,
+				});
+			}
+			if (accountId === undefined) {
+				// Nobody was signed in, so nothing here is known to be theirs.
+				return;
+			}
+			for (const reviewId of reviews.keys()) {
+				close(reviewId, signedOutText);
+			}
+			viewer.value = undefined;
+			channel.post({ kind: "signed-out", accountId });
+			try {
+				await store.forget(accountId);
+			} catch (error) {
+				throw new Error(
+					"You're signed out, but this browser didn't delete your unsent work. Clear this site's data in its settings.",
+					{ cause: error },
+				);
+			}
+		},
+	};
+
+	return {
+		problem: computed(() => unsaved.value ?? (store.saving.value ? undefined : noStorageText)),
+		notices: computed(() => [
+			...(isBehind.value ? [movedText] : []),
+			...(store.hasUnreadable.value ? [unreadableText] : []),
+		]),
+		// No route lists the reviews a viewer can open.
+		start: ref(),
+		savedWhere: "in this browser",
+		// Nothing times a hosted review.
+		reached: () => {},
+		lost,
+		account,
+		sync: {
+			items,
+			oldDrafts,
+			signInNeeded,
+			async retry(id) {
+				await reviews.get(openId.value ?? "")?.queue.retry(id);
+			},
+			async discard(id) {
+				const opened = reviews.get(openId.value ?? "");
+				if (opened === undefined) {
+					return;
+				}
+				const draft = (await store.drafts(opened.owner)).find((held) => draftId(held) === id);
+				if (draft === undefined) {
+					await opened.queue.discard(id);
+				} else {
+					await store.keepDraft({ ...draft, body: "" });
+					await refresh(opened.owner.reviewId);
+				}
+			},
+		},
+		async open(reviewId, comparisonId) {
+			const read = { reviewId, rows: new Array<ActionRow>() };
+			reading.add(read);
+			let answer: ReviewAnswer;
+			try {
+				answer = await client.review(reviewId);
+			} catch (error) {
+				reading.delete(read);
+				if (isRefusedAs(error, "not_found")) {
+					await lose(reviewId);
+					throw new NotFoundError(lostText(reviewId), { cause: error });
+				}
+				throw readingError(error);
+			}
+			const { binding, viewerId, manifest } = answer;
+			reading.delete(read);
+			if (binding === undefined) {
+				throw new Error(outdatedService);
+			}
+			if (comparisonId !== undefined && comparisonId !== manifest.comparison.id) {
+				throw new OtherRevisionError(missing("comparison", comparisonId));
+			}
+			if (viewer.value?.id !== viewerId) {
+				void askViewer();
+			}
+			const { workspaceId, projectId } = binding;
+			const owner = { accountId: viewerId, workspaceId, projectId, reviewId };
+			reviews.get(reviewId)?.queue.stop();
+			const opened = openedFrom(answer, owner);
+			reviews.set(reviewId, opened);
+			openId.value = reviewId;
+			signInNeeded.value = false;
+			unsaved.value = undefined;
+			lost.value = undefined;
+			take(opened, answer);
+			for (const row of read.rows) {
+				await acknowledge(reviewId, row);
+			}
+			await refresh(reviewId);
+			opened.queue.wake();
+			return opened.review;
+		},
+		patch: (review, fileId) => readOf(review, reads.patch(review, fileId)),
+		anchor: (review, fileId, line) => readOf(review, reads.anchor(review, fileId, line)),
+		work: {
+			async read(review, comparisonId = review.scope.comparisonId) {
+				if (comparisonId !== review.scope.comparisonId) {
+					throw new NotFoundError(missing("comparison", comparisonId));
+				}
+				return workOn(review);
+			},
+			mark: (review, fileId, contextDigest) =>
+				marksAfter(review, () => add(review, { kind: "mark-file", fileId, contextDigest })),
+			unmark: (review, fileId) =>
+				marksAfter(review, () => add(review, { kind: "unmark-file", fileId })),
+			keepDraft: (review, place, body) => notesAfter(review, () => keepDraft(review, place, body)),
+			addComment: (review, place, body) =>
+				notesAfter(review, async () => {
+					const { fileId, line } = spotOf(place);
+					const given = await anchorIn(place);
+					const anchor = isSendable(given)
+						? given
+						: await readOf(review, reads.anchor(review, fileId, line));
+					await addComment(review, crypto.randomUUID(), anchor, body);
+					await keepDraft(review, place, "");
+				}),
+			removeComment: (review, commentId) =>
+				notesAfter(review, () =>
+					openedOf(review).queue.removeComment(atOf(review), crypto.randomUUID(), commentId),
+				),
+			restoreComment: (review, { id: commentId, anchor, body }) =>
+				notesAfter(review, async () => {
+					const { owner, arrived } = openedOf(review);
+					const rows = await store.actions(owner);
+					const mayHaveArrived =
+						arrived.has(commentId) || rows.some((row) => isOnComment(row, commentId));
+					// One that was taken back before it was sent isn't on the service to put back.
+					await (mayHaveArrived
+						? add(review, { kind: "restore-comment", commentId })
+						: addComment(review, commentId, anchor, body));
+				}),
+			decide: (review, decision, body) =>
+				notesAfter(review, () => add(review, { kind: "decide", decision, body })),
+			markGroup: async () => {
+				throw new Error("The service marks no group of files.");
+			},
+			undoGroup: async () => {
+				throw new Error("The service marks no group of files.");
+			},
+			setResolved: async () => {
+				throw new Error("The service resolves no finding.");
+			},
+		},
+	};
+}
