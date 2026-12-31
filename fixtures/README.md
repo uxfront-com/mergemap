@@ -1,6 +1,8 @@
 # Fixtures
 
-Three recorded reviews, as documents of the review contract in `packages/contracts`. Each one has an `expected.json` that says what the code reading it must compute. They need no network and no credentials, and every project, path and name in them is made up.
+Two kinds of fixture are here: three recorded reviews, and in `fixtures/languages/` the cases that every language adapter has to pass, which [their own section](#cases-for-a-language-adapter) covers. They need no network and no credentials, and every project, path and name in them is made up.
+
+The recorded reviews are documents of the review contract in `packages/contracts`. Each one has an `expected.json` that says what the code reading it must compute.
 
 | Fixture          | What it is                                                                                                         | What it tests                                                                                                                                                                   |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -34,7 +36,7 @@ fixtures/
 - **A file's `changedLines` are counted from its two texts,** and left out when one isn't here. A finding is on lines the change adds.
 - **A fixture's text is all written by hand or all generated.** `scale/patterns` has the generated kind: `tests/fixtures/patterns.ts` gives the text of its 166 candidates on both sides. The other two are written by hand.
 - **A review path is a trace.** `traceOrder` in `packages/review` orders its stops from the entry points in the fixture's description, along the manifest's own edges.
-- **Nothing else belongs here.** `tests/fixtures.ts` lists every file the rule has no place for.
+- **Nothing else belongs here but the cases in `fixtures/languages/`.** `tests/fixtures.ts` lists every file that neither rule has a place for.
 
 ## What stands for nothing
 
@@ -58,10 +60,90 @@ const inventory = await compareRevisions(fixture.review.manifest.comparison, fix
 
 ## Changing a fixture
 
-Never edit a `.json` file here, or the text of `scale/patterns`. Change the fixture's description in `tests/fixtures/`, or the hand-written text under its `source/`, then run:
+Never edit a `.json` file of a recorded review, or the text of `scale/patterns`. Change the fixture's description in `tests/fixtures/`, or the hand-written text under its `source/`, then run:
 
 ```bash
 pnpm run generate
 ```
 
 The gate fails when a generated file isn't what the generator writes, and when `tests/fixtures.ts` finds a problem: a document its schema refuses, an ID that leads nowhere, a review path's stop or edge that isn't in the manifest, an anchor whose digest isn't its blob's, a patch digest or line totals that aren't the change's, a finding on a line the change doesn't add, a commit that doesn't start where the one before it ended, or an `expected.json` the documents don't give.
+
+## Cases for a language adapter
+
+A language adapter tells a reviewer what a file declares, uses and leads to, and what it couldn't tell. `fixtures/languages/` holds small projects with the answer each one should get, and one suite compares them with the engine's real answer:
+
+```bash
+pnpm exec vitest run tests/conformance.test.ts
+```
+
+Everything in these folders is written by hand, the `.json` files too, and `pnpm run generate` leaves them alone.
+
+### The form of a case
+
+```text
+fixtures/languages/<language>/<case>/
+  expected.json
+  source/head/<path>
+  source/base/<path>
+```
+
+`source/head/` is the project. `source/base/` is what it was before, only for a case about a change. `expected.json` says what the engine has to answer, in the shape of `Expected` in `tests/conformance.ts`:
+
+```json
+{
+	"about": "A known gap: an import of a file that isn't there.",
+	"files": {
+		"a.ts": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"declarations": [{ "kind": "value", "name": "one", "line": 2, "text": "one = 1" }],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./gone",
+					"line": 1,
+					"text": "import \"./gone\";",
+					"edges": [{ "kind": "imports", "status": "unresolved" }]
+				}
+			]
+		}
+	},
+	"roots": { "": { "syntax": "available", "semantics": "partial: 1 unresolved reference." } }
+}
+```
+
+- **`files` has every file of `source/head/`,** settings and files that no adapter reads included. `declarations` and `references` are left out when a file has none.
+- **`roots` has every project root,** by its path. The top of the repository is `""`.
+- **`syntax` and `semantics` are the engine's own words:** `available`, or the status and the reason, like `partial: 1 unresolved reference.`
+- **`text` is exactly what the fact's span covers,** and `line` is where it starts. The suite compares the two as bytes. The text has to start on that line only once, or the suite can't tell which one you mean and refuses the case. In `join = (...parts) => parts.join("/")`, the call `join` is such a text, so break the line before `parts`.
+- **`edges` is where a reference leads.** A resolved one names its file in `to`. A reference with no `edges` leads out of the repository, like an import of a package from outside, and is no gap.
+- **`change` lists every edge of the finished review,** only for a case with a `source/base/`. `was` is the edge's status on the base where it differs, and `sides` says which texts it's in. A removed dependency is `resolved` on `old` alone, and one that nobody can confirm is `unresolved`, with `was` as `resolved`. `from` is the source's path on the head, or on the base when the head doesn't have the file.
+
+The comparison goes both ways, so a fact the case doesn't list fails too. Whatever a case says, a file with an unresolved reference also fails when its `semantics` is `available`, or when its reason doesn't give their number. Diagnostics and the `framework` capability aren't compared.
+
+### Adding a case
+
+1. Write the project under `source/head/`, as small as shows one thing. Git leaves out whatever `.gitignore` names, like `dist/` and `node_modules/`, so a case can't hold a file there.
+2. Write `expected.json` from what the language means, and not from what the engine prints. A wrong answer copied into a case is a wrong answer the suite protects.
+3. For a link that a wrong rule could send elsewhere, add the file it would lead to.
+4. Run the suite.
+
+### Adding a language
+
+Add a folder for it in `fixtures/languages/`. The suite finds the folder and runs it on the engine that ships, so no line of the checks changes. It can't tell whether the cases are enough, so a review holds them to this list:
+
+- each kind of declaration and reference, after a character of several bytes,
+- each way the language finds a file, and two project roots that give one name a target each,
+- an import of another package of the same repository, and one from outside,
+- each known gap, as `unresolved`,
+- a file read in part and one not read at all, beside a file that is read whole,
+- a change where the source isn't read any more, one where it can't be parsed, and one where the import is really gone.
+
+### Reading a failure
+
+Each problem names the case, the file and what is wrong. A project root's problem has the root's path as its file:
+
+- **`lacks the …`** is something the case expects and the engine didn't give.
+- **`has the …, which the case doesn't list`** is something the engine gave on top. A wrong span or a wrong target gives one of each, so compare the two.
+- **`hides a gap`** is a file whose `semantics` don't say how many of its references are unresolved.
+- **`can't be compared`** is a mistake in the case: its text isn't on its line, or is there more than once.

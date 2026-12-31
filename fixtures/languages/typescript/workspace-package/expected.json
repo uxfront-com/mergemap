@@ -1,0 +1,54 @@
+{
+	"about": "An import of another package of the repository leads to its main file. A package from outside and a module of Node lead nowhere, and are no gap.",
+	"files": {
+		"money/money.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"money/package.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		},
+		"shop/a.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "@acme/money",
+					"line": 1,
+					"text": "import \"@acme/money\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "money/money.ts"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "vue",
+					"line": 2,
+					"text": "import \"vue\";"
+				},
+				{
+					"kind": "import",
+					"name": "node:fs",
+					"line": 3,
+					"text": "import \"node:fs\";"
+				}
+			]
+		},
+		"shop/package.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

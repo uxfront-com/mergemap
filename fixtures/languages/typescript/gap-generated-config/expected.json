@@ -1,0 +1,65 @@
+{
+	"about": "A known gap: one alias is in a generated `.nuxt/tsconfig.json`, which no repository holds, and one only in the bundler's config.",
+	"files": {
+		"app/page.ts": {
+			"syntax": "available",
+			"semantics": "partial: 2 unresolved references.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "~/total",
+					"line": 1,
+					"text": "import \"~/total\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "@brand/logo",
+					"line": 2,
+					"text": "import \"@brand/logo\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		},
+		"app/total.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"brand/logo.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"nuxt.config.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "call",
+					"name": "defineNuxtConfig",
+					"line": 1,
+					"text": "defineNuxtConfig"
+				}
+			]
+		},
+		"tsconfig.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 2 unresolved references."
+		}
+	}
+}

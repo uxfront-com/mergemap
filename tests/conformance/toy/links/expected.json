@@ -1,0 +1,70 @@
+{
+	"about": "A link, and a guess, whose status is `candidate`, after a character of several bytes.",
+	"files": {
+		"a.toy": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "a",
+					"line": 2,
+					"text": "def a"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "b",
+					"line": 3,
+					"text": "use b",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "b.toy"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "c",
+					"line": 4,
+					"text": "maybe c",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "candidate",
+							"to": "c.toy"
+						}
+					]
+				}
+			]
+		},
+		"b.toy": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "b",
+					"line": 1,
+					"text": "def b"
+				}
+			]
+		},
+		"c.toy": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "c",
+					"line": 1,
+					"text": "def c"
+				}
+			]
+		}
+	},
+	"roots": {}
+}

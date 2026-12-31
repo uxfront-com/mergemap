@@ -1,0 +1,40 @@
+{
+	"about": "The adapter fails to link the head, so nobody can say what became of the import.",
+	"files": {
+		"a.toy": {
+			"syntax": "available",
+			"semantics": "unavailable: The adapter \"toy\" failed to link this side's files.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "b",
+					"line": 1,
+					"text": "use b"
+				}
+			]
+		},
+		"b.toy": {
+			"syntax": "available",
+			"semantics": "unavailable: The adapter \"toy\" failed to link this side's files.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "b",
+					"line": 1,
+					"text": "def b"
+				}
+			]
+		}
+	},
+	"roots": {},
+	"change": [
+		{
+			"from": "a.toy",
+			"kind": "imports",
+			"to": "b.toy",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

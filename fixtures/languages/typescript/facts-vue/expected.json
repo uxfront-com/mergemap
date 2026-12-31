@@ -1,0 +1,70 @@
+{
+	"about": "Both script blocks of a component, each in its own language, after a character of four bytes.",
+	"files": {
+		"Garden.vue": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "beds",
+					"line": 3,
+					"text": "beds = 3"
+				},
+				{
+					"kind": "value",
+					"name": "rows",
+					"line": 9,
+					"text": "rows: Array<string> = sprout(beds)"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./sprout",
+					"line": 7,
+					"text": "import { sprout } from \"./sprout\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "sprout.ts"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "sprout",
+					"line": 9,
+					"text": "sprout"
+				}
+			]
+		},
+		"sprout.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "sprout",
+					"line": 2,
+					"text": "function sprout(beds: number): Array<string> {\n\treturn Array.from({ length: beds }, () => \"🌿\");\n}"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "from",
+					"line": 3,
+					"text": "from"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

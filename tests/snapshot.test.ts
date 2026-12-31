@@ -1,80 +1,17 @@
-import { spawnSync } from "node:child_process";
-import { join } from "node:path";
-
 import { beforeEach, expect, test } from "vitest";
 
-import { PROTOCOL_VERSION, validate } from "../packages/contracts/src";
-import type { AnalyzerMessage, SnapshotManifest } from "../packages/contracts/src";
+import type { SnapshotManifest } from "../packages/contracts/src";
 import { openRepository } from "../packages/git/src";
-import type { GitRepository } from "../packages/git/src";
 import { createRepository, useHome } from "../packages/git/src/test-support";
 import { openDraft } from "../packages/snapshot/src";
 import type { DraftFile } from "../packages/snapshot/src";
 import { temporaryStore } from "../packages/snapshot/src/test-support";
-
-const root = join(import.meta.dirname, "..");
-// A cold run compiles the engine first.
-const buildTime = 300_000;
-const request = { requestId: "req_1" };
-
-let cargoEnvironment: NodeJS.ProcessEnv = {};
+import { askEngine, buildTime, snapshotOf, withToy } from "./engine";
+import type { Files } from "./engine";
 
 beforeEach(() => {
-	// Cargo and rustup keep what they've installed under the real home folder.
-	const home = process.env.HOME ?? "";
-	const { CARGO_HOME = join(home, ".cargo"), RUSTUP_HOME = join(home, ".rustup") } = process.env;
-	cargoEnvironment = { ...process.env, CARGO_HOME, RUSTUP_HOME };
 	useHome();
 });
-
-/** The test build of the engine, whose adapters read a made-up language. */
-const withToy = ["--example", "with-adapter"];
-/** The engine that ships. */
-const shipped = ["--bin", "mergemap-engine"];
-
-/** What the real engine answers about a draft's files. */
-async function analyze(
-	repository: GitRepository,
-	{ base, head }: { base: string; head: string },
-	files: Array<DraftFile>,
-	engine: Array<string> = withToy,
-): Promise<Array<AnalyzerMessage>> {
-	const lines: Array<AnalyzerMessage> = [
-		{ type: "analyze", ...request, protocolVersion: PROTOCOL_VERSION, base, head },
-	];
-	for (const { fileId, side, path, blob } of files) {
-		const file = { ...request, fileId, side };
-		const data = await repository.text(blob);
-		lines.push(
-			{ type: "file", ...file, path, blob, content: data === undefined ? "binary" : "text" },
-			...(data === undefined
-				? []
-				: [{ type: "source" as const, ...file, index: 0, last: true, data }]),
-		);
-	}
-	lines.push({ type: "end", ...request, files: files.length });
-	const { stdout, stderr } = spawnSync(
-		"cargo",
-		["run", "--quiet", "--locked", "-p", "mergemap-cli", ...engine],
-		{
-			cwd: root,
-			encoding: "utf8",
-			env: cargoEnvironment,
-			input: lines.map((line) => `${JSON.stringify(line)}\n`).join(""),
-		},
-	);
-	expect(stderr).toBe("");
-	return stdout
-		.trimEnd()
-		.split("\n")
-		.map((line) => {
-			const result = validate("analyzer-message", JSON.parse(line));
-			if (!result.ok) {
-				throw new Error(`The engine wrote a line the contract refuses: ${line}`);
-			}
-			return result.value;
-		});
-}
 
 test(
 	"C9 a guess the head proves is one edge, from Git through the real engine to the store",
@@ -90,7 +27,7 @@ test(
 			revisions: { targetTip: base, base, head, method: "merge-base" },
 		});
 		const { snapshots } = await temporaryStore();
-		const messages = await analyze(opened, { base, head }, draft.files);
+		const messages = await askEngine(opened, { base, head }, draft.files, withToy);
 		const { manifest } = await draft.finish(messages, snapshots);
 		const idOf = (path: string) => draft.files.find((file) => file.path === path)?.fileId;
 		const linesOf = (source: string) =>
@@ -121,25 +58,6 @@ test(
 		expect(await snapshots.manifest(manifest.snapshotId)).toEqual(manifest);
 	},
 );
-
-type Files = Record<string, string>;
-
-/** A snapshot of two commits of these files, from Git through the real engine to the store. */
-async function snapshotOf(before: Files, after: Files, engine = shipped) {
-	const repository = createRepository();
-	const base = repository.commit(before);
-	const head = repository.commit(after, base);
-	const opened = await openRepository(repository.folder);
-	const draft = await openDraft(opened, {
-		repositoryId: "repo_1",
-		revisions: { targetTip: base, base, head, method: "merge-base" },
-	});
-	const { snapshots } = await temporaryStore();
-	const messages = await analyze(opened, { base, head }, draft.files, engine);
-	const { manifest } = await draft.finish(messages, snapshots);
-	expect(await snapshots.manifest(manifest.snapshotId)).toEqual(manifest);
-	return { repository, manifest, files: draft.files };
-}
 
 /** Each edge as `source > target oldStatus/status sides`, with a `?` before a name nobody found. */
 function asRead({ manifest, files }: { manifest: SnapshotManifest; files: Array<DraftFile> }) {

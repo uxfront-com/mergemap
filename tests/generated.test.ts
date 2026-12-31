@@ -10,6 +10,7 @@ import {
 	generateValidatorTypes,
 } from "../packages/contracts/scripts/validators";
 import { generateTokens } from "../packages/ui/scripts/tokens";
+import { languagesFolder } from "./fixtures";
 import { generateFixtures } from "./fixtures/generate";
 
 const root = join(import.meta.dirname, "..");
@@ -56,7 +57,8 @@ test("C15: the generated validators run in Node with no code made from a string"
 
 /**
  * The files under `fixtures/` the generator owns: every JSON document, and the text under a
- * `source/` folder it writes into. Any other `source/` is written by hand, and never touched.
+ * `source/` folder it writes into. Any other `source/` is written by hand, and so are the cases of
+ * the language adapters. It never touches either.
  */
 function generatedFiles(fresh: Map<string, string>, folder = "fixtures"): Array<string> {
 	return readdirSync(join(root, folder), { withFileTypes: true }).flatMap((entry) => {
@@ -65,9 +67,10 @@ function generatedFiles(fresh: Map<string, string>, folder = "fixtures"): Array<
 			return isSource(folder) || entry.name.endsWith(".json") ? [entryPath] : [];
 		}
 		const byHand =
-			entry.name === "source" &&
-			!isSource(folder) &&
-			![...fresh.keys()].some((file) => file.startsWith(`${entryPath}/`));
+			entryPath === languagesFolder ||
+			(entry.name === "source" &&
+				!isSource(folder) &&
+				![...fresh.keys()].some((file) => file.startsWith(`${entryPath}/`)));
 		return byHand ? [] : generatedFiles(fresh, entryPath);
 	});
 }
