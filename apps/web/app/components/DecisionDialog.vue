@@ -41,17 +41,19 @@ const description = computed(() => {
 	return `${where}Nothing is sent to GitHub.`;
 });
 
-const kind = ref<Decision["kind"]>("comment");
-const body = ref("");
+const kind = ref<Decision["kind"]>(decision?.kind ?? "comment");
+const body = ref(decision?.body ?? "");
 const error = ref<string>();
-// It starts from the saved decision. Closed without saving, it keeps what was typed.
+// It starts from the saved decision, and follows it for as long as nothing else was typed here. The
+// decision is read again whenever anything is synced, which must never take the reviewer's text.
 watch(
-	() => decision,
-	(saved) => {
-		kind.value = saved?.kind ?? "comment";
-		body.value = saved?.body ?? "";
+	[() => decision?.kind ?? "comment", () => decision?.body ?? ""],
+	([savedKind, savedBody], [kindBefore, bodyBefore]) => {
+		if (kind.value === kindBefore && body.value === bodyBefore) {
+			kind.value = savedKind;
+			body.value = savedBody;
+		}
 	},
-	{ immediate: true },
 );
 watch([kind, body, () => open], () => (error.value = undefined));
 

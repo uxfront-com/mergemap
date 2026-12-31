@@ -10,6 +10,7 @@ import type { Lock } from "./browser-store";
 import type { ActionRow, Failure, HostedStore, Owner } from "./hosted-store";
 
 const HTTP_UNAUTHORIZED = 401;
+const HTTP_TOO_MANY = 429;
 const HTTP_SERVER_ERROR = 500;
 
 /** The first wait after a request that got no answer. Each try that the queue makes doubles it. */
@@ -206,6 +207,7 @@ export function reviewQueue({
 			const isRefusal =
 				error instanceof ReviewApiError &&
 				error.status < HTTP_SERVER_ERROR &&
+				error.status !== HTTP_TOO_MANY &&
 				!["unauthenticated", "not_found", "internal_error"].includes(error.code);
 			if (!isRefusal) {
 				throw error;
@@ -215,6 +217,9 @@ export function reviewQueue({
 		// Something between here and the service can answer in its place.
 		if (answer?.event?.operationId !== operationId) {
 			throw new TypeError("The answer acknowledges no action that was sent.");
+		}
+		if (answer.event.actorId !== accountId) {
+			throw new OtherAccountError("Another account signed in, and this was sent as theirs.");
 		}
 		events.signIn(false);
 		return undefined;

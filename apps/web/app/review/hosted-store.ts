@@ -339,8 +339,11 @@ export function hostedStore(factory: () => IDBFactory): HostedStore {
 			const work = <Row extends Owner>(kept: Array<Row>): Change<Row> => ({
 				remove: kept.filter((row) => reviewId === undefined || row.reviewId === reviewId),
 			});
+			// What the page holds itself goes first, since a browser can refuse the rest.
 			for (const table of tableNames) {
 				await memory?.change(table, [accountId], work);
+			}
+			for (const table of tableNames) {
 				await disk.change(table, [accountId], work);
 			}
 		},

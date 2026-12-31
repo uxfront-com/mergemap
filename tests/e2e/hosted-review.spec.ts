@@ -528,7 +528,8 @@ test("C10 work on the old revision stays with its text, and isn't sent to the ne
 	expect(await service.events()).toEqual([]);
 	await item.getByRole("button", { name: "Discard" }).click();
 	await expect(dialog(page)).toContainText("Everything you did here is synced.");
-	await expect(dialog(page).getByRole("status")).toBeFocused();
+	// Inkline has an announcer of its own beside it.
+	await expect(dialog(page).locator("p[role=status]")).toBeFocused();
 
 	// The address of the old revision says so, and leads to the review as it is now.
 	await page.goto("/reviews/rev_1/overview?comparison=cmp_1");
@@ -677,4 +678,79 @@ test("C13 the decision's dialog names the commit it's on", async ({ page }) => {
 	await button(page, "Finish review").click();
 	await expect(dialog(page)).toContainText("Nothing is sent to GitHub.");
 	await expect(dialog(page)).not.toContainText("This decision is on");
+});
+
+test("C3 a decision being typed outlasts what the queue sends meanwhile", async ({
+	context,
+	page,
+}) => {
+	const service = await madeUpService();
+	await serve(context, service);
+	await page.goto(reader);
+	await decide(page, "First words.");
+	await expect.poll(async () => (await service.events()).length).toBe(1);
+	service.failing(noSends("down"));
+	await button(page, "Reviewed").click();
+	await expect(page.locator(".diff-tools")).toContainText("Pending");
+	await button(page, "Update decision").first().click();
+	const box = dialog(page).getByRole("textbox");
+	await box.fill("A longer text, still being typed");
+	service.failing(undefined);
+	await expect.poll(async () => (await service.events()).length, { timeout: 15_000 }).toBe(2);
+	await page.waitForTimeout(500);
+	expect(await box.inputValue()).toBe("A longer text, still being typed");
+	// Saved, it's what the dialog starts from.
+	await dialog(page).getByRole("button", { name: "Update decision" }).click();
+	await expect(dialog(page)).toHaveCount(0);
+	await button(page, "Update decision").first().click();
+	await expect(box).toHaveValue("A longer text, still being typed");
+});
+
+test("C3 a late answer for another review leaves the open one's states alone", async ({
+	context,
+	page,
+}) => {
+	const one = await madeUpService();
+	const two = await madeUpService(await madeUpReview("rev_2"));
+	let isHeld = true;
+	await serve(context, {
+		signIn: one.signIn,
+		fetch: async (url, init) => {
+			if (url === "/api/v1/reviews/rev_1") {
+				await expect.poll(() => isHeld, { timeout: 20_000 }).toBe(false);
+			}
+			return (url.includes("rev_2") ? two : one).fetch(url, init);
+		},
+	});
+	two.failing(noSends("down"));
+	await page.goto(reader.replace("rev_1", "rev_2"));
+	await comment(page, "Not sent yet.");
+	await expect(note(page, "Not sent yet.")).toContainText("Pending");
+	// The first review is slow to open, so the reviewer goes back to the second.
+	await page.goto("/reviews/rev_1");
+	await page.getByRole("link", { name: "Mergemap", exact: true }).click();
+	await page.getByRole("link", { name: "rev_2" }).click();
+	await expect(unsent(page, 1)).toBeVisible();
+	const late = page.waitForResponse(/reviews\/rev_1$/);
+	isHeld = false;
+	await late;
+	await page.waitForTimeout(500);
+	expect(await two.events()).toEqual([]);
+	await page.getByRole("navigation").getByRole("link", { name: "Activity" }).click();
+	await expect(page.getByRole("main")).toContainText("Not sent yet.");
+	await expect(page.getByRole("main")).toContainText("Pending");
+	await expect(unsent(page, 1)).toBeVisible();
+});
+
+test("C11 a sign-in that gets no answer says so", async ({ context, page }) => {
+	const service = await madeUpService();
+	service.signIn(undefined);
+	await serve(context, {
+		signIn: service.signIn,
+		fetch: (url, init) =>
+			url.includes("/sign-in/") ? new Promise<Response>(() => {}) : service.fetch(url, init),
+	});
+	await page.goto("/sign-in");
+	await button(page, "Sign in with GitHub").click();
+	await expect(page.getByRole("alert")).toBeVisible({ timeout: 15_000 });
 });

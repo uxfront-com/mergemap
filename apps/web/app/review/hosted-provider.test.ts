@@ -8,6 +8,7 @@ import { expect, test, vi } from "vitest";
 import { createApp } from "vue";
 
 import { reviewProviderKey, useReviewStore } from "../stores/review";
+import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
 import { browserLock } from "./browser-store";
 import { hostedReviews } from "./hosted-provider";
@@ -38,6 +39,12 @@ function browserOn(service: Service, database: IDBFactory = new MemoryFactory())
 	const hearing = new Set<(message: Message) => void>();
 	return {
 		database,
+		/** Says something to every tab, as another one would. */
+		tell(message: Message) {
+			for (const heard of hearing) {
+				heard(message);
+			}
+		},
 		/** A tab with nothing open yet. */
 		tab(fetch: Fetch = service.fetch) {
 			let hear: ((message: Message) => void) | undefined;
@@ -457,10 +464,10 @@ async function storesOn(provider: ReviewProvider) {
 	createApp({ render: () => null })
 		.use(pinia)
 		.provide(reviewProviderKey, provider);
-	const [reviews, work] = [useReviewStore(pinia), useWorkStore(pinia)];
+	const [reviews, work, sync] = [useReviewStore(pinia), useWorkStore(pinia), useSyncStore(pinia)];
 	await reviews.open("rev_1");
 	await vi.waitFor(() => expect(work.isRead).toBe(true));
-	return { reviews, work };
+	return { reviews, work, sync };
 }
 
 test("C3 the page takes a mark off again when the service refuses it", async () => {
@@ -491,4 +498,113 @@ test("C7 a text that couldn't be saved goes too, once its review is lost", async
 	await reviews.open("rev_1");
 	expect(reviews.state.status).toBe("ready");
 	expect(work.unsaved).toEqual([]);
+});
+
+/** A page on two reviews, where the answer for the first one comes when a test lets it. */
+async function twoReviews() {
+	const one = await madeUpService();
+	const two = await madeUpService(await madeUpReview("rev_2"));
+	const { promise: held, resolve: release } = Promise.withResolvers<void>();
+	const tab = browserOn(one).tab(async (url, init) => {
+		if (url === "/api/v1/reviews/rev_1") {
+			await held;
+		}
+		return (url.includes("rev_2") ? two : one).fetch(url, init);
+	});
+	return { ...tab, one, two, release };
+}
+
+test("C3 a late answer for another review leaves the open one's states alone", async () => {
+	const { provider, work, states, sync, two, release } = await twoReviews();
+	two.failing((request) => (isSend(request) ? "down" : undefined));
+	const late = provider.open("rev_1");
+	const review = await provider.open("rev_2");
+	await work.mark(review, files.changed, digest);
+	await vi.waitFor(() => expect(states()).toEqual(["pending"]));
+	release();
+	expect((await late).id).toBe("rev_1");
+	expect(states()).toEqual(["pending"]);
+	const [item] = sync.items.value ?? [];
+	two.failing((request) => (isSend(request) ? faults.refused : undefined));
+	await provider.open("rev_2");
+	await vi.waitFor(() => expect(states()).toEqual(["failed"]));
+	await sync.discard?.(item?.id ?? "");
+	await vi.waitFor(() => expect(states()).toEqual([]));
+});
+
+test("C10 what failed on an earlier revision doesn't show as failed on this one", async () => {
+	const service = await madeUpService();
+	const browser = browserOn(service);
+	const first = browser.tab();
+	const review = await first.provider.open("rev_1");
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	await first.work.mark(review, files.changed, digest);
+	await first.work.decide(review, "approve", "On the old code.");
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	service.failing(undefined);
+	const { sync } = await storesOn(browser.tab().provider);
+	await vi.waitFor(() =>
+		expect(sync.items).toMatchObject([
+			{ state: "failed", isElsewhere: true },
+			{ state: "failed", isElsewhere: true },
+		]),
+	);
+	expect(sync.ofDecision(false)).toBeUndefined();
+	expect(sync.ofMark(files.changed, false)).toBeUndefined();
+	expect(sync.ofMark(files.changed, true)).toEqual({ state: "synced" });
+});
+
+test("C12 an answer that isn't a review says so in a sentence", async () => {
+	for (const body of [null, {}, [], "no", { manifest: {} }]) {
+		const service = await madeUpService();
+		const { provider } = browserOn(service).tab((url, init) =>
+			url.endsWith("/rev_1") ? Response.json(body) : service.fetch(url, init),
+		);
+		await expect(provider.open("rev_1")).rejects.toThrow(
+			"The service gave an answer this page can't read. Try again in a moment.",
+		);
+	}
+});
+
+test("C3 a problem with saving goes once something is saved", async () => {
+	const service = await madeUpService();
+	const { provider, review, work } = await opened(service);
+	service.failing(({ path }) => (path.includes("/anchor") ? "down" : undefined));
+	const place = { fileId: files.changed, line, anchor: Promise.reject(new Error("No answer.")) };
+	await expect(work.addComment(review, place, "Why 3?")).rejects.toBeInstanceOf(NotSavedError);
+	expect(provider.problem.value).toContain("This wasn't saved.");
+	await work.mark(review, files.changed, digest);
+	expect(provider.problem.value).toBeUndefined();
+});
+
+test("C8 a review that's opened again sends what waits once, from its new queue only", async () => {
+	const service = await madeUpService();
+	const { provider, review, work, states } = await opened(service);
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	await work.mark(review, files.changed, digest);
+	await vi.waitFor(() => expect(states()).toEqual(["pending"]));
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		await provider.open("rev_1");
+		service.received.length = 0;
+		await vi.advanceTimersByTimeAsync(5100);
+		await vi.waitFor(() => expect(service.received.some(isSend)).toBe(true));
+		await vi.advanceTimersByTimeAsync(0);
+		expect(service.received.filter(isSend)).toHaveLength(1);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+test("C7 a review lost while its unsent work is read shows none of it", async () => {
+	const service = await madeUpService();
+	const { browser, review, work, sync, states } = await opened(service);
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	await work.decide(review, "approve", "Mine.");
+	await vi.waitFor(() => expect(states()).toEqual(["pending"]));
+	const about = { accountId: "user_1", reviewId: "rev_1" };
+	browser.tell({ kind: "changed", ...about });
+	browser.tell({ kind: "lost", ...about });
+	await textsIn(browser.database);
+	expect(sync.items.value).toEqual([]);
 });

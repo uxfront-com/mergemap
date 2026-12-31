@@ -441,3 +441,47 @@ test("C10 another reviewer's operation of the same ID doesn't count as one's own
 	await tab.until(["other-revision"]);
 	expect(tab.seen.settled).toEqual([]);
 });
+
+test("C10 a decision made over again leaves the one that failed on another revision", async () => {
+	const { service, tab } = await heldBack();
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	service.failing(undefined);
+	tab.queue.wake();
+	await tab.until(["other-revision"]);
+	const now = { snapshotId: "snap_2", comparisonId: "cmp_2" };
+	await tab.queue.add(now, "op_new", { ...approve, body: "Again." });
+	await vi.waitFor(async () => expect(await operationsOf(service)).toEqual(["op_new"]));
+	await tab.until(["other-revision"]);
+	expect((await tab.rows()).map(({ operationId }) => operationId)).toEqual(["op_1"]);
+});
+
+test.each(["internal_error", "invalid_request", "conflict"] as const)(
+	"C12 a 429 with the code %s waits, and never fails the action",
+	async (code) => {
+		const service = await madeUpService();
+		const tab = await tabOn(service, new MemoryFactory());
+		service.failing(onSends({ ...faults.tooMany, error: { code, message: "Too many." } }));
+		await tab.queue.add(at, "op_1", approve);
+		await vi.waitFor(() => expect(sendsOf(service)).toHaveLength(1));
+		await new Promise((resolve) => {
+			setTimeout(resolve, 50);
+		});
+		await tab.until(["pending"]);
+		expect(sendsOf(service)).toHaveLength(1);
+	},
+);
+
+test("C3 an action that was recorded as another account's isn't settled", async () => {
+	const service = await madeUpService();
+	const tab = await tabOn(service, new MemoryFactory());
+	service.signIn("user_2");
+	await tab.queue.add(at, "op_1", approve);
+	await vi.waitFor(() => expect(tab.seen.signIn.at(-1)).toBe(true));
+	expect(tab.seen.settled).toEqual([]);
+	await tab.until(["pending"]);
+	// Once the first account is back, it's sent as theirs too.
+	service.signIn("user_1");
+	tab.queue.wake();
+	await tab.until([]);
+	expect(tab.seen.settled).toEqual(["op_1"]);
+});

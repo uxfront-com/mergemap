@@ -203,6 +203,8 @@ export function liveReviews(
 	);
 
 	const shown = new Set<Milestone>();
+	/** How many times a review was asked for, which tells the latest call from an earlier one. */
+	let asked = 0;
 
 	return {
 		problem,
@@ -213,6 +215,8 @@ export function liveReviews(
 		resolvesFindings: false,
 		sync: syncing.sync,
 		async open(reviewId, comparisonId) {
+			asked += 1;
+			const call = asked;
 			try {
 				const answer = await answerTo(client.review(reviewId));
 				const { manifest } = answer;
@@ -221,7 +225,9 @@ export function liveReviews(
 					throw new NotFoundError(missing("comparison", comparisonId));
 				}
 				held.set(manifest.snapshotId, workIn(answer, await answerTo(local.drafts(reviewId))));
-				syncing.opened(answer);
+				if (call === asked) {
+					syncing.opened(answer);
+				}
 				return reviewIn(answer);
 			} catch (error) {
 				throw isRefusedAs(error, "not_found")

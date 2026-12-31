@@ -1,3 +1,4 @@
+import type { ReviewAnswer } from "@mergemap/api";
 import type { Fetch } from "@mergemap/api/client";
 import { files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
 import type { Anchor, ReviewEventRequest } from "@mergemap/contracts";
@@ -657,5 +658,35 @@ test("C21 an item whose action can't be looked up still shows where it stands", 
 		expect(provider.sync?.items.value).toMatchObject([
 			{ about: { kind: "unknown" }, state: "failed", reason: "Mergemap refused it." },
 		]),
+	);
+});
+
+test("C21 a late answer for another review leaves the open one's states alone", async () => {
+	const command = await madeUpCommand();
+	const other = await madeUpCommand(await madeUpReview("rev_2"));
+	const { snapshotId } = (await madeUpReview()).manifest;
+	command.setSync(() => ({
+		...shares,
+		items: [{ kind: "snapshot", id: snapshotId, state: "failed", reason: "refused" }],
+	}));
+	const { promise: held, resolve: release } = Promise.withResolvers<void>();
+	const provider = liveReviews(async (url, init) => {
+		if (!url.includes("rev_2")) {
+			return command.fetchAs("user_1")(url, init);
+		}
+		await held;
+		const answer = await other.fetchAs("user_1")(url, init);
+		if (!url.endsWith("/rev_2")) {
+			return answer;
+		}
+		const review: ReviewAnswer = await answer.json();
+		return Response.json({ ...review, manifest: { ...review.manifest, snapshotId: "snap_other" } });
+	});
+	const late = provider.open("rev_2");
+	await provider.open("rev_1");
+	release();
+	await late;
+	await vi.waitFor(() =>
+		expect(provider.sync?.items.value).toMatchObject([{ state: "failed", isElsewhere: false }]),
 	);
 });

@@ -31,15 +31,11 @@ import type {
 	Spot,
 	SyncItem,
 } from "./provider";
+import { withTimeLimit } from "./time-limit";
 import { waitText } from "./words";
 
 const HTTP_UNAUTHORIZED = 401;
 const HTTP_TOO_MANY = 429;
-
-/** How long a send may take. */
-const SEND_LIMIT_MS = 10_000;
-/** How long a read may take, since the service asks GitHub meanwhile. */
-const READ_LIMIT_MS = 30_000;
 
 /** What one tab tells the others. */
 export type Message =
@@ -217,11 +213,7 @@ export function hostedReviews({
 	channel,
 	onWake,
 }: Surroundings): ReviewProvider {
-	const within: Fetch = (url, init) =>
-		fetch(url, {
-			...init,
-			signal: AbortSignal.timeout(init?.method === "POST" ? SEND_LIMIT_MS : READ_LIMIT_MS),
-		});
+	const within = withTimeLimit(fetch);
 	const client = reviewClient(within);
 	const service = requestsTo(within, "/api");
 	const store = hostedStore(database);
@@ -230,6 +222,8 @@ export function hostedReviews({
 	/** The reviews this page has read. Each one's queue goes on while another is open. */
 	const reviews = new Map<string, Opened>();
 	const openId = shallowRef<string>();
+	/** How many times a review was asked for, which tells the latest call from an earlier one. */
+	let asked = 0;
 	const items = shallowRef<Array<SyncItem>>([]);
 	const oldDrafts = shallowRef<Array<{ id: string; spot: Spot; body: string }>>([]);
 	const signInNeeded = ref(false);
@@ -603,6 +597,8 @@ export function hostedReviews({
 			},
 		},
 		async open(reviewId, comparisonId) {
+			asked += 1;
+			const call = asked;
 			const read = { reviewId, rows: new Array<ActionRow>() };
 			reading.add(read);
 			let answer: ReviewAnswer;
@@ -616,13 +612,20 @@ export function hostedReviews({
 				}
 				throw readingError(error);
 			}
-			const { binding, viewerId, manifest } = answer;
 			reading.delete(read);
+			if (answer?.manifest?.comparison === undefined) {
+				throw new Error("The service gave an answer this page can't read. Try again in a moment.");
+			}
+			const { binding, viewerId, manifest } = answer;
 			if (binding === undefined) {
 				throw new Error(outdatedService);
 			}
 			if (comparisonId !== undefined && comparisonId !== manifest.comparison.id) {
 				throw new OtherRevisionError(missing("comparison", comparisonId));
+			}
+			if (call !== asked) {
+				// The page went on to another review meanwhile, whose states are the ones that show.
+				return reviewIn(answer);
 			}
 			if (viewer.value?.id !== viewerId) {
 				void askViewer();

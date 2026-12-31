@@ -146,3 +146,13 @@ test("C7 a browser that can't delete says so", async () => {
 	await store.keepDraft(draft);
 	await expect(store.forget("user_1")).rejects.toThrow("The page may not use storage.");
 });
+
+test("C7 what a page holds itself, with no storage, goes too", async () => {
+	const store = hostedStore(blocked);
+	await store.keepDraft(draft);
+	await store.changeActions(owner, () => ({ put: [action] }));
+	expect(await store.drafts(owner)).toHaveLength(1);
+	await store.forget("user_1").catch(() => {});
+	expect(await store.drafts(owner)).toEqual([]);
+	expect(await store.actions(owner)).toEqual([]);
+});

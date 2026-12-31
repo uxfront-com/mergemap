@@ -32,18 +32,20 @@ const providers = {
 		});
 	},
 	async hosted() {
-		const [{ hostedReviews }, { browserLock }, { gitHubSignIn }] = await Promise.all([
-			import("../review/hosted-provider"),
-			import("../review/browser-store"),
-			import("../review/sign-in"),
-		]);
+		const [{ hostedReviews }, { browserLock }, { gitHubSignIn }, { withTimeLimit }] =
+			await Promise.all([
+				import("../review/hosted-provider"),
+				import("../review/browser-store"),
+				import("../review/sign-in"),
+				import("../review/time-limit"),
+			]);
 		const channel = new BroadcastChannel("mergemap");
 		return hostedReviews({
 			fetch: (url, init) => fetch(url, init),
 			database: () => indexedDB,
 			lock: browserLock(navigator.locks),
 			signIn: gitHubSignIn(
-				(url, init) => fetch(url, init),
+				withTimeLimit((url, init) => fetch(url, init)),
 				() => sessionStorage,
 				(url) => location.assign(url),
 			),
