@@ -111,10 +111,46 @@ jobs:
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - name: Install the workspace and the browsers
+      - name: Install the workspace
+        timeout-minutes: 1
+        run: pnpm install --frozen-lockfile
+
+      # The runner's nearest Ubuntu mirror is sometimes so slow that the download outlasts the job,
+      # and apt leaves a mirror that goes silent but never a slow one. So each attempt has a limit,
+      # and a retry goes to the runner's other mirrors, with the packages it already has. Only the
+      # download is cut short, since stopping dpkg halfway leaves packages broken. The limits here
+      # and above leave the tests at least 6 of the job's 15 minutes.
+      - name: Download and install the browsers
+        timeout-minutes: 7
+        env:
+          ATTEMPTS: 3
+          PACKAGES_SECONDS: 80
+          BROWSERS_SECONDS: 35
         run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter @mergemap/ui exec playwright install --with-deps webkit firefox
+          node="$(pnpm exec node -p process.execPath)"
+          playwright=packages/ui/node_modules/playwright/cli.js
+          download_only="$RUNNER_TEMP/download-only.conf"
+          echo 'APT::Get::Download-Only "true";' > "$download_only"
+
+          # `timeout` runs as root for the packages, since it can't stop root's apt-get otherwise.
+          download() {
+            sudo timeout --kill-after=5 "$PACKAGES_SECONDS" \
+              env APT_CONFIG="$download_only" "$node" "$playwright" install-deps webkit firefox &&
+              timeout --kill-after=5 "$BROWSERS_SECONDS" "$node" "$playwright" install webkit firefox
+          }
+
+          attempt=1
+          until download; do
+            if [ "$attempt" -ge "$ATTEMPTS" ]; then
+              echo "::error title=Browser download failed::WebKit, Firefox or their Ubuntu packages didn't download in $ATTEMPTS attempts, so no test ran. The cause is the download, not the change under test."
+              exit 1
+            fi
+            echo "::warning title=Browser download retried::Attempt $attempt of $ATTEMPTS to download the browsers failed or took too long."
+            attempt=$((attempt + 1))
+            sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+          done
+
+          "$node" "$playwright" install-deps webkit firefox
 
       - name: Build the app and run its tests in both browsers
         run: |
