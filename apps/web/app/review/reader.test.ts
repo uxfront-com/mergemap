@@ -3,6 +3,7 @@ import { filePatch } from "@mergemap/review";
 import { expect, test } from "vitest";
 
 import { codeHunks, patchMessage } from "./code-lines";
+import { withResolved } from "./notes";
 import { placeNotes } from "./placement";
 import { citedPlaces, citedText, linesOn, lineText } from "./places";
 import { madeUpReview } from "./test-support";
@@ -174,4 +175,13 @@ test("a cited place names its file, its side and its lines, and a second one goe
 		{ comparisonId: "cmp_1", fileId: "file_a", anchorId: undefined, line: undefined },
 		{ comparisonId: "cmp_1", fileId: "file_b", anchorId: "ev" },
 	]);
+});
+
+test("a finding resolved again is listed once, with its last time", () => {
+	const [first, again] = ["2026-01-05T09:00:00.000Z", "2026-01-05T10:00:00.000Z"].map((at) => ({
+		evidenceId: "ev_1",
+		at,
+	})) as [{ evidenceId: string; at: string }, { evidenceId: string; at: string }];
+	const once = withResolved({ comments: [], drafts: [] }, first, true);
+	expect(withResolved(once, again, true).resolvedFindings).toEqual([again]);
 });

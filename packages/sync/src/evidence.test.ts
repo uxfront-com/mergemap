@@ -16,7 +16,7 @@ import {
 } from "@mergemap/snapshot/test-support";
 import { describe, expect, test } from "vitest";
 
-import { fileIdsOf, MAX_ARTIFACT_BYTES } from "./project";
+import { evidenceIdsOf, fileIdsOf, MAX_ARTIFACT_BYTES } from "./project";
 import type { Withheld } from "./project";
 import { readBack } from "./read-back";
 import { pinPullRequest } from "./service";
@@ -381,11 +381,35 @@ test("a changed finding is sent again, and the same one isn't", async () => {
 	expect(await send([first])).toEqual([first.summary]);
 	expect(await send([second])).toEqual([second.summary]);
 	expect(uploadsOf(hosted, "evidence")).toHaveLength(2);
+	// Each content has an operation of its own, so neither had to be told that its run is over.
+	expect(hosted.to(/\/runs$/)).toHaveLength(2);
 	await send([second]);
 	expect(uploadsOf(hosted, "evidence")).toHaveLength(2);
 	// The first one's run is over, so what comes back needs another.
 	expect(await send([first])).toEqual([first.summary]);
 	expect(await send([])).toEqual([]);
+});
+
+test("a finding keeps its ID on the service when another one comes before it", async () => {
+	const manifest = await exampleManifest();
+	const { comparison } = manifest;
+	const fileIds = fileIdsOf(manifest, comparison);
+	const [anchor] = findingOn(manifest).anchors;
+	const other = findingOn(manifest, {
+		id: "ev_other",
+		anchors: [{ ...anchor!, target: { kind: "file" } }],
+	});
+	const idIn = (evidence: Array<Evidence>) =>
+		evidenceIdsOf(evidence, comparison, fileIds).sent.get("ev_local");
+	expect(idIn([other, findingOn(manifest)])).toBe(idIn([findingOn(manifest)]));
+});
+
+test("a finding's time is sent in UTC", async () => {
+	const manifest = await exampleManifest();
+	const evidence = [findingOn(manifest, { recordedAt: "2026-01-05T11:00:00+02:00" })];
+	const hosted = await standIn();
+	await syncTo(hosted, await temporaryStore(), withFindings(manifest, evidence), { evidence });
+	expect((await hosted.shown()).evidence[0]?.recordedAt).toBe("2026-01-05T09:00:00.000Z");
 });
 
 test("a run names both files, and the behavior changes go first", async () => {

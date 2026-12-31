@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import type { Tab } from "../apps/web/app/review/address";
 import { browserLock } from "../apps/web/app/review/browser-store";
 import { fixtureReviews } from "../apps/web/app/review/fixture-provider";
-import { NotFoundError } from "../apps/web/app/review/provider";
+import { NotFoundError, NoTextError } from "../apps/web/app/review/provider";
 import { resolveSelection } from "../apps/web/app/review/selection";
 import { memoryStorage } from "../apps/web/app/review/test-support";
 import { fixtureNames, openFixture } from "../packages/replay/src/index";
@@ -143,6 +143,19 @@ test("a file, a line or a side the review doesn't have is not found", async () =
 		await expect(asked).rejects.toThrow(message);
 	}
 	expect((await at("file_executor", "new", 92)).target).toMatchObject({ startLine: 92 });
+});
+
+test("the lines of a file are read, and one past its end or with no text says so", async () => {
+	const provider = providerOn();
+	const review = await provider.open("pr-482");
+	const at = (startLine: number, endLine: number) =>
+		provider.lines(review, "file_executor", { side: "new", startLine, endLine });
+	expect(await at(92, 95)).toMatchObject({ firstLine: 92, lines: [expect.any(String)] });
+	await expect(at(93, 95)).rejects.toThrow(new NotFoundError("This review has no line “new-93”."));
+	const partial = await provider.open("scale/anchors");
+	await expect(
+		provider.lines(partial, "file_geometry", { side: "old", startLine: 1, endLine: 1 }),
+	).rejects.toBeInstanceOf(NoTextError);
 });
 
 test("a commit opens with its own files and marks, and the whole review's findings", async () => {

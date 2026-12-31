@@ -473,6 +473,14 @@ test("a finding resolved with no connection is pending, and on the service once 
 		{ kind: "resolve-finding", evidenceId: "ev_1" },
 	]);
 	expect(await statusOf((await opened(service)).browser.tab())).toEqual(["ev_1"]);
+
+	expect((await next.work.setResolved(review, "ev_1", false)).resolvedFindings).toEqual([]);
+	await vi.waitFor(() => expect(next.states()).toEqual([]));
+	expect((await service.events()).at(-1)?.action).toEqual({
+		kind: "reopen-finding",
+		evidenceId: "ev_1",
+	});
+	expect(await statusOf((await opened(service)).browser.tab())).toEqual([]);
 });
 
 test("C9 an acknowledgment that comes while the review is read isn't lost from the page", async () => {
@@ -520,6 +528,7 @@ test("a finding is open again on the page when the service refuses to resolve it
 	await findings.setResolved("ev_1", true);
 	expect([...findings.resolved]).toEqual(["ev_1"]);
 	await vi.waitFor(() => expect(sync.ofFinding("ev_1", false)?.state).toBe("failed"));
+	expect(sync.ofFinding("ev_2", false)).toBeUndefined();
 	await vi.waitFor(() => expect([...findings.resolved]).toEqual([]));
 	service.failing(undefined);
 	await sync.retry(sync.ofFinding("ev_1", false)?.item?.id ?? "");

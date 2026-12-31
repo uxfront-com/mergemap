@@ -180,6 +180,27 @@ describe("the places of a behavior change", () => {
 		}
 	});
 
+	test("two ranges that start at one line are two places", async () => {
+		const { changed } = await compare(
+			{},
+			{ "a.ts": code, [path]: jobs("[It](/a.ts#L1-L2) and [more](/a.ts#L1-L3).") },
+		);
+		expect(changed).toEqual([["a.ts new 1-2", "a.ts new 1-3"]]);
+	});
+
+	test("the lines of more files than one read takes are all found", async () => {
+		const files = Array.from({ length: 201 }, (_, index) => `f${index}.ts`);
+		const { changed, problems } = await compare(
+			{},
+			{
+				...Object.fromEntries(files.map((name) => [name, `${name}\n`])),
+				[path]: jobs(files.map((name) => `[x](/${name}#L1)`).join(" ")),
+			},
+		);
+		expect(problems).toEqual([]);
+		expect(changed).toEqual([files.map((name) => `${name} new 1-1`)]);
+	});
+
 	test("a link to a folder is no citation, and needs no message", async () => {
 		const { changed, problems } = await compare(
 			{},
@@ -203,6 +224,9 @@ describe("a name", () => {
 		["only", 32, 33],
 		["a.b", 41, 42],
 		["stop.now", 43, 44],
+		["Shape", 45, 46],
+		["Shape", 46, 48],
+		["area", 46, 47],
 	];
 	const text = `${"abc\n".repeat(12)}`;
 	test.each([
@@ -215,6 +239,7 @@ describe("a name", () => {
 		["the inner of two of one name", "deep.deep", ["8-9"]],
 		["a name further in", "Queue.only", ["9-9"]],
 		["a module whose name has a dot", "a.b", ["11-11"]],
+		["a name in one of two owners of one name", "Shape.area", ["12-12"]],
 	])("%s", async (_, name, lines) => {
 		const { changed, problems } = await compare(
 			{},
@@ -339,6 +364,58 @@ describe("a citation that both revisions have, and that has no place in the head
 			},
 		],
 		[
+			"a name that is now in several places of its owner",
+			"/a.ts#Runner.go",
+			{ "a.ts": code },
+			"`a.ts` declares `Runner.go` in several places, so write its owner too, like `Owner.name`",
+			undefined,
+			{
+				at: "a.ts",
+				side: "old",
+				names: [
+					["Runner", 0, 7],
+					["go", 0, 3],
+				],
+			},
+			{
+				at: "a.ts",
+				side: "new",
+				names: [
+					["Runner", 0, 18],
+					["A", 0, 7],
+					["go", 0, 3],
+					["B", 8, 18],
+					["go", 8, 13],
+				],
+			},
+		],
+		[
+			"a name with too many declarations in owners of one name",
+			"/a.ts#Runner.go",
+			{ "a.ts": "x".repeat(99) },
+			"`a.ts` declares `Runner.go` more than 20 times",
+			undefined,
+			{
+				at: "a.ts",
+				side: "old",
+				names: [
+					["Runner", 0, 7],
+					["go", 0, 3],
+				],
+			},
+			{
+				at: "a.ts",
+				side: "new",
+				names: [0, 40].flatMap((start) => [
+					["Runner", start, start + 40] as [string, number, number],
+					...Array.from(
+						{ length: 11 },
+						(_, n) => ["go", start + n * 2, start + n * 2 + 1] as [string, number, number],
+					),
+				]),
+			},
+		],
+		[
 			"a name with too many declarations",
 			"/a.ts#go",
 			{ "a.ts": "x".repeat(99) },
@@ -414,6 +491,24 @@ describe("a citation that is unclear", () => {
 		]);
 		expect(findings).toEqual([]);
 	});
+});
+
+test("a problem that both wordings of a changed section have is told once", async () => {
+	const { problems } = await compare(
+		{ "a.ts": code, [path]: jobs("[It](/b.ts) before.") },
+		{ "a.ts": code, [path]: jobs("[It](/b.ts) after.") },
+	);
+	expect(problems).toEqual([
+		`The citation \`/b.ts\` in the description \`${path}\` of both revisions has no link: there is no file \`b.ts\`.`,
+	]);
+});
+
+test("a problem that two sections of a description have is told once", async () => {
+	const { problems } = await compare(
+		{},
+		{ [path]: `${jobs("[It](/b.ts).")}\n## More\n\n[It](/b.ts) again.\n` },
+	);
+	expect(problems).toHaveLength(1);
 });
 
 describe("a finding", () => {
@@ -566,6 +661,16 @@ test("2,000 citations are read in a revision, and each description past that is 
 				`The description \`${RECORDS}/${name}.md\` of the head revision has citations that weren't read, since Mergemap reads 2,000 in a revision.`,
 		),
 	);
+});
+
+test("a description of the base whose citations weren't all read is named too", async () => {
+	const { problems } = await compare(
+		{ "a.ts": "x\n".repeat(3000), [path]: jobs(links(2001)) },
+		{ "a.ts": "x\n", [path]: jobs("None.") },
+	);
+	expect(problems).toEqual([
+		`The description \`${path}\` of the base revision has citations that weren't read, since Mergemap reads 2,000 in a revision.`,
+	]);
 });
 
 test("many citations of a name with many declarations stay quick to look up", async () => {

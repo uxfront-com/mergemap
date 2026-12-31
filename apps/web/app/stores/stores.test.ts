@@ -355,3 +355,36 @@ test("a slow read of a finding's status never undoes what was done after it bega
 	expect(seen).not.toContainEqual([]);
 	expect([...findings.resolved]).toEqual(["ev_two"]);
 });
+
+test("a status that can't be read again stays, and one of an earlier review is dropped", async () => {
+	const provider = inMemory([madeUpReview(), madeUpReview("later")]);
+	const items = ref<Array<SyncItem>>();
+	const read = vi.fn(provider.work.read);
+	const { reviews, findings } = await storesAt("/reviews/review", {
+		...provider,
+		work: { ...provider.work, read },
+		sync: { items, signInNeeded: ref(false) },
+	});
+	await reviews.open("review");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	await findings.setResolved("ev_two", true);
+	const calls = read.mock.calls.length;
+	read.mockRejectedValueOnce(new Error("No connection."));
+	items.value = [];
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 1));
+	expect([...findings.resolved]).toEqual(["ev_two"]);
+
+	const earlier = await provider.work.read(madeUpReview(), "cmp_1");
+	const slow = Promise.withResolvers<typeof earlier>();
+	read.mockReturnValueOnce(slow.promise);
+	items.value = [];
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(calls + 2));
+	await reviews.open("later");
+	await vi.waitFor(() => expect(findings.isRead).toBe(true));
+	slow.resolve(earlier);
+	await new Promise((resolve) => {
+		setTimeout(resolve);
+	});
+	expect(findings.isRead).toBe(true);
+	expect([...findings.resolved]).toEqual([]);
+});

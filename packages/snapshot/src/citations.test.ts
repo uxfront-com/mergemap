@@ -72,6 +72,8 @@ describe("what isn't a citation", () => {
 		["a heading of the same document, by its name", "[a](retries.md#retries)"],
 		["a folder", "[a](../../src/)"],
 		["the root", "[a](/)"],
+		["the root, from the description", "[a](../..)"],
+		["a title with no space before it", '[a](</run.ts>"The loop")'],
 		["an empty link", "[a]()"],
 		["an image", "![a](/run.ts)"],
 		["a reference-style link", "[a][b]\n\n[b]: /run.ts"],
@@ -114,6 +116,7 @@ describe("a citation after something that isn't one", () => {
 		["code in the link", "[the `run]` loop](/run.ts)"],
 		["a link inside a link", "[one [a](/run.ts) two](/other.ts)"],
 		["a heading", "### One `\n[a](/run.ts)"],
+		["marks of a fence with one of code after them", "``` one ` two\n[a](/run.ts)"],
 	])("%s", (_, text) => {
 		expect(placesIn(text)).toEqual(["run.ts"]);
 	});

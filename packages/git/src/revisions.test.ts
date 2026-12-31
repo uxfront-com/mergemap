@@ -271,5 +271,7 @@ test("a commit's time is its committer's, in UTC", async () => {
 	expect(await timeOf("99999999999999 +0000")).toBe("9999-12-31T23:59:59.000Z");
 	expect(await timeOf("never")).toBe("1970-01-01T00:00:00.000Z");
 	await expect(opened.committedAt("--help")).rejects.toThrow();
+	repository.git("update-ref", "refs/heads/named", commit(repository, "named"));
+	await expect(opened.committedAt("named")).rejects.toThrow();
 	await expect(opened.committedAt("f".repeat(40))).rejects.toThrow();
 });
