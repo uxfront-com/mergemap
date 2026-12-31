@@ -9,7 +9,6 @@ import type { GroupPreview } from "../review/groups";
 import { spotKey, spotOf } from "../review/notes";
 import { NotSavedError } from "../review/provider";
 import type { Notes, Place, Review, Spot } from "../review/provider";
-import { pathOf } from "../review/selection";
 import { useReviewProvider, useReviewStore } from "./review";
 
 export { isSamePlace } from "../review/notes";
@@ -96,8 +95,7 @@ export const useWorkStore = defineStore("work", () => {
 		if (file === undefined) {
 			throw new Error(`The review changes no file ${fileId}.`);
 		}
-		const { ownerIds } = file;
-		const seen = behaviorAround(on, { fileId, path: pathOf(file), ownerIds });
+		const seen = behaviorAround(on, file);
 		return provider.work.mark(on, fileId, await behaviorDigest(seen));
 	}
 	/** Marks a file as reviewed, by hand, and says whether that was saved. */
