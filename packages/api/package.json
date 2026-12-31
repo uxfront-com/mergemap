@@ -15,13 +15,17 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"@mergemap/contracts": "workspace:*",
-		"@mergemap/review": "workspace:*",
 		"hono": "^5.0.6"
 	},
 	"devDependencies": {
+		"@mergemap/contracts": "workspace:*",
+		"@mergemap/review": "workspace:*",
 		"@uxfront/typescript-config": "catalog:",
 		"typescript": "catalog:",
 		"vitest": "catalog:"
+	},
+	"peerDependencies": {
+		"@mergemap/contracts": "*",
+		"@mergemap/review": "*"
 	}
 }

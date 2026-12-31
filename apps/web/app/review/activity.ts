@@ -1,6 +1,6 @@
 import type { CheckRun } from "@mergemap/contracts";
 
-import type { Notes } from "./provider";
+import type { Notes, Review } from "./provider";
 
 /** One thing that happened in a review. */
 export type ActivityEntry = { id: string; at: string } & (
@@ -11,11 +11,11 @@ export type ActivityEntry = { id: string; at: string } & (
 
 /**
  * The comments and decisions of every comparison, and the checks that finished, newest first. Two
- * things at one time are in the order of their IDs.
+ * things at one time are in the order of their IDs. Checks that nobody could read add nothing.
  */
 export function activityOf(
 	notes: Array<Pick<Notes, "comments" | "decision">>,
-	checks: Array<CheckRun>,
+	checks: Review["checks"],
 ): Array<ActivityEntry> {
 	const entries = [
 		...notes.flatMap(({ comments, decision }): Array<ActivityEntry> => [
@@ -36,7 +36,7 @@ export function activityOf(
 						},
 					]),
 		]),
-		...checks.flatMap((check): Array<ActivityEntry> =>
+		...(checks ?? []).flatMap((check): Array<ActivityEntry> =>
 			check.completedAt === null
 				? []
 				: [{ kind: "check", id: check.id, at: check.completedAt, check }],

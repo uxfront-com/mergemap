@@ -31,7 +31,8 @@ export interface Review {
 	/** The whole pull request's manifest, which is `manifest` itself unless a commit is open. */
 	full: SnapshotManifest;
 	pullRequest?: PullRequest;
-	checks: Array<CheckRun>;
+	/** Every check that ran, or `null` when nobody could read them, which isn't that none ran. */
+	checks: Array<CheckRun> | null;
 	/** From the first to the last, or `null` when there's only the combined patch. */
 	commits: Array<Commit> | null;
 	evidence: Array<Evidence>;

@@ -64,7 +64,12 @@ const open = (
 	);
 
 describe("shared mark cases", () => {
-	markStoreCases(async () => open().marks);
+	markStoreCases(async () => ({
+		store: open().marks,
+		reviewId: "rev_1",
+		reviewerId: "user_1",
+		otherId: "user_2",
+	}));
 });
 
 test("C17: a second store on the same storage reads back marks, comments, drafts and decision", async () => {

@@ -14,13 +14,16 @@ import type {
 import type { MarkStore, SourceProvider } from "@mergemap/review";
 import type { Context } from "hono";
 
+import type { EventsAnswer } from "./answers";
+
 /** What a reader shows of a review, apart from what reviewers did on it. */
 export interface ReviewContent {
 	/** The review's current snapshot. */
 	manifest: SnapshotManifest;
 	title?: string;
 	pullRequest?: PullRequest;
-	checks: Array<CheckRun>;
+	/** Every check that ran, or `null` when nobody could read them, which isn't that none ran. */
+	checks: Array<CheckRun> | null;
 	/** From the first to the last, or `null` when there's only the combined patch. */
 	commits: Array<Commit> | null;
 	evidence: Array<Evidence>;
@@ -64,14 +67,22 @@ export interface ReviewTransaction {
  * A host passes the cases in `host-cases.ts`.
  *
  * Reading a saved snapshot of another major version of the contract throws the contract's
- * `IncompatibleSchemaVersionError`, which the routes answer. Any other error is a failure.
+ * `IncompatibleSchemaVersionError`, which the routes answer. An error with a `getResponse`, like
+ * Hono's `HTTPException`, is the host's own refusal, and its response is the answer. Any other
+ * error is a failure.
  */
 export interface ReviewHost<V extends { id: string }> {
 	/** Who is calling, or nothing with no session. The viewer's `id` is the actor of what they do. */
 	viewer(context: Context): Promise<V | undefined>;
-	/** Nothing for an unknown review and for one the viewer may not see. The same for `snapshot`. */
+	/** Nothing for an unknown review and for one the viewer may not see, as in each call below. */
 	review(viewer: V, reviewId: string): Promise<HeldReview | undefined>;
-	snapshot(viewer: V, snapshotId: string): Promise<HeldSnapshot | undefined>;
+	/**
+	 * The events after a sequence, and that of the review's last one, or 0. The routes read a review
+	 * that someone follows through it, so it needs nothing else of the review.
+	 */
+	events(viewer: V, reviewId: string, after: number): Promise<EventsAnswer | undefined>;
+	/** A snapshot read through a review. Nothing for one that the review never had. */
+	snapshot(viewer: V, reviewId: string, snapshotId: string): Promise<HeldSnapshot | undefined>;
 	/**
 	 * Runs `work` so that all of it lands or none does, with one writer at a time on a review.
 	 * Gives nothing, and runs nothing, for a review that `review` gives nothing for.

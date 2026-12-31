@@ -55,7 +55,7 @@ const shown = computed(() =>
 const chosen = computed(() => items.value.find(({ evidence }) => evidence.id === chosenId));
 const isResolved = computed(() => chosen.value?.status === "resolved");
 const checks = computed(() =>
-	review.checks.filter(({ evidenceIds }) => evidenceIds.includes(chosenId ?? "")),
+	(review.checks ?? []).filter(({ evidenceIds }) => evidenceIds.includes(chosenId ?? "")),
 );
 
 const list = useTemplateRef("list");

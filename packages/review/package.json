@@ -12,12 +12,15 @@
 		"test": "vitest run"
 	},
 	"dependencies": {
-		"@mergemap/contracts": "workspace:*",
 		"diff": "^10.0.1"
 	},
 	"devDependencies": {
+		"@mergemap/contracts": "workspace:*",
 		"@uxfront/typescript-config": "catalog:",
 		"typescript": "catalog:",
 		"vitest": "catalog:"
+	},
+	"peerDependencies": {
+		"@mergemap/contracts": "*"
 	}
 }
