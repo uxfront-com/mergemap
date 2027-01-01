@@ -304,3 +304,41 @@ test("uncovered: C2 two subsystems of one name say their systems", () => {
 	const names = fallbackNames({ manifest: { ...made.manifest, subsystems }, paths: [] });
 	expect(names.slice(0, 2).map(([name]) => name)).toEqual(["API, System A", "API, System B"]);
 });
+
+test("uncovered: C10 subsystems go by their system's name, their own, then their ID", () => {
+	const { manifest } = review();
+	const [file] = manifest.files;
+	if (file === undefined) {
+		throw new Error("The made-up review has no file.");
+	}
+	// The IDs sort the other way from the names, and the records come in neither order.
+	const made = {
+		...manifest,
+		systems: [
+			{ id: "sys_1", name: "Web" },
+			{ id: "sys_2", name: "Core" },
+		],
+		subsystems: [
+			{ id: "sub_1", name: "Alpha", systemId: "sys_1" },
+			{ id: "sub_2", name: "Storage", systemId: "sys_2" },
+			{ id: "sub_4", name: "Queue", systemId: "sys_2" },
+			{ id: "sub_3", name: "Queue", systemId: "sys_2" },
+		],
+		// Every file has the same path, so only its ID is left to sort by.
+		files: [
+			["file_5", "sub_1"],
+			["file_4", "sub_1"],
+			["file_3", "sub_2"],
+			["file_2", "sub_3"],
+			["file_1", "sub_4"],
+		].map(([fileId = "", owner = ""]) => ({ ...file, fileId, ownerIds: [owner] })),
+	};
+	expect(fallbackOf({ manifest: made, paths: [] }).map(({ id, fileIds }) => [id, fileIds])).toEqual(
+		[
+			["sub_3", ["file_2"]],
+			["sub_4", ["file_1"]],
+			["sub_2", ["file_3"]],
+			["sub_1", ["file_4", "file_5"]],
+		],
+	);
+});
