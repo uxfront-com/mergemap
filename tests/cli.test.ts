@@ -98,6 +98,10 @@ const reviewOf = async ({ call, reviewId }: Awaited<ReturnType<typeof enter>>) =
 const noticesOf = async ({ call }: Awaited<ReturnType<typeof enter>>): Promise<Array<string>> =>
 	JSON.parse((await call("/api/local/launch")).text).notices;
 
+/** Which snapshot a run serves as the latest, and whether the review is at it. */
+const latestOf = async ({ call }: Awaited<ReturnType<typeof enter>>): Promise<unknown> =>
+	JSON.parse((await call("/api/local/sync")).text).latest;
+
 const isRunning = (pid: number): boolean => {
 	try {
 		process.kill(pid, 0);
@@ -583,9 +587,11 @@ test(
 		while (!existsSync(begun)) {
 			await sleep(20);
 		}
-		expect((await reviewOf(older)).manifest).toEqual(own.manifest);
+		// The review isn't at one that the older run can't read either.
+		const stays = { snapshotId: own.manifest.snapshotId, isCurrent: true };
+		expect(await latestOf(older)).toEqual(stays);
 		expect((await stopped.ended("SIGINT")).code).toBe(130);
-		expect((await reviewOf(older)).manifest).toEqual(own.manifest);
+		expect(await latestOf(older)).toEqual(stays);
 
 		const later = await enter(await start(repository, args).link());
 		const now = await reviewOf(older);
