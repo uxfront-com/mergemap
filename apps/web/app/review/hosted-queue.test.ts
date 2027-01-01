@@ -565,6 +565,15 @@ test("group: C7 a group that changed on the same snapshot fails so, after one mo
 	expect(await operationsOf(service)).toEqual(["op_2"]);
 });
 
+test("group: C7 a second conflict on anything else keeps the service's words", async () => {
+	const { service, tab } = await onGroup();
+	const error = { code: "conflict", message: "Try later." } as const;
+	service.failing(onSends({ status: 409, error }));
+	await tab.queue.add(at, "op_1", { kind: "decide", decision: "comment", body: "Good." });
+	await tab.until(["refused"]);
+	expect((await tab.rows())[0]?.failure?.message).toBe("Try later.");
+});
+
 test("group: C7 a group on a review that moved on fails as anything else does", async () => {
 	const { service, tab } = await onGroup();
 	service.host.move("rev_1", movedOn(await madeUpReview()));

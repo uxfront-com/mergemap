@@ -62,6 +62,16 @@ test.each([
 	expect(namesOf(b, a)).toEqual(names.toReversed());
 });
 
+test("group: C15 a name shows what differs from the closest edit, wherever that is in the list", () => {
+	const names = namesOf(
+		replace(`${long} first`, "x"),
+		replace(`other ${long}`, "x"),
+		replace(`${long} second`, "x"),
+	);
+	expect(names[0]).toContain("first");
+	expect(names[2]).toContain("second");
+});
+
 test("group: C15 two edits that read the same have their place in the list", () => {
 	const names = namesOf(replace("a", "b"), replace("c", "d"), replace("a", "b"));
 	expect(names).toEqual([
@@ -71,6 +81,7 @@ test("group: C15 two edits that read the same have their place in the list", () 
 	]);
 	const spaced = namesOf(replace("a b", "c"), replace("a  b", "c"));
 	expect(new Set(spaced).size).toBe(2);
+	expect(namesOf(replace("a\n\tb", "c"))).toEqual(["Replace “a b” with “c”"]);
 });
 
 /** An edit whose name has this many characters. */

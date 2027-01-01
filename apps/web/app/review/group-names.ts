@@ -34,9 +34,7 @@ function sharedStart(a: Array<string>, b: Array<string>): number {
 /** A name that is too long to show whole, with the part around where it differs from another. */
 function shortened(text: Array<string>, differsAt: number): string {
 	const start = firstWords(text, MAX_START);
-	// A text that another one only adds to differs at its end.
-	const at = Math.min(differsAt, text.length - 1);
-	const from = Math.max(text.lastIndexOf(" ", at) + 1, at - MAX_BACK);
+	const from = Math.max(text.lastIndexOf(" ", differsAt) + 1, differsAt - MAX_BACK);
 	if (from <= MAX_START) {
 		return `${text
 			.slice(0, MAX_NAME - 1)

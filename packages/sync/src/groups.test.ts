@@ -268,6 +268,9 @@ test("group: C11 other groups, or another end of the search, are another report"
 	await sync(hosted, store);
 	await sync(hosted, store, [index]);
 	expect((await hosted.shown()).patterns).toHaveLength(1);
+	// The report was sent before, and it isn't the one that shows.
+	await sync(hosted, store);
+	expect((await hosted.shown()).patterns).toHaveLength(2);
 	const late = { ...manifest, patternSearch: "out-of-time" as const };
 	await sync(hosted, store, [], late);
 	const { manifest: shown, patterns: groups } = await hosted.shown();
@@ -324,6 +327,16 @@ test("group: C12 nobody asks about groups when none waits", async () => {
 	await act(store, manifest, markFile(byHand));
 	await sync(hosted, store);
 	expect(hosted.requests.some(({ path }) => path === "/api/v1/me")).toBe(false);
+});
+
+test("group: C12 a group that isn't the open review's holds nothing back", async () => {
+	const { hosted, store } = await setUp();
+	const older = { ...guides, manifestDigest: `sha256:${"0".repeat(64)}` };
+	await act(store, manifest, markGroup(older), markFile(byHand));
+	expect(await sync(hosted, store)).toEqual([
+		"op_1 restricted group-not-in-snapshot",
+		"op_2 synced",
+	]);
 });
 
 test("group: C12 a mark by hand waits behind a held group of its file, and no other one does", async () => {
