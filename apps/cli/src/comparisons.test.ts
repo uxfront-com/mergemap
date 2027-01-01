@@ -141,7 +141,7 @@ test("C5 moving between comparisons changes no saved work, and a file put back h
 	const { base, first, second, store, run } = await pushedTwice();
 	const before = await run(base, first);
 	const [a, b] = before.manifest.files;
-	if (a === undefined || b?.newBlob == null) {
+	if (!a || !b?.newBlob) {
 		expect.fail("The first comparison changes two files.");
 	}
 	const anchor = {
@@ -242,21 +242,22 @@ test("a comparison whose commits Git no longer has still opens, and nothing sinc
 	expect(reported).toMatchObject([{ name: "GitError" }]);
 });
 
+const decidedOn = (comparisonId: string, sequence: number): ReviewEvent => ({
+	sequence,
+	operationId: `op_${sequence}`,
+	snapshotId: "snap",
+	action: { kind: "decide", decision: "approve", body: "" },
+	actorId: "local",
+	reviewId,
+	comparisonId,
+	at: "2026-01-05T10:00:00Z",
+});
+
 test("a run keeps its own comparison as the latest once another run moved the review on", async () => {
 	const { base, first, second, third, run } = await pushedTwice();
 	const before = await run(base, first);
 	const own = await run(base, second);
 	const next = await run(base, third);
-	const decidedOn = (comparisonId: string, sequence: number): ReviewEvent => ({
-		sequence,
-		operationId: `op_${sequence}`,
-		snapshotId: "snap",
-		action: { kind: "decide", decision: "approve", body: "" },
-		actorId: "local",
-		reviewId,
-		comparisonId,
-		at: "2026-01-05T10:00:00Z",
-	});
 
 	const shown = await own.open();
 	const history = shown?.history([decidedOn(before.id, 1), decidedOn(next.id, 2)], "local");

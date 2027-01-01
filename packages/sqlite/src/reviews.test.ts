@@ -311,18 +311,20 @@ test("comparisons: C1 two runs at once save both, and lose none", async () => {
 	expect(had.at(-1)?.snapshotId).toBe(await store.reviews.snapshotId(reviewId));
 });
 
+/** A decision on a comparison that goes by a digit. */
+const decideOn = (operationId: string, digit: string, snapshotId = `snap_${digit}`) => ({
+	...decide(operationId),
+	snapshotId,
+	comparisonId: `cmp_${digit}`,
+});
+
 test("comparisons: C1 a log of the version before gets them from its events and its reviews", async () => {
-	const on = (operationId: string, digit: string, snapshotId = `snap_${digit}`) => ({
-		...decide(operationId),
-		snapshotId,
-		comparisonId: `cmp_${digit}`,
-	});
-	await append(on("op_1", "1"));
-	await append(on("op_2", "2"));
-	await append(on("op_3", "2", "snap_2b"));
-	await append(on("op_4", "3"));
-	await append({ ...on("op_5", "1"), reviewId: "rev_2" });
-	await append({ ...on("op_6", "9"), reviewId: "rev_broken" });
+	await append(decideOn("op_1", "1"));
+	await append(decideOn("op_2", "2"));
+	await append(decideOn("op_3", "2", "snap_2b"));
+	await append(decideOn("op_4", "3"));
+	await append({ ...decideOn("op_5", "1"), reviewId: "rev_2" });
+	await append({ ...decideOn("op_6", "9"), reviewId: "rev_broken" });
 	await store.close();
 	const old = new DatabaseSync(pathOf("log.sqlite"));
 	old.exec(`DROP TABLE comparisons; PRAGMA user_version = 2;

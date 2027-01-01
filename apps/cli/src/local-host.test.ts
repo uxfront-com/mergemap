@@ -60,6 +60,15 @@ const noRepository: Sources = {
 	committedAt: async () => "2026-01-05T10:00:00Z",
 };
 
+/** The files on one side of some changes, by path. */
+const filesOn = (from: Array<FileChange>, side: "old" | "new") =>
+	from.flatMap((file) => {
+		const [path, blob, mode] = [file[`${side}Path`], file[`${side}Blob`], file[`${side}Mode`]];
+		return path === null || blob === null || mode === null
+			? []
+			: [[path, { path, blob, mode, size: 1 }] as const];
+	});
+
 /** A repository with the head of each of these manifests, all of them from one base. */
 function repositoryOf(
 	{ texts }: Pick<MadeUpReview, "texts">,
@@ -68,14 +77,7 @@ function repositoryOf(
 	const treeOf = (commit: string): Map<string, ListedFile> => {
 		const listed = [...manifests.values()].flatMap(({ files: changed }) => changed);
 		const own = manifests.get(commit)?.files ?? [];
-		const sides = (from: Array<FileChange>, side: "old" | "new") =>
-			from.flatMap((file) => {
-				const [path, blob, mode] = [file[`${side}Path`], file[`${side}Blob`], file[`${side}Mode`]];
-				return path === null || blob === null || mode === null
-					? []
-					: [[path, { path, blob, mode, size: 1 }] as const];
-			});
-		return new Map([...sides(listed, "old"), ...sides(own, "new")]);
+		return new Map([...filesOn(listed, "old"), ...filesOn(own, "new")]);
 	};
 	return {
 		...noRepository,

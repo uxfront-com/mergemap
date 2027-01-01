@@ -454,15 +454,17 @@ test("since: a file's own link to the latest comparison opens its plan with that
 	}
 });
 
+/** A commit of the latest comparison, in a review that had others before it. */
+const commitWithHistory = (): Review => ({
+	...madeUpReview("review", "cmp_commit"),
+	full: madeUpReview("review", "cmp_2").full,
+	history: {
+		comparisons: atComparison("cmp_2").history?.comparisons ?? [],
+		opened: { comparisonId: "cmp_commit" },
+	},
+});
+
 test("since: a move to a commit and back keeps the file, also on a review with a history", async () => {
-	const commit = (): Review => ({
-		...madeUpReview("review", "cmp_commit"),
-		full: madeUpReview("review", "cmp_2").full,
-		history: {
-			comparisons: atComparison("cmp_2").history?.comparisons ?? [],
-			opened: { comparisonId: "cmp_commit" },
-		},
-	});
 	const { to } = await movingFrom("cmp_2");
 	expect(to({ comparisonId: "cmp_commit" })).toEqual({
 		comparison: "cmp_commit",
@@ -472,7 +474,7 @@ test("since: a move to a commit and back keeps the file, also on a review with a
 	});
 	const { reviews, selection } = await storesAt(
 		"/reviews/review/review-changes?comparison=cmp_commit&file=file_a&view=tree",
-		inMemory([commit()]),
+		inMemory([commitWithHistory()]),
 	);
 	await reviews.open("review", "cmp_commit");
 	expect(selection.linkTo("review-changes", { comparisonId: "cmp_2" }).query).toEqual({
@@ -536,7 +538,7 @@ test.each([
 		const comment = { id: "comment_1", anchor: place, body: "Why?", at: "2026-01-05T10:00:00Z" };
 		const batch = { id: "p", ruleId: "r", ruleVersion: "1", comparisonId, manifestDigest: "d" };
 		const pattern = { ...batch, candidates: [], matches: [], exceptions: [] };
-		const preview = { pattern } as unknown as Parameters<typeof work.markGroup>[0];
+		const preview = { pattern, reviewed: [], unreviewed: [] };
 		expect(work.problem).toBeUndefined();
 
 		for (const write of [

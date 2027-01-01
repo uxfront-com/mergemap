@@ -1107,6 +1107,13 @@ export function groupHostCases<V extends { id: string }>(
 	});
 }
 
+const shownAs = (kind: "readable" | "unreadable", { comparison }: SnapshotManifest) => ({
+	kind,
+	comparisonId: comparison.id,
+	base: comparison.base,
+	head: comparison.head,
+});
+
 /**
  * Registers the cases for a host that keeps the comparisons a review had. Its `move` has to keep
  * the snapshot before.
@@ -1123,12 +1130,6 @@ export function historyHostCases<V extends { id: string }>(
 		const pushed = await pushedOn(review);
 		return { ...setup, first: review.manifest, pushed, caller };
 	};
-	const shownAs = (kind: "readable" | "unreadable", { comparison }: SnapshotManifest) => ({
-		kind,
-		comparisonId: comparison.id,
-		base: comparison.base,
-		head: comparison.head,
-	});
 	const earlier = "?comparison=cmp_1";
 	const since = "?since=cmp_1";
 

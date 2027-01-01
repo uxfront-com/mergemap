@@ -148,15 +148,17 @@ test("C5 everything waits while the remote can't be reached", async () => {
 	expect((await store.pending.list()).actions).toHaveLength(1);
 });
 
+/** The branch a pin gives when the service answers this for it. */
+const targetNamed = async (targetBranch: unknown) => {
+	const hosted = await standIn({ readPull: () => ({ ...examplePull, targetBranch }) });
+	return (await pinPullRequest(connectTo(hosted), pull)).targetBranch;
+};
+
 test("the branch that a pull request merges into is read as text from outside", async () => {
-	const named = async (targetBranch: unknown) => {
-		const hosted = await standIn({ readPull: () => ({ ...examplePull, targetBranch }) });
-		return (await pinPullRequest(connectTo(hosted), pull)).targetBranch;
-	};
-	expect(await named("release/2.x")).toBe("release/2.x");
-	expect(await named("вітка/日本")).toBe("вітка/日本");
-	expect(await named("\u001b[2Jma\r\nin\u202e\u200b\u0000")).toBe("[2Jmain");
-	expect(await named("x".repeat(255))).toBe("x".repeat(255));
+	expect(await targetNamed("release/2.x")).toBe("release/2.x");
+	expect(await targetNamed("вітка/日本")).toBe("вітка/日本");
+	expect(await targetNamed("\u001b[2Jma\r\nin\u202e\u200b\u0000")).toBe("[2Jmain");
+	expect(await targetNamed("x".repeat(255))).toBe("x".repeat(255));
 	for (const unusable of [
 		undefined,
 		null,
@@ -169,7 +171,7 @@ test("the branch that a pull request merges into is read as text from outside", 
 		"main\u2028Base",
 		"x".repeat(256),
 	]) {
-		expect(await named(unusable)).toBeUndefined();
+		expect(await targetNamed(unusable)).toBeUndefined();
 	}
 });
 

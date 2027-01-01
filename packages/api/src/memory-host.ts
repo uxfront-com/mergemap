@@ -59,6 +59,8 @@ const sideOf = (file: FileChange, side: "old" | "new") => {
 	return blob === null || mode === null ? undefined : { blob, mode };
 };
 
+const pathOf = ({ newPath, oldPath }: FileChange) => newPath ?? oldPath ?? "";
+
 /**
  * The files that differ between the heads of two comparisons with one base, without renames. A
  * head has a file that its comparison doesn't list as the base has it, which the other one says.
@@ -67,7 +69,6 @@ async function filesBetween(
 	before: SnapshotManifest,
 	after: SnapshotManifest,
 ): Promise<Array<FileChange>> {
-	const pathOf = ({ newPath, oldPath }: FileChange) => newPath ?? oldPath ?? "";
 	const [old, now] = [before, after].map(
 		({ files }) => new Map(files.map((file) => [pathOf(file), file])),
 	);
