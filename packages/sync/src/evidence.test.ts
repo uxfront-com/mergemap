@@ -131,7 +131,7 @@ test("C13: the findings read back from the service open the lines they open here
 	]);
 	const hosted = await standIn({ readPull });
 
-	const { items } = await syncTo(hosted, store, manifest, { behaviorChanges, evidence });
+	const { items } = await syncTo(hosted, store, manifest, { behaviorChanges, evidence, patterns: [] });
 
 	expect(summaryOf(items)).toEqual([`${manifest.snapshotId} synced`]);
 	expect(withheldIn(items[0]?.withheld)).toEqual([]);
@@ -166,7 +166,7 @@ describe("C14: what leaves of a review with links and findings", () => {
 		const hosted = await standIn({ policy, readPull });
 		await act(store, manifest, resolve(evidence[0]?.id ?? ""));
 
-		const { items } = await syncTo(hosted, store, manifest, { behaviorChanges, evidence });
+		const { items } = await syncTo(hosted, store, manifest, { behaviorChanges, evidence, patterns: [] });
 
 		const everything = JSON.stringify(hosted.requests);
 		for (const kept of [
@@ -295,7 +295,7 @@ const readFrom = async (hosted: StandIn, manifest: SnapshotManifest, evidence: A
 		pinned: await pinPullRequest(service, pull),
 		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence, patterns: [] },
 		after: 0,
 	});
 };

@@ -1,6 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { Pattern, ReviewEvent } from "@mergemap/contracts";
+import type { ReviewEvent } from "@mergemap/contracts";
 import { isReplacedDecision } from "@mergemap/review";
 import type { PendingAction, PendingLog, ReviewStore } from "@mergemap/sqlite";
 import { isPinned, pendingItems, readBack, syncReview, SyncServiceError } from "@mergemap/sync";
@@ -75,8 +75,6 @@ export interface SyncLoopOptions {
 	pending: PendingLog;
 	/** Where what the reviewer did on the service is kept, and which snapshot the review is at. */
 	reviews: Pick<ReviewStore, "cursor" | "takeIn" | "snapshotId">;
-	/** The groups of the open review, for the marks of one that comes back. */
-	patterns: Array<Pattern>;
 	/** Every event of the review, in the order that counts, also the ones that left `pending`. */
 	events(): Promise<Array<ReviewEvent>>;
 	say(line: string): void;
@@ -121,7 +119,6 @@ export function syncLoop({
 	review,
 	pending,
 	reviews,
-	patterns,
 	events,
 	say,
 	report,
@@ -200,7 +197,7 @@ export function syncLoop({
 	 * and an event on another comparison waits for the run that opens it.
 	 */
 	async function takeBack(on: Pinned): Promise<void> {
-		const { reviewId, manifest } = review;
+		const { reviewId, manifest, patterns } = review;
 		const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
 		const read = (after: number) =>
 			readBack({ service, pinned: on, localPolicy, accountId, review, after });

@@ -2,9 +2,9 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
-import type { Pattern, SnapshotManifest } from "@mergemap/contracts";
+import type { Pattern, PatternSearch, SnapshotManifest } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
-import type { PatternSearch, SavedGroups } from "@mergemap/sqlite";
+import type { SavedGroups } from "@mergemap/sqlite";
 
 /** How many files have their two texts read in one go. */
 const FILES_AT_ONCE = 100;
@@ -62,6 +62,15 @@ export const searchNotices: Record<PatternSearch, string | undefined> = {
 	"out-of-time": "Looking for repeated edits took too long, so none are listed.",
 	failed: "Repeated edits couldn't be looked for.",
 };
+
+/**
+ * A saved manifest as it's served and sent, which says how the search for its groups ended. The saved
+ * one and its ID stay as they are, and one from before its groups were saved doesn't say.
+ */
+export const withSearch = (
+	manifest: SnapshotManifest,
+	patternSearch: PatternSearch | undefined,
+): SnapshotManifest => (patternSearch === undefined ? manifest : { ...manifest, patternSearch });
 
 /** The text of every complete file's two sides, or nothing when it's too much to search. */
 async function textsOf(

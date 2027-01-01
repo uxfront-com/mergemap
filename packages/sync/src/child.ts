@@ -18,6 +18,7 @@ export async function syncOnce(directory: string, origin: string): Promise<void>
 			manifest: await exampleManifest(),
 			behaviorChanges: [],
 			evidence: [],
+			patterns: [],
 		},
 		pending: store.pending,
 	});

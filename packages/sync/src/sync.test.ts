@@ -912,6 +912,7 @@ test("a preview gives what a sync goes by, and asks the service nothing", async 
 		manifest,
 		behaviorChanges: [behaviorOn(manifest, { proposedText: "return total" })],
 		evidence: [],
+		patterns: [],
 	};
 	const before = hosted.requests.length;
 	for (const localPolicy of [strict, "full-analysis"]) {

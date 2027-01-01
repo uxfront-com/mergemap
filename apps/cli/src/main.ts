@@ -20,7 +20,7 @@ import { findKeychain } from "./keychain";
 import { localHost } from "./local-host";
 import { readCommand } from "./options";
 import type { Options } from "./options";
-import { patternsIn, searchNotices } from "./patterns";
+import { patternsIn, searchNotices, withSearch } from "./patterns";
 import { chooseComparison, describeReview, shortCommit } from "./revisions";
 import type { ChosenComparison } from "./revisions";
 import { serve } from "./server";
@@ -98,11 +98,12 @@ const leftOutNotice = (count: number): string =>
 		count === 1 ? "link" : "links"
 	} between unchanged files that ${count === 1 ? "isn't" : "aren't"} in the review.`;
 
-/** The snapshot with its groups, and with what the reviewer has to know when there are none. */
+/** The snapshot with its groups and how the search for them ended, and with what the reviewer has to know when there are none. */
 function withGroups(
-	opening: Omit<Opening, "patterns">,
+	found: Omit<Opening, "patterns">,
 	{ search, patterns = [] }: Partial<SavedGroups> = {},
 ): Opening {
+	const opening = { ...found, manifest: withSearch(found.manifest, search) };
 	const notice = search && searchNotices[search];
 	if (notice === undefined) {
 		return { ...opening, patterns };

@@ -138,7 +138,7 @@ test("C5 everything waits while the remote can't be reached", async () => {
 		pinned: undefined,
 		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence: [] },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence: [], patterns: [] },
 		pending: store.pending,
 	});
 

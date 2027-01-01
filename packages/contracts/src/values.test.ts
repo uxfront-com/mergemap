@@ -165,6 +165,7 @@ const cases: Array<Case> = [
 	["snapshot-manifest", "edges.0.anchors", [{}]],
 	["snapshot-manifest", "coverage", [{}]],
 	["snapshot-manifest", "evidenceIds", [""]],
+	["snapshot-manifest", "patternSearch", "stopped"],
 	["analyzer-message", "type", "hello"],
 	["analyzer-message", "fileId", ""],
 	["analyzer-message", "side", "both"],
@@ -484,6 +485,13 @@ const allowed: Array<
 		examples["snapshot-manifest"],
 		"ownership.head.source",
 		["codespace", "directories"],
+	],
+	[
+		"snapshot-manifest",
+		"snapshot-manifest",
+		examples["snapshot-manifest"],
+		"patternSearch",
+		["complete", "too-large", "out-of-time", "failed"],
 	],
 	[
 		"codespace",

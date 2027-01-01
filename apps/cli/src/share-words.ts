@@ -13,7 +13,7 @@ export const inLine = (text: string): string => text.replaceAll(/\s+/g, " ").tri
 export const staysHere = "The review stays on this machine.";
 
 const always =
-	"commit and blob IDs, file modes and statuses, counts of changed lines, and what the analysis covers";
+	"commit and blob IDs, file modes and statuses, counts of changed lines, which files share one edit, and how often, and what the analysis covers";
 const structure =
 	"file paths, the names of systems and subsystems, what each file imports and where, and descriptions of behavior with the findings on them";
 
@@ -135,6 +135,7 @@ const withheldFields = new Map<string, readonly [one: string, many: string]>([
 	["ownership.problem", ["problem with codespace.json", "problems with codespace.json"]],
 	["behaviorChange", ["description of behavior", "descriptions of behavior"]],
 	["evidence", ["finding", "findings"]],
+	["pattern", ["group of files with one edit", "groups of files with one edit"]],
 ]);
 const limitedAnalysis = ["reason for limited analysis", "reasons for limited analysis"] as const;
 
@@ -228,7 +229,8 @@ const reasons: Record<Reason, string> = {
 	"unusable-snapshot": "Mergemap can't read the analysis",
 	"unusable-id": "one of its IDs can't be sent",
 	"file-not-in-snapshot": "the review doesn't list its file",
-	"group-not-sendable": "the marks of a group can't be shared yet",
+	"groups-not-taken": "the service can't take the marks of a group yet",
+	"group-not-in-snapshot": "the group has changed, or the review doesn't list it any more",
 	"newer-snapshot":
 		"the pull request has moved on, or a newer Mergemap shared it. Run `mergemap` again, and update Mergemap if this repeats",
 	"incompatible-version":

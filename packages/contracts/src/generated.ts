@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "6.2.0";
+export const SCHEMA_VERSION = "6.3.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -64,6 +64,10 @@ export type ReviewAction =
 	| ResolveFindingAction
 	| ReopenFindingAction
 	| DecideAction;
+/**
+ * How the search for repeated edits ended. Only a complete one finds any, and a manifest without it doesn't say.
+ */
+export type PatternSearch = "complete" | "too-large" | "out-of-time" | "failed";
 
 /**
  * Each record `validate` can check, by name.
@@ -930,6 +934,7 @@ export interface SnapshotManifest {
 	edges: Array<DependencyEdge>;
 	coverage: Array<Coverage>;
 	evidenceIds: Array<string>;
+	patternSearch?: PatternSearch;
 }
 export interface System {
 	id: string;

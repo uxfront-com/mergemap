@@ -230,6 +230,9 @@ test("follow: C24 once the review moves on, an older run gives the later compari
 
 	const latest = await shown();
 	expect(latest).toMatchObject({ manifest: later, patterns: [group], marks: [] });
+	// It says how the search ended, which the saved manifest doesn't.
+	expect(latest.manifest.patternSearch).toBe("complete");
+	expect(await store.snapshots.manifest(later.snapshotId)).toEqual(later);
 	expect(latest.decision).toBeUndefined();
 	expect(latest.history?.comparisons.map(({ comparisonId }) => comparisonId)).toEqual([
 		own.comparison.id,
