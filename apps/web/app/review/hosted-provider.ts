@@ -145,6 +145,10 @@ async function withAction(
 			await unmarkFile({ ...by, comparisonId, fileId: action.fileId }, store);
 			return { marks: store.marks(scope), notes };
 		}
+		case "mark-group":
+		case "undo-group":
+			// `marksGroups` is off here, so no page makes one. Its marks are the service's to tell.
+			return { marks, notes };
 		case "add-comment": {
 			const comment = { id: action.commentId, anchor: action.anchor, body: action.body, at };
 			known.set(comment.id, comment);

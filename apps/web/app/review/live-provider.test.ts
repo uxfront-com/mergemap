@@ -368,7 +368,7 @@ test("C14: a server that stopped before the page opened says so", async () => {
 
 test("C14: a local review takes no group, and no finding it doesn't have", async () => {
 	const { review, work } = await pageOn(await madeUpCommand());
-	await expect(work.undoGroup(review, "batch")).rejects.toThrow("no pattern");
+	await expect(work.undoGroup(review, "batch")).rejects.toThrow("at once yet");
 	await expect(work.setResolved(review, "ev", true)).rejects.toThrow("no finding");
 	expect((await work.read(review)).notes.resolvedFindings).toEqual([]);
 	await expect(work.read(review, "cmp_2")).rejects.toBeInstanceOf(NotFoundError);

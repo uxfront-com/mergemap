@@ -594,7 +594,9 @@ test("C10: Plan, Patterns and Tree keep the open file, and Plan says why each st
 			"true",
 		);
 		if (view === "Patterns") {
-			await navigator(page).getByRole("button", { name: "add-guide-link" }).click();
+			await navigator(page)
+				.getByRole("button", { name: /^Add “ *guide:/ })
+				.click();
 		}
 		await expect(current).toHaveCount(1);
 		await expect(current).toHaveAttribute("data-file", "file_output_001");
@@ -840,9 +842,12 @@ test("C13: the last file is marked too, and then the decision leads", async ({ p
 	await expect(button(page, "Open the first unreviewed file")).toHaveCount(0);
 });
 
-const pattern = (id: string): Pattern => read(`scale/patterns/pattern/${id}.json`);
-const group = (page: Page, id: string) =>
-	navigator(page).locator(`[data-pattern="cmp_patterns/${id}"]`);
+const patternOf = (ruleId: string): Pattern => read(`scale/patterns/pattern/${ruleId}.json`);
+/** The files that each gain a link to a guide. */
+const guideLinks = patternOf("insert-lines");
+/** The files whose links to the index each change, and two that change more than that. */
+const indexLinks = patternOf("replace-text");
+const group = (page: Page, { id }: Pattern) => navigator(page).locator(`[data-pattern="${id}"]`);
 const dialog = (page: Page) => page.getByRole("dialog");
 /** What the preview says, by its label. */
 const preview = (page: Page) =>
@@ -858,11 +863,13 @@ const preview = (page: Page) =>
 		);
 
 test("C14: the preview says exactly what's marked, whatever a filter shows", async ({ page }) => {
-	await open(page, `${patterns}?view=patterns&pattern=cmp_patterns/add-guide-link`);
+	await open(page, `${patterns}?view=patterns&pattern=${guideLinks.id}`);
 	await search(page).fill("case-001");
-	await expect(group(page, "add-guide-link").locator("[data-file]")).toHaveCount(1);
+	await expect(group(page, guideLinks).locator("[data-file]")).toHaveCount(1);
 	await button(page, "Review as a group: 130 files").click();
-	await expect(dialog(page)).toContainText("add-guide-link, version 1");
+	await expect(dialog(page)).toContainText(
+		"breaks this rule”. Each of these files changes only by the rule insert-lines, version 1.",
+	);
 	expect(await preview(page)).toEqual({
 		"In the group": "131 files",
 		"Already reviewed": "1 file",
@@ -870,20 +877,20 @@ test("C14: the preview says exactly what's marked, whatever a filter shows", asy
 		"Not in the group": "0 files",
 	});
 	await expect(dialog(page)).toContainText("The search and filters don't change what's marked.");
-	const { matches } = pattern("add-guide-link");
+	const { matches } = guideLinks;
 	await expect(dialog(page).locator("details li")).toHaveCount(matches.length);
 	await expectProgress(page, 1, 340);
 	await button(page, "Cancel").click();
 	await expectProgress(page, 1, 340);
 
 	await search(page).fill("");
-	await group(page, "rewrite-index-link").getByRole("button").first().click();
+	await group(page, indexLinks).getByRole("button").first().click();
 	await button(page, "Review as a group: 33 files").click();
 	expect(await preview(page)).toMatchObject({
 		"In the group": "33 files",
 		"Not in the group": "2 files",
 	});
-	const { exceptions } = pattern("rewrite-index-link");
+	const { exceptions } = indexLinks;
 	expect(exceptions).toHaveLength(2);
 	for (const [index, { reason }] of exceptions.entries()) {
 		await expect(dialog(page).locator(".group-exceptions li").nth(index)).toContainText(reason);
@@ -891,33 +898,31 @@ test("C14: the preview says exactly what's marked, whatever a filter shows", asy
 	await button(page, "Mark 33 files as reviewed").click();
 	await expectProgress(page, 34, 340);
 	for (const { fileId } of exceptions) {
-		await group(page, "rewrite-index-link").locator(`[data-file=${fileId}]`).click();
+		await group(page, indexLinks).locator(`[data-file=${fileId}]`).click();
 		await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "false");
 	}
 });
 
 test("C15: undo leaves the mark made by hand, also after a reload", async ({ page }) => {
-	await open(page, `${patterns}?view=patterns&pattern=cmp_patterns/add-guide-link`);
+	await open(page, `${patterns}?view=patterns&pattern=${guideLinks.id}`);
 	await expect(button(page, /^Undo/)).toHaveCount(0);
 	await button(page, "Review as a group: 130 files").click();
 	await button(page, "Mark 130 files as reviewed").click();
 	await expect(dialog(page)).toHaveCount(0);
 	await expectProgress(page, 131, 340);
-	await expect(group(page, "add-guide-link")).toContainText(
-		"Every file of this group is reviewed.",
-	);
+	await expect(group(page, guideLinks)).toContainText("Every file of this group is reviewed.");
 	await page.reload();
 	await expectProgress(page, 131, 340);
 
 	// One mark taken off by hand is no longer the batch's to undo.
-	await group(page, "add-guide-link").locator("summary").click();
-	await group(page, "add-guide-link").locator("[data-file=file_output_001]").click();
+	await group(page, guideLinks).locator("summary").click();
+	await group(page, guideLinks).locator("[data-file=file_output_001]").click();
 	await button(page, "Reviewed").click();
 	await expectProgress(page, 130, 340);
 	await button(page, "Undo 129 marks").click();
 	await expectProgress(page, 1, 340);
 	await expect(button(page, /^Undo/)).toHaveCount(0);
-	await group(page, "add-guide-link").locator("[data-file=file_output_042]").click();
+	await group(page, guideLinks).locator("[data-file=file_output_042]").click();
 	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -934,7 +939,7 @@ const inStore = (page: Page, store: string, change: string) =>
 test("C15: a group that changed while it was shown marks nothing, and is shown again", async ({
 	page,
 }) => {
-	await open(page, `${patterns}?view=patterns&pattern=cmp_patterns/rewrite-index-link`);
+	await open(page, `${patterns}?view=patterns&pattern=${indexLinks.id}`);
 	await button(page, "Review as a group: 33 files").click();
 	await inStore(
 		page,
@@ -963,8 +968,8 @@ test("C15: a group with a file whose change isn't all here has no button that ma
 			'$1"partial"',
 		),
 	);
-	await open(page, `${patterns}?view=patterns&pattern=cmp_patterns/add-guide-link`);
-	await expect(group(page, "add-guide-link")).toContainText("This group can't be marked at once");
+	await open(page, `${patterns}?view=patterns&pattern=${guideLinks.id}`);
+	await expect(group(page, guideLinks)).toContainText("This group can't be marked at once");
 	await expect(button(page, /^Review as a group/)).toHaveCount(0);
 });
 
