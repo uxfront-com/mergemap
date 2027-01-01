@@ -35,6 +35,9 @@ const textOn = (fileId: string, proposedText: string, kind: "file" | "subsystem"
 		anchors: [],
 	}) satisfies BehaviorChange;
 
+/** A file has one ID on every comparison here, as on a reviewer's machine. */
+const latestFileId = ({ fileId }: { fileId: string }): string => fileId;
+
 /** One comparison of the review, with a group of all its files when it's given a digit for one. */
 function contentOf(
 	id: string,
@@ -122,7 +125,6 @@ function reviewAt(first: CarriedContent) {
 			await undoBatch({ ...by, comparisonId: idOf(), batchId }, store);
 		},
 		async move(next: CarriedContent, { isReadable = true, versions = ruleVersions } = {}) {
-			const latestFileId = ({ fileId }: { fileId: string }) => fileId;
 			const carried = await carryMarks(
 				reviewer,
 				isReadable ? current : undefined,
@@ -493,7 +495,7 @@ test("an unmark that another comparison got while the review was past it counts 
 	const about = {
 		marks: review.all(),
 		events: [...review.events, late],
-		latestFileId: ({ fileId }: { fileId: string }) => fileId,
+		latestFileId,
 	};
 	const third = contentOf("cmp_3", [a, b]);
 	expect(await carryMarks(reviewer, after, third, about, ruleVersions)).toEqual({

@@ -478,14 +478,14 @@ test("the changes since a comparison claim no finding, and no description that c
 
 test("carry: C13 a run's own comparison is readable among the earlier ones, with its snapshot gone", async () => {
 	const { base, first, second, store, reported, run } = await pushedTwice();
-	let ownId: string | undefined;
+	const gone = new Set<string>();
 	const snapshots = {
 		...store.snapshots,
 		manifest: async (snapshotId: string) =>
-			snapshotId === ownId ? undefined : store.snapshots.manifest(snapshotId),
+			gone.has(snapshotId) ? undefined : store.snapshots.manifest(snapshotId),
 	};
 	const own = await run(base, first, {}, { snapshots });
-	ownId = own.manifest.snapshotId;
+	gone.add(own.manifest.snapshotId);
 	const next = await run(base, second);
 
 	const shown = await own.open();

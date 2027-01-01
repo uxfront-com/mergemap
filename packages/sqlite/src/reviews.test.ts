@@ -611,7 +611,10 @@ test("carry: a move whose marks fail doesn't happen", async () => {
 	const moveWith = (carry: MarkCarrier["carry"]) =>
 		store.reviews.setSnapshotId(reviewId, "snap_2", two, { reviewerId: actorId, carry });
 
-	await expect(moveWith(async () => Promise.reject(failure))).rejects.toBe(failure);
+	const fail = async () => {
+		throw failure;
+	};
+	await expect(moveWith(fail)).rejects.toBe(failure);
 	// The second one is on another comparison than the one the review moves to.
 	await expect(moveWith(async () => [carried, mark])).rejects.toMatchObject({
 		code: "invalid-record",

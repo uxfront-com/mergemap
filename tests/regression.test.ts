@@ -420,13 +420,14 @@ test("carry: C10 on the #46420 equivalent, no anchor on a deleted or moved line 
 		const lines = await headLines(provider, fileId);
 		for (const [index, line] of lines.entries()) {
 			const anchor = await anchorAt(provider, fileOf(files, fileId), index + 1);
-			const without = lines.toSpliced(index, 1);
+			const without = lines.filter((_, at) => at !== index);
 			// As far away as it can go, so no other line stands where it was.
 			const end = index < lines.length / 2 ? without.length : 0;
-			for (const [edited, place] of [
-				[without, undefined],
-				[without.toSpliced(end, 0, line), end + 1],
-			] as const) {
+			const moved = [...without.slice(0, end), line, ...without.slice(end)];
+			for (const { edited, place } of [
+				{ edited: without, place: undefined },
+				{ edited: moved, place: end + 1 },
+			]) {
 				const blob = { id: "d".repeat(40), lines: edited };
 				for (const resolved of [
 					await resolveAnchor(anchor, blob),

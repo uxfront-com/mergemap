@@ -34,8 +34,8 @@ export function reopenedFindings(
 		const supported = new Set(
 			before.flatMap((check) => (check.name === name ? check.evidenceIds : [])),
 		);
-		return resolved
-			.filter((evidenceId) => supported.has(evidenceId))
-			.map((evidenceId) => ({ evidenceId, check: name, ...results }));
+		return resolved.flatMap((evidenceId) =>
+			supported.has(evidenceId) ? [{ evidenceId, check: name, ...results }] : [],
+		);
 	});
 }
