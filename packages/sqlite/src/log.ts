@@ -256,7 +256,8 @@ export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
 
 /**
  * Removes every mark, event, draft and action, which snapshot and comparisons each review had, and
- * where to read on from on the service, or the next sign-in would skip what came before it. Their text stays on the disk until the file is scrubbed.
+ * where to read on from on the service, or the next sign-in would skip what came before it. Their
+ * text stays on the disk until the file is scrubbed.
  *
  * @throws StoreError `unsent-actions` when there are some and `discardUnsent` is false.
  */

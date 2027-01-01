@@ -51,7 +51,7 @@ export interface SyncLoop {
 	start(): void;
 	/** Something was submitted, so there is more to send. */
 	changed(): void;
-	/** Syncs now, and waits for the end of it. Nothing happens while an earlier sync is to be tried again. */
+	/** Syncs now, and waits for the end of it. While one is to be tried again, that try does it. */
 	syncNow(): Promise<void>;
 	state(): Promise<LocalSync>;
 	/** Waits a moment for the request under way, and says what is left for the next run. */
@@ -73,7 +73,7 @@ export interface SyncLoopOptions {
 	reviews: Pick<ReviewStore, "cursor" | "takeIn">;
 	/** The groups of the open review, for the marks of one that comes back. */
 	patterns: Array<Pattern>;
-	/** Every event of the review, in the order that counts, also the ones that were sent and left `pending`. */
+	/** Every event of the review, in the order that counts, also the ones that left `pending`. */
 	events(): Promise<Array<ReviewEvent>>;
 	say(line: string): void;
 	/** Takes an unexpected error. */

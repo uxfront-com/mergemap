@@ -110,7 +110,10 @@ export function localSync(asks: Asks, page: Watched) {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let syncTimer: ReturnType<typeof setTimeout> | undefined;
 
-	/** Reads the events after a sequence. They go after the earlier ones, and before what was saved meanwhile. */
+	/**
+	 * Reads the events after a sequence. They go after the earlier ones, and before what was saved
+	 * meanwhile.
+	 */
 	async function learn(reviewId: string, after: number): Promise<void> {
 		const { events, cursor } = await asks.events(reviewId, after);
 		cursors.set(reviewId, cursor);
