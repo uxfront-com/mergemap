@@ -143,19 +143,14 @@ export const canMarkGroups = (
 export const isSinceOpen = (review: Pick<Review, "history" | "manifest">): boolean =>
 	openedIn(review).since !== undefined;
 
-/** What to say where a place has no finding or no description change, or a review no group or route. */
+/** What to say where a place has no finding or no description change, or a review no group. */
 export const noneWords = (review: Pick<Review, "history" | "manifest">) => ({
 	...(isSinceOpen(review)
 		? {
 				findings: "Findings belong to the latest comparison.",
 				behavior: "Descriptions are compared in the latest comparison, and not here.",
-				routes: "These changes weren't analyzed, so they have no route.",
 			}
-		: {
-				findings: "No findings",
-				behavior: "No description change",
-				routes: "This review has no route.",
-			}),
+		: { findings: "No findings", behavior: "No description change" }),
 	// A host may not keep the groups of an earlier comparison, and then it gives none.
 	patterns: isReadOnly(review)
 		? "Repeated changes aren't known in this comparison. Look for them in the latest one."

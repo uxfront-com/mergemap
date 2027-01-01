@@ -262,7 +262,9 @@ const openTree = (page: Page): Promise<number> =>
 					requestAnimationFrame(resolve);
 				});
 			}
-		} while (document.querySelector("[role=treeitem]") === null);
+		} while (
+			document.querySelector('[role=tree][aria-label="Changed files"] [role=treeitem]') === null
+		);
 		return performance.now() - start;
 	});
 
@@ -283,7 +285,7 @@ test("heavy: Tree with 3,250 files", async ({ page }) => {
 	// The map's layout runs beside the page, and would be timed with it.
 	await expect(page.getByText("Drawing the map…")).toHaveCount(0, { timeout: 0 });
 	const time = await openTree(page);
-	const last = page.getByRole("treeitem").last();
+	const last = page.getByRole("tree", { name: "Changed files" }).getByRole("treeitem").last();
 	await expect(last).toHaveAttribute("aria-setsize", /./);
 	report("Tree with 3,250 files", time, heavyBudgets.tree, { unit: " ms" });
 });

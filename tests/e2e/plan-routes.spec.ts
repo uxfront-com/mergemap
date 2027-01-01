@@ -23,7 +23,8 @@ const unanalyzed =
 const navigator = (page: Page) => page.getByRole("navigation", { name: "Review navigator" });
 const route = (page: Page, id: string) => navigator(page).locator(`[data-route="${id}"]`);
 const question = (page: Page, id: string) => route(page, id).locator("h3 button");
-const rows = (page: Page) => navigator(page).locator("[data-file]");
+/** The steps that show. The files on no route are listed after them. */
+const rows = (page: Page) => navigator(page).locator("[data-route] [data-file]");
 const bar = (page: Page) => page.getByRole("group", { name: "Steps of the route" });
 const stop = (page: Page) => page.locator(".route-stop");
 const code = (page: Page) => page.getByRole("region", { name: "Code diff" });
@@ -332,24 +333,27 @@ test("plan: C12 a reload opens the same step, and Back the one before", async ({
 	await expectStep(page, 2, 11, "file_executor");
 });
 
-test("plan: C13 a review with no route says so, and leads to every changed file", async ({
-	page,
-}) => {
+/** The list of the changed files that no route has a step for. */
+const uncovered = (page: Page) =>
+	navigator(page).getByRole("tree", { name: "Files not on a route" }).locator("[data-file]");
+
+test("plan: C13 a review with no route says so, and lists every changed file", async ({ page }) => {
 	await serve(page);
 	await open(page, live);
-	await expect(navigator(page)).toContainText("This review has no route.");
+	await expect(navigator(page)).toContainText("This review has no route, so review all 3 files");
+	await expect(navigator(page).locator("[data-route]")).toHaveCount(0);
 	await expect(bar(page)).toHaveCount(0);
-	await button(navigator(page), "Open Tree").click();
-	await expect(navigator(page).getByRole("tree")).toBeVisible();
-	await expect(rows(page)).toHaveCount(3);
+	await expect(uncovered(page)).toHaveCount(3);
+	await uncovered(page).first().click();
+	await expect(code(page)).toBeVisible();
 });
 
-test("plan: C13 the files on no route are counted, and lead to Tree", async ({ page }) => {
+test("plan: C13 the files on no route come after the routes, every one of them", async ({
+	page,
+}) => {
 	await open(page, "/reviews/scale%2Fanchors/review-changes?view=plan");
 	await expect(navigator(page)).toContainText("2 routes");
-	await expect(navigator(page)).toContainText("9 files aren't on a route.");
-	await button(navigator(page), "Open Tree").click();
-	await expect(rows(page)).toHaveCount(17);
+	await expect(uncovered(page)).toHaveCount(9);
 });
 
 test("plan: a search leaves the routes that match, and says how many steps do", async ({

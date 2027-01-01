@@ -317,7 +317,6 @@ const isDone = computed(() => reviewed.value === files.length);
 					@select="open"
 					@group="show"
 					@undo="undo"
-					@tree="openTree"
 				/>
 			</div>
 			<!-- It takes the focus as a file opens, and its name says which. -->

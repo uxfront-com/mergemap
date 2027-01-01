@@ -324,6 +324,18 @@ test("comparisons: C3 no part of the changes since a review reads as if nothing 
 	await expect(page.locator(".findings")).toBeVisible();
 });
 
+test("comparisons: Plan of an earlier comparison lists its files, and asks for no review", async ({
+	page,
+}) => {
+	await moved(page);
+	await page.goto(`${changes}?comparison=cmp_1&view=plan`);
+	await expectOpen(page, "Earlier comparison", base, first);
+	await expect(page.locator(".navigator")).toContainText(
+		"No route is known in this comparison, so all 3 files are listed here, by owner.",
+	);
+	expect(await listed(page)).toHaveLength(3);
+});
+
 test("comparisons: C4 a reload keeps the open comparison, and Back returns to the one before", async ({
 	page,
 }) => {
