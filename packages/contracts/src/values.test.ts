@@ -227,7 +227,8 @@ const facts = {
 	producer,
 	declarations: [{ name: "schedule", kind: "function", span }],
 	references: [{ name: "./executor", kind: "import", span }],
-	edges: [{ edge, spans: [span] }],
+	edges: [{ edge, spans: [span], via: [{ fileId: "file_openapi", span }] }],
+	linksComplete: true,
 };
 const complete = { type: "complete", ...request, analyzers: [producer] };
 const incompatible = {
@@ -292,6 +293,10 @@ const otherCases: Array<
 	["facts message", "analyzer-message", facts, "edges", [{}]],
 	["facts message", "analyzer-message", facts, "edges", [edge ?? null]],
 	["facts message", "analyzer-message", facts, "edges.0.spans.0.start", -1],
+	["facts message", "analyzer-message", facts, "edges.0.via", [{}]],
+	["facts message", "analyzer-message", facts, "edges.0.via.0.fileId", ""],
+	["facts message", "analyzer-message", facts, "edges.0.via.0.span.end", -1],
+	["facts message", "analyzer-message", facts, "linksComplete", "yes"],
 	["complete message", "analyzer-message", complete, "analyzers", [{}]],
 	["diagnostic message", "analyzer-message", diagnostic, "type", "hello"],
 	["diagnostic message", "analyzer-message", diagnostic, "severity", "fatal"],

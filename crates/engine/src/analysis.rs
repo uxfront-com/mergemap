@@ -18,7 +18,7 @@ use mergemap_contracts::{
     CoverageScope, DependencyEdge, DependencyEdgeStatus, DependencyEdgeTarget, FileSide, FileSpan,
     Id, Producer, Reference, Side, SpannedEdge, Text,
 };
-use mergemap_frameworks::Reading as SpecificationReading;
+use mergemap_frameworks::can_be_specification;
 use mergemap_language_core::{
     AdapterError, CapabilityName, CapabilityReport, Diagnostic, Extraction, FileFacts, Place,
     ProjectFile, ProjectIndex, Resolution, ResolvedEdge, ResolvedTarget, SourceFile,
@@ -28,7 +28,7 @@ use crate::{
     ENGINE_ID,
     cache::{Cache, Extracted, Key},
     facts::{self, FactsLine, json_length},
-    http::{self, HttpLinks, HttpResults, Specifications},
+    http::{self, HttpLinks, HttpResults, SpecificationRead, Specifications, read_specification},
     index::{Indexes, MatchingIndexes},
     registry::{Registered, Registry},
     request::{Content, SentFile, SentIndex},
@@ -49,6 +49,11 @@ const LOST_EDGE: &str = "A dependency of this file is too long to report.";
 /// a parser takes, so files read side by side need no more memory than that one does.
 const BATCH: usize = 2 * 1024 * 1024;
 
+/// The same for the texts that only the reader of API specifications takes. It's the size of the
+/// largest file, since that reader needs little more memory than the text, and a repository often has
+/// several large ones side by side.
+const SPECIFICATION_BATCH: usize = 10 * 1024 * 1024;
+
 /// The most files to read at once. The rest of the machine is for whoever else uses it.
 const MOST_THREADS: usize = 4;
 
@@ -57,6 +62,7 @@ pub(crate) struct Analysis<'r> {
     registry: &'r Registry,
     waiting: Vec<SentFile>,
     waiting_bytes: usize,
+    waiting_specification_bytes: usize,
     files: Vec<AnalyzedFile<'r>>,
     cache: Cache<'r>,
     indexes: Indexes,
@@ -74,16 +80,23 @@ pub(crate) struct AnalyzedFile<'r> {
     /// The links of the indexes that read the file, or nothing when none did.
     indexed: Option<Vec<SpannedEdge>>,
     /// What its text is as an API specification, or nothing when it has none or can't be one.
-    pub specification: Option<Arc<SpecificationReading>>,
+    pub specification: Option<SpecificationRead>,
     http: HttpResults,
     diagnostics: Vec<(&'r Producer, Diagnostic)>,
 }
 
-/// A text for one adapter to read, and the place for what it gives.
-struct Job<'a> {
-    adapter: &'a Registered,
-    source: SourceFile<'a>,
-    place: Extracted,
+/// A text for one adapter to read, or for the reader of API specifications, and the place for what it
+/// gives.
+enum Job<'a> {
+    Adapter {
+        adapter: &'a Registered,
+        source: SourceFile<'a>,
+        place: Extracted,
+    },
+    Specification {
+        text: &'a str,
+        place: SpecificationRead,
+    },
 }
 
 /// One adapter's results for one file.
@@ -117,6 +130,7 @@ impl<'r> Analysis<'r> {
             registry,
             waiting: Vec::new(),
             waiting_bytes: 0,
+            waiting_specification_bytes: 0,
             files: Vec::new(),
             cache: Cache::default(),
             indexes,
@@ -136,10 +150,21 @@ impl<'r> Analysis<'r> {
             Content::Text(text) => text.len(),
             _ => 0,
         };
-        if self.waiting_bytes + bytes > BATCH {
+        let mut adapters = self.registry.adapters().iter();
+        let is_parsed = adapters.any(|adapter| adapter.kind_of(&file.path).is_some());
+        let (waits, limit) = if can_be_specification(&file.path) && !is_parsed {
+            (self.waiting_specification_bytes, SPECIFICATION_BATCH)
+        } else {
+            (self.waiting_bytes, BATCH)
+        };
+        if waits + bytes > limit {
             self.extract_waiting();
         }
-        self.waiting_bytes += bytes;
+        if limit == BATCH {
+            self.waiting_bytes += bytes;
+        } else {
+            self.waiting_specification_bytes += bytes;
+        }
         self.waiting.push(file);
     }
 
@@ -147,6 +172,7 @@ impl<'r> Analysis<'r> {
     fn extract_waiting(&mut self) {
         let waiting = mem::take(&mut self.waiting);
         self.waiting_bytes = 0;
+        self.waiting_specification_bytes = 0;
         let mut jobs = Vec::new();
         for file in &waiting {
             let mut analyzed = AnalyzedFile {
@@ -161,11 +187,17 @@ impl<'r> Analysis<'r> {
                 },
                 readings: Vec::new(),
                 indexed: None,
-                specification: self.specifications.read(file),
+                specification: self.specifications.place(file),
                 http: HttpResults::default(),
                 diagnostics: Vec::new(),
             };
             if let Content::Text(text) = &file.content {
+                if let Some(place) = &analyzed.specification {
+                    jobs.push(Job::Specification {
+                        text,
+                        place: Arc::clone(place),
+                    });
+                }
                 for adapter in self.registry.adapters() {
                     if let Some(kind) = adapter.kind_of(&file.path) {
                         let place = self.cache.place(Key {
@@ -173,7 +205,7 @@ impl<'r> Analysis<'r> {
                             kind,
                             producer: &adapter.producer,
                         });
-                        jobs.push(Job {
+                        jobs.push(Job::Adapter {
                             adapter,
                             source: SourceFile { kind, text },
                             place: Extracted::clone(&place),
@@ -674,7 +706,18 @@ fn run(jobs: &[Job<'_>]) {
     let next = AtomicUsize::new(0);
     let work = || {
         while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            job.place.get_or_init(|| extract(job.adapter, &job.source));
+            match job {
+                Job::Adapter {
+                    adapter,
+                    source,
+                    place,
+                } => {
+                    place.get_or_init(|| extract(adapter, source));
+                }
+                Job::Specification { text, place } => {
+                    place.get_or_init(|| read_specification(text));
+                }
+            }
         }
     };
     let threads = thread::available_parallelism().map_or(1, NonZero::get);

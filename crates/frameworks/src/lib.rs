@@ -614,17 +614,18 @@ impl<'a> Side<'a> {
         if !self.files[file].is_read() || client.has_others {
             return false;
         }
-        // A handler that the other side couldn't read may answer the call there too.
-        let is_unread_there = |target: &Target| match target {
+        // The handler that answers a call here may still do so on the other side, and only look as if
+        // it's gone.
+        let client_there = there.position_of.get(self.files[file].id);
+        let is_lost_there = |target: &Target| match target {
             Target::File(id) | Target::Candidate(id) => {
-                let handler = there.position_of.get(id);
-                handler.is_some_and(|at| !there.files[*at].is_read())
+                client_there.is_some_and(|client| there.has_lost_handler(*client, id))
             }
-            Target::Unanswered(_) => false,
+            Target::Unanswered(_) => true,
         };
         let linked: HashSet<usize> = ours
             .iter()
-            .filter(|it| !is_unread_there(&it.target))
+            .filter(|it| is_lost_there(&it.target))
             .map(|it| it.reference)
             .collect();
         client.calls.iter().all(|call| {

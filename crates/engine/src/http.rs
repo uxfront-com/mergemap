@@ -3,7 +3,10 @@
 //! The detector comes after the adapters and adds to what they found. So whatever goes wrong in it
 //! costs its own links, and nothing else.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use mergemap_contracts::{
     AnalyzerMessageSeverity, Capability, DependencyEdgeKind, FileSpan, Id, ObjectId, Producer,
@@ -25,12 +28,16 @@ pub(crate) const PRODUCER_ID: &str = "http";
 /// Said of each file that the detector would have said something of.
 const FAILED: &str = "The HTTP detector failed.";
 
+/// What a text is as a specification, or the place where that will be. No text should make the reader
+/// fail.
+pub(crate) type SpecificationRead = Arc<OnceLock<Result<Reading, AdapterError>>>;
+
 /// The specifications of a request, each text read once, while its files still come.
 #[derive(Default)]
-pub(crate) struct Specifications {
-    read: HashMap<ObjectId, Arc<Reading>>,
-    /// Why one couldn't be read at all, which no text should manage.
-    failure: Option<AdapterError>,
+pub(crate) struct Specifications(HashMap<ObjectId, SpecificationRead>);
+
+pub(crate) fn read_specification(text: &str) -> Result<Reading, AdapterError> {
+    guarded(|| Ok(Reading::of(text)))
 }
 
 /// What the detector found in one file.
@@ -54,40 +61,23 @@ pub(crate) fn producer() -> Producer {
 }
 
 impl Specifications {
-    /// What a file's text is as a specification, or nothing for one that can't be one. It has to come
-    /// before that text is let go.
-    pub fn read(&mut self, file: &SentFile) -> Option<Arc<Reading>> {
-        let Content::Text(text) = &file.content else {
-            return None;
-        };
-        if !can_be_specification(&file.path) {
-            return None;
-        }
-        if let Some(reading) = self.read.get(&file.blob) {
-            return Some(Arc::clone(reading));
-        }
-        match guarded(|| Ok(Reading::of(text))) {
-            Ok(reading) => {
-                let reading = Arc::new(reading);
-                self.read.insert(file.blob.clone(), Arc::clone(&reading));
-                Some(reading)
-            }
-            Err(error) => {
-                self.failure = Some(error);
-                None
-            }
-        }
+    /// The place for what a file's text is, or nothing for one that can't be a specification.
+    pub fn place(&mut self, file: &SentFile) -> Option<SpecificationRead> {
+        let has_text = matches!(file.content, Content::Text(_));
+        (has_text && can_be_specification(&file.path))
+            .then(|| Arc::clone(self.0.entry(file.blob.clone()).or_default()))
     }
 
     /// Runs the detector over both sides, the old one first. It gives each side's results in the order
     /// of its files, and a message when it failed.
     pub fn link(
-        &mut self,
+        &self,
         producer: &Producer,
         sides: [&[&AnalyzedFile<'_>]; 2],
     ) -> ([Vec<HttpResults>; 2], Option<Diagnostic>) {
-        let found = match self.failure.take() {
-            Some(error) => Err(error),
+        let mut read = self.0.values().filter_map(|it| it.get());
+        let found = match read.find_map(|it| it.as_ref().err()) {
+            Some(error) => Err(refused(&error.message)),
             None => guarded(|| {
                 let [old, new] = sides.map(|side| side.iter().map(|it| it.for_http()).collect());
                 let (old, new): (Vec<_>, Vec<_>) = (old, new);
@@ -172,13 +162,16 @@ impl AnalyzedFile<'_> {
                     .filter(|it| it.capability == CapabilityName::Syntax);
                 syntax.all(|it| it.status == Capability::Available)
             }),
-            reading: self.specification.as_deref(),
+            reading: self.reading(),
         }
     }
 
+    fn reading(&self) -> Option<&Reading> {
+        self.specification.as_ref()?.get()?.as_ref().ok()
+    }
+
     fn concerns_http(&self) -> bool {
-        let is_specification = self.specification.as_ref();
-        self.facts_with_calls().is_some()
-            || is_specification.is_some_and(|it| it.is_specification())
+        let is_specification = self.reading().is_some_and(Reading::is_specification);
+        self.facts_with_calls().is_some() || is_specification
     }
 }

@@ -505,9 +505,13 @@ fn left_out_as_something_could_not_be_read() {
 }
 
 #[test]
-fn left_out_as_the_handler_could_not_be_read() {
+fn left_out_as_the_handler_says_less_than_before() {
     let with = [CLIENT, SPECIFICATION, HANDLER];
-    for text in [None, Some("def (:\n")] {
+    let moved = HANDLER
+        .1
+        .unwrap()
+        .replace("'/jobs/{job_id}/cancel'", "PATH");
+    for text in [None, Some("def (:\n"), Some(&moved)] {
         let without = [CLIENT, SPECIFICATION, ("app.py", text)];
         for (old, new, at) in [(&with, &without, 1), (&without, &with, 0)] {
             let seen = compare(old, new);
