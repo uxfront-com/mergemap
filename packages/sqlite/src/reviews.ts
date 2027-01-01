@@ -259,17 +259,22 @@ function forgetPlaces(
 	}
 }
 
+/** What giving events their place found. */
+interface PlacedEvents {
+	/** The sequence here of the last one. Unset when none is on this review. */
+	last: number | undefined;
+	/** The events that weren't here. */
+	added: Array<ReviewEvent>;
+}
+
 /**
  * Gives each event its place in the service's order, and adds the ones that aren't here yet.
- *
- * @returns The sequence here of the last one, or nothing when none is on this review, and the events
- * that weren't here.
  */
 function placeEvents(
 	database: Database,
 	reviewId: string,
 	events: Array<ReviewEvent>,
-): { last?: number; added: Array<ReviewEvent> } {
+): PlacedEvents {
 	const find = database.prepare(
 		"SELECT review_id, sequence FROM events WHERE actor_id = ? AND operation_id = ?",
 	);
@@ -294,6 +299,36 @@ function placeEvents(
 		// An operation of another local review of the same pull request stays there.
 	}
 	return { last, added };
+}
+
+/** Adds an unmark for each mark that was taken off while its mark or its unmark wasn't sent. */
+function sendUnmarks(
+	database: Database,
+	snapshotId: string,
+	written: Array<ReviewMark>,
+	newOperationId: () => string,
+): void {
+	for (const { reviewId, comparisonId, fileId, operationId, history } of written) {
+		const entry = history.at(-1);
+		if (entry?.kind !== "unmarked") {
+			continue;
+		}
+		const { actorId, at } = entry;
+		const isUnsent = [operationId, entry.operationId].some((id) =>
+			isPending(database, { actorId, operationId: id }),
+		);
+		if (isUnsent) {
+			appendEvent(database, reviewId, {
+				operationId: newOperationId(),
+				snapshotId,
+				action: { kind: "unmark-file", fileId },
+				actorId,
+				reviewId,
+				comparisonId,
+				at,
+			});
+		}
+	}
 }
 
 /** The reviews kept in an open `log.sqlite`. */
@@ -342,35 +377,6 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 			marks: marksOf(database, reviewId, reviewerId),
 			events: inServiceOrder(eventsIn(database, reviewId)),
 		};
-	};
-	/** Adds an unmark for each mark that was taken off while its mark or its unmark wasn't sent. */
-	const sendUnmarks = (
-		database: Database,
-		snapshotId: string,
-		written: Array<ReviewMark>,
-		newOperationId: () => string,
-	): void => {
-		for (const { reviewId, comparisonId, fileId, operationId, history } of written) {
-			const entry = history.at(-1);
-			if (entry?.kind !== "unmarked") {
-				continue;
-			}
-			const { actorId, at } = entry;
-			const isUnsent = [operationId, entry.operationId].some((id) =>
-				isPending(database, { actorId, operationId: id }),
-			);
-			if (isUnsent) {
-				appendEvent(database, reviewId, {
-					operationId: newOperationId(),
-					snapshotId,
-					action: { kind: "unmark-file", fileId },
-					actorId,
-					reviewId,
-					comparisonId,
-					at,
-				});
-			}
-		}
 	};
 	return {
 		async snapshotId(reviewId) {

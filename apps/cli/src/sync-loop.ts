@@ -260,8 +260,7 @@ export function syncLoop({
 		let taken = own.filter(isHere);
 		if (elsewhere.length > 0) {
 			areMarksDue = true;
-			const unmarks = await unmarksIn(on, elsewhere);
-			taken = [...taken, ...unmarks].sort((a, b) => a.sequence - b.sequence);
+			taken = [...taken, ...(await unmarksIn(on, elsewhere))];
 		}
 		const given = { serviceReviewId: on.reviewId, after, events: taken, cursor: answer.cursor };
 		const content = { files: manifest.files, patterns };

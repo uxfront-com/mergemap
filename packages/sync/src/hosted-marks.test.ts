@@ -1,4 +1,4 @@
-import type { ReviewAction } from "@mergemap/contracts";
+import type { ReviewAction, ReviewMark } from "@mergemap/contracts";
 import { behaviorAround, behaviorDigest, ruleDigest, ruleVersions } from "@mergemap/review";
 import { expect, test } from "vitest";
 
@@ -91,7 +91,7 @@ test("late: C8 the rule of a group keeps its digest, and an unknown digest reads
 				return response;
 			}
 			const shown = await response.json();
-			const marks = shown.marks.map((mark: object) => ({ ...mark, contextDigest: given }));
+			const marks = shown.marks.map((mark: ReviewMark) => ({ ...mark, contextDigest: given }));
 			return Response.json({ ...shown, marks });
 		};
 		expect(await read()).toMatchObject([{ contextDigest: here }]);
@@ -116,6 +116,20 @@ test("late: C8 an unmarked file, a withheld name and another comparison give no 
 	moved.hosted.move({ ...manifest, snapshotId: "snap_later", comparison });
 	expect(await moved.read()).toEqual([]);
 });
+
+test.each([{ reviewerId: "user_2" }, { comparisonId: "cmp_other" }])(
+	"late: C8 a mark with %j isn't the reviewer's own here",
+	async (fields) => {
+		const { hosted, there, read, act } = await sharedUnder();
+		await act("op_1", { kind: "mark-file", ...there });
+		hosted.after = async (_request, response) => {
+			const shown = await response.json();
+			const marks = shown.marks.map((mark: ReviewMark) => ({ ...mark, ...fields }));
+			return Response.json({ ...shown, marks });
+		};
+		expect(await read()).toEqual([]);
+	},
+);
 
 test.each([
 	["no marks", { marks: undefined }],

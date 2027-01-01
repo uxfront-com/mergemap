@@ -4,16 +4,15 @@ import { temporaryFolder } from "@mergemap/git/test-support";
 import { behaviorDigest, isActive, manifestDigest, notesOf } from "@mergemap/review";
 import { openStore } from "@mergemap/sqlite";
 import { pinPullRequest } from "@mergemap/sync";
+import type { ExampleTexts } from "@mergemap/sync/test-support";
 import {
 	act,
 	answer,
-	behaviorOn,
 	commentOn,
 	connectTo,
 	decide,
 	exampleManifest,
 	examplePull,
-	exampleTexts,
 	HOSTED_REVIEW,
 	LOCAL_REVIEW,
 	locationIn,
@@ -744,7 +743,7 @@ interface Commit {
 }
 
 /** The same change on a commit of its own, with a group of the first three files. */
-async function commitOf(digit: string, texts: Partial<typeof exampleTexts> = {}): Promise<Commit> {
+async function commitOf(digit: string, texts: Partial<ExampleTexts> = {}): Promise<Commit> {
 	const onCommit = { ...examplePull, head: digit.repeat(40) };
 	const example = await exampleManifest(texts, onCommit);
 	const files = example.files.map((file) => ({ ...file, coverage: "complete" as const }));
@@ -868,6 +867,11 @@ async function sharedReview() {
 		run,
 		markedThere,
 		pendingIds,
+		/** The pull request goes to a commit with no run here, where the service had a report. */
+		async push({ pull: pushed }: Commit) {
+			current = pushed;
+			await pin();
+		},
 		/** Acts on the hosted page, on the commit that it shows. */
 		async actThere(operationId: string, kind: "mark-file" | "unmark-file", name: Name) {
 			const { manifest } = await hosted.shown();
@@ -1100,6 +1104,18 @@ test("late: a mark made there on a return holds here after more work, over an ol
 	await run(a);
 	await there("op_there", "mark-file", "a");
 	await expectBoth(await run(b), ["a"]);
+});
+
+test("late: a mark made on an earlier commit while a run is open comes back to that run", async () => {
+	const { a, run, push, markedThere, actThere: there } = await sharedReview();
+	const b = await commitOf("b");
+	await run(a);
+	const second = await run(b);
+	await push(a);
+	await there("op_there", "mark-file", "a");
+	await push(b);
+	await second.sync();
+	expect([await second.marked(), await markedThere()]).toEqual([["a"], ["a"]]);
 });
 
 test("late: an unmark on a commit whose analysis is gone is found by its path, or left", async () => {
