@@ -61,11 +61,15 @@ pub(crate) fn producer() -> Producer {
 }
 
 impl Specifications {
-    /// The place for what a file's text is, or nothing for one that can't be a specification.
-    pub fn place(&mut self, file: &SentFile) -> Option<SpecificationRead> {
+    /// The place for what a file's text is, and whether it's new, or nothing for a file that can't be a
+    /// specification.
+    pub fn place(&mut self, file: &SentFile) -> Option<(SpecificationRead, bool)> {
         let has_text = matches!(file.content, Content::Text(_));
-        (has_text && can_be_specification(&file.path))
-            .then(|| Arc::clone(self.0.entry(file.blob.clone()).or_default()))
+        (has_text && can_be_specification(&file.path)).then(|| {
+            let is_new = !self.0.contains_key(&file.blob);
+            let place = self.0.entry(file.blob.clone()).or_default();
+            (Arc::clone(place), is_new)
+        })
     }
 
     /// Runs the detector over both sides, the old one first. It gives each side's results in the order

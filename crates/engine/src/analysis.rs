@@ -18,7 +18,6 @@ use mergemap_contracts::{
     CoverageScope, DependencyEdge, DependencyEdgeStatus, DependencyEdgeTarget, FileSide, FileSpan,
     Id, Producer, Reference, Side, SpannedEdge, Text,
 };
-use mergemap_frameworks::can_be_specification;
 use mergemap_language_core::{
     AdapterError, CapabilityName, CapabilityReport, Diagnostic, Extraction, FileFacts, Place,
     ProjectFile, ProjectIndex, Resolution, ResolvedEdge, ResolvedTarget, SourceFile,
@@ -49,9 +48,9 @@ const LOST_EDGE: &str = "A dependency of this file is too long to report.";
 /// a parser takes, so files read side by side need no more memory than that one does.
 const BATCH: usize = 2 * 1024 * 1024;
 
-/// The same for the texts that only the reader of API specifications takes. It's the size of the
-/// largest file, since that reader needs little more memory than the text, and a repository often has
-/// several large ones side by side.
+/// The same for the texts that may be API specifications, which wait apart so that no adapter waits for
+/// one. It's the size of the largest file, since their reader needs little more memory than the text,
+/// and a repository often has several large ones side by side.
 const SPECIFICATION_BATCH: usize = 10 * 1024 * 1024;
 
 /// The most files to read at once. The rest of the machine is for whoever else uses it.
@@ -62,6 +61,8 @@ pub(crate) struct Analysis<'r> {
     registry: &'r Registry,
     waiting: Vec<SentFile>,
     waiting_bytes: usize,
+    /// Each text that may be a specification, once, with the place for what it is.
+    waiting_specifications: Vec<(String, SpecificationRead)>,
     waiting_specification_bytes: usize,
     files: Vec<AnalyzedFile<'r>>,
     cache: Cache<'r>,
@@ -130,6 +131,7 @@ impl<'r> Analysis<'r> {
             registry,
             waiting: Vec::new(),
             waiting_bytes: 0,
+            waiting_specifications: Vec::new(),
             waiting_specification_bytes: 0,
             files: Vec::new(),
             cache: Cache::default(),
@@ -150,21 +152,10 @@ impl<'r> Analysis<'r> {
             Content::Text(text) => text.len(),
             _ => 0,
         };
-        let mut adapters = self.registry.adapters().iter();
-        let is_parsed = adapters.any(|adapter| adapter.kind_of(&file.path).is_some());
-        let (waits, limit) = if can_be_specification(&file.path) && !is_parsed {
-            (self.waiting_specification_bytes, SPECIFICATION_BATCH)
-        } else {
-            (self.waiting_bytes, BATCH)
-        };
-        if waits + bytes > limit {
+        if self.waiting_bytes + bytes > BATCH {
             self.extract_waiting();
         }
-        if limit == BATCH {
-            self.waiting_bytes += bytes;
-        } else {
-            self.waiting_specification_bytes += bytes;
-        }
+        self.waiting_bytes += bytes;
         self.waiting.push(file);
     }
 
@@ -172,9 +163,10 @@ impl<'r> Analysis<'r> {
     fn extract_waiting(&mut self) {
         let waiting = mem::take(&mut self.waiting);
         self.waiting_bytes = 0;
-        self.waiting_specification_bytes = 0;
         let mut jobs = Vec::new();
+        let mut unread = Vec::with_capacity(waiting.len());
         for file in &waiting {
+            let specification = self.specifications.place(file);
             let mut analyzed = AnalyzedFile {
                 id: file.id.clone(),
                 side: file.side,
@@ -187,17 +179,11 @@ impl<'r> Analysis<'r> {
                 },
                 readings: Vec::new(),
                 indexed: None,
-                specification: self.specifications.place(file),
+                specification: specification.as_ref().map(|(place, _)| Arc::clone(place)),
                 http: HttpResults::default(),
                 diagnostics: Vec::new(),
             };
             if let Content::Text(text) = &file.content {
-                if let Some(place) = &analyzed.specification {
-                    jobs.push(Job::Specification {
-                        text,
-                        place: Arc::clone(place),
-                    });
-                }
                 for adapter in self.registry.adapters() {
                     if let Some(kind) = adapter.kind_of(&file.path) {
                         let place = self.cache.place(Key {
@@ -220,11 +206,23 @@ impl<'r> Analysis<'r> {
                 }
             }
             self.files.push(analyzed);
+            unread.push(specification.filter(|(_, is_new)| *is_new));
         }
         run(&jobs);
         let first = self.files.len() - waiting.len();
         for file in &mut self.files[first..] {
             file.report();
+        }
+        for (file, place) in waiting.into_iter().zip(unread) {
+            let (Content::Text(text), Some((place, _))) = (file.content, place) else {
+                continue;
+            };
+            if self.waiting_specification_bytes + text.len() > SPECIFICATION_BATCH {
+                self.waiting_specification_bytes = 0;
+                read_all(&mem::take(&mut self.waiting_specifications));
+            }
+            self.waiting_specification_bytes += text.len();
+            self.waiting_specifications.push((text, place));
         }
     }
 
@@ -233,7 +231,17 @@ impl<'r> Analysis<'r> {
     pub fn finish(mut self, request_id: &Id) -> Vec<AnalyzerMessage> {
         self.extract_waiting();
         let (indexes, refused) = self.indexes.settle();
-        let mut sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+        // Only the detector needs the specifications, so they're read while the adapters link the files.
+        let specifications = mem::take(&mut self.waiting_specifications);
+        let mut sides = thread::scope(|scope| {
+            let read = || read_all(&specifications);
+            let helper = thread::Builder::new().spawn_scoped(scope, read);
+            let sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+            if helper.is_err() {
+                read();
+            }
+            sides
+        });
         let [(_, old), (_, new)] = &mut sides;
         old.cover_roots_of(new);
         new.cover_roots_of(old);
@@ -699,6 +707,17 @@ impl Reading<'_> {
             .get()
             .expect("the adapter ran before anything asks for its result")
     }
+}
+
+/// Finds out what each text is as an API specification.
+fn read_all(specifications: &[(String, SpecificationRead)]) {
+    let jobs = specifications
+        .iter()
+        .map(|(text, place)| Job::Specification {
+            text,
+            place: Arc::clone(place),
+        });
+    run(&jobs.collect::<Vec<_>>());
 }
 
 /// Does every job, each text once, on this thread and on a few more when the system gives them.

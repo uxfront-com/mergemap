@@ -83,6 +83,9 @@ fn adapters() -> Vec<Box<dyn LanguageAnalyzer>> {
     vec![Box::new(Python::default()), Box::new(TypeScript::default())]
 }
 
+/// How many characters of a text one line has.
+const PART: usize = 100_000;
+
 /// A request with these files on both sides, where a file with no text is over the size limit.
 fn request(files: &[(&str, Option<&str>)]) -> String {
     let mut lines = vec![
@@ -96,7 +99,19 @@ fn request(files: &[(&str, Option<&str>)]) -> String {
             let content = text.map_or("truncated", |_| "text");
             lines.push(json!({ "type": "file", "requestId": "r", "fileId": path, "side": side, "path": path, "blob": blob, "content": content }));
             if let Some(text) = text {
-                lines.push(json!({ "type": "source", "requestId": "r", "fileId": path, "side": side, "index": 0, "last": true, "data": text }));
+                // A line has a limit, so a long text takes several.
+                let characters: Vec<char> = text.chars().collect();
+                let parts: Vec<&[char]> = characters.chunks(PART).collect();
+                let parts = if parts.is_empty() {
+                    vec![&[][..]]
+                } else {
+                    parts
+                };
+                let last = parts.len() - 1;
+                for (index, part) in parts.into_iter().enumerate() {
+                    let data = String::from_iter(part);
+                    lines.push(json!({ "type": "source", "requestId": "r", "fileId": path, "side": side, "index": index, "last": index == last, "data": data }));
+                }
             }
         }
     }
@@ -218,6 +233,27 @@ fn links_a_call_to_its_route_through_the_operation() {
         producers(&messages),
         ["mergemap-engine", "python", "typescript", "http"]
     );
+}
+
+/// Together they're longer than the texts that wait to be read, so some are read before the last file is
+/// there.
+#[test]
+fn reads_a_specification_among_more_text_than_waits_at_once() {
+    let long = |name: &str| format!("# {name}\n{}", "# A comment.\n".repeat(400_000));
+    let others = [long("a"), long("b"), long("c")];
+    let [a, b, c] = others.each_ref().map(|it| Some(it.as_str()));
+    for at in [0, 3] {
+        let mut files = vec![("a.yaml", a), ("b.yaml", b), ("c.yaml", c)];
+        files.insert(at, ("openapi.yaml", Some(SPECIFICATION)));
+        files.extend([("web.ts", Some(WEB)), ("app.py", Some(APP))]);
+        let messages = answer(adapters(), &files);
+        let found = facts(&messages, true);
+        let statuses = found
+            .iter()
+            .flat_map(|it| it["edges"].as_array().unwrap())
+            .map(|it| it["edge"]["status"].as_str().unwrap());
+        assert_eq!(statuses.collect::<Vec<_>>(), ["resolved"; 2], "{at}");
+    }
 }
 
 #[test]
