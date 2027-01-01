@@ -25,7 +25,6 @@ pub struct NotToml;
 
 impl Config {
     pub fn read(text: &str) -> Result<Self, NotToml> {
-        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         let file = Value::Table(text.parse::<Table>().map_err(|_| NotToml)?);
         let at = |path: &[&str]| get(&file, path);
         let name = at(&["project", "name"]).or_else(|| at(&["tool", "poetry", "name"]));

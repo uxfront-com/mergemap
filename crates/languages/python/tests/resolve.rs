@@ -9,6 +9,8 @@ use mergemap_language_core::{
 use mergemap_language_python::Python;
 
 const PROJECT: &str = "[project]\n";
+/// Stands for a text that no adapter was given.
+const UNREAD: &str = "unread";
 
 /// What the adapter says of one side.
 struct Linked {
@@ -42,6 +44,9 @@ fn reason(status: &Capability) -> &str {
 /// The facts of a file, or nothing when no kind of the adapter claims it or it can't be read.
 fn facts(adapter: &Python, path: &str, text: &str) -> Option<FileFacts> {
     let name = path.rsplit('/').next().unwrap();
+    if text == UNREAD {
+        return None;
+    }
     let kind = match name.rsplit_once('.') {
         _ if name == "pyproject.toml" => "settings",
         Some((_, "py" | "pyi")) => "python",
@@ -372,12 +377,14 @@ fn some_files_mark_no_project() {
         // One that can't be read stands for a project.
         ("broken/pyproject.toml", "[project"),
         ("broken/c.py", ""),
+        ("lost/pyproject.toml", UNREAD),
+        ("lost/d.py", ""),
     ];
     let found = link(&files);
     let expected = ["core/a.py > core/setup.py", "tools/b.py > core/setup.py"];
     assert_eq!(found.links, expected);
     let roots: Vec<_> = found.roots.keys().collect();
-    assert_eq!(roots, ["", "broken"]);
+    assert_eq!(roots, ["", "broken", "lost"]);
 }
 
 #[test]
@@ -485,10 +492,14 @@ fn every_way_to_bind_a_name_counts() {
             &[("from a import name", "a/__init__.py")],
         );
     }
+    // A package can bind its own name too.
+    let files = [("a/__init__.py", "import a"), ("a/a.py", "")];
+    assert_leads(&files, "main.py", &[("from a import a", "a/__init__.py")]);
     for binding in [
         "def f(name):\n    name = 1",
         "class K:\n    name = 1",
         "x.name = 1",
+        "def f():\n    from other import name",
         "f(name=1)",
         "[name for name in x]",
         "match x:\n    case other.name: pass",
@@ -577,6 +588,7 @@ fn takes_the_file_python_would() {
         "both.pyi",
         "stub.pyi",
         "pair.py",
+        "pair/__init__.pyi",
         "pair/__init__.py",
         "stubs/__init__.pyi",
         "stubs.py",
@@ -837,5 +849,49 @@ fn a_long_list_of_dependencies_has_an_end() {
         .map(|(path, text)| (path.as_str(), text.as_str()));
     let found = link(&files.collect::<Vec<_>>());
     let expected = ["main.py > p0/module0.py", "main.py > ~p1999/module1999.py"];
+    assert_eq!(found.links, expected);
+}
+
+#[test]
+fn a_name_that_starts_in_too_many_folders_is_unresolved() {
+    /// As many as the adapter looks in.
+    const MOST: usize = 1000;
+    for (count, expected) in [
+        (MOST, "main.py > ~d0/same/only.py"),
+        (MOST + 1, "main.py > ?same.only"),
+    ] {
+        let paths = (1..count).map(|at| format!("d{at}/same/other.py"));
+        let paths: Vec<_> = paths.chain(["d0/same/only.py".to_owned()]).collect();
+        let mut files = vec![("main.py", "import same.only")];
+        files.extend(paths.iter().map(|path| (path.as_str(), "")));
+        assert_eq!(link(&files).links, [expected]);
+    }
+}
+
+#[test]
+fn a_long_chain_of_projects_has_an_end() {
+    /// As many as the adapter looks in. None of these but the last two has a module.
+    const MOST: usize = 1000;
+    let mut files = vec![(
+        "p0/main.py".to_owned(),
+        format!("import m{MOST}, m{}", MOST + 1),
+    )];
+    for at in 0..=MOST + 1 {
+        files.push((
+            format!("p{at}/pyproject.toml"),
+            format!("[project]\nname = 'p{at}'\ndependencies = ['p{}']", at + 1),
+        ));
+    }
+    for at in [MOST, MOST + 1] {
+        files.push((format!("p{at}/m{at}.py"), String::new()));
+    }
+    let files = files
+        .iter()
+        .map(|(path, text)| (path.as_str(), text.as_str()));
+    let found = link(&files.collect::<Vec<_>>());
+    let expected = [
+        "p0/main.py > p1000/m1000.py",
+        "p0/main.py > ~p1001/m1001.py",
+    ];
     assert_eq!(found.links, expected);
 }

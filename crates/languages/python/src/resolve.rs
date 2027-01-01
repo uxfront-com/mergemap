@@ -55,8 +55,11 @@ const SOURCE_FOLDER: &str = "src";
 /// The most files that `import *` leads through from one package.
 const MOST_STARS: usize = 1000;
 
-/// The most folders to look in for the modules of the projects that one depends on.
+/// The most folders to look in for one import past its own project.
 const MOST_PLACES: usize = 1000;
+
+/// The most projects here to look in for what one depends on.
+const MOST_PROJECTS: usize = 1000;
 
 /// Links the imports of one side.
 pub fn resolve(index: &ProjectIndex<'_>) -> Resolution {
@@ -289,6 +292,8 @@ struct Project<'p> {
     folder: &'p str,
     /// What it depends on, in order.
     dependencies: Vec<String>,
+    /// Those that are projects here, by their positions.
+    linked: Vec<usize>,
     /// The folders its modules start in, the first choice first: its own, its `src/` and those its
     /// settings name.
     places: Vec<&'p str>,
@@ -427,9 +432,17 @@ impl<'p> Repository<'p> {
             self.projects.push(Project {
                 folder,
                 dependencies: config.dependencies,
+                linked: Vec::new(),
                 places,
                 beyond: OnceCell::new(),
             });
+        }
+        for project in &mut self.projects {
+            let named = project.dependencies.iter();
+            let named = named.filter_map(|name| self.projects_named.get(name));
+            // Two projects with one name say nothing of which one is meant.
+            let linked = named.filter(|named| named.len() == 1).flatten().copied();
+            project.linked = linked.collect();
         }
     }
 
@@ -472,7 +485,9 @@ impl<'p> Repository<'p> {
     /// The places of every project here that this one depends on, the nearest dependency first.
     fn beyond(&self, project: usize) -> &[&'p str] {
         self.projects[project].beyond.get_or_init(|| {
-            let mut seen = HashSet::from([project]);
+            let mut is_seen = vec![false; self.projects.len()];
+            is_seen[project] = true;
+            let mut count = 0;
             let mut waiting = VecDeque::from([project]);
             let mut places = Vec::new();
             while let Some(next) = waiting.pop_front() {
@@ -483,12 +498,14 @@ impl<'p> Repository<'p> {
                     places.truncate(MOST_PLACES);
                     break;
                 }
-                for name in &self.projects[next].dependencies {
-                    // Two projects with one name say nothing of which one is meant.
-                    if let Some([only]) = self.projects_named.get(name).map(Vec::as_slice)
-                        && seen.insert(*only)
-                    {
-                        waiting.push_back(*only);
+                for linked in &self.projects[next].linked {
+                    if count == MOST_PROJECTS {
+                        break;
+                    }
+                    if !is_seen[*linked] {
+                        is_seen[*linked] = true;
+                        count += 1;
+                        waiting.push_back(*linked);
                     }
                 }
             }
@@ -571,10 +588,15 @@ impl<'p> Repository<'p> {
         found
     }
 
-    /// The one file of the repository that an import fits, as a guess.
+    /// The one file of the repository that an import fits, as a guess. A name that starts in too
+    /// many folders gets none.
     fn anywhere(&self, first: &str, import: Import<'p>) -> Option<Lead> {
+        let places = self.tops.get(first)?;
+        if places.len() > MOST_PLACES {
+            return Some(Lead::Nowhere);
+        }
         let mut found = None;
-        for place in self.tops.get(first)? {
+        for place in places {
             if let Fit::File(position) | Fit::Guess(position) = self.fit(place, import)
                 && found.replace(position).is_some_and(|it| it != position)
             {

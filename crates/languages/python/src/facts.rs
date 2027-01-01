@@ -307,8 +307,7 @@ impl<'t> Reader<'t, '_> {
             return;
         };
         let value = self.grammar.child(node, Field::Right);
-        let holds_function = value.and_then(|it| self.grammar.kind(it)) == Some(Kind::Lambda)
-            && self.grammar.kind(target) == Some(Kind::Identifier);
+        let holds_function = value.and_then(|it| self.grammar.kind(it)) == Some(Kind::Lambda);
         // What a function declares for itself is no fact, except for the functions and classes.
         let kind = if holds_function {
             Some(DeclarationKind::Function)
