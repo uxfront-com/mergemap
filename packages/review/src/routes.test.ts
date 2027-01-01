@@ -736,6 +736,16 @@ test("C12 a circle is one route, and each of its files is one stop", () => {
 	expect(reasonsOf(onlyRoute(into))[0]).toBe(firstReason);
 });
 
+/** What this test needs of Node, whose types this package leaves out. */
+declare const process: {
+	threadCpuUsage(since?: CpuUsage): CpuUsage;
+};
+/** Microseconds of processor time. */
+interface CpuUsage {
+	user: number;
+	system: number;
+}
+
 const LIMIT_MS = 100;
 const FILES = 340;
 const LINKS = 2000;
@@ -761,9 +771,12 @@ test.each([
 ])("C14 routes over 340 files and 2,000 links take under 100 ms: %s", (_, edges, count) => {
 	const input = made({ changed: Array.from({ length: FILES }, (__, i) => numbered(i)), edges });
 	const times = Array.from({ length: 5 }, () => {
-		const start = performance.now();
+		// The work is all on this thread, so its processor time is what it takes on a free processor.
+		// The clock would count the waiting too, while the gate runs other packages' tests beside it.
+		const start = process.threadCpuUsage();
 		expect(routesOf(input).routes).toHaveLength(count);
-		return performance.now() - start;
+		const { user, system } = process.threadCpuUsage(start);
+		return (user + system) / 1000;
 	}).sort((a, b) => a - b);
 
 	expect(times[2]).toBeLessThan(LIMIT_MS);
