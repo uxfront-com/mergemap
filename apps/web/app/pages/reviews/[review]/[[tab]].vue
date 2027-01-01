@@ -179,11 +179,17 @@ watch(
 );
 
 /** An address with two comparisons doesn't say which revisions to show, so the page shows neither. */
-const ambiguous = computed(() => selection.problems.find(({ part }) => part === "comparison"));
+const ambiguous = computed(() =>
+	selection.problems.find(({ part }) => part === "comparison" || part === "since"),
+);
 
 watch(
-	[() => selection.address.reviewId, () => selection.address.selection.comparisonId],
-	([reviewId, comparisonId]) => void reviews.open(reviewId, comparisonId),
+	[
+		() => selection.address.reviewId,
+		() => selection.address.selection.comparisonId,
+		() => selection.address.selection.since,
+	],
+	([reviewId, comparisonId, since]) => void reviews.open(reviewId, comparisonId, since),
 	{ immediate: true },
 );
 

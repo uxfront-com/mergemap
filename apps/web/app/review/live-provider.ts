@@ -4,7 +4,7 @@ import type { ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
 import { computed, ref, shallowRef } from "vue";
 
 import { missing } from "./address";
-import { isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
+import { askedReview, isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
 import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
 import { localSync } from "./local-sync";
@@ -18,6 +18,7 @@ import {
 	withoutComment,
 	withResolved,
 } from "./notes";
+import { isReadOnly } from "./opened";
 import { NotFoundError, NotSavedError } from "./provider";
 import type { Milestone, Notes, Place, Review, ReviewProvider, SavedWork } from "./provider";
 
@@ -54,7 +55,7 @@ const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
 
 /**
  * Serves the review a run of the `mergemap` command opened, and saves the reviewer's work through
- * it. A local review has one comparison and no pattern.
+ * it. Nothing is saved on an earlier comparison, and a local review has no pattern.
  *
  * @param page Whether someone looks at the page, for how often it asks what's synced.
  */
@@ -225,17 +226,17 @@ export function liveReviews(
 		marksGroups: false,
 		resolvesFindings: true,
 		sync: syncing.sync,
-		async open(reviewId, comparisonId) {
+		async open(reviewId, comparisonId, since) {
 			asked += 1;
 			const call = asked;
 			try {
-				const answer = await answerTo(client.review(reviewId));
-				const { manifest } = answer;
-				const { id: openId } = manifest.comparison;
-				if (comparisonId !== undefined && comparisonId !== openId) {
-					throw new NotFoundError(missing("comparison", comparisonId));
-				}
-				held.set(manifest.snapshotId, workIn(answer, await answerTo(local.drafts(reviewId))));
+				const answer = await askedReview((at) => answerTo(client.review(reviewId, at)), {
+					comparisonId,
+					since,
+				});
+				// The drafts are the latest comparison's, and no other has a place for one.
+				const drafts = isReadOnly(answer) ? [] : await answerTo(local.drafts(reviewId));
+				held.set(answer.manifest.snapshotId, workIn(answer, drafts));
 				if (call === asked) {
 					syncing.opened(answer);
 				}

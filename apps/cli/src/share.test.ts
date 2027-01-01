@@ -479,23 +479,34 @@ test("C7: --policy is held to the workspace's own, on a first run too", async ()
 	expect(later.sharing).toMatchObject({ policy: "metadata-only" });
 });
 
+/** What the command prints of the commits it compares, a line each. */
+async function printedRevisions({ sharing, described }: Run, folder: string) {
+	const shared = "service" in sharing ? sharing : undefined;
+	const printed: Array<string> = [];
+	const write = vi.spyOn(process.stdout, "write").mockImplementation((text) => {
+		printed.push(String(text));
+		return true;
+	});
+	const chosen = await chooseComparison(
+		await openRepository(folder),
+		{ head: "HEAD" },
+		{
+			review: described,
+			pinned: shared?.revisions,
+			targetBranch: shared?.pinned?.targetBranch,
+		},
+	);
+	write.mockRestore();
+	return { printed, ...chosen };
+}
+
 test("C8: the printed SHAs are the pinned ones, though the local origin/main is older", async () => {
 	const { run, open, checkout, base, head, older, hosted } = await setUp();
 	const done = await run({ answers: firstRun });
 	if (!("revisions" in done.sharing) || done.sharing.revisions === undefined) {
 		throw new Error("The pull request isn't pinned.");
 	}
-	const printed: Array<string> = [];
-	const write = vi.spyOn(process.stdout, "write").mockImplementation((text) => {
-		printed.push(String(text));
-		return true;
-	});
-	const { revisions, isPushed } = await chooseComparison(
-		await openRepository(checkout.folder),
-		{ head: "HEAD" },
-		{ review: done.described, pinned: done.sharing.revisions },
-	);
-	write.mockRestore();
+	const { printed, revisions, isPushed } = await printedRevisions(done, checkout.folder);
 
 	expect(base).not.toBe(older);
 	expect(revisions).toEqual({ targetTip: base, base, head, method: "provider" });
@@ -507,6 +518,34 @@ test("C8: the printed SHAs are the pinned ones, though the local origin/main is 
 	]);
 	await syncOnce(await open(done));
 	expect(hosted.manifests()[0]?.comparison).toMatchObject({ base, head });
+});
+
+test("target branch: the name that the service gives is beside the pinned commit", async () => {
+	const { run, checkout, base, pulls, head } = await setUp();
+	const pull = { repositoryId: "repo_there", targetTip: base, base, head };
+	pulls.set(PULL, { ...pull, targetBranch: "release/2.x" });
+
+	for (const answers of [firstRun, []]) {
+		const { printed } = await printedRevisions(await run({ answers }), checkout.folder);
+		expect(printed[0]).toBe(`Target  ${base}  release/2.x\n`);
+	}
+});
+
+test("target branch: with no name from the service, the line names no branch of this checkout", async () => {
+	const { run, checkout, base, service } = await setUp();
+	const unnamed = `Target  ${base}  the pull request's target\n`;
+	const first = await printedRevisions(await run({ answers: firstRun }), checkout.folder);
+	expect(first.printed[0]).toBe(unnamed);
+
+	await service.stop();
+	const alone = await printedRevisions(await run({ answers: [] }), checkout.folder);
+	expect(alone.printed[0]).toBe(unnamed);
+});
+
+test("target branch: a review that isn't shared names the branch it compares with", async () => {
+	const { run, checkout, older } = await setUp();
+	const { printed } = await printedRevisions(await run({ answers: [false] }), checkout.folder);
+	expect(printed[0]).toBe(`Target  ${older}  origin/main\n`);
 });
 
 test("C9: an uncommitted edit changes no request", async () => {

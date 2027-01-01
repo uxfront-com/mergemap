@@ -1,4 +1,4 @@
-import type { ProviderCheck } from "@mergemap/api";
+import type { ComparisonHistory, ProviderCheck } from "@mergemap/api";
 import type {
 	Anchor,
 	BehaviorChange,
@@ -19,9 +19,10 @@ import type { Ref } from "vue";
 import type { FileLine } from "./address";
 
 /**
- * One review at one comparison, as a screen reads it: the whole pull request, or one of its
- * commits. The evidence, the behavior changes, the checks and the commits are always the whole
- * pull request's, and each anchor names the comparison it's on.
+ * One review at one comparison, as a screen reads it: the whole pull request as it is or as it was
+ * before, the changes since an earlier comparison, or one commit. The evidence, the behavior
+ * changes, the checks and the commits are always the whole pull request's, and each anchor names
+ * the comparison it's on.
  */
 export interface Review {
 	id: string;
@@ -37,6 +38,10 @@ export interface Review {
 	checks: Array<CheckRun> | null;
 	/** From the first to the last, or `null` when there's only the combined patch. */
 	commits: Array<Commit> | null;
+	/**
+	 * The comparisons the review had, and which of them is open. Unset when the provider keeps none.
+	 */
+	history?: ComparisonHistory;
 	/** Whether each commit opens as a comparison of its own. */
 	opensCommits: boolean;
 	/** How the files compare with GitHub's own list, when the service has compared them or tried. */
@@ -199,10 +204,11 @@ export interface ReviewProvider {
 	 * Opens a review at a comparison, which is a commit's own or the whole pull request's. With no
 	 * comparison ID, it's the whole pull request's.
 	 *
+	 * @param since An earlier comparison, to open only the changes from its head on.
 	 * @throws NotFoundError naming the review or the comparison, or SignInNeededError. Any other error
 	 * is a failure.
 	 */
-	open(reviewId: string, comparisonId?: string): Promise<Review>;
+	open(reviewId: string, comparisonId?: string, since?: string): Promise<Review>;
 	/**
 	 * The diff of one changed file.
 	 *

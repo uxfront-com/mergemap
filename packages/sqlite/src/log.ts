@@ -232,7 +232,10 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 	};
 }
 
-/** Whether an open `log.sqlite` has a row in any of its tables. */
+/**
+ * Whether an open `log.sqlite` has a row in any of its tables. A comparison is never there without
+ * an event of its review, or its current snapshot.
+ */
 export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
 	file.run((database) =>
 		["operations", "marks", "events", "drafts", "reviews"].some(
@@ -241,7 +244,8 @@ export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
 	);
 
 /**
- * Removes every mark, event, draft and action, and which snapshot each review is at. Their text stays on the disk until the file is scrubbed.
+ * Removes every mark, event, draft and action, and which snapshot and comparisons each review
+ * had. Their text stays on the disk until the file is scrubbed.
  *
  * @throws StoreError `unsent-actions` when there are some and `discardUnsent` is false.
  */
@@ -257,7 +261,7 @@ export async function eraseLog(file: DatabaseFile, discardUnsent: boolean): Prom
 			);
 		}
 		database.exec(
-			"DELETE FROM operations; DELETE FROM marks; DELETE FROM events; DELETE FROM drafts; DELETE FROM reviews;",
+			"DELETE FROM operations; DELETE FROM marks; DELETE FROM events; DELETE FROM drafts; DELETE FROM reviews; DELETE FROM comparisons;",
 		);
 	});
 }

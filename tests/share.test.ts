@@ -68,7 +68,13 @@ beforeEach(async () => {
 	ssh = temporaryFolder();
 	writeProgram(ssh, "ssh", `exec git upload-pack "${gitHub.folder}"`);
 
-	const pull = { repositoryId: "repo_there", targetTip: base, base, head };
+	const pull = {
+		repositoryId: "repo_there",
+		targetTip: base,
+		base,
+		head,
+		targetBranch: "release/2.x",
+	};
 	hosted = await standIn({ readPull: (number) => (number === PULL ? pull : "none") });
 	service = await startService({ hosted });
 	service.approveAll(ada);
@@ -180,6 +186,7 @@ test("C1: one run in a terminal signs in and shares", { timeout: TIME_LIMIT }, a
 	expect(page.status).toBe(303);
 	expect(service.paths()).toContain(CODE_PATH);
 	expect(hosted.manifests()[0]?.comparison.head).toBe(head);
+	expect(command.output()).toMatch(/Target {2}[0-9a-f]{40} {2}release\/2\.x\s/);
 
 	const places = [
 		"Sign in to share this review?",
@@ -245,6 +252,7 @@ test(
 		await first.page.decide(`the password is ${secret}`);
 		await first.command.printed(/2 actions stay on this machine: .* holds a password\./);
 		await first.command.printed(/To share a comment that was held back, remove it in the review/);
+		await first.command.printed(/To share a decision that was held back, update it/);
 		expect(first.command.output()).not.toContain(secret);
 		await first.command.stop();
 

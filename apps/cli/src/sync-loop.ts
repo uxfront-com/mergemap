@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
+import type { ReviewEvent } from "@mergemap/contracts";
+import { isReplacedDecision } from "@mergemap/review";
 import type { PendingLog } from "@mergemap/sqlite";
 import { isPinned, pendingItems, syncReview, SyncServiceError } from "@mergemap/sync";
 import type {
@@ -19,6 +21,7 @@ import {
 	unsharedAtTheEnd,
 	waitingAtTheEnd,
 } from "./share-words";
+import type { HeldBack } from "./share-words";
 
 const MS_PER_SECOND = 1000;
 const FIRST_RETRY_S = 30;
@@ -56,6 +59,8 @@ export interface SyncLoopOptions {
 	accountId: string;
 	review: LocalReview;
 	pending: PendingLog;
+	/** Every event of the review, also the ones that were sent and left `pending`. */
+	events(): Promise<Array<ReviewEvent>>;
 	say(line: string): void;
 	/** Takes an unexpected error. */
 	report(error: unknown): void;
@@ -88,6 +93,7 @@ export function syncLoop({
 	accountId,
 	review,
 	pending,
+	events,
 	say,
 	report,
 	announce,
@@ -139,7 +145,28 @@ export function syncLoop({
 		return syncReview({ service, pinned, localPolicy, accountId, review, pending, sent });
 	}
 
-	function tell({ items, signInNeeded }: SyncResult): void {
+	/** The kinds of what is held back for its text. A decision that was made again needs nothing. */
+	async function heldBackIn(items: Array<Item>): Promise<Set<HeldBack>> {
+		const ids = new Set(
+			items.flatMap(({ id, reason }) => (reason?.startsWith("holds-") ? id : [])),
+		);
+		if (ids.size === 0) {
+			return new Set();
+		}
+		const made = await events();
+		return new Set(
+			made.flatMap((event) => {
+				const { operationId, action } = event;
+				return ids.has(operationId) &&
+					(action.kind === "add-comment" || action.kind === "decide") &&
+					!isReplacedDecision(event, made)
+					? action.kind
+					: [];
+			}),
+		);
+	}
+
+	async function tell({ items, signInNeeded }: SyncResult): Promise<void> {
 		const [first] = items;
 		if (first?.state === "synced" && !wasShared) {
 			wasShared = true;
@@ -150,7 +177,7 @@ export function syncLoop({
 			: first !== undefined && isRefused(first)
 				? "unsent"
 				: "unreachable";
-		const lines = problemLines(items, wait);
+		const lines = problemLines(items, wait, await heldBackIn(items));
 		const text = lines.join("\n");
 		if (text === told) {
 			return;
@@ -198,7 +225,7 @@ export function syncLoop({
 			try {
 				last = await sync();
 				({ sent } = last);
-				tell(last);
+				await tell(last);
 				plan(last);
 			} catch (error) {
 				if (isOver) {

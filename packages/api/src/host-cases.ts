@@ -14,7 +14,7 @@ import { expect, test } from "vitest";
 
 import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 import type { ReviewHost } from "./host";
-import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
+import { blobs, files, madeUpReview, movedOn, pushedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { reviewRoutes } from "./routes";
 
@@ -42,6 +42,12 @@ export interface HostSetup<V extends { id: string }> {
 	reviewer: HostCaller;
 	/** Makes another snapshot the review's current one. */
 	move(manifest: SnapshotManifest): Promise<void>;
+}
+
+/** The same, on a host that keeps the comparisons a review had. */
+export interface HistoryHostSetup<V extends { id: string }> extends HostSetup<V> {
+	/** Loses a saved snapshot, as a cache that was cleared does. */
+	lose(snapshotId: string): Promise<void>;
 }
 
 /** The same, on a host that more than one person calls. */
@@ -126,6 +132,9 @@ function callerOf<V extends { id: string }>(
 			return response.json();
 		},
 		review: () => read<ReviewAnswer>(pathOf(reviewId)),
+		/** The review as a query asks for it, like `?comparison=cmp_1`. */
+		reviewAt: (query: string) => read<ReviewAnswer>(pathOf(reviewId) + query),
+		getReview: (query: string) => get(pathOf(reviewId) + query),
 		events: (after = 0) => read<EventsAnswer>(`${pathOf(reviewId)}/events?after=${after}`),
 		getEvents: (query: string, id = reviewId) => get(`${pathOf(id)}/events${query}`),
 		getPatch: getOf("patch"),
@@ -168,9 +177,10 @@ const withCalls = <V extends { id: string }>(
 	calls: Partial<ReviewHost<V>>,
 ): ReviewHost<V> => ({
 	viewer: (context) => host.viewer(context),
-	review: (viewer, reviewId) => host.review(viewer, reviewId),
+	review: (viewer, reviewId, asked) => host.review(viewer, reviewId, asked),
 	events: (viewer, reviewId, after) => host.events(viewer, reviewId, after),
-	snapshot: (viewer, reviewId, snapshotId) => host.snapshot(viewer, reviewId, snapshotId),
+	snapshot: (viewer, reviewId, snapshotId, asked) =>
+		host.snapshot(viewer, reviewId, snapshotId, asked),
 	transaction: (viewer, reviewId, work, request) =>
 		host.transaction(viewer, reviewId, work, request),
 	report: () => {},
@@ -234,13 +244,14 @@ export function hostCases<V extends { id: string }>(
 		const { manifest, title, evidence } = content;
 		const answer = await caller.review();
 		expect(answer).toEqual({
-			// What a host knows of the pull request, how the files compare with the provider's list, and
-			// the workspace it names, are its own to test.
+			// What a host knows of the pull request, how the files compare with the provider's list, the
+			// workspace it names and the comparisons it keeps are its own to test.
 			pullRequest: answer.pullRequest,
 			checks: answer.checks,
 			commits: answer.commits,
 			binding: answer.binding,
 			providerCheck: answer.providerCheck,
+			history: answer.history,
 			id: reviewId,
 			viewerId: reviewer.id,
 			manifest,
@@ -1110,5 +1121,237 @@ export function groupHostCases<V extends { id: string }>(
 		await expectError(await failing.send(request), 500, "internal_error");
 		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
 		expect((await caller.apply(request)).marks).toHaveLength(2);
+	});
+}
+
+const shownAs = (kind: "readable" | "unreadable", { comparison }: SnapshotManifest) => ({
+	kind,
+	comparisonId: comparison.id,
+	base: comparison.base,
+	head: comparison.head,
+});
+
+/**
+ * Registers the cases for a host that keeps the comparisons a review had. Its `move` has to keep
+ * the snapshot before.
+ *
+ * @param open Gives a host that holds this review, once for each case.
+ */
+export function historyHostCases<V extends { id: string }>(
+	open: (review: MadeUpReview) => Promise<HistoryHostSetup<V>>,
+): void {
+	const opened = async () => {
+		const review = await madeUpReview();
+		const setup = await open(review);
+		const caller = callerOf(setup, setup.host, setup.reviewer);
+		const pushed = await pushedOn(review);
+		return { ...setup, first: review.manifest, pushed, caller };
+	};
+	const earlier = "?comparison=cmp_1";
+	const since = "?since=cmp_1";
+
+	test("comparison: C3 a review with one comparison names it, and no review of the viewer's", async () => {
+		const { caller, first } = await opened();
+		const { history } = await caller.review();
+		expect(history).toEqual({
+			comparisons: [shownAs("readable", first)],
+			opened: { comparisonId: "cmp_1" },
+		});
+	});
+
+	test("comparison: C1 an earlier comparison opens with its own files and diffs", async () => {
+		const { caller, first, pushed, move } = await opened();
+		const before = await caller.review();
+		await move(pushed);
+
+		const latest = await caller.review();
+		const comparisons = [shownAs("readable", first), shownAs("readable", pushed)];
+		expect(latest.manifest).toEqual(pushed);
+		expect(latest.history).toEqual({ comparisons, opened: { comparisonId: "cmp_2" } });
+		expect(await caller.reviewAt("?comparison=cmp_2")).toEqual(latest);
+
+		const { history, ...shown } = await caller.reviewAt(earlier);
+		expect(history).toEqual({
+			comparisons,
+			opened: { comparisonId: "cmp_1" },
+			// The binary file was put back, so the latest comparison has none for it.
+			inLatest: { [files.changed]: files.changed, [files.lost]: files.lost },
+		});
+		expect(shown.manifest).toEqual(before.manifest);
+		expect(shown.evidence).toEqual(before.evidence);
+
+		const at = "&comparison=cmp_1";
+		const patch = await caller.getPatch(files.changed, { line: at });
+		expect(patch.status).toBe(200);
+		expect(await patch.json()).toMatchObject({ comparisonId: "cmp_1", fileId: files.changed });
+		const anchored = await caller.getAnchor(files.changed, { line: at });
+		expect(await anchored.json()).toEqual(anchor);
+		const lines = await caller.getLines(files.changed, { line: `${firstLine}${at}` });
+		expect(await lines.json()).toEqual({ firstLine: 1, lines: ["export const limit = 1;\n"] });
+	});
+
+	test("comparison: C1 a return to an older head makes that comparison the latest, once", async () => {
+		const { caller, first, pushed, move } = await opened();
+		await move(pushed);
+		await move(pushed);
+		await move(first);
+		const { manifest, history } = await caller.review();
+		expect(manifest.comparison.id).toBe("cmp_1");
+		expect(history).toEqual({
+			comparisons: [shownAs("readable", pushed), shownAs("readable", first)],
+			opened: { comparisonId: "cmp_1" },
+		});
+	});
+
+	test("comparison: C3 the viewer's own review is where they decided last, or else marked", async () => {
+		const { caller, pushed, move } = await opened();
+		await caller.apply(requestOf("op_1", comment("comment_1")));
+		expect((await caller.review()).history?.reviewedId).toBeUndefined();
+		await caller.apply(requestOf("op_2", markChanged));
+		expect((await caller.review()).history?.reviewedId).toBe("cmp_1");
+		await caller.apply(requestOf("op_3", { kind: "decide", decision: "approve", body: "" }));
+		await move(pushed);
+		await caller.apply(requestOf("op_4", markChanged, "snap_2"));
+		for (const query of ["", earlier]) {
+			expect((await caller.reviewAt(query)).history?.reviewedId).toBe("cmp_1");
+		}
+	});
+
+	test("comparison: C3 one the review never had isn't found, and one that was lost is unavailable", async () => {
+		const { caller, first, pushed, move, lose } = await opened();
+		await move(pushed);
+		const body = await expectError(await caller.get("/reviews/rev_x"), 404, "not_found");
+		for (const query of [
+			"?comparison=cmp_x",
+			"?since=cmp_x",
+			"?comparison=cmp_x&since=cmp_1",
+			"?comparison=cmp_1&since=cmp_x",
+			"?comparison=",
+			"?since=",
+			"?comparison=constructor",
+			`?comparison=${"x".repeat(5000)}`,
+		]) {
+			expect(await expectError(await caller.getReview(query), 404, "not_found")).toBe(body);
+		}
+
+		await lose("snap_1");
+		const { history } = await caller.review();
+		expect(history?.comparisons).toEqual([
+			shownAs("unreadable", first),
+			shownAs("readable", pushed),
+		]);
+		const line = `${firstLine}&comparison=cmp_1`;
+		for (const response of [
+			await caller.getReview(earlier),
+			await caller.getPatch(files.changed, { line }),
+			await caller.getAnchor(files.changed, { line: "&comparison=cmp_1" }),
+			await caller.getLines(files.changed, { line }),
+		]) {
+			expect(JSON.parse(await expectError(response, 404, "unavailable")).reason).toBe("missing");
+		}
+	});
+
+	test("comparison: C5 C6 the work is that of the comparison asked for, and moving changes none", async () => {
+		const { caller, pushed, move } = await opened();
+		const { marks } = await caller.apply(requestOf("op_1", markChanged));
+		await caller.apply(requestOf("op_2", comment("comment_1")));
+		await caller.apply(requestOf("op_3", finding("resolve-finding")));
+		await caller.apply(requestOf("op_4", { kind: "decide", decision: "approve", body: "" }));
+		await move(pushed);
+		const events = await caller.events();
+
+		const nothing = { marks: [], comments: [], resolvedFindings: [], cursor: 4 };
+		const latest = await caller.review();
+		expect(latest).toMatchObject(nothing);
+		expect(latest).not.toHaveProperty("decision");
+		expect(await caller.reviewAt(earlier)).toMatchObject({
+			marks,
+			comments: [{ id: "comment_1" }],
+			resolvedFindings: [findingId],
+			decision: { kind: "approve" },
+			cursor: 4,
+		});
+		const between = await caller.reviewAt(since);
+		expect(between).toMatchObject(nothing);
+		expect(between).not.toHaveProperty("decision");
+		expect(between).not.toHaveProperty("providerCheck");
+		expect(await caller.events()).toEqual(events);
+	});
+
+	test("comparison: C2 the changes since a comparison go from its head to the other one's", async () => {
+		const { caller, first, pushed, move } = await opened();
+		await move(pushed);
+
+		const { manifest, history } = await caller.reviewAt(since);
+		expect(manifest.comparison).toMatchObject({
+			base: first.comparison.head,
+			head: pushed.comparison.head,
+		});
+		expect(manifest.files.map(({ newPath, newBlob }) => [newPath, newBlob])).toEqual([
+			["logo.png", blobs.binaryOld],
+			["src/changed.ts", blobs.changedLater],
+		]);
+		expect(history?.opened).toEqual({ comparisonId: "cmp_2", since: "cmp_1" });
+		const [logo, changed] = manifest.files.map(({ fileId }) => fileId);
+		expect(history?.inLatest).toEqual({ [String(changed)]: files.changed });
+		expect((await caller.reviewAt(`${since}&comparison=cmp_2`)).manifest).toEqual(manifest);
+
+		const at = { snapshotId: manifest.snapshotId };
+		const patch = await caller.getPatch(String(changed), { ...at, line: "&since=cmp_1" });
+		expect(patch.status).toBe(200);
+		expect(await patch.json()).toMatchObject({ comparisonId: manifest.comparison.id });
+		const old = `&side=old&start=1&end=1&since=cmp_1`;
+		const lines = await caller.getLines(String(changed), { ...at, line: old });
+		expect(await lines.json()).toEqual({ firstLine: 1, lines: ["export const limit = 1;\n"] });
+		const anchored = await caller.getAnchor(String(logo), { ...at, line: "&since=cmp_1" });
+		expect(anchored.status).toBe(200);
+	});
+
+	test("comparison: C2 the changes since a comparison outlive its saved snapshot", async () => {
+		const { caller, pushed, move, lose } = await opened();
+		await move(pushed);
+		const { manifest } = await caller.reviewAt(since);
+		const back = `${earlier}&since=cmp_2`;
+		const reversed = (await caller.reviewAt(back)).manifest;
+		await lose("snap_1");
+
+		const after = await caller.reviewAt(since);
+		expect(after.manifest).toEqual(manifest);
+		// Neither end needs what was saved, also when the lost one is the newer.
+		expect((await caller.reviewAt(back)).manifest).toEqual(reversed);
+		expect(after.history?.comparisons[0]).toMatchObject({ kind: "unreadable" });
+		const [, changed] = manifest.files.map(({ fileId }) => fileId);
+		const at = { snapshotId: manifest.snapshotId, line: "&since=cmp_1" };
+		expect((await caller.getPatch(String(changed), at)).status).toBe(200);
+	});
+
+	test("comparison: C2 a snapshot isn't read as another comparison than its own", async () => {
+		const { caller, pushed, move } = await opened();
+		await move(pushed);
+		const { snapshotId } = (await caller.reviewAt(since)).manifest;
+		for (const [id, line] of [
+			["snap_1", "&comparison=cmp_2"],
+			["snap_2", "&comparison=cmp_1"],
+			["snap_2", "&since=cmp_1"],
+			[snapshotId, "&comparison=cmp_2"],
+			[snapshotId, "&since=cmp_2"],
+			[snapshotId, "&since=cmp_x"],
+		] as const) {
+			const response = await caller.getPatch(files.changed, { snapshotId: id, line });
+			await expectError(response, 404, "not_found");
+		}
+	});
+
+	test("comparison: C11 nothing is written on an earlier comparison, or on the changes since", async () => {
+		const { caller, pushed, move } = await opened();
+		await move(pushed);
+		const { snapshotId } = (await caller.reviewAt(since)).manifest;
+		const batch: ReviewAction = { kind: "mark-group", patternId: "p", manifestDigest: digest };
+		for (const id of ["snap_1", snapshotId]) {
+			for (const action of [batch, markChanged, comment("comment_1")]) {
+				await expectError(await caller.send(requestOf("op_1", action, id)), 409, "conflict");
+			}
+		}
+		expect((await caller.events()).cursor).toBe(0);
 	});
 }

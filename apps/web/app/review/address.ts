@@ -24,6 +24,8 @@ export type View = (typeof views)[number];
 /** What an address selects in a review. Each ID is the contract's. */
 export interface Selection {
 	comparisonId?: string;
+	/** An earlier comparison. Its head is then the base of what is open, in place of the real one. */
+	since?: string;
 	/** A system or a subsystem. It may come with a file, which stays the one that's open. */
 	areaId?: string;
 	fileId?: string;
@@ -47,6 +49,7 @@ export interface Address {
 /** The parameters an address may have, in the order they're written. */
 const parameters = [
 	"comparison",
+	"since",
 	"area",
 	"file",
 	"line",
@@ -176,6 +179,7 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 			tab,
 			selection: {
 				comparisonId: values.comparison,
+				since: values.since,
 				areaId: values.area,
 				fileId: values.file,
 				line,
@@ -197,6 +201,7 @@ export function readAddress(reviewId: string, segment: string, query: Query): Re
 export function writeAddress({ reviewId, tab, selection }: Address): WrittenAddress {
 	const values: Record<Parameter, string | undefined> = {
 		comparison: selection.comparisonId,
+		since: selection.since,
 		area: selection.areaId,
 		file: selection.fileId,
 		line: selection.line && lineName(selection.line),

@@ -1,8 +1,22 @@
 import { readSnapshotManifest } from "@mergemap/contracts";
-import type { Pattern, ReviewEvent, ReviewMark, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	FileChange,
+	Pattern,
+	ReviewEvent,
+	ReviewMark,
+	SnapshotManifest,
+} from "@mergemap/contracts";
+import { filePatch, filesInLatest, patchDigest, reviewedComparison } from "@mergemap/review";
 import type { MarkScope, MarkStore } from "@mergemap/review";
 
-import type { ReviewBinding, ReviewHost, ReviewTransaction } from "./host";
+import { UnreadableComparisonError } from "./host";
+import type {
+	AskedComparison,
+	ComparisonHistory,
+	ReviewBinding,
+	ReviewHost,
+	ReviewTransaction,
+} from "./host";
 import type { MadeUpReview } from "./made-up-review";
 
 /** One of the two users of the made-up host. A request names its user in the `x-user` header. */
@@ -39,6 +53,80 @@ const patternsOn = ({ patterns = [] }: MemoryReview, { comparison }: SnapshotMan
 const eventsOn = (events: Array<ReviewEvent>, reviewId: string) =>
 	events.filter((event) => event.reviewId === reviewId);
 
+/** A side of a changed file, or nothing where the file isn't there. */
+const sideOf = (file: FileChange, side: "old" | "new") => {
+	const [blob, mode] = [file[`${side}Blob`], file[`${side}Mode`]];
+	return blob === null || mode === null ? undefined : { blob, mode };
+};
+
+const pathOf = ({ newPath, oldPath }: FileChange) => newPath ?? oldPath ?? "";
+
+/**
+ * The files that differ between the heads of two comparisons with one base, without renames. A
+ * head has a file that its comparison doesn't list as the base has it, which the other one says.
+ */
+async function filesBetween(
+	before: SnapshotManifest,
+	after: SnapshotManifest,
+): Promise<Array<FileChange>> {
+	const [old, now] = [before, after].map(
+		({ files }) => new Map(files.map((file) => [pathOf(file), file])),
+	);
+	const listed = new Map([...(old ?? []), ...(now ?? [])]);
+	const changes = [...listed].map(async ([path, file]): Promise<Array<FileChange>> => {
+		const [was, is] = [old?.get(path), now?.get(path)].map((change) =>
+			change === undefined ? sideOf(file, "old") : sideOf(change, "new"),
+		);
+		if (was?.blob === is?.blob && was?.mode === is?.mode) {
+			return [];
+		}
+		const sides = {
+			oldPath: was === undefined ? null : path,
+			oldBlob: was?.blob ?? null,
+			oldMode: was?.mode ?? null,
+			newPath: is === undefined ? null : path,
+			newBlob: is?.blob ?? null,
+			newMode: is?.mode ?? null,
+		};
+		return [
+			{
+				...sides,
+				fileId: file.fileId,
+				patch: file.patch,
+				ownerIds: file.ownerIds,
+				status: was === undefined ? "added" : is === undefined ? "removed" : "modified",
+				patchDigest: await patchDigest(sides),
+				coverage: "partial",
+			},
+		];
+	});
+	return (await Promise.all(changes)).flat().sort((a, b) => (pathOf(a) < pathOf(b) ? -1 : 1));
+}
+
+/** The changes from the head of one comparison to that of another, as a comparison of its own. */
+async function changesSince(
+	before: SnapshotManifest,
+	after: SnapshotManifest,
+): Promise<SnapshotManifest> {
+	const name = `${before.comparison.id}_to_${after.comparison.id}`;
+	return {
+		...after,
+		snapshotId: `snap_${name}`,
+		comparison: {
+			...after.comparison,
+			id: name,
+			targetTip: before.comparison.head,
+			base: before.comparison.head,
+			method: "explicit",
+		},
+		files: await filesBetween(before, after),
+		unchangedFiles: [],
+		edges: [],
+		coverage: [],
+		evidenceIds: [],
+	};
+}
+
 /** A mark store over a list, which it changes in place. The transaction around it does the rest. */
 const markStoreOn = (marks: Array<ReviewMark>): MarkStore => ({
 	transaction: (scope, work) =>
@@ -66,11 +154,19 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 	reported: Array<unknown>;
 	/** Makes another snapshot the review's current one. The ones before stay readable. */
 	move(reviewId: string, manifest: MemoryReview["manifest"]): void;
+	/** Loses a saved snapshot, whose comparison the review still had. */
+	lose(reviewId: string, snapshotId: string): void;
 } {
 	const held = new Map(
 		reviews.map((review) => [
 			review.reviewId,
-			{ ...review, snapshots: new Map([[review.manifest.snapshotId, review.manifest]]) },
+			{
+				...review,
+				snapshots: new Map([[review.manifest.snapshotId, review.manifest]]),
+				/** The snapshot of each comparison the review had, oldest first. */
+				history: [review.manifest.snapshotId],
+				lost: new Set<string>(),
+			},
 		]),
 	);
 	let marks: Array<ReviewMark> = [];
@@ -84,6 +180,58 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 		return review?.viewerIds?.includes(viewer.id) === false ? undefined : review;
 	};
 
+	type Held = NonNullable<ReturnType<typeof seenBy>>;
+
+	/** The comparisons the review had, each with its snapshot, and whether that was lost. */
+	const historyOf = ({ snapshots, history, lost }: Held) =>
+		history.map((snapshotId) => {
+			const manifest = readSnapshotManifest(snapshots.get(snapshotId));
+			const { id: comparisonId, base, head } = manifest.comparison;
+			return { comparisonId, base, head, manifest, isLost: lost.has(snapshotId) };
+		});
+
+	/** What is asked for. Nothing for a comparison that the review never had. */
+	async function opening(
+		review: Held,
+		{ comparisonId, since }: AskedComparison = {},
+	): Promise<{ manifest: SnapshotManifest; history: ComparisonHistory } | undefined> {
+		if (comparisonId === undefined && since === undefined) {
+			// Before the history is read, since the current snapshot may be of another version.
+			readSnapshotManifest(review.manifest);
+		}
+		const had = historyOf(review);
+		const latest = had.at(-1);
+		const find = (id: string) => had.find((known) => known.comparisonId === id);
+		const head = comparisonId === undefined ? latest : find(comparisonId);
+		const before = since === undefined ? undefined : find(since);
+		if (head === undefined || (since !== undefined && before === undefined)) {
+			return undefined;
+		}
+		// The changes since a comparison need only the two heads, which a real host has in Git.
+		if (before === undefined && head.isLost) {
+			throw new UnreadableComparisonError("The snapshot was lost.");
+		}
+		const manifest =
+			before === undefined ? head.manifest : await changesSince(before.manifest, head.manifest);
+		const isLatest = head === latest && before === undefined;
+		return {
+			manifest,
+			history: {
+				comparisons: had.map(({ comparisonId: id, base, head: commit, isLost }) => ({
+					kind: isLost ? "unreadable" : "readable",
+					comparisonId: id,
+					base,
+					head: commit,
+				})),
+				opened: { comparisonId: head.comparisonId, since },
+				...(!isLatest &&
+					latest !== undefined && {
+						inLatest: filesInLatest(manifest, latest.manifest),
+					}),
+			},
+		};
+	}
+
 	return {
 		reported,
 		report: (error) => void reported.push(error),
@@ -93,28 +241,42 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 			if (review === undefined) {
 				throw new Error(`The host holds no review ${reviewId}.`);
 			}
+			const comparisonOf = (snapshotId: string) =>
+				readSnapshotManifest(review.snapshots.get(snapshotId)).comparison.id;
 			review.snapshots.set(manifest.snapshotId, manifest);
 			review.manifest = manifest;
+			const now = comparisonOf(manifest.snapshotId);
+			review.history = [
+				...review.history.filter((snapshotId) => comparisonOf(snapshotId) !== now),
+				manifest.snapshotId,
+			];
 		},
-		async review(viewer, reviewId) {
+		lose(reviewId, snapshotId) {
+			held.get(reviewId)?.lost.add(snapshotId);
+		},
+		async review(viewer, reviewId, asked) {
 			const review = seenBy(viewer, reviewId);
-			if (review === undefined) {
+			const opened = review && (await opening(review, asked));
+			if (review === undefined || opened === undefined) {
 				return undefined;
 			}
-			const manifest = readSnapshotManifest(review.manifest);
+			const { manifest, history } = opened;
+			const isSince = history.opened.since !== undefined;
+			const done = eventsOn(events, reviewId);
 			const scope = { reviewId, reviewerId: viewer.id, comparisonId: manifest.comparison.id };
 			return {
 				manifest,
+				history: { ...history, reviewedId: reviewedComparison(done, viewer.id) },
 				binding: review.binding,
 				title: review.title,
 				checks: [],
 				commits: null,
-				evidence: review.evidence,
+				evidence: isSince ? [] : review.evidence,
 				behaviorChanges: [],
 				patterns: patternsOn(review, manifest),
 				paths: [],
 				marks: marks.filter((mark) => isIn(scope, mark)),
-				events: eventsOn(events, reviewId),
+				events: done,
 			};
 		},
 		async events(viewer, reviewId, after) {
@@ -127,15 +289,28 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				cursor: all.at(-1)?.sequence ?? 0,
 			};
 		},
-		async snapshot(viewer, reviewId, snapshotId) {
+		async snapshot(viewer, reviewId, snapshotId, asked) {
 			const review = seenBy(viewer, reviewId);
-			if (!review?.snapshots.has(snapshotId)) {
+			const text = async (blob: string) => review?.texts[blob];
+			const opened = asked && review && (await opening(review, asked));
+			if (opened !== undefined && opened.manifest.snapshotId === snapshotId) {
+				const { files, comparison } = opened.manifest;
+				return {
+					manifest: opened.manifest,
+					async patch(fileId) {
+						const file = files.find((changed) => changed.fileId === fileId);
+						return file && filePatch(file, comparison.id, { text });
+					},
+					text,
+				};
+			}
+			if (asked !== undefined || !review?.snapshots.has(snapshotId)) {
 				return undefined;
 			}
 			return {
 				manifest: readSnapshotManifest(review.snapshots.get(snapshotId)),
 				patch: async (fileId) => review.patches.find((patch) => patch.fileId === fileId),
-				text: async (blob) => review.texts[blob],
+				text,
 			};
 		},
 		transaction(viewer, reviewId, work) {

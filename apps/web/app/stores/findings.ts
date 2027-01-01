@@ -67,6 +67,9 @@ export const useFindingsStore = defineStore("findings", () => {
 		if (on === undefined) {
 			throw new Error("No review is open.");
 		}
+		if (!reviews.mayWrite(on)) {
+			return;
+		}
 		try {
 			keep(on, await provider.work.setResolved(on, evidenceId, isResolved));
 		} catch (error) {

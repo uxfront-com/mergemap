@@ -61,8 +61,8 @@ export async function madeUpService(given?: MemoryReview, about: Partial<ReviewC
 	const host = memoryHost([review]);
 	const api = reviewRoutes({
 		...host,
-		async review(viewer, reviewId) {
-			const content = await host.review(viewer, reviewId);
+		async review(viewer, reviewId, asked) {
+			const content = await host.review(viewer, reviewId, asked);
 			return content && { ...content, ...about };
 		},
 	});
