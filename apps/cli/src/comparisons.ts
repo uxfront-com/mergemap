@@ -104,6 +104,11 @@ const isUnreadable = (error: unknown): boolean =>
 	error instanceof IncompatibleSchemaVersionError ||
 	(error instanceof StoreError && error.code === "invalid-record");
 
+/** Whether Git has no answer for two commits, as for one that is gone. A slow Git may have one later. */
+const isLost = (error: unknown): boolean =>
+	error instanceof SnapshotError ||
+	(error instanceof GitError && (error.code === "failed" || error.code === "unsupported-path"));
+
 /**
  * The comparisons of the review a run opened: the ones it had before, as they were saved, and the
  * changes since one of them. The run's own is the latest, also once another run moved the review on.
@@ -179,7 +184,7 @@ export function reviewComparisons(
 			try {
 				return await changesSince(repository, before, after);
 			} catch (error) {
-				if (!(error instanceof GitError || error instanceof SnapshotError)) {
+				if (!isLost(error)) {
 					throw error;
 				}
 				report(error);
