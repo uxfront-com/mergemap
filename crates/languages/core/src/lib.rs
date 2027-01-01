@@ -86,9 +86,63 @@ pub struct Extraction {
 pub struct FileFacts {
     pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
+    /// What is written in each call, in the order of the references, for the crates that know a
+    /// framework. Nothing for an adapter that doesn't read it, so no framework is looked for.
+    pub calls: Option<Vec<Call>>,
     /// Whatever the same adapter's `resolve` needs beside the references, like the aliases of a
     /// `tsconfig.json`. The engine never reads or prints it.
     pub private: String,
+}
+
+/// A call as the file writes it. It says what is there, and nothing of what it means.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Call {
+    /// Its position in the [`FileFacts::references`], which holds the called name.
+    pub reference: usize,
+    /// What it's called on, like `app` in `app.post(…)`. Nothing for a call of a plain name.
+    pub receiver: Option<Value>,
+    pub arguments: Vec<Argument>,
+    /// Whether `arguments` has them all. A spread one, like `**options`, can hold any other.
+    pub is_whole: bool,
+    /// The name its result is given to.
+    pub bound_to: Option<String>,
+    pub decorates: bool,
+    /// Whether the file gives the called name its meaning, by an import or a declaration. A plain
+    /// name that it doesn't is a global one.
+    pub is_bound: bool,
+}
+
+/// An argument of a call, with the name it's given by, if any.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Argument {
+    pub name: Option<String>,
+    pub value: Value,
+}
+
+/// A value as it's written. What a list or a record holds is read one level deep.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Value {
+    /// A text, with a gap for each value that is put into it. One with an escape is `Unknown`.
+    Text(Vec<Piece>),
+    List(Vec<Value>),
+    /// A plain name, like `jobs`.
+    Name(String),
+    /// What a call calls, like `StaticFiles` in `StaticFiles(…)`.
+    Called(String),
+    Fields {
+        fields: Vec<(String, Value)>,
+        /// False with a spread, or with a key that isn't written out.
+        is_whole: bool,
+    },
+    Unknown,
+}
+
+/// A part of a text.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Piece {
+    Written(String),
+    /// A value that is only known at run time.
+    Unknown,
 }
 
 /// Every file of one side, in the order the request sent them.

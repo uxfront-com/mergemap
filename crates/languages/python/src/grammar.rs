@@ -16,6 +16,11 @@ pub enum Kind {
     CasePattern,
     Class,
     Comment,
+    Decorator,
+    /// `{"a": 1}`.
+    Dictionary,
+    /// `**a`, as an argument or in a dictionary.
+    DictionarySplat,
     DottedName,
     For,
     Function,
@@ -29,12 +34,17 @@ pub enum Kind {
     Import,
     ImportFrom,
     ImportPrefix,
+    /// A value inside of a text.
+    Interpolation,
+    /// `a=1`, as an argument.
+    KeywordArgument,
     KeywordPattern,
     Lambda,
     /// `x := 1`.
     Named,
     /// A target that holds others, like `a, b`. Some are expressions to the grammar.
     Names,
+    Pair,
     RelativeImport,
     /// `*a`, as an expression.
     Splat,
@@ -54,14 +64,16 @@ pub enum Field {
     Arguments,
     Attribute,
     Function,
+    Key,
     Left,
     ModuleName,
     Name,
     Object,
     Right,
+    Value,
 }
 
-const KINDS: [(&str, Kind); 40] = [
+const KINDS: [(&str, Kind); 47] = [
     ("aliased_import", Kind::AliasedImport),
     ("as_pattern", Kind::AsPattern),
     ("as_pattern_target", Kind::Names),
@@ -72,6 +84,9 @@ const KINDS: [(&str, Kind); 40] = [
     ("case_pattern", Kind::CasePattern),
     ("class_definition", Kind::Class),
     ("comment", Kind::Comment),
+    ("decorator", Kind::Decorator),
+    ("dictionary", Kind::Dictionary),
+    ("dictionary_splat", Kind::DictionarySplat),
     ("dotted_name", Kind::DottedName),
     ("expression_list", Kind::Names),
     ("for_statement", Kind::For),
@@ -83,6 +98,8 @@ const KINDS: [(&str, Kind); 40] = [
     ("import_from_statement", Kind::ImportFrom),
     ("import_prefix", Kind::ImportPrefix),
     ("import_statement", Kind::Import),
+    ("interpolation", Kind::Interpolation),
+    ("keyword_argument", Kind::KeywordArgument),
     ("keyword_pattern", Kind::KeywordPattern),
     ("lambda", Kind::Lambda),
     ("list", Kind::Names),
@@ -90,9 +107,11 @@ const KINDS: [(&str, Kind); 40] = [
     ("list_splat", Kind::Splat),
     ("list_splat_pattern", Kind::Names),
     ("named_expression", Kind::Named),
+    ("pair", Kind::Pair),
     ("parenthesized_expression", Kind::Group),
     ("pattern_list", Kind::Names),
     ("relative_import", Kind::RelativeImport),
+    ("set", Kind::Names),
     ("splat_pattern", Kind::SplatPattern),
     ("string", Kind::String),
     ("string_content", Kind::StringContent),
@@ -104,16 +123,18 @@ const KINDS: [(&str, Kind); 40] = [
     ("wildcard_import", Kind::Wildcard),
 ];
 
-const FIELDS: [(&str, Field); 9] = [
+const FIELDS: [(&str, Field); 11] = [
     ("alias", Field::Alias),
     ("arguments", Field::Arguments),
     ("attribute", Field::Attribute),
     ("function", Field::Function),
+    ("key", Field::Key),
     ("left", Field::Left),
     ("module_name", Field::ModuleName),
     ("name", Field::Name),
     ("object", Field::Object),
     ("right", Field::Right),
+    ("value", Field::Value),
 ];
 
 /// The grammar, with its numbers for the names above.

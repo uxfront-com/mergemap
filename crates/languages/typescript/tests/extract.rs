@@ -1,8 +1,9 @@
 //! What the adapter finds in one file, by the rules in `src/facts.rs`.
 
 use mergemap_language_core::{
-    AdapterError, ByteSpan, Capability, CapabilityName, Declaration, DeclarationKind, Extraction,
-    LanguageAnalyzer, Reference, ReferenceKind, SourceFile, Text,
+    AdapterError, ByteSpan, Call as WrittenCall, Capability, CapabilityName, Declaration,
+    DeclarationKind, Extraction, FileFacts, LanguageAnalyzer, Piece, Reference, ReferenceKind,
+    SourceFile, Text, Value as Written,
 };
 use mergemap_language_typescript::TypeScript;
 
@@ -976,4 +977,138 @@ fn finds_every_call_of_a_deep_file() {
     let source = format!("const {}a{} = b;", "[".repeat(depth), "]".repeat(depth));
     let extraction = extract("js", &source).unwrap();
     assert_eq!(extraction.facts.declarations.len(), 1);
+}
+
+/// A call in short: what it's called on, its name and its arguments, then what else is said of it.
+fn in_short(facts: &FileFacts, call: &WrittenCall) -> String {
+    let receiver = call
+        .receiver
+        .as_ref()
+        .map_or(String::new(), |it| format!("{}.", value(it)));
+    let arguments: Vec<String> = call
+        .arguments
+        .iter()
+        .map(|it| match &it.name {
+            Some(name) => format!("{name}={}", value(&it.value)),
+            None => value(&it.value),
+        })
+        .collect();
+    let name = &*facts.references[call.reference].name;
+    let bound_to = call.bound_to.as_ref().map(|it| format!(" to {it}"));
+    [
+        format!("{receiver}{name}({})", arguments.join(", ")),
+        bound_to.unwrap_or_default(),
+        (if call.is_whole { "" } else { " in part" }).to_owned(),
+        (if call.decorates { " decorates" } else { "" }).to_owned(),
+        (if call.is_bound { " bound" } else { "" }).to_owned(),
+    ]
+    .concat()
+}
+
+/// A value in short, with `…` for each part that isn't known.
+fn value(it: &Written) -> String {
+    match it {
+        Written::Text(pieces) => {
+            let pieces = pieces.iter().map(|piece| match piece {
+                Piece::Written(text) => text.as_str(),
+                Piece::Unknown => "…",
+            });
+            format!("'{}'", pieces.collect::<String>())
+        }
+        Written::List(values) => {
+            format!(
+                "[{}]",
+                values.iter().map(value).collect::<Vec<_>>().join(", ")
+            )
+        }
+        Written::Name(name) => name.clone(),
+        Written::Called(name) => format!("{name}()"),
+        Written::Fields { fields, is_whole } => {
+            let fields = fields
+                .iter()
+                .map(|(key, it)| format!("{key}: {}", value(it)));
+            let rest = (!is_whole).then(|| "…".to_owned());
+            format!("{{{}}}", fields.chain(rest).collect::<Vec<_>>().join(", "))
+        }
+        Written::Unknown => "…".to_owned(),
+    }
+}
+
+#[track_caller]
+fn assert_calls(kind: &str, source: &str, expected: &[&str]) {
+    let facts = extract(kind, source).unwrap().facts;
+    let calls = facts.calls.as_ref().unwrap();
+    let found: Vec<String> = calls.iter().map(|call| in_short(&facts, call)).collect();
+    assert_eq!(found, expected, "{kind}: {source}");
+}
+
+#[test]
+fn gives_what_is_written_in_each_call() {
+    for kind in ["ts", "tsx", "js"] {
+        for (source, expected) in [
+            ("fetch('/é/jobs')", "fetch('/é/jobs')"),
+            ("fetch(`/jobs/${id}/cancel`)", "fetch('/jobs/…/cancel')"),
+            ("fetch(`${a}${b}`)", "fetch('……')"),
+            ("fetch(``)", "fetch('')"),
+            // What an escape stands for isn't read.
+            (r"fetch('/a\u0062')", "fetch(…)"),
+            (r"fetch(`/a\n${b}`)", "fetch(…)"),
+            ("fetch(('/a'))", "fetch('/a')"),
+            ("fetch('/a' + b)", "fetch(…)"),
+            ("fetch(url, options)", "fetch(url, options)"),
+            ("window.fetch('/a')", "window.fetch('/a')"),
+            ("this.api.fetch('/a')", "….fetch('/a')"),
+            ("const a = f()", "f() to a"),
+            ("const { a } = f()", "f()"),
+            ("f(...a, '/b')", "f(…, '/b') in part"),
+            ("f`a`", "f() in part"),
+            ("new F", "F()"),
+            ("f(['a', [b]])", "f(['a', …])"),
+            (
+                "f({ method: 'POST', 'a-b': c, d, headers: { e: 1 } })",
+                "f({method: 'POST', a-b: c, d: d, headers: …})",
+            ),
+            ("f({ ...a, method: 'POST' })", "f({method: 'POST', …})"),
+            ("f({ [a]: 'POST' })", "f({…})"),
+            ("f({ method() {} })", "f({…})"),
+        ] {
+            assert_calls(kind, source, &[expected]);
+        }
+    }
+    assert_calls("ts", "f('/a' as string, b!)", &["f('/a', b)"]);
+    assert_calls(
+        "ts",
+        "class A { @Get('/a') b() {} }",
+        &["Get('/a') decorates"],
+    );
+    assert_calls("ts", "f(new A(), c.d())", &["f(A(), d())", "A()", "c.d()"]);
+    // The references aren't in the order they're found in.
+    assert_calls("ts", "a('1').b('2')", &["a('1')", "a().b('2')"]);
+}
+
+#[test]
+fn says_which_called_names_the_file_gives_a_meaning() {
+    for source in [
+        "import fetch from 'a';",
+        "import { fetch } from 'a';",
+        "import { get as fetch } from 'a';",
+        "import * as fetch from 'a';",
+        "function fetch() {}",
+        "function f() { const { fetch } = a; }",
+        "const fetch = a;",
+    ] {
+        assert_calls(
+            "ts",
+            &format!("{source} fetch('/a')"),
+            &["fetch('/a') bound"],
+        );
+    }
+    // A method is no name that a plain call can reach.
+    for source in [
+        "import { fetch as get } from 'a';",
+        "class A { fetch() {} }",
+    ] {
+        assert_calls("ts", &format!("{source} fetch('/a')"), &["fetch('/a')"]);
+    }
+    assert_calls("ts", "const fetch = a; b.fetch('/a')", &["b.fetch('/a')"]);
 }

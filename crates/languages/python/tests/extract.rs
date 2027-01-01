@@ -1,8 +1,9 @@
 //! What the adapter finds in one file, by the rules in `src/facts.rs`.
 
 use mergemap_language_core::{
-    AdapterError, ByteSpan, Capability, CapabilityName, Declaration, DeclarationKind, Extraction,
-    LanguageAnalyzer, Reference, ReferenceKind, SourceFile,
+    AdapterError, ByteSpan, Call as WrittenCall, Capability, CapabilityName, Declaration,
+    DeclarationKind, Extraction, FileFacts, LanguageAnalyzer, Piece, Reference, ReferenceKind,
+    SourceFile, Value as Written,
 };
 use mergemap_language_python::Python;
 
@@ -410,4 +411,110 @@ fn a_settings_file_says_whether_it_is_toml() {
         let reasons: Vec<_> = reasons.collect();
         assert_eq!(reasons, [expected, "Links from TOML files aren't read."]);
     }
+}
+
+/// A call in short: what it's called on, its name and its arguments, then what else is said of it.
+fn in_short(facts: &FileFacts, call: &WrittenCall) -> String {
+    let receiver = call
+        .receiver
+        .as_ref()
+        .map_or(String::new(), |it| format!("{}.", value(it)));
+    let arguments: Vec<String> = call
+        .arguments
+        .iter()
+        .map(|it| match &it.name {
+            Some(name) => format!("{name}={}", value(&it.value)),
+            None => value(&it.value),
+        })
+        .collect();
+    let name = &*facts.references[call.reference].name;
+    let bound_to = call.bound_to.as_ref().map(|it| format!(" to {it}"));
+    [
+        format!("{receiver}{name}({})", arguments.join(", ")),
+        bound_to.unwrap_or_default(),
+        (if call.is_whole { "" } else { " in part" }).to_owned(),
+        (if call.decorates { " decorates" } else { "" }).to_owned(),
+        (if call.is_bound { " bound" } else { "" }).to_owned(),
+    ]
+    .concat()
+}
+
+/// A value in short, with `…` for each part that isn't known.
+fn value(it: &Written) -> String {
+    match it {
+        Written::Text(pieces) => {
+            let pieces = pieces.iter().map(|piece| match piece {
+                Piece::Written(text) => text.as_str(),
+                Piece::Unknown => "…",
+            });
+            format!("'{}'", pieces.collect::<String>())
+        }
+        Written::List(values) => {
+            format!(
+                "[{}]",
+                values.iter().map(value).collect::<Vec<_>>().join(", ")
+            )
+        }
+        Written::Name(name) => name.clone(),
+        Written::Called(name) => format!("{name}()"),
+        Written::Fields { fields, is_whole } => {
+            let fields = fields
+                .iter()
+                .map(|(key, it)| format!("{key}: {}", value(it)));
+            let rest = (!is_whole).then(|| "…".to_owned());
+            format!("{{{}}}", fields.chain(rest).collect::<Vec<_>>().join(", "))
+        }
+        Written::Unknown => "…".to_owned(),
+    }
+}
+
+#[track_caller]
+fn assert_calls(source: &str, expected: &[&str]) {
+    let facts = extract(source).unwrap().facts;
+    let calls = facts.calls.as_ref().unwrap();
+    let found: Vec<String> = calls.iter().map(|call| in_short(&facts, call)).collect();
+    assert_eq!(found, expected, "{source}");
+}
+
+#[test]
+fn gives_what_is_written_in_each_call() {
+    for (source, expected) in [
+        ("f('/é/jobs')", "f('/é/jobs')"),
+        (r"f(r'/a\d', '''b''')", r"f('/a\d', 'b')"),
+        // What an escape stands for isn't read.
+        (r"f('/a\n')", "f(…)"),
+        ("f(f'/jobs/{id}/x')", "f('/jobs/…/x')"),
+        ("f(f'/jobs/{{id}}')", "f(…)"),
+        ("f('/jobs/{id}')", "f('/jobs/{id}')"),
+        ("f(b'/a')", "f(…)"),
+        ("f('/a' '/b')", "f(…)"),
+        ("f('')", "f('')"),
+        ("f(('/a'))", "f('/a')"),
+        ("f(PATH, a.b)", "f(PATH, …)"),
+        ("app = FastAPI(title='a')", "FastAPI(title='a') to app"),
+        ("app: FastAPI = FastAPI()", "FastAPI() to app"),
+        ("a, b = f()", "f()"),
+        ("f(*a, '/b')", "f('/b') in part"),
+        ("f('/b', **a)", "f('/b') in part"),
+        (
+            "f(['GET', [a]], ('b',), {'c'})",
+            "f(['GET', …], ['b'], ['c'])",
+        ),
+        ("f({'a': 'b', c: 'd'})", "f({a: 'b', …})"),
+        ("f({**a})", "f({…})"),
+        ("self.app.get('/a')", "….get('/a')"),
+        ("from a import f\nf()", "f() bound"),
+        ("from a import b as f\nf()", "f() bound"),
+    ] {
+        assert_calls(source, &[expected]);
+    }
+    assert_calls("f(A(), b.c())", &["f(A(), c())", "A()", "b.c()"]);
+}
+
+#[test]
+fn says_which_calls_decorate() {
+    assert_calls(
+        "@app.post('/a', tags=[f()])\n@g\ndef b(): h()\n",
+        &["app.post('/a', tags=[f()]) decorates", "f()", "h()"],
+    );
 }

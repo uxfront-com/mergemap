@@ -8,6 +8,7 @@ use mergemap_parser_tree_sitter::{Language, Node};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Kind {
     Ambient,
+    Array,
     ArrayPattern,
     AssignmentPattern,
     Binary,
@@ -16,6 +17,7 @@ pub enum Kind {
     ClassBody,
     ClassField,
     Comment,
+    Decorator,
     ForIn,
     Function,
     FunctionValue,
@@ -24,7 +26,9 @@ pub enum Kind {
     Group,
     Identifier,
     Import,
+    ImportClause,
     ImportRequire,
+    ImportSpecifier,
     /// The word in `import(…)`.
     ImportWord,
     Member,
@@ -32,12 +36,20 @@ pub enum Kind {
     /// A method with no body, which is an overload in a class.
     MethodSignature,
     Module,
+    NamespaceImport,
     New,
+    Object,
     ObjectPattern,
     /// An expression that ends with another one, which nothing closes.
     Open,
+    Pair,
     PairPattern,
+    PropertyName,
     RestPattern,
+    /// `{ name }`, as a value.
+    Shorthand,
+    /// `...a`, as a value.
+    Spread,
     StaticBlock,
     String,
     Substitution,
@@ -52,12 +64,15 @@ pub enum Kind {
 /// A field the rules read.
 #[derive(Clone, Copy, Debug)]
 pub enum Field {
+    Alias,
     Arguments,
     Constructor,
     Function,
+    Key,
     Kind,
     Left,
     Name,
+    Object,
     Property,
     Source,
     Value,
@@ -71,10 +86,11 @@ enum In {
     TypeScript,
 }
 
-const KINDS: [(&str, Kind, In); 57] = [
+const KINDS: [(&str, Kind, In); 67] = [
     ("abstract_class_declaration", Kind::Class, In::TypeScript),
     ("abstract_method_signature", Kind::Method, In::TypeScript),
     ("ambient_declaration", Kind::Ambient, In::TypeScript),
+    ("array", Kind::Array, In::All),
     ("array_pattern", Kind::ArrayPattern, In::All),
     ("arrow_function", Kind::FunctionValue, In::All),
     ("as_expression", Kind::Wrapper, In::TypeScript),
@@ -88,6 +104,7 @@ const KINDS: [(&str, Kind, In); 57] = [
     ("class_declaration", Kind::Class, In::All),
     ("class_static_block", Kind::StaticBlock, In::All),
     ("comment", Kind::Comment, In::All),
+    ("decorator", Kind::Decorator, In::All),
     ("enum_declaration", Kind::Type, In::TypeScript),
     ("export_statement", Kind::Import, In::All),
     ("field_definition", Kind::ClassField, In::JavaScript),
@@ -100,7 +117,9 @@ const KINDS: [(&str, Kind, In); 57] = [
     ("global", Kind::Global, In::TypeScript),
     ("identifier", Kind::Identifier, In::All),
     ("import", Kind::ImportWord, In::All),
+    ("import_clause", Kind::ImportClause, In::All),
     ("import_require_clause", Kind::ImportRequire, In::TypeScript),
+    ("import_specifier", Kind::ImportSpecifier, In::All),
     ("import_statement", Kind::Import, In::All),
     ("instantiation_expression", Kind::Wrapper, In::TypeScript),
     ("interface_declaration", Kind::Type, In::TypeScript),
@@ -109,24 +128,30 @@ const KINDS: [(&str, Kind, In); 57] = [
     ("method_definition", Kind::Method, In::All),
     ("method_signature", Kind::MethodSignature, In::TypeScript),
     ("module", Kind::Module, In::TypeScript),
+    ("namespace_import", Kind::NamespaceImport, In::All),
     ("new_expression", Kind::New, In::All),
     ("non_null_expression", Kind::Wrapper, In::TypeScript),
+    ("object", Kind::Object, In::All),
     (
         "object_assignment_pattern",
         Kind::AssignmentPattern,
         In::All,
     ),
     ("object_pattern", Kind::ObjectPattern, In::All),
+    ("pair", Kind::Pair, In::All),
     ("pair_pattern", Kind::PairPattern, In::All),
     ("parenthesized_expression", Kind::Group, In::All),
+    ("property_identifier", Kind::PropertyName, In::All),
     ("public_field_definition", Kind::ClassField, In::TypeScript),
     ("rest_pattern", Kind::RestPattern, In::All),
     ("satisfies_expression", Kind::Wrapper, In::TypeScript),
+    ("shorthand_property_identifier", Kind::Shorthand, In::All),
     (
         "shorthand_property_identifier_pattern",
         Kind::Identifier,
         In::All,
     ),
+    ("spread_element", Kind::Spread, In::All),
     ("string", Kind::String, In::All),
     ("super", Kind::Super, In::All),
     ("template_string", Kind::Template, In::All),
@@ -139,13 +164,16 @@ const KINDS: [(&str, Kind, In); 57] = [
     ("yield_expression", Kind::Open, In::All),
 ];
 
-const FIELDS: [(&str, Field); 9] = [
+const FIELDS: [(&str, Field); 12] = [
+    ("alias", Field::Alias),
     ("arguments", Field::Arguments),
     ("constructor", Field::Constructor),
     ("function", Field::Function),
+    ("key", Field::Key),
     ("kind", Field::Kind),
     ("left", Field::Left),
     ("name", Field::Name),
+    ("object", Field::Object),
     ("property", Field::Property),
     ("source", Field::Source),
     ("value", Field::Value),

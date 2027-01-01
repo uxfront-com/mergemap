@@ -89,6 +89,7 @@ impl LanguageAnalyzer for Python {
             facts: FileFacts {
                 declarations: found.declarations,
                 references: found.references,
+                calls: Some(found.calls),
                 private: write(&found.module),
             },
             diagnostics,
