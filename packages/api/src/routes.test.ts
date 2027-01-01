@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import { describe, expect, test, vi } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
+import { reviewClient } from "./client";
 import type {
 	ComparisonHistory,
 	HeldReview,
@@ -387,6 +388,39 @@ test("comparison: C6 the provider check is that of the comparison asked for, and
 	expect(await checkAt("?comparison=cmp_1")).toEqual({ kind: "complete", ...totals });
 	expect(await checkAt("")).toBeUndefined();
 	expect(await checkAt("?since=cmp_1")).toBeUndefined();
+});
+
+test("comparison: C5 the changes since a comparison show no work, though a real one has the same ends", async () => {
+	const review = await madeUpReview();
+	const memory = memoryHost([review]);
+	const { id: comparisonId, base, head } = review.manifest.comparison;
+	const history: ComparisonHistory = {
+		comparisons: [{ kind: "readable", comparisonId, base, head }],
+		opened: { comparisonId },
+	};
+	const clientAt = (opened: ComparisonHistory["opened"]) => {
+		const host = saying(memory, { history: { ...history, opened } });
+		const app = new Hono().route("/api/v1", reviewRoutes(host));
+		return reviewClient((url, init) =>
+			app.request(url, { ...init, headers: { ...init?.headers, ...reviewer.headers } }),
+		);
+	};
+	const latest = clientAt({ comparisonId });
+	const { snapshotId } = review.manifest;
+	const contextDigest = review.manifest.files[0]?.patchDigest ?? "";
+	const actions: Array<ReviewAction> = [
+		{ kind: "mark-file", fileId: files.changed, contextDigest },
+		{ kind: "decide", decision: "approve", body: "" },
+	];
+	for (const action of actions) {
+		await latest.send("rev_1", { operationId: action.kind, snapshotId, action });
+	}
+	const worked = await latest.review("rev_1");
+	expect(worked.marks).toHaveLength(1);
+	expect(worked.decision).toBeDefined();
+	const since = await clientAt({ comparisonId, since: "cmp_0" }).review("rev_1");
+	expect(since.marks).toEqual([]);
+	expect(since.decision).toBeUndefined();
 });
 
 test("comparison: C6 a history has the fields of the API, and no more of its host's", async () => {

@@ -82,6 +82,33 @@ test("C13: an error of the API is thrown with the contract's code", async () => 
 	expect(await errorOf(client.events("rev_1", 9))).toMatchObject({ code: "cursor_expired" });
 });
 
+test("comparison: each read names the comparison it asks for, and none when it asks for none", async () => {
+	const asked: Array<string> = [];
+	const client = reviewClient((url) => {
+		asked.push(url);
+		return Response.json({});
+	}, "");
+	const range = { side: "new", startLine: 1, endLine: 2 } as const;
+	for (const at of [{ comparisonId: "a&b", since: "c" }, { since: "c" }, undefined]) {
+		await client.review("r", at);
+		await client.patch("r", "s", "f", undefined, at);
+		await client.anchor("r", "s", "f", { side: "new", number: 3 }, at);
+		await client.lines("r", "s", "f", range, at);
+	}
+	const file = "/snapshots/s/files/f";
+	const reads = (query: string) => [
+		`/reviews/r${query && `?${query.slice(1)}`}`,
+		`${file}/patch?review=r${query}`,
+		`${file}/anchor?review=r&side=new&line=3${query}`,
+		`${file}/lines?review=r&side=new&start=1&end=2${query}`,
+	];
+	expect(asked).toEqual([
+		...reads("&comparison=a%26b&since=c"),
+		...reads("&since=c"),
+		...reads(""),
+	]);
+});
+
 test("C13: a failure in anyone else's words is an unexpected one, and shows none of them", async () => {
 	for (const body of ["<h1>Bad gateway at /srv/app</h1>", "", `{"code":"teapot","message":"x"}`]) {
 		const client = reviewClient(() => new Response(body, { status: 502 }));
