@@ -1016,7 +1016,9 @@ test("C13: a draft or a milestone that isn't one is refused", { timeout: TIME_LI
 	expect((await session.call(drafts)).text).toBe("[]");
 
 	expect((await session.call(drafts, "PUT", { anchor, body: "Why?" })).status).toBe(204);
-	expect(JSON.parse((await session.call(drafts)).text)).toEqual([{ anchor, body: "Why?" }]);
+	expect(JSON.parse((await session.call(drafts)).text)).toEqual([
+		{ anchor, body: "Why?", path: "src/a.ts" },
+	]);
 	const elsewhere = await session.call("/api/local/reviews/rev_x/drafts", "PUT", {
 		anchor,
 		body: "a",
