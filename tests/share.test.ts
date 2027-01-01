@@ -111,8 +111,8 @@ function runInTerminal(...args: Array<string>) {
 }
 
 /** The first run, which signs in, creates a project and says yes. */
-async function shareFirst() {
-	const command = runInTerminal();
+async function shareFirst(...args: Array<string>) {
+	const command = runInTerminal(...args);
 	await command.answer(/Sign in to share this review\? \[y\/N\] /, "y");
 	await command.answer(/Name the first one \[widgets\]: /, "Widgets");
 	await command.answer(shareQuestion, "y");
@@ -144,7 +144,10 @@ async function openPage(command: Pick<RunningCommand, "link">) {
 			}),
 		comment: (body: string, commentId = "comment_1") =>
 			submit(`op_${commentId}`, { kind: "add-comment", commentId, anchor, body }),
-		decide: () => submit("op_decide", { kind: "decide", decision: "comment", body: "Fine." }),
+		removeComment: (commentId: string) =>
+			submit(`op_remove_${commentId}`, { kind: "remove-comment", commentId }),
+		decide: (body = "Fine.", operationId = "op_decide") =>
+			submit(operationId, { kind: "decide", decision: "comment", body }),
 		async draft(body: string) {
 			const drafts = `/api/local/reviews/${session.reviewId}/drafts`;
 			expect((await session.call(drafts, "PUT", { anchor, body })).status).toBe(204);
@@ -186,7 +189,7 @@ test("C1: one run in a terminal signs in and shares", { timeout: TIME_LIMIT }, a
 		"Never sent: source files",
 		"Share this review",
 		"Open the review:",
-		"Under structured-evidence, 4 items of this review are withheld:",
+		"Under structured-evidence, nothing of this review is withheld.",
 		"The review is shared.",
 	].map((text) => command.output().indexOf(text));
 	expect(places, command.output()).toEqual([...places].sort((a, b) => a - b));
@@ -228,6 +231,41 @@ test(
 				expect(held.includes(secret), path.name).toBe(false);
 			}
 		}
+	},
+);
+
+test(
+	"a comment and a decision that were held back stay, until they're written again",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const secret = ["corvantedul", "mspire"].join("");
+		const first = await shareFirst("--policy", "metadata-only");
+		await first.command.printed(/Under metadata-only, \d+ items of this review are withheld:/);
+		await first.page.comment(`the password is ${secret}`);
+		await first.page.decide(`the password is ${secret}`);
+		await first.command.printed(/2 actions stay on this machine: .* holds a password\./);
+		await first.command.printed(/To share a comment that was held back, remove it in the review/);
+		expect(first.command.output()).not.toContain(secret);
+		await first.command.stop();
+
+		const next = runSilent();
+		const page = await openPage(next);
+		await next.printed(/2 actions stay on this machine: .* holds a password\./);
+		const kept = await page.read();
+		expect(kept).toMatchObject({
+			comments: [{ body: `the password is ${secret}` }],
+			decision: { body: `the password is ${secret}` },
+		});
+		expect(await kindsThere()).toEqual([]);
+
+		await page.removeComment("comment_1");
+		await page.comment("The password is in the vault.", "comment_2");
+		await page.decide("Fine now.", "op_decide_again");
+		await until(async () => expect(await kindsThere()).toEqual(["add-comment", "decide"]));
+		const bodies = (await hosted.events()).map(({ action }) => "body" in action && action.body);
+		expect(bodies).toEqual(["The password is in the vault.", "Fine now."]);
+		expect(service.requests.map(({ body }) => body).join("\n")).not.toContain(secret);
+		await next.ended("SIGINT");
 	},
 );
 
