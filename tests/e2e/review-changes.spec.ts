@@ -594,9 +594,16 @@ test("C10: Plan, Patterns and Tree keep the open file, and Plan says why each st
 			"true",
 		);
 		if (view === "Patterns") {
+			// The files of a group are listed once it's open, and it takes the open file's place.
+			expect(parameter(page, "file")).toBe("file_output_001");
 			await navigator(page)
 				.getByRole("button", { name: /^Add “ *guide:/ })
 				.click();
+			await expect(page.locator(".group-reader")).toBeVisible();
+			expect(parameter(page, "file")).toBeNull();
+			await page.goBack();
+			expect(parameter(page, "file")).toBe("file_output_001");
+			continue;
 		}
 		await expect(current).toHaveCount(1);
 		await expect(current).toHaveAttribute("data-file", "file_output_001");
@@ -942,12 +949,13 @@ test("C15: a group that changed while it was shown marks nothing, and is shown a
 	await button(page, "Mark 33 files as reviewed").click();
 	await expect(dialog(page).getByRole("alert")).toContainText("nothing was marked");
 	await expect(button(page, "Mark 33 files as reviewed")).toHaveCount(0);
-	await button(page, "Show the group as it is now").click();
-	await expect(dialog(page).getByRole("alert")).toHaveCount(0);
+	await button(page, "Open the group as it is now").click();
+	await expect(dialog(page)).toHaveCount(0);
 	// A group the review no longer has can't be shown again.
+	await button(page, "Review as a group: 33 files").click();
 	await inStore(page, "review", "store.state.review.patterns.splice(0);");
 	await button(page, "Mark 33 files as reviewed").click();
-	await button(page, "Show the group as it is now").click();
+	await button(page, "Open the group as it is now").click();
 	await expect(dialog(page)).toHaveCount(0);
 	await expectProgress(page, 1, 340);
 });

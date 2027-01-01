@@ -138,6 +138,21 @@ async function shareFirst(...args: Array<string>) {
 	return { command, page: await openPage(command) };
 }
 
+/** Three files with one edit on a branch, which a pull request has. */
+async function openRepeatedEdit(): Promise<void> {
+	const saveAll = (clock: string) => {
+		for (const name of ["a", "b", "c"]) {
+			write(checkout.folder, `src/${name}.ts`, `use(${clock});\n`);
+		}
+		return commitAll("export const a = 3;\n");
+	};
+	checkout.git("checkout", "--quiet", "-b", "repeated");
+	const base = saveAll("oldClock");
+	checkout.git("update-ref", "refs/remotes/origin/main", base);
+	await openPull(base, saveAll("newClock"));
+	hosted.marksGroups = true;
+}
+
 /** Opens the review in its page, with what a reviewer does there. */
 async function openPage(command: Pick<RunningCommand, "link">) {
 	const session = await enter(await command.link());
@@ -155,6 +170,7 @@ async function openPage(command: Pick<RunningCommand, "link">) {
 	return {
 		...session,
 		read,
+		submit,
 		mark: (operationId = "op_mark") =>
 			submit(operationId, {
 				kind: "mark-file",
@@ -574,5 +590,58 @@ test(
 		});
 		expect(unsigned.status).toBe(403);
 		await command.ended("SIGINT");
+	},
+);
+
+const activeIn = (marks: ReviewAnswer["marks"]) =>
+	marks.filter(({ history }) => history.at(-1)?.kind === "marked").length;
+
+test(
+	"group: C13 a group confirmed and undone on either side reads the same on both",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		await openRepeatedEdit();
+		service.takeGroupMarks();
+		const { command, page } = await shareFirst();
+		await command.printed(/The review is shared\./);
+		const local = await page.read();
+		const [group] = local.patterns;
+		const [shown] = (await hosted.shown()).patterns;
+		expect([group?.matches.length, shown?.matches.length]).toEqual([3, 3]);
+		await page.mark();
+		await page.syncNow();
+
+		const counts = async () => [
+			activeIn((await page.read()).marks),
+			activeIn((await hosted.shown()).marks),
+		];
+		const markOf = (on = group): ReviewAction => ({
+			kind: "mark-group",
+			patternId: on?.id ?? "",
+			manifestDigest: on?.manifestDigest ?? "",
+		});
+		const there = async (operationId: string, action: ReviewAction) => {
+			const { snapshotId } = (await hosted.shown()).manifest;
+			await connectTo(hosted).reviews.send(HOSTED_REVIEW, { operationId, snapshotId, action });
+			await page.syncNow();
+		};
+		const here = async (operationId: string, action: ReviewAction) => {
+			await page.submit(operationId, action);
+			await page.syncNow();
+		};
+		expect(await counts()).toEqual([1, 1]);
+
+		await there("op_there", markOf(shown));
+		expect(await counts()).toEqual([3, 3]);
+		await there("op_there_back", { kind: "undo-group", batchId: "op_there" });
+		expect(await counts()).toEqual([1, 1]);
+
+		await here("op_here", markOf());
+		expect(await counts()).toEqual([3, 3]);
+		await here("op_here_back", { kind: "undo-group", batchId: "op_here" });
+		expect(await counts()).toEqual([1, 1]);
+		expect(waiting()).toBe(0);
+		expect(service.requests.map(({ body }) => body).join("\n")).not.toContain("newClock");
+		await command.stop();
 	},
 );

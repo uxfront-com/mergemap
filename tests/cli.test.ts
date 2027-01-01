@@ -548,6 +548,7 @@ test(
 		expect(await noticesOf(session)).toContain(notice);
 		const { patterns, manifest } = await reviewOf(session);
 		expect(patterns).toEqual([]);
+		expect(manifest.patternSearch).toBe("out-of-time");
 		expect(manifest.files).toHaveLength(4);
 	},
 );
@@ -567,6 +568,7 @@ test(
 		expect(await noticesOf(session)).toContain(notice);
 		const { patterns, manifest } = await reviewOf(session);
 		expect(patterns).toEqual([]);
+		expect(manifest.patternSearch).toBe("failed");
 		expect(manifest.files).toHaveLength(4);
 	},
 );
@@ -600,6 +602,64 @@ test(
 		expect(now.manifest.comparison.head).toBe(head);
 		expect(now.patterns).toHaveLength(1);
 		expect(now).toEqual(await reviewOf(later));
+	},
+);
+
+const fileIn = ({ manifest }: ReviewAnswer, path: string) => {
+	const file = manifest.files.find(({ newPath }) => newPath === path);
+	return { fileId: file?.fileId ?? "", contextDigest: file?.patchDigest ?? "" };
+};
+const groupOf = ({ patterns: [group] }: ReviewAnswer) => ({
+	kind: "mark-group" as const,
+	patternId: group?.id ?? "",
+	manifestDigest: group?.manifestDigest ?? "",
+});
+
+test(
+	"group: C7 once a file of a group changes, the old group marks nothing, and the new one lacks it",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { repository, args } = repeatedEdit();
+		const markIn = async (session: Awaited<ReturnType<typeof enter>>, action: ReviewAction) => {
+			const { manifest } = await reviewOf(session);
+			const body = { operationId: `op_${Math.random()}`, snapshotId: manifest.snapshotId, action };
+			return session.call(`/api/v1/reviews/${session.reviewId}/events`, "POST", body);
+		};
+		const first = start(repository, args);
+		const before = await enter(await first.link());
+		const shown = await reviewOf(before);
+		expect(shown.manifest.patternSearch).toBe("complete");
+		expect(shown.patterns).toMatchObject([
+			{ matches: [1, 1, 1, 1].map((occurrences) => ({ occurrences })) },
+		]);
+		await markIn(before, { kind: "mark-file", ...fileIn(shown, "src/a.ts") });
+		await first.ended("SIGINT");
+
+		write(repository.folder, "src/b.ts", "use(newClock);\nmore();\n");
+		commitAll(repository);
+		const later = await enter(await start(repository, args).link());
+		const now = await reviewOf(later);
+		const changed = fileIn(now, "src/b.ts").fileId;
+		expect(now.patterns).toHaveLength(1);
+		expect(now.patterns[0]?.matches).toHaveLength(3);
+		expect(now.patterns[0]?.exceptions).toMatchObject([{ fileId: changed }]);
+		expect(now.patterns[0]?.matches.map(({ fileId }) => fileId)).not.toContain(changed);
+
+		await markIn(later, { kind: "mark-file", ...fileIn(now, "src/c.ts") });
+		const { marks } = await reviewOf(later);
+		expect(marks).toHaveLength(1);
+		const { status, text } = await markIn(later, groupOf(shown));
+		expect([status, JSON.parse(text).code]).toEqual([400, "invalid_request"]);
+		const stale = { ...groupOf(now), manifestDigest: groupOf(shown).manifestDigest };
+		expect((await markIn(later, stale)).status).toBe(409);
+		expect((await reviewOf(later)).marks).toEqual(marks);
+		const earlier = await later.call(
+			`/api/v1/reviews/${later.reviewId}?comparison=${shown.manifest.comparison.id}`,
+		);
+		expect(JSON.parse(earlier.text).marks).toHaveLength(1);
+
+		expect((await markIn(later, groupOf(now))).status).toBe(201);
+		expect((await reviewOf(later)).marks).toHaveLength(3);
 	},
 );
 

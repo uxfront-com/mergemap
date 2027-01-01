@@ -17,6 +17,8 @@ import { openDraft, SnapshotError } from "@mergemap/snapshot";
 import { StoreError } from "@mergemap/sqlite";
 import type { LocalStore, SavedComparison } from "@mergemap/sqlite";
 
+import { withSearch } from "./patterns";
+
 /** One comparison of a review, with the text of each patch it has. */
 export interface OpenComparison {
 	manifest: SnapshotManifest;
@@ -200,13 +202,14 @@ export function reviewComparisons(
 			: readOnce(snapshotId, async () => {
 					const { snapshots } = store;
 					try {
-						const manifest = await snapshots.manifest(snapshotId);
+						const saved = await snapshots.manifest(snapshotId);
 						const behaviorChanges = await snapshots.behaviorChanges(snapshotId);
 						const evidence = await snapshots.evidence(snapshotId);
 						const groups = await snapshots.groups(snapshotId);
-						if (manifest !== undefined && behaviorChanges !== undefined && evidence !== undefined) {
+						if (saved !== undefined && behaviorChanges !== undefined && evidence !== undefined) {
 							const patch = (fileId: string) => snapshots.patch(snapshotId, fileId);
 							const patterns = groups?.patterns ?? [];
+							const manifest = withSearch(saved, groups?.search);
 							return { manifest, behaviorChanges, evidence, patterns, patch };
 						}
 					} catch (error) {

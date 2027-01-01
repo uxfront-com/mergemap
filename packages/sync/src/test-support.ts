@@ -13,6 +13,7 @@ import type {
 	Comparison,
 	Evidence,
 	FileChange,
+	Pattern,
 	ReviewAction,
 	ReviewEvent,
 	SnapshotManifest,
@@ -233,6 +234,7 @@ export async function exampleManifest(
 			{ scope: { kind: "root", path: texts.rootPath }, capabilities },
 		],
 		evidenceIds: [],
+		patternSearch: "complete",
 	} satisfies SnapshotManifest);
 }
 
@@ -307,6 +309,7 @@ interface HeldRun {
 	manifest?: SnapshotManifest;
 	behaviorChanges?: Array<BehaviorChange>;
 	evidence?: Array<Evidence>;
+	patterns?: Array<Pattern>;
 }
 
 /** How many uploads the real service takes in one run. */
@@ -400,12 +403,15 @@ export async function standIn({
 	const memory = memoryHost([{ ...(await madeUpReview(HOSTED_REVIEW)), title: "Hosted" }]);
 	let behaviorChanges: Array<BehaviorChange> = [];
 	let evidence: Array<Evidence> = [];
+	let patterns: Array<Pattern> = [];
 	const host: typeof memory = {
 		...memory,
 		review: async (...asked) => {
 			const held = await memory.review(...asked);
-			return held && { ...held, behaviorChanges, evidence };
+			return held && { ...held, behaviorChanges, evidence, patterns };
 		},
+		transaction: (viewer, reviewId, work) =>
+			memory.transaction(viewer, reviewId, (held) => work({ ...held, patterns })),
 	};
 	const comparisons = new Map<string, Comparison>();
 	const runs = new Map<string, HeldRun>();
@@ -420,6 +426,8 @@ export async function standIn({
 		bindings,
 		/** The workspace's policy, which its owner can change at any time. */
 		policy,
+		/** Whether it says that it takes the marks of a group. A service from before says nothing. */
+		marksGroups: undefined as unknown,
 		/** Every body it got, put together. */
 		bodies: (): string => requests.map(({ body }) => body).join("\n"),
 		to: (path: RegExp): Array<Received> =>
@@ -447,6 +455,9 @@ export async function standIn({
 	};
 
 	const app = new Hono();
+	app.get("/api/v1/me", (c) =>
+		c.json({ user: { id: c.req.header("x-user") }, marksGroups: service.marksGroups }),
+	);
 	app.get("/api/v1/workspaces/:workspaceId/projects", (c) => c.json({ projects }));
 	app.post("/api/v1/workspaces/:workspaceId/projects", async (c) => {
 		const { name } = await c.req.json<{ name: string }>();
@@ -509,7 +520,7 @@ export async function standIn({
 		const text = await c.req.text();
 		const isKnown = run.uploads.has(digest);
 		if (
-			!["behavior-change", "evidence"].includes(kind) ||
+			!["behavior-change", "evidence", "pattern"].includes(kind) ||
 			digest !== `sha256:${createHash("sha256").update(text).digest("hex")}` ||
 			(!isKnown && run.uploads.size >= MAX_UPLOADS)
 		) {
@@ -551,6 +562,7 @@ export async function standIn({
 		}
 		const changes: Array<BehaviorChange> = [];
 		const findings: Array<Evidence> = [];
+		const groups: Array<Pattern> = [];
 		for (const { kind, digest, size } of artifacts) {
 			const upload = run.uploads.get(digest);
 			if (upload?.kind !== kind || upload.size !== size) {
@@ -559,10 +571,13 @@ export async function standIn({
 			for (const record of upload.records) {
 				const change = validate("behavior-change", record);
 				const finding = validate("evidence", record);
+				const group = validate("pattern", record);
 				if (kind === "behavior-change" && change.ok) {
 					changes.push(change.value);
 				} else if (kind === "evidence" && finding.ok) {
 					findings.push(finding.value);
+				} else if (kind === "pattern" && group.ok) {
+					groups.push(group.value);
 				} else {
 					return refusal(400, "invalid_request");
 				}
@@ -574,8 +589,10 @@ export async function standIn({
 		run.manifest = manifest;
 		run.behaviorChanges = changes;
 		run.evidence = findings;
+		run.patterns = groups;
 		behaviorChanges = changes;
 		evidence = findings;
+		patterns = groups;
 		host.move(HOSTED_REVIEW, manifest);
 		return c.json({ runId: c.req.param("id"), snapshotId: manifest.snapshotId });
 	});
@@ -627,6 +644,7 @@ export async function syncTo(
 		pinned,
 		behaviorChanges = [],
 		evidence = [],
+		patterns = [],
 		sent,
 		onChange,
 	}: {
@@ -634,6 +652,7 @@ export async function syncTo(
 		pinned?: Pinned;
 		behaviorChanges?: Array<BehaviorChange>;
 		evidence?: Array<Evidence>;
+		patterns?: Array<Pattern>;
 		sent?: SentSnapshot;
 		onChange?: (item: Item) => void;
 	} = {},
@@ -644,7 +663,7 @@ export async function syncTo(
 		pinned: pinned ?? (await pinPullRequest(service, pull)),
 		localPolicy,
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges, evidence },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges, evidence, patterns },
 		pending,
 		sent,
 		onChange,

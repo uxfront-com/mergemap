@@ -51,7 +51,12 @@ function recorded(name: string): SnapshotContent {
 	const behaviorChanges = described
 		.filter(({ entity }) => ids.has(entity.id))
 		.map((change) => ({ ...change, origin: "authored" as const, evidenceIds: [], anchors: [] }));
-	return { manifest: { ...manifest, evidenceIds: [] }, behaviorChanges, evidence: [] };
+	return {
+		manifest: { ...manifest, evidenceIds: [] },
+		behaviorChanges,
+		evidence: [],
+		patterns: [],
+	};
 }
 
 const projectionOf = async (
@@ -61,7 +66,7 @@ const projectionOf = async (
 	evidence: Array<Evidence> = [],
 ) => {
 	const projected = await projectSnapshot(
-		{ manifest, behaviorChanges, evidence },
+		{ manifest, behaviorChanges, evidence, patterns: [] },
 		manifest.comparison,
 		policy,
 		fileIdsOf(manifest, manifest.comparison),

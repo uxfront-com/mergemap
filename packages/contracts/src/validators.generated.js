@@ -18828,8 +18828,16 @@ const schema232 = {
 		edges: { type: "array", items: { $ref: "common.schema.json#/$defs/DependencyEdge" } },
 		coverage: { type: "array", items: { $ref: "coverage.schema.json" } },
 		evidenceIds: { type: "array", items: { $ref: "common.schema.json#/$defs/Id" } },
+		patternSearch: { $ref: "#/$defs/PatternSearch" },
 	},
 	$defs: {
+		PatternSearch: {
+			title: "PatternSearch",
+			description:
+				"How the search for repeated edits ended. Only a complete one finds any, and a manifest without it doesn't say.",
+			type: "string",
+			enum: ["complete", "too-large", "out-of-time", "failed"],
+		},
 		OwnershipSource: {
 			title: "OwnershipSource",
 			type: "object",
@@ -18848,6 +18856,13 @@ const schema232 = {
 			},
 		},
 	},
+};
+const schema258 = {
+	title: "PatternSearch",
+	description:
+		"How the search for repeated edits ended. Only a complete one finds any, and a manifest without it doesn't say.",
+	type: "string",
+	enum: ["complete", "too-large", "out-of-time", "failed"],
 };
 function validate89(
 	data,
@@ -20817,6 +20832,44 @@ function validate87(
 															} else {
 																var valid0 = true;
 															}
+															if (valid0) {
+																if (data.patternSearch !== undefined) {
+																	let data22 = data.patternSearch;
+																	const _errs38 = errors;
+																	if (typeof data22 !== "string") {
+																		validate87.errors = [
+																			{
+																				instancePath: instancePath + "/patternSearch",
+																				schemaPath: "#/$defs/PatternSearch/type",
+																				keyword: "type",
+																				params: { type: "string" },
+																				message: "must be string",
+																			},
+																		];
+																		return false;
+																	}
+																	if (!(
+																		data22 === "complete" ||
+																		data22 === "too-large" ||
+																		data22 === "out-of-time" ||
+																		data22 === "failed"
+																	)) {
+																		validate87.errors = [
+																			{
+																				instancePath: instancePath + "/patternSearch",
+																				schemaPath: "#/$defs/PatternSearch/enum",
+																				keyword: "enum",
+																				params: { allowedValues: schema258.enum },
+																				message: "must be equal to one of the allowed values",
+																			},
+																		];
+																		return false;
+																	}
+																	var valid0 = _errs38 === errors;
+																} else {
+																	var valid0 = true;
+																}
+															}
 														}
 													}
 												}
@@ -20861,6 +20914,7 @@ validate87.evaluated = Object.assign(
 			edges: true,
 			coverage: true,
 			evidenceIds: true,
+			patternSearch: true,
 		}),
 	},
 );

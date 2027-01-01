@@ -12,6 +12,7 @@ import { reviewProviderKey, useReviewStore } from "../stores/review";
 import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
 import { browserLock } from "./browser-store";
+import { madeUpGroup, withGroups } from "./group-test-support";
 import { hostedReviews } from "./hosted-provider";
 import type { Message } from "./hosted-provider";
 import { faults, madeUpService } from "./hosted-support";
@@ -791,4 +792,130 @@ test("C3 an older service, which answers the latest whatever it's asked, is neve
 		await expect(asked).rejects.toBeInstanceOf(OtherRevisionError);
 		await expect(asked).rejects.toThrow(message);
 	}
+});
+
+/** A hosted review with a group of two files, opened in a tab, with its stores. */
+async function onGroup({ said }: { said: unknown } = { said: true }) {
+	const patterns = [madeUpGroup()];
+	const service = await madeUpService(withGroups(await madeUpReview(), patterns));
+	service.sayMarksGroups(said);
+	const browser = browserOn(service);
+	const tab = browser.tab();
+	const stores = await storesOn(tab.provider);
+	return { patterns, service, browser, tab, ...stores };
+}
+const shownGroup = { pattern: madeUpGroup(), reviewed: [], unreviewed: [] };
+
+test.each([
+	[true, true],
+	[false, false],
+	[undefined, false],
+	["true", false],
+	[1, false],
+])("group: C16 a service that answers %j takes the marks of groups: %s", async (said, isTaken) => {
+	const { work, service } = await onGroup({ said });
+	await vi.waitFor(() =>
+		expect(service.received.some(({ path }) => path === "/api/v1/me")).toBe(true),
+	);
+	await new Promise((resolve) => {
+		setTimeout(resolve, 20);
+	});
+	expect(work.marksGroups).toBe(isTaken);
+});
+
+test("group: C13 a group shows as marked and pending, and as shared once the service has it", async () => {
+	const { service, tab, work, sync } = await onGroup();
+	await work.mark(files.lost);
+	await vi.waitFor(() => expect(tab.states()).toEqual([]));
+	service.failing((request) => (isSend(request) ? "down" : undefined));
+	const marked = await work.markGroup(shownGroup);
+	// The file marked by hand stays out of the batch.
+	expect(marked).toMatchObject({
+		ok: true,
+		isSending: true,
+		inserted: [{ fileId: files.changed }],
+	});
+	const batchId = marked?.ok ? marked.batchId : "";
+	expect(work.marked).toEqual(new Set([files.changed, files.lost]));
+	expect(sync.ofBatch(batchId, true)?.state).toBe("pending");
+	expect(sync.ofMark(files.changed, true)?.state).toBe("pending");
+	expect(sync.ofMark(files.lost, true)).toEqual({ state: "synced" });
+
+	service.failing(undefined);
+	tab.wake();
+	await vi.waitFor(() => expect(sync.ofBatch(batchId, true)).toEqual({ state: "synced" }));
+	expect(work.marked).toEqual(new Set([files.changed, files.lost]));
+
+	const undone = await work.undoGroup(batchId);
+	expect(undone).toEqual({ ok: true, removed: 1, isSending: true });
+	expect(work.marked).toEqual(new Set([files.lost]));
+	await vi.waitFor(() => expect(tab.states()).toEqual([]));
+	expect((await service.events()).map(({ action }) => action.kind)).toEqual([
+		"mark-file",
+		"mark-group",
+		"undo-group",
+	]);
+	expect(work.marked).toEqual(new Set([files.lost]));
+});
+
+test("group: C7 a group that changed loses its marks, and says so with no way to try again", async () => {
+	const { patterns, tab, work, sync } = await onGroup();
+	patterns.splice(0, 1, madeUpGroup("cmp_1", "7"));
+	await work.markGroup(shownGroup);
+	await vi.waitFor(() => expect(tab.states()).toEqual(["failed"]));
+	await vi.waitFor(() => expect(work.marked.size).toBe(0));
+	const [item] = sync.failuresOf(madeUpGroup());
+	expect(item).toMatchObject({
+		reason: "This group changed before Mergemap had your marks, so none of its files were marked.",
+		isGroupChanged: true,
+		canRetry: false,
+		canDiscard: true,
+	});
+	// It's the failure of the group as it was, and not of the one that took its place.
+	expect(sync.failuresOf(madeUpGroup("cmp_1", "7"))).toEqual([]);
+	await sync.discard(item?.id ?? "");
+	await vi.waitFor(() => expect(tab.states()).toEqual([]));
+});
+
+test("group: C7 a group refused for another reason keeps the service's words and can be tried again", async () => {
+	const { service, tab, work, sync } = await onGroup();
+	service.failing((request) => (isSend(request) ? faults.refused : undefined));
+	await work.markGroup(shownGroup);
+	await vi.waitFor(() => expect(tab.states()).toEqual(["failed"]));
+	const [item] = sync.failuresOf(madeUpGroup());
+	expect(item).toMatchObject({
+		reason: "Mergemap refused this. The file isn't in this review.",
+		canRetry: true,
+		canDiscard: true,
+	});
+	expect(item?.isGroupChanged).toBeUndefined();
+	service.failing(undefined);
+	await sync.retry(item?.id ?? "");
+	await vi.waitFor(() => expect(tab.states()).toEqual([]));
+	await vi.waitFor(() => expect(work.marked.size).toBe(2));
+});
+
+test("group: C13 an undo that fails gives the marks back, and stays at the group", async () => {
+	const { service, tab, work, sync } = await onGroup();
+	const marked = await work.markGroup(shownGroup);
+	const batchId = marked?.ok ? marked.batchId : "";
+	await vi.waitFor(() => expect(tab.states()).toEqual([]));
+	service.failing((request) => (isSend(request) ? faults.refused : undefined));
+	await work.undoGroup(batchId);
+	await vi.waitFor(() => expect(sync.ofBatch(batchId, true)?.state).toBe("failed"));
+	await vi.waitFor(() => expect(work.marked.size).toBe(2));
+	expect(sync.ofBatch(batchId, true)?.item?.canRetry).toBe(true);
+	// A file of it says the same, and leaves what can be done to the group.
+	expect(sync.ofMark(files.changed, true)).toMatchObject({ state: "failed" });
+	expect(sync.ofMark(files.changed, true)?.item).toBeUndefined();
+});
+
+test("group: C13 a group marked in one tab shows in the other, and after a reload", async () => {
+	const { service, browser, work } = await onGroup();
+	const other = await storesOn(browser.tab().provider);
+	await work.markGroup(shownGroup);
+	await vi.waitFor(() => expect(other.work.marked.size).toBe(2));
+	await vi.waitFor(async () => expect(await service.events()).toHaveLength(1));
+	const next = await storesOn(browser.tab().provider);
+	expect(next.work.marked.size).toBe(2);
 });

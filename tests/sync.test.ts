@@ -97,7 +97,7 @@ test("C14 the command's own manifest is a valid one under every policy", async (
 		"full-analysis",
 	] as const) {
 		const projected = await projectSnapshot(
-			{ manifest: local, behaviorChanges: [], evidence: [] },
+			{ manifest: local, behaviorChanges: [], evidence: [], patterns: [] },
 			pinned,
 			policy,
 			fileIdsOf(local, pinned),
@@ -118,7 +118,7 @@ test("the real engine's own reasons arrive, under the strictest policy too", asy
 	const pinned = { ...local.comparison, method: "provider" } as const;
 	const fileIds = fileIdsOf(local, pinned);
 	const projected = await projectSnapshot(
-		{ manifest: local, behaviorChanges: [], evidence: [] },
+		{ manifest: local, behaviorChanges: [], evidence: [], patterns: [] },
 		pinned,
 		"metadata-only",
 		fileIds,

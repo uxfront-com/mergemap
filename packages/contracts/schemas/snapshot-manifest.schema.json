@@ -89,9 +89,18 @@
 			"items": {
 				"$ref": "common.schema.json#/$defs/Id"
 			}
+		},
+		"patternSearch": {
+			"$ref": "#/$defs/PatternSearch"
 		}
 	},
 	"$defs": {
+		"PatternSearch": {
+			"title": "PatternSearch",
+			"description": "How the search for repeated edits ended. Only a complete one finds any, and a manifest without it doesn't say.",
+			"type": "string",
+			"enum": ["complete", "too-large", "out-of-time", "failed"]
+		},
 		"OwnershipSource": {
 			"title": "OwnershipSource",
 			"type": "object",

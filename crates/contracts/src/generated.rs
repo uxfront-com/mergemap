@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "6.2.0";
+pub const SCHEMA_VERSION: &str = "6.3.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -2498,6 +2498,69 @@ pub struct PatternMatch {
     ///How many times the rule applies in the file.
     pub occurrences: ::std::num::NonZeroU32,
 }
+///How the search for repeated edits ended. Only a complete one finds any, and a manifest without it doesn't say.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum PatternSearch {
+    #[serde(rename = "complete")]
+    Complete,
+    #[serde(rename = "too-large")]
+    TooLarge,
+    #[serde(rename = "out-of-time")]
+    OutOfTime,
+    #[serde(rename = "failed")]
+    Failed,
+}
+impl ::std::convert::TryFrom<&str> for PatternSearch {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for PatternSearch {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for PatternSearch {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Complete => f.write_str("complete"),
+            Self::TooLarge => f.write_str("too-large"),
+            Self::OutOfTime => f.write_str("out-of-time"),
+            Self::Failed => f.write_str("failed"),
+        }
+    }
+}
+impl ::std::str::FromStr for PatternSearch {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "complete" => Ok(Self::Complete),
+            "too-large" => Ok(Self::TooLarge),
+            "out-of-time" => Ok(Self::OutOfTime),
+            "failed" => Ok(Self::Failed),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
 ///The edit a rule makes, as it was read from the comparison. It quotes the files' text.
 #[derive(
     ::serde::Deserialize,
@@ -3393,6 +3456,13 @@ pub struct SnapshotManifest {
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub ownership: ::std::option::Option<SnapshotOwnership>,
+    #[serde(
+        rename = "patternSearch",
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub pattern_search: ::std::option::Option<PatternSearch>,
     #[serde(rename = "schemaVersion")]
     pub schema_version: SchemaVersion,
     #[serde(rename = "snapshotId")]

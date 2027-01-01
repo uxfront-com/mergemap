@@ -34,6 +34,7 @@ const read = async (hosted: Awaited<ReturnType<typeof standIn>>, after = 0) => {
 			manifest: await exampleManifest(),
 			behaviorChanges: [],
 			evidence: [],
+			patterns: [],
 		},
 		after,
 	});
@@ -94,7 +95,7 @@ test("events come back under the local IDs of a comparison that is called otherw
 		pinned: await pinPullRequest(service, pull),
 		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence: [] },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence: [], patterns: [] },
 		after: 0,
 	});
 
@@ -151,7 +152,7 @@ test("a mark from the service has the digest of the behavior here, or reads as o
 	const hosted = await standIn({ policy: "metadata-only" });
 	const manifest = await exampleManifest();
 	const behaviorChanges = [behaviorOn(manifest)];
-	const review = { reviewId: LOCAL_REVIEW, manifest, behaviorChanges, evidence: [] };
+	const review = { reviewId: LOCAL_REVIEW, manifest, behaviorChanges, evidence: [], patterns: [] };
 	await syncTo(hosted, await temporaryStore(), manifest, { behaviorChanges });
 	const [sent] = hosted.manifests();
 	const [first] = manifest.files;

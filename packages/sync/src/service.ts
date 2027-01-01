@@ -8,6 +8,7 @@ import type {
 	BehaviorChange,
 	Comparison,
 	Evidence,
+	Pattern,
 	ReviewEvent,
 	ReviewEventRequest,
 	SnapshotManifest,
@@ -81,7 +82,7 @@ type RequestBody =
 	| { operationId: string; runner: "personal"; model: null; profile: "standard" }
 	| { lease: string; manifest: SnapshotManifest; artifacts?: Array<Artifact> };
 
-type ArtifactKind = "behavior-change" | "evidence";
+type ArtifactKind = "behavior-change" | "evidence" | "pattern";
 
 /** An upload that a completion names. */
 interface Artifact {
@@ -107,6 +108,8 @@ interface Answer {
 	manifest?: unknown;
 	behaviorChanges?: unknown;
 	evidence?: unknown;
+	patterns?: unknown;
+	marksGroups?: unknown;
 	targetBranch?: unknown;
 	code?: unknown;
 }
@@ -356,7 +359,7 @@ export interface ArtifactFile {
 
 export function artifactOf(
 	kind: ArtifactKind,
-	records: Array<BehaviorChange> | Array<Evidence>,
+	records: Array<BehaviorChange> | Array<Evidence> | Array<Pattern>,
 ): ArtifactFile {
 	const text = JSON.stringify(records);
 	return { kind, text, digest: `sha256:${createHash("sha256").update(text).digest("hex")}` };
@@ -367,16 +370,21 @@ interface Shown {
 	manifest: unknown;
 	behaviorChanges: unknown;
 	evidence: unknown;
+	patterns: unknown;
 }
 
 /** What a review shows now. */
 export async function readShown(service: SyncService, reviewId: string): Promise<Shown> {
-	const { manifest, behaviorChanges, evidence } = await service.get(
+	const { manifest, behaviorChanges, evidence, patterns } = await service.get(
 		["reviews", reviewId],
 		SNAPSHOT_LIMIT_MS,
 	);
-	return { manifest, behaviorChanges, evidence };
+	return { manifest, behaviorChanges, evidence, patterns };
 }
+
+/** Whether the service takes the marks of a group. One that doesn't say so doesn't. */
+export const takesGroupMarks = async (service: SyncService): Promise<boolean> =>
+	(await service.get(["me"])).marksGroups === true;
 
 /**
  * Completes a run with its snapshot. Returning means that the service has it.

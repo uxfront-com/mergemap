@@ -70,6 +70,7 @@ export async function startService({
 	const issued: Array<string> = [];
 	let everyone: Person | undefined;
 	let asked = 0;
+	let marksGroups: boolean | undefined;
 
 	async function answer({ method, path, headers, body }: Received): Promise<Reply> {
 		const plan = planned.get(path)?.shift();
@@ -121,6 +122,7 @@ export async function startService({
 						body: {
 							user: { ...person, email: `${person.id}@example.test`, image: null },
 							workspace: { id: `workspace_of_${person.id}`, name: "Personal" },
+							marksGroups,
 						},
 					};
 		}
@@ -206,6 +208,8 @@ export async function startService({
 				}
 			}
 		},
+		/** Says from now on that it takes the marks of groups. */
+		takeGroupMarks: () => void (marksGroups = true),
 		/** Ends every credential, as time does. */
 		endAll: () => credentials.clear(),
 		/** Whether a credential still signs someone in. */

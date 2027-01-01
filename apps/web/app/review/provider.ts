@@ -101,12 +101,12 @@ export interface ReviewWork {
 	markGroup(
 		review: Review,
 		shown: Pattern,
-	): Promise<{ result: BatchResult; marks: Array<ReviewMark> }>;
+	): Promise<{ result: GroupMarked; marks: Array<ReviewMark> }>;
 	/** Takes off the marks one batch made, and gives how many. */
 	undoGroup(
 		review: Review,
 		batchId: string,
-	): Promise<{ removed: number; marks: Array<ReviewMark> }>;
+	): Promise<{ result: GroupUndone; marks: Array<ReviewMark> }>;
 	/** Keeps an unsent comment of its place. An empty one is no draft. */
 	keepDraft(review: Review, anchor: Place, body: string): Promise<Notes>;
 	/** Adds a comment, which takes the place of its draft. */
@@ -122,6 +122,21 @@ export interface ReviewWork {
 	/** Resolves a finding, or opens it again. Gives the notes of the whole pull request. */
 	setResolved(review: Review, evidenceId: string, isResolved: boolean): Promise<Notes>;
 }
+
+/** What marking a group did, or why it marked nothing. */
+export type GroupMarked =
+	| {
+			ok: true;
+			inserted: Array<ReviewMark>;
+			/** What to call it by. */
+			batchId: string;
+			/** Whether the service still has to take it, so it isn't done yet. */
+			isSending: boolean;
+	  }
+	| Extract<BatchResult, { ok: false }>;
+
+/** What undoing a batch did. It did nothing when the review has moved on from what was shown. */
+export type GroupUndone = { ok: true; removed: number; isSending: boolean } | { ok: false };
 
 /** Where a comment goes: a line of a file, or the whole file. */
 export interface Spot {
@@ -153,6 +168,8 @@ export interface SyncItem {
 	isElsewhere: boolean;
 	/** Whether it's a decision that a later one on the same revision took the place of. */
 	isReplaced?: boolean;
+	/** Whether it marked a group that has changed since, so the same mark can never be taken. */
+	isGroupChanged?: boolean;
 	canRetry: boolean;
 	canDiscard: boolean;
 }
@@ -239,8 +256,8 @@ export interface ReviewProvider {
 	 */
 	lines(review: Review, fileId: string, range: LineRange): Promise<FileLines>;
 	readonly work: ReviewWork;
-	/** Whether the files of a pattern can be marked at once. */
-	readonly marksGroups: boolean;
+	/** Whether the files of a pattern can be marked at once. Not before the service has said so. */
+	readonly marksGroups: Readonly<Ref<boolean>>;
 	/** Whether a finding can be resolved. */
 	readonly resolvesFindings: boolean;
 	/** Where work is saved, as the end of a sentence. */

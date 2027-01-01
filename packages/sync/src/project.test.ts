@@ -75,7 +75,7 @@ const project = async (
 ) => {
 	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
 	const projected = await projectSnapshot(
-		{ manifest, behaviorChanges, evidence: [] },
+		{ manifest, behaviorChanges, evidence: [], patterns: [] },
 		pinned.comparison,
 		policy,
 		fileIdsOf(manifest, pinned.comparison),
@@ -109,7 +109,7 @@ const actionsOn = (manifest: SnapshotManifest): Array<ReviewAction> => [
 async function sentEvents(manifest: SnapshotManifest, events: Array<ReviewEvent>) {
 	const fileIds = fileIdsOf(manifest, manifest.comparison);
 	const scope = {
-		local: { manifest, behaviorChanges: [], evidence: [] },
+		local: { manifest, behaviorChanges: [], evidence: [], patterns: [] },
 		sent: await project(manifest, "full-analysis"),
 		fileIds,
 		evidenceIds: evidenceIdsOf([], manifest.comparison, fileIds),
@@ -173,6 +173,7 @@ const always = [
 	"ownership.base.problem",
 	"ownership.base.source",
 	"ownership.head.source",
+	"patternSearch",
 	"schemaVersion",
 	"snapshotId",
 	"subsystems[].id",
@@ -511,7 +512,7 @@ test.each(["", "0.1.0 beta", "secret\nline", "a".repeat(201)])(
 		const analyzers = [{ id: "typescript", version }];
 		expect(
 			await projectSnapshot(
-				{ manifest: { ...local, analyzers }, behaviorChanges: [], evidence: [] },
+				{ manifest: { ...local, analyzers }, behaviorChanges: [], evidence: [], patterns: [] },
 				pinned.comparison,
 				"full-analysis",
 				fileIdsOf(local, pinned.comparison),
@@ -550,7 +551,7 @@ test.each<[string, (local: SnapshotManifest) => Partial<SnapshotManifest>]>([
 	const pinned = await pinPullRequest(connectTo(await standIn()), pull);
 	expect(
 		await projectSnapshot(
-			{ manifest: local, behaviorChanges: [], evidence: [] },
+			{ manifest: local, behaviorChanges: [], evidence: [], patterns: [] },
 			pinned.comparison,
 			"full-analysis",
 			fileIdsOf(local, pinned.comparison),
@@ -618,7 +619,7 @@ test("a mark that is outdated here, and one that isn't, are the same on the serv
 	});
 });
 
-test("the marks of a group aren't sent, since the snapshot has no groups", async () => {
+test("a group that the open review doesn't list isn't sent, and an undo goes by its batch", async () => {
 	const manifest = await exampleManifest();
 	const actions: Array<ReviewAction> = [
 		{
@@ -627,13 +628,18 @@ test("the marks of a group aren't sent, since the snapshot has no groups", async
 			manifestDigest: `sha256:${"6".repeat(64)}`,
 		},
 		{ kind: "undo-group", batchId: "op_1" },
+		{ kind: "undo-group", batchId: "a batch" },
 	];
 	expect(
 		await sentEvents(
 			manifest,
 			actions.map((action) => eventOf(manifest, action)),
 		),
-	).toEqual([{ failed: "group-not-sendable" }, { failed: "group-not-sendable" }]);
+	).toEqual([
+		{ restricted: "group-not-in-snapshot" },
+		{ request: expect.objectContaining({ action: actions[1] }) },
+		{ failed: "unusable-id" },
+	]);
 });
 
 test("a stand-in is never an ID that is really there", async () => {

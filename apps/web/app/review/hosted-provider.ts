@@ -2,7 +2,15 @@ import type { AskedComparison, ReviewAnswer, ReviewBinding } from "@mergemap/api
 import { ReviewApiError, requestsTo, reviewClient } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
 import type { Anchor } from "@mergemap/contracts";
-import { blobsOf, markFile, memoryMarkStore, unmarkFile } from "@mergemap/review";
+import {
+	applyBatch,
+	blobsOf,
+	isActive,
+	markFile,
+	memoryMarkStore,
+	undoBatch,
+	unmarkFile,
+} from "@mergemap/review";
 import { computed, ref, shallowRef } from "vue";
 
 import { missing } from "./address";
@@ -95,10 +103,30 @@ const failureTexts: Record<Failure["kind"], string> = {
 		"The review moved to another revision before this was sent, and it's never moved to code you didn't see.",
 	"newer-report": "This revision got a newer report before this was sent.",
 	"stricter-policy": "The workspace's data policy got stricter before this was sent.",
+	"group-changed": "The group changed before this was sent.",
 	refused: "Mergemap refused this.",
 };
-const failureText = ({ kind, message }: Failure): string =>
-	[failureTexts[kind], message].filter(Boolean).join(" ");
+const groupChangedText =
+	"This group changed before Mergemap had your marks, so none of its files were marked.";
+
+/** Whether a row marked a group that isn't there any more as it was shown. */
+const isOnChangedGroup = ({ action, failure }: ActionRow): boolean =>
+	action.kind === "mark-group" &&
+	failure !== undefined &&
+	["other-revision", "newer-report", "group-changed"].includes(failure.kind);
+
+/** What the page says of a row that failed, and whether it can be sent again. */
+function failedItem(row: ActionRow): Pick<SyncItem, "reason" | "isGroupChanged" | "canRetry"> {
+	if (row.failure === undefined) {
+		return { canRetry: false };
+	}
+	if (isOnChangedGroup(row)) {
+		return { reason: groupChangedText, isGroupChanged: true, canRetry: false };
+	}
+	const { kind, message } = row.failure;
+	const reason = [failureTexts[kind], message].filter(Boolean).join(" ");
+	return { reason, canRetry: kind !== "other-revision" };
+}
 
 type Comment = Notes["comments"][number];
 
@@ -123,7 +151,7 @@ interface Opened {
 async function withAction(
 	{ marks, notes }: SavedWork,
 	{ operationId, action, at }: ActionRow,
-	{ review: { manifest, scope }, known }: Pick<Opened, "review" | "known">,
+	{ review: { manifest, patterns, scope }, known }: Pick<Opened, "review" | "known">,
 ): Promise<SavedWork> {
 	const { reviewId, reviewerId, comparisonId } = scope;
 	const withOne = (comment: Comment | undefined): SavedWork =>
@@ -146,10 +174,21 @@ async function withAction(
 			await unmarkFile({ ...by, comparisonId, fileId: action.fileId }, store);
 			return { marks: store.marks(scope), notes };
 		}
-		case "mark-group":
-		case "undo-group":
-			// `marksGroups` is off here, so no page makes one. Its marks are the service's to tell.
-			return { marks, notes };
+		case "mark-group": {
+			const { patternId, manifestDigest } = action;
+			const pattern = patterns.find(({ id }) => id === patternId);
+			const store = memoryMarkStore(marks);
+			if (pattern !== undefined) {
+				const batch = { ...by, batchId: operationId, manifestDigest };
+				await applyBatch(batch, { pattern, files: manifest.files }, store);
+			}
+			return { marks: store.marks(scope), notes };
+		}
+		case "undo-group": {
+			const store = memoryMarkStore(marks);
+			await undoBatch({ ...by, comparisonId, batchId: action.batchId }, store);
+			return { marks: store.marks(scope), notes };
+		}
 		case "add-comment": {
 			const comment = { id: action.commentId, anchor: action.anchor, body: action.body, at };
 			known.set(comment.id, comment);
@@ -242,6 +281,7 @@ export function hostedReviews({
 	const items = shallowRef<Array<SyncItem>>([]);
 	const oldDrafts = shallowRef<Array<{ id: string; spot: Spot; body: string }>>([]);
 	const signInNeeded = ref(false);
+	const marksGroups = ref(false);
 	const lost = shallowRef<{ reviewId: string; message: string }>();
 	/** Why the last action wasn't even kept. */
 	const unsaved = ref<string>();
@@ -250,13 +290,16 @@ export function hostedReviews({
 	/** Asks who is signed in. Nothing when nobody is, or when it can't be told. */
 	async function askViewer(): Promise<{ id: string; name: string } | undefined> {
 		try {
-			const { user }: { user?: { id?: unknown; name?: unknown } } = await (
+			const answer: { user?: { id?: unknown; name?: unknown }; marksGroups?: unknown } = await (
 				await service(["v1", "me"])
 			).json();
+			const { user } = answer;
 			if (typeof user?.id !== "string") {
 				return undefined;
 			}
 			viewer.value = { id: user.id, name: typeof user.name === "string" ? user.name : "" };
+			// An older service doesn't say, and can't take them.
+			marksGroups.value = answer.marksGroups === true;
 			return viewer.value;
 		} catch (error) {
 			// Not swallowed: whatever the page asks for next says what's wrong.
@@ -316,9 +359,8 @@ export function hostedReviews({
 			id: row.operationId,
 			about: { kind: "action", action: row.action },
 			state: row.failure === undefined ? "pending" : "failed",
-			...(row.failure !== undefined && { reason: failureText(row.failure) }),
+			...failedItem(row),
 			isElsewhere: isShownApart || row.comparisonId !== comparisonId,
-			canRetry: row.failure !== undefined && row.failure.kind !== "other-revision",
 			canDiscard: row.failure !== undefined,
 		}));
 		oldDrafts.value = drafts
@@ -471,6 +513,19 @@ export function hostedReviews({
 		(await kept(review, action)).marks;
 	const notesAfter = async (review: Review, action: () => Promise<void>) =>
 		(await kept(review, action)).notes;
+
+	/**
+	 * Marks a group or takes its marks off, and gives the files of a batch that changed. Where it
+	 * stands is known by then, so the page never says that it's done while it waits.
+	 */
+	async function changeBatch(review: Review, batchId: string, action: () => Promise<void>) {
+		const activeIn = ({ marks }: SavedWork) =>
+			marks.filter((mark) => mark.batchId === batchId && isActive(mark));
+		const before = activeIn(await workOn(review));
+		const after = await kept(review, action);
+		await refresh(review.id);
+		return { before, after: activeIn(after), marks: after.marks };
+	}
 
 	/** A review as it was read, with what was acknowledged meanwhile, which it may not have. */
 	interface ReadAnswer {
@@ -632,7 +687,7 @@ export function hostedReviews({
 		// No route lists the reviews a viewer can open.
 		start: ref(),
 		savedWhere: "in this browser",
-		marksGroups: false,
+		marksGroups,
 		resolvesFindings: true,
 		// Nothing times a hosted review.
 		reached: () => {},
@@ -737,11 +792,21 @@ export function hostedReviews({
 				}),
 			decide: (review, decision, body) =>
 				notesAfter(review, () => add(review, { kind: "decide", decision, body })),
-			markGroup: async () => {
-				throw new Error("The service marks no group of files.");
+			async markGroup(review, { id: patternId, manifestDigest }) {
+				const batchId = crypto.randomUUID();
+				const action = { kind: "mark-group", patternId, manifestDigest } as const;
+				const { after, marks } = await changeBatch(review, batchId, () =>
+					add(review, action, batchId),
+				);
+				return { result: { ok: true, inserted: after, batchId, isSending: true }, marks };
 			},
-			undoGroup: async () => {
-				throw new Error("The service marks no group of files.");
+			async undoGroup(review, batchId) {
+				let isSending = false;
+				const { before, marks } = await changeBatch(review, batchId, async () => {
+					const { queue } = openedOf(review);
+					isSending = await queue.undoGroup(atOf(review), crypto.randomUUID(), batchId);
+				});
+				return { result: { ok: true, removed: before.length, isSending }, marks };
 			},
 			setResolved: (review, evidenceId, isResolved) =>
 				notesAfter(review, () =>

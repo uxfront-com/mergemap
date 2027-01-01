@@ -49,6 +49,10 @@ export const routeLabel = (
 export const counted = (count: number, one: string, many = `${one}s`): string =>
 	`${count} ${count === 1 ? one : many}`;
 
+/** Both numbers of a group, like `131 files, 178 occurrences`. */
+export const totalsText = ({ files, occurrences }: { files: number; occurrences: number }) =>
+	`${counted(files, "file")}, ${counted(occurrences, "occurrence")}`;
+
 /** The status of some findings, like `1 open finding`, or nothing with none. */
 export function findingsText(open: number, resolved: number): string | undefined {
 	if (open === 0) {
@@ -98,10 +102,6 @@ export function editText(transformation: PatternTransformation): string {
 	const above = lineOf(after);
 	return `Add ${what} after ${above.trim() === "" ? "an empty line" : quoted(above)}`;
 }
-
-/** What a group goes by: its edit, or its rule when the review doesn't have the edit. */
-export const groupName = ({ transformation, ruleId }: Pattern): string =>
-	transformation === undefined ? ruleId : editText(transformation);
 
 /** How much of an edit a sentence can hold. The open group has the whole of it. */
 const MAX_EDIT_IN_SENTENCE = 200;

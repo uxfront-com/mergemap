@@ -1,4 +1,5 @@
 import type { ComparisonHistory, KnownComparison, ProviderCheck } from "@mergemap/api";
+import type { Pattern } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
 import { canMarkGroups, comparisonWords, inLatest, noneWords } from "./comparisons";
@@ -162,6 +163,16 @@ test("C5 a file leads to the same one in the latest comparison, or says why it c
 	});
 });
 
+const groupOf = (...fileIds: Array<string>): Pattern => ({
+	id: "pattern_1",
+	ruleId: "replace-text",
+	ruleVersion: "1",
+	comparisonId: "cmp_1",
+	manifestDigest: `sha256:${"6".repeat(64)}`,
+	candidates: fileIds,
+	matches: fileIds.map((fileId) => ({ fileId, occurrences: 1 })),
+	exceptions: [],
+});
 const totals = { files: 3, added: 1, removed: 1 };
 const incomplete: ProviderCheck = { kind: "incomplete", ...totals, missing: 1 };
 const earlier = { opened: { comparisonId: "cmp_1" } };
@@ -174,8 +185,10 @@ test.each<[string, boolean, Review]>([
 	["the previous one", false, at([had(1), had(2)], earlier)],
 	["the changes since a review", false, at([had(1), had(2)], changes)],
 ])("C11 whether a group can be marked at once on %s: %s", (_, isAllowed, review) => {
-	expect(canMarkGroups(review, { marksGroups: true })).toBe(isAllowed);
-	expect(canMarkGroups(review, { marksGroups: false })).toBe(false);
+	const isPossible = (marksGroups: boolean) =>
+		canMarkGroups(review, groupOf("file_a"), { marksGroups }).isPossible;
+	expect(isPossible(true)).toBe(isAllowed);
+	expect(isPossible(false)).toBe(false);
 });
 
 test("C3 nothing reads as if it was looked for and not found, where that isn't known", () => {
@@ -192,7 +205,42 @@ test("C3 nothing reads as if it was looked for and not found, where that isn't k
 		behavior: "No description change",
 		patterns: unknownGroups,
 	});
-	expect(noneWords(at([had(1), had(2)])).patterns).toBe(
-		"No change repeats across files in this review.",
-	);
 });
+
+test("group: C16 a group that can't be marked says why, and one that may lack files says so", () => {
+	const marking = (about: Partial<Review>, marksGroups = true, fileId = "file_a") =>
+		canMarkGroups({ ...at([had(1)], {}, about) }, groupOf(fileId), { marksGroups });
+	const unchecked: ProviderCheck = { kind: "unchecked", reason: "too-large" };
+	const reasons = [
+		marking({ providerCheck: incomplete }),
+		marking({}, false),
+		marking({}, true, "file_gone"),
+		canMarkGroups(at([had(1), had(2)], earlier), groupOf("file_a"), { marksGroups: true }),
+	].map((answer) => (answer.isPossible ? undefined : answer.reason));
+	expect(reasons).toEqual([
+		"This group can't be marked at once, since this review lacks files that GitHub lists.",
+		"This group can't be marked at once yet. Mark each file in its diff.",
+		"This group can't be marked at once, since the change of 1 file isn't complete.",
+		"This group can't be marked here, since this comparison is read-only.",
+	]);
+	expect(marking({})).toEqual({ isPossible: true });
+	expect(marking({ providerCheck: unchecked })).toEqual({
+		isPossible: true,
+		note: "This review's files weren't compared with GitHub's list, so the group may lack some.",
+	});
+});
+
+test.each([
+	["complete", "No change repeats across files in this review."],
+	["too-large", "This change is too large to look for repeated edits."],
+	["out-of-time", "Looking for repeated edits took too long, so none are listed."],
+	["failed", "Repeated edits couldn't be looked for."],
+	[undefined, "This review doesn't say whether repeated edits were looked for."],
+] as const)(
+	"group: C14 with no group, a search that ended as %s reads so",
+	(patternSearch, words) => {
+		const review = at([had(1), had(2)]);
+		const manifest = { ...review.manifest, patternSearch };
+		expect(noneWords({ ...review, manifest }).patterns).toBe(words);
+	},
+);

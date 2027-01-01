@@ -4,7 +4,7 @@ import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
 import { createApp } from "vue";
 
-import { activeBatches, incompleteFiles, previewGroup } from "../review/groups";
+import { batchesOf, incompleteFiles, previewGroup } from "../review/groups";
 import type { Review, ReviewProvider } from "../review/provider";
 import { anchorAt, inMemory, madeUpReview, memoryStorage } from "../review/test-support";
 import { usePatchStore } from "./patch";
@@ -80,7 +80,7 @@ test("C13: the toggle takes off a mark that a group made", async () => {
 	await work.markGroup(previewGroup(patternOf(review), work.marked));
 	await work.toggleMark("file_a");
 	expect([...work.marked]).toEqual(["file_shared"]);
-	expect(activeBatches(patternOf(review), work.marks)).toMatchObject([{ count: 1 }]);
+	expect(batchesOf(patternOf(review), work.marks)).toMatchObject([{ count: 1 }]);
 });
 
 test("C15: undo leaves a mark made by hand, and is offered while one of its marks is active", async () => {
@@ -94,12 +94,12 @@ test("C15: undo leaves a mark made by hand, and is offered while one of its mark
 		ok: true,
 		inserted: [{ fileId: "file_shared" }],
 	});
-	const [batch] = activeBatches(pattern, work.marks);
+	const [batch] = batchesOf(pattern, work.marks);
 	expect(batch?.count).toBe(1);
-	expect(await work.undoGroup(batch?.batchId ?? "")).toBe(1);
+	expect(await work.undoGroup(batch?.batchId ?? "")).toMatchObject({ ok: true, removed: 1 });
 	expect([...work.marked]).toEqual(["file_a"]);
-	expect(activeBatches(pattern, work.marks)).toEqual([]);
-	expect(activeBatches({ ...pattern, manifestDigest: "another" }, work.marks)).toEqual([]);
+	expect(batchesOf(pattern, work.marks)).toEqual([{ ...batch, count: 0 }]);
+	expect(batchesOf({ ...pattern, manifestDigest: "another" }, work.marks)).toEqual([]);
 });
 
 test("C15: a stale preview marks nothing, and asks for a new one", async () => {

@@ -123,7 +123,7 @@ test("C2 a question, a reason and a gap name a withheld file as Tree does", asyn
 	const made = await linkedReview();
 	const { manifest: local } = made;
 	const projected = await projectSnapshot(
-		{ manifest: local, behaviorChanges: [], evidence: made.evidence },
+		{ manifest: local, behaviorChanges: [], evidence: made.evidence, patterns: [] },
 		local.comparison,
 		"metadata-only",
 		fileIdsOf(local, local.comparison),

@@ -5,6 +5,7 @@ import type { ReviewEvent } from "@mergemap/contracts";
 import { notesOf } from "@mergemap/review";
 import type { PendingAction, PendingLog } from "@mergemap/sqlite";
 
+import { heldGroups } from "./held";
 import { stricterPolicy } from "./policy";
 import type { DataPolicy } from "./policy";
 import {
@@ -25,6 +26,7 @@ import {
 	sendEvent,
 	startRun,
 	SyncServiceError,
+	takesGroupMarks,
 	uploadArtifact,
 } from "./service";
 import type { ArtifactFile, Pinned, SyncService } from "./service";
@@ -56,6 +58,10 @@ export type Reason =
 	| "comment-not-synced"
 	/** It resolves or reopens a finding that the service doesn't have. */
 	| "finding-not-synced"
+	/** The service can't take the marks of a group yet. What is done on its files waits too. */
+	| "groups-not-taken"
+	/** The group isn't one of the open review's, or it has changed since. */
+	| "group-not-in-snapshot"
 	| TextProblem
 	| Unsendable
 	/** The service has a later snapshot of the pull request, perhaps by a newer Mergemap. */
@@ -142,7 +148,7 @@ const runOperationOf = (...facts: Array<string | number>): string => `run_${dige
 async function isShown(
 	service: SyncService,
 	reviewId: string,
-	{ manifest, behaviorChanges, evidence }: SnapshotContent,
+	{ manifest, behaviorChanges, evidence, patterns }: SnapshotContent,
 ): Promise<boolean> {
 	let shown: Awaited<ReturnType<typeof readShown>>;
 	try {
@@ -160,7 +166,7 @@ async function isShown(
 	}
 	return (
 		comparison.id !== manifest.comparison.id ||
-		isDeepStrictEqual(shown, { manifest, behaviorChanges, evidence })
+		isDeepStrictEqual(shown, { manifest, behaviorChanges, evidence, patterns })
 	);
 }
 
@@ -212,10 +218,11 @@ async function sendSnapshot(
 	firstOperation: string,
 	content: SnapshotContent,
 ): Promise<void> {
-	const { manifest, behaviorChanges, evidence } = content;
+	const { manifest, behaviorChanges, evidence, patterns } = content;
 	const files = [
 		...(behaviorChanges.length > 0 ? [artifactOf("behavior-change", behaviorChanges)] : []),
 		...(evidence.length > 0 ? [artifactOf("evidence", evidence)] : []),
+		...(patterns.length > 0 ? [artifactOf("pattern", patterns)] : []),
 	];
 	let isChecked = false;
 	let refusedUploads = 0;
@@ -287,7 +294,7 @@ interface Projection {
 
 /** Applies the stricter of both policies to a review. */
 export async function projectReview(
-	{ manifest, behaviorChanges, evidence }: LocalReview,
+	{ manifest, behaviorChanges, evidence, patterns }: LocalReview,
 	pinned: Pinned,
 	localPolicy: unknown,
 ): Promise<Projection | { failed: Unsendable | "not-on-pull-request" }> {
@@ -295,7 +302,7 @@ export async function projectReview(
 		return { failed: "not-on-pull-request" };
 	}
 	const policy = stricterPolicy(pinned.policy, localPolicy);
-	const local = { manifest, behaviorChanges, evidence };
+	const local = { manifest, behaviorChanges, evidence, patterns };
 	const fileIds = fileIdsOf(manifest, pinned.comparison);
 	const projected = await projectSnapshot(local, pinned.comparison, policy, fileIds);
 	if ("failed" in projected) {
@@ -422,6 +429,8 @@ export async function syncReview({
 		PROJECTION_VERSION,
 		artifactOf("behavior-change", scope.sent.behaviorChanges).digest,
 		artifactOf("evidence", scope.sent.evidence).digest,
+		artifactOf("pattern", scope.sent.patterns).digest,
+		scope.sent.manifest.patternSearch ?? "",
 	);
 	let sent: SentSnapshot | undefined;
 	try {
@@ -486,6 +495,15 @@ async function sendEvents(
 		);
 		return (await received).has(operationId);
 	};
+	let taken: Promise<boolean> | undefined;
+	/** Whether the service takes the marks of groups. One that refuses the question doesn't. */
+	const takesGroups = (): Promise<boolean> =>
+		(taken ??= takesGroupMarks(service).catch((error: unknown) => {
+			if (error instanceof SyncServiceError && refusalOf(error) !== undefined) {
+				return false;
+			}
+			throw error;
+		}));
 	const settle = async ({ event: { actorId, operationId }, item }: Unsent) => {
 		await pending.acknowledge({ actorId, operationId });
 		change(item, { state: "synced" });
@@ -496,11 +514,12 @@ async function sendEvents(
 	);
 	/** The comments the service doesn't have, and what that makes of an action on one. */
 	const missing = new Map<string, Pick<Item, "state" | "reason">>();
+	const groups = heldGroups<Pick<Item, "state" | "reason">>(scope.local.patterns);
 
 	for (const entry of unsent) {
 		const { event, item } = entry;
 		const { action } = event;
-		const outcome = "commentId" in action ? missing.get(action.commentId) : undefined;
+		const outcome = "commentId" in action ? missing.get(action.commentId) : groups.waitOf(event);
 		if (outcome !== undefined) {
 			change(item, outcome);
 			continue;
@@ -520,16 +539,26 @@ async function sendEvents(
 			if (action.kind === "add-comment") {
 				missing.set(action.commentId, { state, reason: "comment-not-synced" });
 			}
+			groups.hold(event, { state, reason });
 			change(item, { state, reason });
 		};
 
 		const projected = await projectEvent(event, scope);
 		if ("restricted" in projected) {
+			if (projected.restricted === "group-not-in-snapshot" && (await wasReceived(event))) {
+				await settle(entry);
+				continue;
+			}
 			keep("restricted", projected.restricted);
 			continue;
 		}
 		if ("failed" in projected) {
 			keep("failed", projected.failed);
+			continue;
+		}
+		const isOnGroup = action.kind === "mark-group" || action.kind === "undo-group";
+		if (isOnGroup && !(await takesGroups())) {
+			keep("restricted", "groups-not-taken");
 			continue;
 		}
 		const refusal = await refusalIn(sendEvent(service, reviewId, projected.request));

@@ -258,14 +258,20 @@ async function recordedReview(policy: string) {
 		throw new Error("Nobody is signed in.");
 	}
 	const { store } = await openCurrentStore(there.directory, () => {});
-	const review = { reviewId: "rev_recorded", manifest, behaviorChanges: [], evidence };
+	const review = {
+		reviewId: "rev_recorded",
+		manifest,
+		behaviorChanges: [],
+		evidence,
+		patterns: [],
+	};
 	const service = connectTo(hosted);
 	const pull = { projectId: "project_1", projectRepositoryId: "binding_1", pullNumber: 482 };
 	const pinned = await pinPullRequest(service, pull);
 	const lines: Array<string> = [];
 	const loop = await shareOpened(
 		{ service, session, pull, pinned, policy: "full-analysis" },
-		{ ...review, patterns: [] },
+		review,
 		store,
 		{
 			directory: there.directory,

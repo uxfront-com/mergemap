@@ -1,4 +1,3 @@
-import type { Pattern } from "@mergemap/contracts";
 import type { GitRepository, PinnedRevisions } from "@mergemap/git";
 import type { LocalStore } from "@mergemap/sqlite";
 import {
@@ -596,11 +595,10 @@ async function announce(
  */
 export async function shareOpened(
 	sharing: Sharing,
-	opened: LocalReview & { patterns: Array<Pattern> },
+	review: LocalReview,
 	{ pending, drafts, reviews }: Pick<LocalStore, "pending" | "drafts" | "reviews">,
 	tools: Pick<ShareTools, "directory" | "say" | "report">,
 ): Promise<SyncLoop> {
-	const { patterns, ...review } = opened;
 	const { reviewId, manifest } = review;
 	const { service, session, pull, pinned, revisions, remember, policy } = sharing;
 	// A failed analysis opens an earlier review, which can be on other commits.
@@ -636,7 +634,6 @@ export async function shareOpened(
 		review,
 		pending,
 		reviews,
-		patterns,
 		events: () => reviews.transaction(reviewId, async (held) => held.events),
 		say: tools.say,
 		report: tools.report,

@@ -1,6 +1,7 @@
 import type { EventsAnswer } from "@mergemap/api";
 import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
 
+import { localGroupOf } from "./groups";
 import {
 	evidenceIdsOf,
 	fileIdsOf,
@@ -21,7 +22,10 @@ export interface LocalReview extends SnapshotContent {
 	reviewId: string;
 }
 
-/** An action with the local IDs of its comparison, its file and its finding, where they're known. */
+/**
+ * An action with the local IDs of its comparison, its file and its finding, where they're known. A
+ * group's takes what is sent now, and an undo has one ID on both sides.
+ */
 function withLocalIds(
 	action: ReviewAction,
 	comparisonId: string,
@@ -48,8 +52,9 @@ function withLocalIds(
 /**
  * Reads the review's events from the service, with the IDs this machine knows them by: the
  * account's own events are `local`, and everybody else's keep their ID. An event on another
- * comparison keeps its snapshot, file and finding IDs. A mark gets the digest it would have here, or
- * reads as outdated when it isn't on what is sent now.
+ * comparison keeps its snapshot, file and finding IDs, and one on a group that isn't sent now keeps
+ * the group's. A mark gets the digest it would have here, or reads as outdated when it isn't on
+ * what is sent now.
  *
  * @param after The cursor to read on from, which starts at 0.
  * @throws SyncServiceError when the service can't be reached or refuses.
@@ -76,16 +81,24 @@ export async function readBack({
 	const ids = { files, evidence: evidenceIdsOf(evidence, pinned.comparison, files) };
 	const sentSnapshotId = sentSnapshotIdOf(manifest, pinned.comparison);
 	let scope: Promise<EventScope | undefined> | undefined;
-	/** What a sync sends now, which only a mark needs. */
+	/** What a sync sends now, which only the marks of a file and of a group need. */
 	const sentNow = () =>
 		(scope ??= projectReview(review, pinned, localPolicy).then((projection) =>
 			"failed" in projection ? undefined : projection.scope,
 		));
 	const actionHere = async (given: ReviewAction): Promise<ReviewAction> => {
 		const action = withLocalIds(given, comparison.id, ids);
-		return action.kind === "mark-file"
-			? { ...action, contextDigest: await localContextDigest(action, await sentNow()) }
-			: action;
+		if (action.kind === "mark-file") {
+			return { ...action, contextDigest: await localContextDigest(action, await sentNow()) };
+		}
+		if (action.kind === "mark-group") {
+			const now = await sentNow();
+			return {
+				...action,
+				...(now && localGroupOf(action, now.local.patterns, now.sent.patterns)),
+			};
+		}
+		return action;
 	};
 	const known = events.map(async (event): Promise<ReviewEvent> => {
 		const own = {

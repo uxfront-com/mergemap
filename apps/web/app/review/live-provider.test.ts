@@ -11,6 +11,7 @@ import { useFindingsStore } from "../stores/findings";
 import { reviewProviderKey, useReviewStore } from "../stores/review";
 import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
+import { madeUpGroup, withGroups } from "./group-test-support";
 import { liveReviews } from "./live-provider";
 import { madeUpCommand } from "./live-support";
 import type { LocalSync } from "./local-routes";
@@ -368,9 +369,9 @@ test("C14: a server that stopped before the page opened says so", async () => {
 	vi.restoreAllMocks();
 });
 
-test("C14: a local review takes no group, and no finding it doesn't have", async () => {
+test("C14: a local review takes no undo and no finding it doesn't have", async () => {
 	const { review, work } = await pageOn(await madeUpCommand());
-	await expect(work.undoGroup(review, "batch")).rejects.toThrow("at once yet");
+	await expect(work.undoGroup(review, "batch")).rejects.toThrow("marked no group with that ID");
 	await expect(work.setResolved(review, "ev", true)).rejects.toThrow("no finding");
 	expect((await work.read(review)).notes.resolvedFindings).toEqual([]);
 	await expect(work.read(review, "cmp_2")).rejects.toBeInstanceOf(NotFoundError);
@@ -1408,4 +1409,50 @@ test("follow: a draft of another comparison than the open one never shows", asyn
 	);
 	expect((await late.work.read(await late.open("rev_1"))).notes.drafts).toEqual([]);
 	expect((await work.read(review)).notes.drafts).toEqual([]);
+});
+
+const shownGroup = { pattern: madeUpGroup(), reviewed: [], unreviewed: [] };
+
+test("group: C5 undoing a group leaves the mark made by hand, here and on the next page", async () => {
+	const command = await madeUpCommand(withGroups(await madeUpReview(), [madeUpGroup()]));
+	const { review, work, provider } = await pageOn(command);
+	expect(provider.marksGroups.value).toBe(true);
+	await work.mark(review, files.changed, digest);
+	const { result, marks } = await work.markGroup(review, madeUpGroup());
+	expect(result).toMatchObject({ ok: true, isSending: false, inserted: [{ fileId: files.lost }] });
+	expect(marks.filter(isActive)).toHaveLength(2);
+
+	const next = await pageOn(command);
+	expect((await next.work.read(next.review)).marks.filter(isActive)).toHaveLength(2);
+	const undone = await next.work.undoGroup(next.review, result.ok ? result.batchId : "");
+	expect(undone.result).toEqual({ ok: true, removed: 1, isSending: false });
+	expect(undone.marks.filter(isActive).map(({ fileId }) => fileId)).toEqual([files.changed]);
+});
+
+test("group: C7 a group on a review that moved on marks nothing, and says that it's stale", async () => {
+	const command = await madeUpCommand(withGroups(await madeUpReview(), [madeUpGroup()]));
+	command.setSync(() => ({ isSharing: false, signInNeeded: false, items: [] }));
+	const provider = liveReviews(command.fetchAs("user_1"));
+	const { work } = await storesOn(provider);
+	const marked = await work.markGroup(shownGroup);
+	command.host.move("rev_1", movedOn(await madeUpReview()));
+	expect(await work.undoGroup(marked?.ok ? marked.batchId : "")).toEqual({ ok: false });
+	expect(await work.markGroup(shownGroup)).toMatchObject({ ok: false, reason: "stale-preview" });
+	expect(work.marked.size).toBe(2);
+	// Whoever shows the group says it, so there's no second message for it.
+	expect(work.problem).toBeUndefined();
+	await vi.waitFor(() => expect(provider.sync?.isBehind?.value).toBe(true));
+});
+
+test("group: C5 a group whose answer was lost is marked once, with the same operation", async () => {
+	const command = await madeUpCommand(withGroups(await madeUpReview(), [madeUpGroup()]));
+	const { review, work, provider, set } = await pageOn(command);
+	set("lost");
+	await expect(work.markGroup(review, madeUpGroup())).rejects.toBeInstanceOf(NotSavedError);
+	expect(provider.problem.value).toBe(stopped);
+	set("up");
+	const { result } = await work.markGroup(review, madeUpGroup());
+	expect(result).toMatchObject({ ok: true, inserted: [{}, {}] });
+	expect(provider.problem.value).toBeUndefined();
+	expect(await saved(command)).toHaveLength(1);
 });

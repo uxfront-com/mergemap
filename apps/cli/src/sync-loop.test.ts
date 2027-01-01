@@ -55,10 +55,15 @@ async function loopOn({
 		isKnown,
 		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest: example, behaviorChanges: [], evidence: [] },
+		review: {
+			reviewId: LOCAL_REVIEW,
+			manifest: example,
+			behaviorChanges: [],
+			evidence: [],
+			patterns: [],
+		},
 		pending: store.pending,
 		reviews: store.reviews,
-		patterns: [],
 		events: () => store.reviews.transaction(LOCAL_REVIEW, async ({ events }) => events),
 		say: (line) => void lines.push(line),
 		report: (error) => void problems.push(error),
@@ -662,6 +667,19 @@ test("follow: C25 work on a newer analysis of the same commits waits for the lat
 
 	expect(hosted.requests).toEqual([]);
 	expect((await loop.state()).items[1]).toMatchObject({ reason: "for-latest-run" });
+});
+
+test("group: C12 a group marked on a later comparison waits for the latest run, and not for the service", async () => {
+	const on = await loopOn();
+	await on.loop.syncNow();
+	const workLater = await moveOn(on);
+	await workLater({
+		kind: "mark-group",
+		patternId: "cmp_later/replace-text",
+		manifestDigest: `sha256:${"6".repeat(64)}`,
+	});
+	await on.loop.syncNow();
+	expect((await on.loop.state()).items[1]).toMatchObject({ reason: "for-latest-run" });
 });
 
 test("follow: C25 work on a later comparison still waits once a third run moved the review on", async () => {

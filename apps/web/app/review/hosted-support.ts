@@ -69,6 +69,8 @@ export async function madeUpService(given?: MemoryReview, about: Partial<ReviewC
 	const received: Array<Received> = [];
 	/** Who the browser's cookie says is signed in. */
 	let session: UserId | undefined = "user_1";
+	/** What the service says of the marks of groups. An older one says nothing. */
+	let marksGroups: unknown;
 	let faultOf: ((request: Received) => Fault | undefined) | undefined;
 
 	async function answer({ method, path }: Received, init?: RequestInit): Promise<Response> {
@@ -84,7 +86,7 @@ export async function madeUpService(given?: MemoryReview, about: Partial<ReviewC
 		}
 		if (path === "/api/v1/me") {
 			const user = { id: session, name: names[session], email: "reviewer@example.com" };
-			return Response.json({ user, workspace: { id: binding.workspaceId } });
+			return Response.json({ user, workspace: { id: binding.workspaceId }, marksGroups });
 		}
 		return api.request(path.slice("/api/v1".length), {
 			...init,
@@ -97,6 +99,8 @@ export async function madeUpService(given?: MemoryReview, about: Partial<ReviewC
 		received,
 		binding,
 		signIn: (user: UserId | undefined) => (session = user),
+		/** Sets what the service says of the marks of groups, from the next question on. */
+		sayMarksGroups: (said: unknown) => (marksGroups = said),
 		/** Makes the service's answer for this user that there's no such review. */
 		revoke: (user: UserId) => void viewerIds.splice(viewerIds.indexOf(user), 1),
 		/** Says which requests fail from now on, and how. With nothing, none does. */

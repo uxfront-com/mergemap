@@ -239,6 +239,7 @@ async function documentsOf(root: string, fixture: Case): Promise<CaseDocuments> 
 		edges: found.edges,
 		coverage: [rootCoverage],
 		evidenceIds: found.evidenceIds,
+		patternSearch: "complete",
 	});
 
 	const caseCommits = fixture.commits ?? [];

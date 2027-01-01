@@ -11,6 +11,7 @@ import type {
 	Evidence,
 	FileChange,
 	OwnershipSource,
+	Pattern,
 	Producer,
 	ReviewAction,
 	ReviewEvent,
@@ -20,6 +21,7 @@ import type {
 import { behaviorAround, behaviorDigest, patchDigest, standIns } from "@mergemap/review";
 import { behaviorChangeIdOf, snapshotIdOf } from "@mergemap/snapshot";
 
+import { projectGroup, sentGroupOf } from "./groups";
 import type { DataPolicy } from "./policy";
 import { isOwnReason } from "./reasons";
 import { isPlainId, reviewerTextProblem, textProblem } from "./text";
@@ -29,7 +31,7 @@ import type { TextKind, TextProblem } from "./text";
 // So a field that isn't named below stays, one that a later contract adds included.
 
 /** Goes up when a rule changes what is sent, so the same snapshot is sent again. */
-export const PROJECTION_VERSION = 6;
+export const PROJECTION_VERSION = 7;
 
 /** The most bytes that the service takes in one file beside a snapshot. */
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
@@ -49,28 +51,25 @@ export interface Withheld {
 	field: string;
 	/**
 	 * The record. A file has its local ID. Any other one has a name for its place in the manifest,
-	 * like `edge_2`, `behavior_1`, `finding_1`, `withheld-system-1` or `withheld/root-1`, since its own can hold
-	 * the text.
+	 * like `edge_2`, `behavior_1`, `finding_1`, `pattern_1`, `withheld-system-1` or `withheld/root-1`,
+	 * since its own can hold the text.
 	 */
 	id: string;
-	/** `not-in-snapshot` is for behavior or a finding on a file that the snapshot doesn't list. */
+	/** `not-in-snapshot` is for a record on a file that the snapshot doesn't list. */
 	reason: "policy" | "secret" | "shape" | "too-long" | "not-in-snapshot";
 }
 
 /** Why a record can't be sent at all. */
-export type Unsendable =
-	| "unusable-snapshot"
-	| "unusable-id"
-	| "file-not-in-snapshot"
-	/** It marks a group or undoes that, and the sent snapshot has no groups. */
-	| "group-not-sendable";
+export type Unsendable = "unusable-snapshot" | "unusable-id" | "file-not-in-snapshot";
 
-/** A snapshot, what changed in the descriptions of its behavior, and its findings. */
+/** A snapshot, what changed in the descriptions of its behavior, its findings and its groups. */
 export interface SnapshotContent {
 	manifest: SnapshotManifest;
 	behaviorChanges: Array<BehaviorChange>;
 	/** The record of each ID in the manifest's `evidenceIds`. */
 	evidence: Array<Evidence>;
+	/** The groups of files with the same edit. */
+	patterns: Array<Pattern>;
 }
 
 export interface ProjectedSnapshot extends SnapshotContent {
@@ -340,7 +339,7 @@ interface BehaviorScope {
 }
 
 /** A record as it's sent, or why it isn't. */
-type Projected<T> = { sent: T } | { problem: Withheld["reason"] };
+export type Projected<T> = { sent: T } | { problem: Withheld["reason"] };
 
 /** The anchors as they're sent, or nothing when one is on a file that the snapshot doesn't list. */
 function projectAnchors(
@@ -363,9 +362,9 @@ function projectAnchors(
  * The records that may leave, in one file that the service takes. One that can't is left out whole,
  * and listed by its place.
  */
-function projectRecords<T>(
-	records: Array<T>,
-	project: (record: T) => Projected<T>,
+function projectRecords<R, T>(
+	records: Array<R>,
+	project: (record: R) => Projected<T>,
 	{ withhold }: Keeper,
 	[field, place]: [field: string, place: string],
 ): Array<T> {
@@ -469,7 +468,7 @@ function projectBehavior(
 }
 
 async function buildSnapshot(
-	{ manifest, behaviorChanges, evidence }: SnapshotContent,
+	{ manifest, behaviorChanges, evidence, patterns }: SnapshotContent,
 	pinned: Comparison,
 	policy: DataPolicy,
 	fileIds: SentIds,
@@ -616,7 +615,7 @@ async function buildSnapshot(
 		};
 	});
 
-	const { ownership } = manifest;
+	const { ownership, patternSearch } = manifest;
 	const ids = evidenceIdsOf(evidence, pinned, fileIds);
 	const findings = projectRecords(
 		evidence,
@@ -630,6 +629,9 @@ async function buildSnapshot(
 		evidenceIds: ids.sent,
 		sentEvidence: new Set(findings.map(({ id }) => id)),
 	};
+	const groups = await Promise.all(
+		patterns.map((pattern, place) => projectGroup(pattern, place, { comparison, files }, fileIds)),
+	);
 	return {
 		// With an empty text in place of a withheld one, it would read as undocumented.
 		behaviorChanges: projectRecords(
@@ -639,6 +641,7 @@ async function buildSnapshot(
 			["behaviorChange", "behavior"],
 		),
 		evidence: findings,
+		patterns: projectRecords(groups, (group) => group, keeper, ["pattern", "pattern"]),
 		manifest: {
 			schemaVersion: plain(manifest.schemaVersion),
 			snapshotId: snapshotIdOf(comparison, analyzers),
@@ -657,6 +660,7 @@ async function buildSnapshot(
 			edges,
 			coverage,
 			evidenceIds: findings.map(({ id }) => id),
+			...(patternSearch && { patternSearch }),
 		},
 		withheld: keeper.withheld,
 	};
@@ -734,6 +738,7 @@ export async function localContextDigest(
 }
 
 type FindingAction = Extract<ReviewAction, { evidenceId: string }>;
+type GroupMark = Extract<ReviewAction, { kind: "mark-group" }>;
 
 /** The ID the service has a finding under, or nothing for one that stays here. */
 function sentFindingOf({ evidenceId }: FindingAction, scope: EventScope): string | undefined {
@@ -742,7 +747,7 @@ function sentFindingOf({ evidenceId }: FindingAction, scope: EventScope): string
 }
 
 async function projectAction(
-	action: Exclude<ReviewAction, FindingAction>,
+	action: Exclude<ReviewAction, FindingAction | GroupMark>,
 	scope: EventScope,
 ): Promise<ReviewAction> {
 	const fileIdOf = (fileId: string) => valueIn(scope.fileIds.sent, fileId, "file-not-in-snapshot");
@@ -755,9 +760,9 @@ async function projectAction(
 			};
 		case "unmark-file":
 			return { kind: action.kind, fileId: fileIdOf(action.fileId) };
-		case "mark-group":
 		case "undo-group":
-			throw new RefusalError("group-not-sendable");
+			// A batch goes by its operation, which is the same on both sides.
+			return { kind: action.kind, batchId: plain(action.batchId) };
 		case "add-comment":
 			return {
 				kind: action.kind,
@@ -780,7 +785,7 @@ async function projectAction(
 /** An event as a request, or why it stays: its text may not leave, or it can't be sent at all. */
 export type ProjectedEvent =
 	| { request: ReviewEventRequest }
-	| { restricted: TextProblem | "finding-not-synced" }
+	| { restricted: TextProblem | "finding-not-synced" | "group-not-in-snapshot" }
 	| { failed: Unsendable };
 
 /** An event as a request to the service, which sets who did it and when. */
@@ -800,6 +805,12 @@ export async function projectEvent(
 				return { restricted: "finding-not-synced" };
 			}
 			sent = { kind: action.kind, evidenceId };
+		} else if (action.kind === "mark-group") {
+			const group = sentGroupOf(action, scope.local.patterns, scope.sent.patterns);
+			if (group === undefined) {
+				return { restricted: "group-not-in-snapshot" };
+			}
+			sent = { kind: action.kind, ...group };
 		} else {
 			sent = await projectAction(action, scope);
 		}

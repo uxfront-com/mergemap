@@ -1,14 +1,23 @@
 import { readSnapshotManifest } from "@mergemap/contracts";
-import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	BehaviorChange,
+	Evidence,
+	Pattern,
+	PatternSearch,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 
 import type { DatabaseFile } from "./database";
 import { StoreError } from "./error";
 import { readDocument, readRecord } from "./record";
 
-const patternSearches = ["complete", "too-large", "out-of-time", "failed"] as const;
-
-/** How the search for the edits that repeat in a snapshot ended. Only a complete one finds any. */
-export type PatternSearch = (typeof patternSearches)[number];
+/** Every outcome of the contract, to check a saved one against. */
+const patternSearches = Object.keys({
+	complete: true,
+	"too-large": true,
+	"out-of-time": true,
+	failed: true,
+} satisfies Record<PatternSearch, true>) as Array<PatternSearch>;
 
 /** The groups of files with the same edit, and how the search for them ended. */
 export interface SavedGroups {

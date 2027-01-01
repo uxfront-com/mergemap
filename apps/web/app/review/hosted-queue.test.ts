@@ -7,6 +7,7 @@ import { afterEach, expect, test, vi } from "vitest";
 
 import { browserLock } from "./browser-store";
 import type { Lock } from "./browser-store";
+import { madeUpGroup, markOf, withGroups } from "./group-test-support";
 import { reviewQueue } from "./hosted-queue";
 import type { ReviewQueue } from "./hosted-queue";
 import { hostedStore } from "./hosted-store";
@@ -510,4 +511,119 @@ test("what was done last to a finding replaces what wasn't sent, and nothing tha
 	tab.queue.wake();
 	await tab.until(["refused"]);
 	expect(await operationsOf(service)).toEqual(["op_1", "op_4"]);
+});
+
+const undoOf = (batchId: string): ReviewAction => ({ kind: "undo-group", batchId });
+/** A service whose review has a group of two files, and a tab on it. */
+async function onGroup() {
+	const patterns = [madeUpGroup()];
+	const service = await madeUpService(withGroups(await madeUpReview(), patterns));
+	const tab = await tabOn(service, new MemoryFactory());
+	const kindsSent = () =>
+		sendsOf(service).map(({ body }) => (body as { action: ReviewAction }).action.kind);
+	return { patterns, service, tab, kindsSent };
+}
+
+test("group: C7 a group that is refused takes its waiting undo along, and no undo is sent", async () => {
+	const { patterns, service, tab, kindsSent } = await onGroup();
+	service.failing(onSends("down"));
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await vi.waitFor(() => expect(sendsOf(service)).toHaveLength(1));
+	expect(await tab.queue.undoGroup(at, "op_2", "op_1")).toBe(true);
+	await tab.until(["pending", "pending"]);
+
+	patterns.splice(0, 1, madeUpGroup("cmp_1", "7"));
+	service.failing(undefined);
+	tab.queue.wake();
+	await tab.until([]);
+	expect(new Set(kindsSent())).toEqual(new Set(["mark-group"]));
+	expect(await service.events()).toEqual([]);
+});
+
+test("group: C7 a refusal for any other reason takes the undo along too", async () => {
+	const { service, tab, kindsSent } = await onGroup();
+	service.failing(onSends("down"));
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await vi.waitFor(() => expect(sendsOf(service)).toHaveLength(1));
+	await tab.queue.undoGroup(at, "op_2", "op_1");
+	service.failing(onSends(faults.refused));
+	tab.queue.wake();
+	await tab.until([]);
+	expect(kindsSent()).not.toContain("undo-group");
+});
+
+test("group: C7 a group that changed on the same snapshot fails so, after one more try", async () => {
+	const { patterns, service, tab } = await onGroup();
+	patterns.splice(0, 1, madeUpGroup("cmp_1", "7"));
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await tab.until(["group-changed"]);
+	expect(sendsOf(service)).toHaveLength(2);
+
+	// Confirmed again as it is now, it takes the place of the one that failed.
+	await tab.queue.add(at, "op_2", markOf(madeUpGroup("cmp_1", "7")));
+	await tab.until([]);
+	expect(await operationsOf(service)).toEqual(["op_2"]);
+});
+
+test("group: C7 a second conflict on anything else keeps the service's words", async () => {
+	const { service, tab } = await onGroup();
+	const error = { code: "conflict", message: "Try later." } as const;
+	service.failing(onSends({ status: 409, error }));
+	await tab.queue.add(at, "op_1", { kind: "decide", decision: "comment", body: "Good." });
+	await tab.until(["refused"]);
+	expect((await tab.rows())[0]?.failure?.message).toBe("Try later.");
+});
+
+test("group: C7 a group on a review that moved on fails as anything else does", async () => {
+	const { service, tab } = await onGroup();
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await tab.until(["other-revision"]);
+	expect(await service.events()).toEqual([]);
+});
+
+test("group: C13 an undo of a group that was never sent removes its row and sends nothing", async () => {
+	const { service, tab } = await onGroup();
+	service.signIn(undefined);
+	tab.queue.wake();
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await vi.waitFor(() => expect(tab.seen.signIn).toContain(true));
+	expect(await tab.queue.undoGroup(at, "op_2", "op_1")).toBe(false);
+	await tab.until([]);
+	service.signIn("user_1");
+	tab.queue.wake();
+	expect(sendsOf(service)).toEqual([]);
+});
+
+test("group: C13 an undo of a group that may have arrived goes after it", async () => {
+	const { service, tab } = await onGroup();
+	service.failing(onSends("lost"));
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await vi.waitFor(async () => expect(await service.events()).toHaveLength(1));
+	await tab.queue.undoGroup(at, "op_2", "op_1");
+	service.failing(undefined);
+	tab.queue.wake();
+	await tab.until([]);
+	expect(await operationsOf(service)).toEqual(["op_1", "op_2"]);
+});
+
+test("group: C13 an undo that fails by itself stays, and a later one takes its place", async () => {
+	const { service, tab } = await onGroup();
+	await tab.queue.add(at, "op_1", markOf(madeUpGroup()));
+	await tab.until([]);
+	service.failing(onSends(faults.refused));
+	await tab.queue.undoGroup(at, "op_2", "op_1");
+	await tab.until(["refused"]);
+	await tab.queue.undoGroup(at, "op_3", "op_1");
+	await vi.waitFor(async () => {
+		const rows = await tab.rows();
+		expect(rows.map(({ operationId, failure }) => [operationId, failure?.kind])).toEqual([
+			["op_3", "refused"],
+		]);
+	});
+	service.failing(undefined);
+	await tab.queue.retry("op_3");
+	await tab.until([]);
+	expect(await operationsOf(service)).toEqual(["op_1", "op_3"]);
+	expect(undoOf("op_1")).toEqual((await service.events()).at(-1)?.action);
 });

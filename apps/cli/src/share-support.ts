@@ -201,7 +201,13 @@ export async function setUp({
 	/** The review of a run as the command opens it, under this machine's own IDs. */
 	async function reviewOf({ described }: Pick<Run, "described">): Promise<LocalReview> {
 		const manifest: SnapshotManifest = await finished(await draftOf(checkout, base, head));
-		return { reviewId: described.reviewId, manifest, behaviorChanges: [], evidence: [] };
+		return {
+			reviewId: described.reviewId,
+			manifest,
+			behaviorChanges: [],
+			evidence: [],
+			patterns: [],
+		};
 	}
 
 	/** Opens a run's review, as the command does after the analysis, without its first sync. */

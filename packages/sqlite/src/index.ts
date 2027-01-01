@@ -9,6 +9,6 @@ export type {
 	ReviewStore,
 	SavedComparison,
 } from "./reviews";
-export type { PatternSearch, SavedGroups, SnapshotStore } from "./snapshots";
+export type { SavedGroups, SnapshotStore } from "./snapshots";
 export { moveStore, openStore } from "./store";
 export type { LocalStore, MoveResult, StoreLocation } from "./store";

@@ -1,10 +1,12 @@
 import type { Pattern, ReviewMark } from "@mergemap/contracts";
+import { createPinia } from "pinia";
 import { expect, test } from "vitest";
 import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 
 import { noFilter } from "../review/navigator";
-import { madeUpReview } from "../review/test-support";
+import { inMemory, madeUpReview } from "../review/test-support";
+import { reviewProviderKey } from "../stores/review";
 import ReviewNavigator from "./ReviewNavigator.vue";
 
 const pattern: Pattern = {
@@ -46,7 +48,9 @@ function groupHtml(marksGroups: boolean, given = pattern): Promise<string> {
 			marksGroups,
 			names: new Map(),
 			filter: noFilter(),
-		}),
+		})
+			.use(createPinia())
+			.provide(reviewProviderKey, inMemory([review])),
 	);
 }
 const textOf = (html: string): string =>
@@ -79,6 +83,6 @@ test("a group goes by its edit, or by its rule when the review doesn't have the 
 
 	const { transformation: _, ...withheld } = pattern;
 	const without = await groupHtml(true, withheld);
-	expect(nameIn(without)).toBe("replace-text");
+	expect(nameIn(without)).toBe("Replaced text, group 1");
 	expect(textOf(without)).not.toContain("Replace “");
 });

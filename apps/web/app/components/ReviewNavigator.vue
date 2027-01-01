@@ -4,8 +4,6 @@ import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, useTemplateRef } from "vue";
 
 import type { Selection, View } from "../review/address";
-import { noneWords } from "../review/comparisons";
-import { activeBatches, incompleteFiles, previewGroup } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import {
 	fallbackOf,
@@ -21,9 +19,8 @@ import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import { pathOf } from "../review/selection";
 import type { Selected } from "../review/selection";
-import { editText, groupName } from "../review/words";
-import FileLabel from "./FileLabel.vue";
 import FileTree from "./FileTree.vue";
+import PatternList from "./PatternList.vue";
 import PlanRoutes from "./PlanRoutes.vue";
 import UncoveredFiles from "./UncoveredFiles.vue";
 
@@ -32,7 +29,7 @@ const { review, selected, marks, marked, names } = defineProps<{
 	selected: Selected;
 	marks: Array<ReviewMark>;
 	marked: ReadonlySet<string>;
-	/** Whether a group can be marked at once, and that undone. */
+	/** Whether the marks of a group are taken where the review is kept. */
 	marksGroups: boolean;
 	/** What each file goes by. */
 	names: Map<string, string>;
@@ -42,6 +39,10 @@ const emit = defineEmits<{
 	select: [change: Partial<Selection>];
 	group: [pattern: Pattern];
 	undo: [batchId: string, patternId: string];
+	/** Goes to the open group in the reader, where that takes the navigator's place. */
+	read: [];
+	/** Opens a group that couldn't be marked as it is now. It may not be listed any more. */
+	reopen: [itemId: string, pattern?: Pattern];
 }>();
 const filter = defineModel<Filter>("filter", { required: true });
 
@@ -92,20 +93,13 @@ const keptUncovered = computed(() =>
 	pruneTree(uncovered.value, (fileId) => kept.value.has(fileId)),
 );
 
+/** The groups that a filter keeps. */
 const patterns = computed(() =>
-	review.patterns
-		.map((pattern) => ({
-			...previewGroup(pattern, marked),
-			matches: pattern.matches.filter(({ fileId }) => isKept(fileId)),
-			exceptions: pattern.exceptions.filter(({ fileId }) => isKept(fileId)),
-			incomplete: incompleteFiles(pattern, review.manifest.files).length,
-			batches: activeBatches(pattern, marks),
-			isOpen: selected.pattern?.id === pattern.id,
-		}))
-		.filter(
-			({ matches, exceptions }) =>
-				matches.length + exceptions.length > 0 || !isFiltering(filter.value),
-		),
+	review.patterns.filter(
+		({ matches, exceptions }) =>
+			!isFiltering(filter.value) ||
+			[...matches, ...exceptions].some(({ fileId }) => isKept(fileId)),
+	),
 );
 
 function doneOf(files: Array<{ fileId: string }>): string {
@@ -216,107 +210,23 @@ async function clearFilter(): Promise<void> {
 				/>
 			</template>
 
-			<template v-else-if="selected.view === 'patterns'">
-				<div v-if="review.patterns.length === 0" class="navigator-empty">
-					<p>{{ noneWords(review).patterns }}</p>
-				</div>
-				<section
-					v-for="group in patterns"
-					:key="group.pattern.id"
-					class="nav-section"
-					:data-pattern="group.pattern.id"
-				>
-					<h3>
-						<button
-							type="button"
-							class="nav-row"
-							:aria-expanded="group.isOpen"
-							@click="
-								emit('select', {
-									patternId: group.isOpen ? undefined : group.pattern.id,
-									view: 'patterns',
-								})
-							"
-						>
-							<span class="nav-group-name">{{ groupName(group.pattern) }}</span>
-							<small>
-								{{ doneOf(group.pattern.matches) }}<span class="visually-hidden"> reviewed</span>
-							</small>
-						</button>
-					</h3>
-					<div v-if="group.isOpen" class="nav-group">
-						<p v-if="group.pattern.transformation" class="nav-group-edit">
-							{{ editText(group.pattern.transformation) }}
-						</p>
-						<p v-if="group.incomplete > 0">
-							This group can't be marked at once, since the change of
-							{{ filesText(group.incomplete) }} isn't complete.
-						</p>
-						<p v-else-if="group.unreviewed.length === 0">Every file of this group is reviewed.</p>
-						<UiButton
-							v-else-if="marksGroups"
-							class="nav-group-review"
-							:label="`Review as a group: ${filesText(group.unreviewed.length)}`"
-							@click="emit('group', group.pattern)"
-						/>
-						<p v-else-if="!isReadOnly(review)">
-							This group can't be marked at once yet. Mark each file in its diff.
-						</p>
-						<UiButton
-							v-for="{ batchId, count } in marksGroups ? group.batches : []"
-							:key="batchId"
-							:data-batch="batchId"
-							:label="`Undo ${count} ${count === 1 ? 'mark' : 'marks'}`"
-							variant="quiet"
-							@click="emit('undo', batchId, group.pattern.id)"
-						/>
-						<template v-if="group.exceptions.length > 0">
-							<h4>Not in the group: {{ filesText(group.pattern.exceptions.length) }}</h4>
-							<ul>
-								<li v-for="{ fileId, reason } in group.exceptions" :key="fileId">
-									<button
-										type="button"
-										class="nav-row"
-										:data-file="fileId"
-										:aria-current="fileId === selected.file?.fileId ? 'true' : undefined"
-										@click="emit('select', { fileId })"
-									>
-										<FileLabel v-bind="describe(fileId)" :detail="reason" />
-									</button>
-								</li>
-							</ul>
-						</template>
-						<!-- Closed, so Tab doesn't stop at each of a hundred files on its way to the diff. -->
-						<details
-							:open="
-								isFiltering(filter) ||
-								group.matches.some(({ fileId }) => fileId === selected.file?.fileId)
-							"
-						>
-							<summary>
-								In the group: {{ filesText(group.pattern.matches.length) }}
-								<template v-if="isFiltering(filter)">, {{ group.matches.length }} shown</template>
-							</summary>
-							<ul>
-								<li v-for="{ fileId, occurrences } in group.matches" :key="fileId">
-									<button
-										type="button"
-										class="nav-row"
-										:data-file="fileId"
-										:aria-current="fileId === selected.file?.fileId ? 'true' : undefined"
-										@click="emit('select', { fileId })"
-									>
-										<FileLabel
-											v-bind="describe(fileId)"
-											:detail="occurrences === 1 ? '1 place' : `${occurrences} places`"
-										/>
-									</button>
-								</li>
-							</ul>
-						</details>
-					</div>
-				</section>
-			</template>
+			<PatternList
+				v-else-if="selected.view === 'patterns'"
+				:review="review"
+				:groups="patterns"
+				:selected="selected"
+				:marks="marks"
+				:marked="marked"
+				:marks-groups="marksGroups"
+				:is-searching="isFiltering(filter)"
+				:is-kept="isKept"
+				:describe="describe"
+				@select="emit('select', $event)"
+				@group="emit('group', $event)"
+				@undo="(batchId, patternId) => emit('undo', batchId, patternId)"
+				@read="emit('read')"
+				@reopen="(itemId, pattern) => emit('reopen', itemId, pattern)"
+			/>
 
 			<FileTree
 				v-else
@@ -427,38 +337,6 @@ async function clearFilter(): Promise<void> {
 	list-style: none;
 }
 
-.nav-group {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: var(--ui--spacing--sm);
-	padding: var(--ui--spacing--sm);
-}
-
-.nav-group > p,
-.nav-group > h4 {
-	margin: 0;
-	font-size: var(--ui--typography--small);
-}
-
-.nav-group-name {
-	flex: 1;
-	min-inline-size: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.nav-group-edit {
-	overflow-wrap: anywhere;
-	white-space: pre-wrap;
-}
-
-.nav-group summary {
-	padding-block: var(--ui--spacing--xs);
-	border-radius: 0.3125rem;
-	cursor: pointer;
-}
-
 .nav-row {
 	display: flex;
 	align-items: center;
@@ -501,10 +379,6 @@ async function clearFilter(): Promise<void> {
 	/* iOS zooms into a field with smaller text. */
 	.navigator-search {
 		font-size: 1rem;
-	}
-
-	.nav-group summary {
-		padding-block: var(--ui--spacing--md);
 	}
 }
 </style>

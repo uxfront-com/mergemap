@@ -1,6 +1,5 @@
 import type { ReviewMark } from "@mergemap/contracts";
 import { behaviorDigest, isActive } from "@mergemap/review";
-import type { BatchResult } from "@mergemap/review";
 import { defineStore } from "pinia";
 import { computed, shallowRef, watch } from "vue";
 
@@ -8,7 +7,7 @@ import { behaviorAround } from "../review/behavior";
 import type { GroupPreview } from "../review/groups";
 import { spotKey, spotOf } from "../review/notes";
 import { NotSavedError } from "../review/provider";
-import type { Notes, Place, Review, Spot } from "../review/provider";
+import type { GroupMarked, GroupUndone, Notes, Place, Review, Spot } from "../review/provider";
 import { useReviewProvider, useReviewStore } from "./review";
 
 export { isSamePlace } from "../review/notes";
@@ -16,18 +15,20 @@ export { isSamePlace } from "../review/notes";
 export type Comment = Notes["comments"][number];
 export type Decision = NonNullable<Notes["decision"]>;
 
-/** Whether an action was saved. The provider's `problem` says why one wasn't. */
-async function isSaved(action: Promise<unknown>): Promise<boolean> {
+/** What an action gave, or nothing when it wasn't saved. The provider's `problem` then says why. */
+async function savedResult<T>(action: Promise<T>): Promise<T | undefined> {
 	try {
-		await action;
-		return true;
+		return await action;
 	} catch (error) {
 		if (error instanceof NotSavedError) {
-			return false;
+			return undefined;
 		}
 		throw error;
 	}
 }
+/** Whether an action was saved. */
+const isSaved = async (action: Promise<unknown>): Promise<boolean> =>
+	(await savedResult(action.then(() => true))) ?? false;
 
 /** What a draft goes by among those of every review. */
 const draftKey = (on: Review, place: Place): string => `${on.id} ${spotKey(spotOf(place))}`;
@@ -137,12 +138,15 @@ export const useWorkStore = defineStore("work", () => {
 					: markOn(on, fileId)),
 			})),
 		);
-	/** Marks the files of a group, if the group is still the one the reviewer was shown. */
-	const markGroup = async ({ pattern }: GroupPreview): Promise<BatchResult> =>
-		(await changeMarks((on) => provider.work.markGroup(on, pattern))).result;
-	/** Takes off the marks one batch made, and gives how many. */
-	const undoGroup = async (batchId: string): Promise<number> =>
-		(await changeMarks((on) => provider.work.undoGroup(on, batchId))).removed;
+	/**
+	 * Marks the files of a group, if the group is still the one the reviewer was shown. Gives nothing
+	 * when it wasn't saved for another reason, which `problem` says.
+	 */
+	const markGroup = async ({ pattern }: GroupPreview): Promise<GroupMarked | undefined> =>
+		(await savedResult(changeMarks((on) => provider.work.markGroup(on, pattern))))?.result;
+	/** Takes off the marks one batch made. Gives nothing when it wasn't saved, like `markGroup`. */
+	const undoGroup = async (batchId: string): Promise<GroupUndone | undefined> =>
+		(await savedResult(changeMarks((on) => provider.work.undoGroup(on, batchId))))?.result;
 
 	async function changeNotes(change: (on: Review) => Promise<Notes>): Promise<boolean> {
 		const on = opened();
@@ -205,7 +209,7 @@ export const useWorkStore = defineStore("work", () => {
 		isRead: computed(() => work.value !== undefined),
 		saving: computed(() => problem.value === undefined),
 		savedWhere: provider.savedWhere,
-		marksGroups: provider.marksGroups,
+		marksGroups: computed(() => provider.marksGroups.value),
 		problem,
 		notices: provider.notices,
 		citationProblems: computed(() => provider.citationProblems?.value ?? []),
