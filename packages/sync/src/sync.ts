@@ -286,7 +286,7 @@ interface Projection {
 }
 
 /** Applies the stricter of both policies to a review. */
-async function projectReview(
+export async function projectReview(
 	{ manifest, behaviorChanges, evidence }: LocalReview,
 	pinned: Pinned,
 	localPolicy: unknown,

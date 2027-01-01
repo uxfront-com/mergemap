@@ -1,4 +1,5 @@
 import type { ReviewAction } from "@mergemap/contracts";
+import { behaviorAround, behaviorDigest } from "@mergemap/review";
 import { expect, test } from "vitest";
 
 import { fileIdsOf } from "./project";
@@ -7,6 +8,7 @@ import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
 import {
 	act,
+	behaviorOn,
 	commentOn,
 	connectTo,
 	decide,
@@ -25,8 +27,14 @@ const read = async (hosted: Awaited<ReturnType<typeof standIn>>, after = 0) => {
 	return readBack({
 		service,
 		pinned: await pinPullRequest(service, pull),
+		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest: await exampleManifest(), evidence: [] },
+		review: {
+			reviewId: LOCAL_REVIEW,
+			manifest: await exampleManifest(),
+			behaviorChanges: [],
+			evidence: [],
+		},
 		after,
 	});
 };
@@ -84,8 +92,9 @@ test("events come back under the local IDs of a comparison that is called otherw
 	const { events } = await readBack({
 		service,
 		pinned: await pinPullRequest(service, pull),
+		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, evidence: [] },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence: [] },
 		after: 0,
 	});
 
@@ -130,3 +139,46 @@ test.each([{ events: [{}], cursor: 1 }, { cursor: 1 }, { events: [], cursor: "1"
 		await expect(read(hosted)).rejects.toThrow("The service can't be reached");
 	},
 );
+
+/** The digest that the service's page marks a file with: that of the behavior it was sent. */
+async function hostedDigest(hosted: Awaited<ReturnType<typeof standIn>>, fileId: string) {
+	const shown = await hosted.shown();
+	const file = shown.manifest.files.find((it) => it.fileId === fileId);
+	return behaviorDigest(behaviorAround(shown, file ?? { ownerIds: [], fileId }));
+}
+
+test("a mark from the service has the digest of the behavior here, or reads as outdated", async () => {
+	const hosted = await standIn({ policy: "metadata-only" });
+	const manifest = await exampleManifest();
+	const behaviorChanges = [behaviorOn(manifest)];
+	const review = { reviewId: LOCAL_REVIEW, manifest, behaviorChanges, evidence: [] };
+	await syncTo(hosted, await temporaryStore(), manifest, { behaviorChanges });
+	const [sent] = hosted.manifests();
+	const [first] = manifest.files;
+	const fileId = sent?.files[0]?.fileId ?? "";
+	const own = await behaviorDigest(behaviorAround(review, first ?? { ownerIds: [], fileId }));
+	const current = await hostedDigest(hosted, fileId);
+	// The service wasn't sent the description, so each side has its own digest.
+	expect(current).not.toBe(own);
+	const older = `sha256:${"5".repeat(64)}`;
+	const service = connectTo(hosted);
+	for (const [index, contextDigest] of [current, older, own].entries()) {
+		await service.reviews.send(HOSTED_REVIEW, {
+			operationId: `op_${index}`,
+			snapshotId: sent?.snapshotId ?? "",
+			action: { kind: "mark-file", fileId, contextDigest },
+		});
+	}
+
+	const pinned = await pinPullRequest(service, pull);
+	const digestsOf = async (localPolicy: unknown, of = review) =>
+		(
+			await readBack({ service, pinned, localPolicy, accountId: "user_1", review: of, after: 0 })
+		).events.map(({ action }) => action.kind === "mark-file" && action.contextDigest);
+
+	const outdated = `sha256:${"0".repeat(64)}`;
+	expect(await digestsOf("full-analysis")).toEqual([own, outdated, outdated]);
+	// A snapshot that can't be sent has no digest there.
+	const unsendable = { ...review, manifest: { ...manifest, evidenceIds: ["ev_missing"] } };
+	expect(await digestsOf("full-analysis", unsendable)).toEqual([outdated, outdated, outdated]);
+});

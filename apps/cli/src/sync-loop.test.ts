@@ -1,5 +1,6 @@
-import type { SnapshotManifest } from "@mergemap/contracts";
+import type { ReviewAction, SnapshotManifest } from "@mergemap/contracts";
 import { temporaryFolder } from "@mergemap/git/test-support";
+import { notesOf } from "@mergemap/review";
 import { openStore } from "@mergemap/sqlite";
 import { pinPullRequest } from "@mergemap/sync";
 import {
@@ -9,6 +10,7 @@ import {
 	connectTo,
 	decide,
 	exampleManifest,
+	HOSTED_REVIEW,
 	LOCAL_REVIEW,
 	locationIn,
 	markOn,
@@ -38,7 +40,9 @@ async function loopOn({
 	const hosted = await standIn();
 	const example = manifest ?? (await exampleManifest());
 	const store = await openStore(locationIn(temporaryFolder()));
-	const service = connectTo(hosted);
+	/** What the loop's requests go to, which a test can replace. */
+	const reached = { fetch: hosted.fetch };
+	const service = connectTo({ fetch: (url, init) => reached.fetch(url, init) });
 	const pin = () => pinPullRequest(service, pull);
 	const lines: Array<string> = [];
 	const problems: Array<unknown> = [];
@@ -53,6 +57,8 @@ async function loopOn({
 		accountId: "user_1",
 		review: { reviewId: LOCAL_REVIEW, manifest: example, behaviorChanges: [], evidence: [] },
 		pending: store.pending,
+		reviews: store.reviews,
+		patterns: [],
 		events: () => store.reviews.transaction(LOCAL_REVIEW, async ({ events }) => events),
 		say: (line) => void lines.push(line),
 		report: (error) => void problems.push(error),
@@ -60,6 +66,7 @@ async function loopOn({
 	});
 	return {
 		hosted,
+		service: reached,
 		store,
 		loop,
 		lines,
@@ -392,4 +399,193 @@ test("the end waits a moment for the request under way, and no longer", async ()
 	expect(lines.at(-1)).toContain("wasn't shared yet");
 	loop.changed();
 	expect(hosted.requests).toHaveLength(1);
+});
+
+const isRead = ({ method, path }: { method: string; path: string }) =>
+	method === "GET" && path.endsWith("/events");
+/** What the loop asked the service since the last time, as its method, path and query. */
+const askedOf = (hosted: Awaited<ReturnType<typeof loopOn>>["hosted"]) =>
+	hosted.requests.splice(0).map(({ method, path }) => `${method} ${path}`);
+/** Does something on the service's page, on the snapshot that it shows. */
+async function actThere(
+	hosted: Awaited<ReturnType<typeof loopOn>>["hosted"],
+	operationId: string,
+	action: ReviewAction,
+	user: "user_1" | "user_2" = "user_1",
+) {
+	const { manifest } = await hosted.shown();
+	await connectTo(hosted, user).reviews.send(HOSTED_REVIEW, {
+		operationId,
+		snapshotId: manifest.snapshotId,
+		action,
+	});
+}
+/** What the log holds: the events that count, the marks and what waits. */
+async function logOf({ store, manifest }: Awaited<ReturnType<typeof loopOn>>) {
+	const scope = {
+		reviewId: LOCAL_REVIEW,
+		reviewerId: "local",
+		comparisonId: manifest.comparison.id,
+	};
+	return {
+		events: await store.reviews.transaction(LOCAL_REVIEW, async ({ events }) => events),
+		marks: await store.marks.transaction(scope, (marks) => marks.list()),
+		pending: await store.pending.list(),
+	};
+}
+
+test("back: C22 a decision held back for its text doesn't cover a later one from the service", async () => {
+	const on = await loopOn();
+	const { hosted, loop, act: work } = on;
+	await work(decide("Looks right."), decide("password: hunter2"));
+	await loop.syncNow();
+	expect(notesOf((await logOf(on)).events).decision?.body).toBe("password: hunter2");
+
+	await actThere(hosted, "op_there", { kind: "decide", decision: "approve", body: "Ship it." });
+	await loop.syncNow();
+
+	const { events, pending } = await logOf(on);
+	expect(notesOf(events).decision).toMatchObject({ kind: "approve", body: "Ship it." });
+	expect(pending.actions).toHaveLength(1);
+	expect(await loop.state()).toMatchObject({
+		takenIn: 3,
+		items: [{ state: "synced" }, { id: "op_2", state: "restricted" }],
+	});
+});
+
+test("back: C22 what waits for the service keeps what came back from covering it", async () => {
+	const on = await loopOn();
+	const { hosted, loop, act: work } = on;
+	await loop.syncNow();
+	await actThere(hosted, "op_there", decide("From there."));
+	await work(decide("LATER"));
+	hosted.before = ({ body }) => (body.includes("LATER") ? answer(503) : undefined);
+	hosted.requests.length = 0;
+	await loop.syncNow();
+	expect(askedOf(hosted).some((request) => request.startsWith("GET"))).toBe(false);
+
+	hosted.before = () => undefined;
+	await vi.advanceTimersByTimeAsync(30 * SECOND);
+	await until(async () => expect((await loop.state()).takenIn).toBe(1));
+	const { events } = await logOf(on);
+	expect(notesOf(events).decision?.body).toBe("LATER");
+	expect(notesOf(await hosted.events()).decision?.body).toBe("LATER");
+});
+
+test("back: C22 a cursor the service doesn't know starts at 0 again, once", async () => {
+	const on = await loopOn();
+	const { hosted, loop, act: work } = on;
+	await work(decide("Looks right."));
+	await loop.syncNow();
+	await actThere(hosted, "op_there", decide("From there."));
+	const cursors: Array<string | null> = [];
+	const { fetch } = hosted;
+	let known = ["0"];
+	on.service.fetch = async (url, init) => {
+		const { pathname, searchParams } = new URL(url);
+		if ((init?.method ?? "GET") === "GET" && pathname.endsWith("/events")) {
+			cursors.push(searchParams.get("after"));
+			if (!known.includes(searchParams.get("after") ?? "")) {
+				return answer(410);
+			}
+		}
+		return fetch(url, init);
+	};
+
+	await loop.syncNow();
+	expect(cursors).toEqual(["1", "0"]);
+	expect(notesOf((await logOf(on)).events).decision?.body).toBe("From there.");
+
+	// One that refuses 0 as well isn't asked over and over.
+	known = [];
+	cursors.length = 0;
+	await loop.syncNow();
+	expect(cursors).toEqual(["2", "0"]);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+test("back: C22 a read that fails is tried again like a send, and the terminal says nothing of it", async () => {
+	const on = await loopOn();
+	const { hosted, loop, lines, problems } = on;
+	hosted.before = (request) => (isRead(request) ? answer(503, { "retry-after": "7" }) : undefined);
+	await loop.syncNow();
+	expect(lines).toEqual(["ANNOUNCED", sharedLine]);
+	expect(vi.getTimerCount()).toBe(1);
+	expect((await loop.state()).items).toEqual([
+		{ kind: "snapshot", id: "snap_local", state: "synced" },
+	]);
+
+	await actThere(hosted, "op_there", decide("From there."));
+	hosted.before = () => undefined;
+	await vi.advanceTimersByTimeAsync(7 * SECOND);
+	await until(async () => expect((await loop.state()).takenIn).toBe(1));
+	expect(lines).toHaveLength(2);
+	expect(problems).toEqual([]);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+test("back: C22 a sign-in that ended by the time of a read shows, and isn't tried again", async () => {
+	const { hosted, loop, lines } = await loopOn();
+	hosted.before = (request) => (request.method === "GET" ? answer(401) : undefined);
+	await loop.syncNow();
+	expect(await loop.state()).toMatchObject({ signInNeeded: true, items: [{ state: "synced" }] });
+	expect(lines).toEqual(["ANNOUNCED", sharedLine]);
+	expect(vi.getTimerCount()).toBe(0);
+});
+
+test("back: C22 many asks at once make one sync at a time, and each waits for an answer", async () => {
+	const { hosted, loop } = await loopOn();
+	await loop.syncNow();
+	await actThere(hosted, "op_there", decide("From there."));
+	hosted.requests.length = 0;
+	await Promise.all(Array.from({ length: 10 }, () => loop.syncNow()));
+	expect((await loop.state()).takenIn).toBe(1);
+	expect(askedOf(hosted).length).toBeLessThanOrEqual(2);
+});
+
+test("back: C23 another account's mark, comment and decision leave the log as it was", async () => {
+	const on = await loopOn();
+	const { hosted, loop, manifest, act: work } = on;
+	await work(markOn(manifest), decide("Looks right."));
+	await loop.syncNow();
+	const before = await logOf(on);
+	const { takenIn } = await loop.state();
+	const { manifest: shown } = await hosted.shown();
+	await actThere(
+		hosted,
+		"op_a",
+		{ kind: "unmark-file", fileId: shown.files[0]?.fileId ?? "" },
+		"user_2",
+	);
+	await actThere(hosted, "op_b", commentOn(shown, "Theirs."), "user_2");
+	await actThere(hosted, "op_c", decide("Theirs."), "user_2");
+	expect(await hosted.events()).toHaveLength(5);
+
+	await loop.syncNow();
+
+	expect(await logOf(on)).toEqual(before);
+	expect((await loop.state()).takenIn).toBe(takenIn);
+});
+
+test("back: C23 with nothing to send, a sync is one read of the events", async () => {
+	const { hosted, loop, manifest, act: work } = await loopOn();
+	await work(markOn(manifest));
+	await loop.syncNow();
+	hosted.requests.length = 0;
+	await loop.syncNow();
+	expect(hosted.requests.map(({ body }) => body)).toEqual([""]);
+	expect(askedOf(hosted)).toEqual([`GET /api/v1/reviews/${HOSTED_REVIEW}/events`]);
+});
+
+test("back: C23 an event on another comparison waits for the run that opens it", async () => {
+	const on = await loopOn();
+	const { hosted, loop } = on;
+	await loop.syncNow();
+	const before = await logOf(on);
+	await actThere(hosted, "op_there", decide("From there."));
+	const events = (await hosted.events()).map((event) => ({ ...event, comparisonId: "cmp_other" }));
+	hosted.before = (request) =>
+		request.method === "GET" ? Response.json({ events, cursor: 1 }) : undefined;
+	await loop.syncNow();
+	expect(await logOf(on)).toEqual(before);
 });

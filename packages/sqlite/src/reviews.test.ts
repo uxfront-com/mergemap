@@ -2,12 +2,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { Anchor, ReviewAction, ReviewEvent } from "@mergemap/contracts";
+import { isActive } from "@mergemap/review";
 import { afterEach, beforeEach, expect, test } from "vitest";
 
+import type { ReadEvents } from "./reviews";
 import { openStore } from "./store";
 import type { LocalStore } from "./store";
 import {
 	addMark,
+	fileChange,
 	filesIn,
 	locationIn,
 	manifestOf,
@@ -100,7 +103,7 @@ test("C14: opens a store of the version before, and keeps its marks and unsent a
 	await store.close();
 	const old = new DatabaseSync(pathOf("log.sqlite"));
 	old.exec(
-		"DROP TABLE events; DROP TABLE drafts; DROP TABLE reviews; DROP TABLE comparisons; PRAGMA user_version = 1",
+		"DROP TABLE events; DROP TABLE drafts; DROP TABLE reviews; DROP TABLE comparisons; DROP TABLE cursors; PRAGMA user_version = 1",
 	);
 	old.close();
 
@@ -327,7 +330,8 @@ test("comparisons: C1 a log of the version before gets them from its events and 
 	await append({ ...decideOn("op_6", "9"), reviewId: "rev_broken" });
 	await store.close();
 	const old = new DatabaseSync(pathOf("log.sqlite"));
-	old.exec(`DROP TABLE comparisons; PRAGMA user_version = 2;
+	old.exec(`DROP TABLE comparisons; DROP TABLE cursors; PRAGMA user_version = 2;
+		ALTER TABLE events DROP COLUMN service_sequence;
 		INSERT INTO reviews VALUES ('${reviewId}', 'snap_1'), ('rev_2', 'snap_7'), ('rev_3', 'snap_8');
 		UPDATE events SET record = '{' WHERE review_id = 'rev_broken'`);
 	old.close();
@@ -353,4 +357,208 @@ test("comparisons: C1 a log of the version before gets them from its events and 
 	expect(await store.reviews.comparisons("rev_3")).toEqual([
 		{ snapshotId: "snap_8", comparison: comparisonOf("8") },
 	]);
+});
+
+const SERVICE = "hosted_1";
+const content = { files: [fileChange("file_1"), fileChange("file_2")], patterns: [] };
+const digestOf = (digit: string): string => `sha256:${digit.repeat(64)}`;
+const markOf = (operationId: string, fileId = "file_1", digit = "5") =>
+	eventOf(operationId, { kind: "mark-file", fileId, contextDigest: digestOf(digit) });
+const unmarkOf = (operationId: string, fileId = "file_1") =>
+	eventOf(operationId, { kind: "unmark-file", fileId });
+
+/** The same event with the service's sequence, as it's read. */
+const at = (sequence: number, event: Omit<ReviewEvent, "sequence">): ReviewEvent => ({
+	...event,
+	sequence,
+});
+const takeIn = (events: Array<ReviewEvent>, fields: Partial<ReadEvents> = {}) =>
+	store.reviews.takeIn(
+		scope,
+		{
+			serviceReviewId: SERVICE,
+			after: 0,
+			events,
+			cursor: events.at(-1)?.sequence ?? 0,
+			...fields,
+		},
+		content,
+	);
+const idsOf = async () => (await eventsOf()).map(({ operationId }) => operationId);
+const markedIn = async () =>
+	(await marksIn(store.marks)).filter(isActive).map(({ fileId }) => fileId);
+/** Marks a file and saves the event of it, as the local page does. */
+const markHere = (operationId: string) =>
+	store.reviews.transaction(reviewId, async (held) => {
+		await addMark(held.marks, operationId, { file: "1" });
+		return held.append(markOf(operationId));
+	});
+
+test("back: C22 events that are read twice are saved once, and none of them waits to be sent", async () => {
+	const waiting = await markHere("op_here");
+	const before = await store.pending.list();
+	const read = [
+		at(1, markOf("op_1", "file_2")),
+		at(2, decide("op_2")),
+		at(4, unmarkOf("op_4", "file_2")),
+	];
+
+	expect(await takeIn(read)).toBe(4);
+	const events = await eventsOf();
+	expect(events.map(({ sequence }) => sequence)).toEqual([1, 2, 3, 4]);
+	expect(events[0]).toEqual(waiting);
+	expect(await markedIn()).toEqual(["file_1"]);
+
+	const after = { after: 4, cursor: 4 };
+	expect(await takeIn(read, after)).toBeUndefined();
+	expect(await takeIn(read)).toBeUndefined();
+	expect(await eventsOf()).toEqual(events);
+	expect(await store.pending.list()).toEqual(before);
+	expect(before.actions).toHaveLength(1);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(4);
+});
+
+test("back: C22 an event that's here only gets its place, which can change what counts", async () => {
+	await markHere("op_here");
+	expect(await takeIn([at(1, unmarkOf("op_1"))])).toBe(2);
+	// Made before the unmark came back, and not on the service yet.
+	expect(await idsOf()).toEqual(["op_here", "op_1"]);
+	expect(await markedIn()).toEqual([]);
+
+	await store.pending.acknowledge({ actorId, operationId: "op_here" });
+	expect(await takeIn([at(2, markOf("op_here"))], { after: 1 })).toBe(1);
+	expect(await idsOf()).toEqual(["op_1", "op_here"]);
+	expect(await markedIn()).toEqual(["file_1"]);
+	// The next one made here goes after every other one.
+	expect((await append(decide("op_next"))).sequence).toBe(3);
+});
+
+test("back: C22 a write that fails halfway changes nothing", async () => {
+	await markHere("op_here");
+	const before = [await eventsOf(), await marksIn(store.marks), await store.pending.list()];
+	const invalid = { ...at(3, decide("op_3")), at: "today" };
+
+	const read = [at(1, markOf("op_1", "file_2")), at(2, markOf("op_here")), invalid];
+	await expect(takeIn(read)).rejects.toMatchObject({ code: "invalid-record" });
+
+	expect([await eventsOf(), await marksIn(store.marks), await store.pending.list()]).toEqual(
+		before,
+	);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(0);
+	// The place of the one that was here went back too, or this would come after it.
+	expect(await takeIn([at(1, unmarkOf("op_1"))])).toBe(2);
+	expect(await idsOf()).toEqual(["op_here", "op_1"]);
+
+	// A failure at the last write, that of the marks.
+	const other = new DatabaseSync(pathOf("log.sqlite"));
+	other.exec(
+		"CREATE TRIGGER no_marks BEFORE INSERT ON marks BEGIN SELECT RAISE(ABORT, 'The disk is full.'); END",
+	);
+	other.close();
+	const events = await eventsOf();
+	await expect(
+		takeIn([at(2, markOf("op_2", "file_2"))], { after: 1, cursor: 2 }),
+	).rejects.toThrow();
+	expect(await eventsOf()).toEqual(events);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(1);
+});
+
+test("back: C22 each comparison has its own cursor, and so does each review of the service", async () => {
+	await takeIn([at(3, markOf("op_1"))], { cursor: 5 });
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(5);
+	expect(await store.reviews.cursor({ ...scope, comparisonId: "cmp_2" }, SERVICE)).toBe(0);
+	expect(await store.reviews.cursor({ ...scope, reviewId: "rev_2" }, SERVICE)).toBe(0);
+	expect(await store.reviews.cursor(scope, "hosted_2")).toBe(0);
+
+	// The same review on another pull request starts over, and its order is the one that counts.
+	await takeIn([at(1, unmarkOf("op_2")), at(2, markOf("op_1"))], { serviceReviewId: "hosted_2" });
+	expect(await idsOf()).toEqual(["op_2", "op_1"]);
+	expect(await store.reviews.cursor(scope, "hosted_2")).toBe(2);
+
+	// The other comparison's events lost the places that they had there, too.
+	const elsewhere = { ...scope, reviewId: "rev_3", comparisonId: "cmp_2" };
+	const third = { reviewId: "rev_3" };
+	const other = { ...at(8, decide("op_8")), ...third, comparisonId: "cmp_2" };
+	const first = { serviceReviewId: SERVICE, after: 0, events: [other], cursor: 8 };
+	await store.reviews.takeIn(elsewhere, first, content);
+	const events = [{ ...at(1, decide("op_9")), ...third }];
+	const second = { serviceReviewId: "hosted_2", after: 0, events, cursor: 1 };
+	await store.reviews.takeIn({ ...scope, reviewId: "rev_3" }, second, content);
+	const ids = (await eventsOf("rev_3")).map(({ operationId }) => operationId);
+	expect(ids).toEqual(["op_8", "op_9"]);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(0);
+});
+
+test("back: C22 a read from the start gives every place again", async () => {
+	await takeIn([at(7, markOf("op_1")), at(9, unmarkOf("op_2"))]);
+	expect(await markedIn()).toEqual([]);
+
+	await takeIn([at(1, unmarkOf("op_2")), at(2, markOf("op_1"))]);
+
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(2);
+	expect(await idsOf()).toEqual(["op_2", "op_1"]);
+	expect(await markedIn()).toEqual(["file_1"]);
+});
+
+test("back: C22 two runs that read at once lose nothing", async () => {
+	const other = await open();
+	const read = (stores: LocalStore, after: number, ...events: Array<ReviewEvent>) =>
+		stores.reviews.takeIn(
+			scope,
+			{ serviceReviewId: SERVICE, after, events, cursor: events.at(-1)?.sequence ?? after },
+			content,
+		);
+	const [one, two, three] = [
+		at(1, markOf("op_1")),
+		at(2, unmarkOf("op_2")),
+		at(3, markOf("op_3", "file_2")),
+	];
+	await Promise.all([read(store, 0, one, two), read(other, 0, one, two, three)]);
+	expect(await idsOf()).toEqual(["op_1", "op_2", "op_3"]);
+	expect(await markedIn()).toEqual(["file_2"]);
+
+	// One that went on from a later cursor than the other run began again at is left for the next time.
+	await read(other, 0, one);
+	expect(await read(store, 3, at(4, decide("op_4")))).toBeUndefined();
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(1);
+	await other.close();
+});
+
+test("back: C22 an operation of another local review stays there", async () => {
+	await append({ ...markOf("op_1"), reviewId: "rev_2" });
+	expect(await takeIn([at(1, markOf("op_1"))])).toBeUndefined();
+	expect(await eventsOf()).toEqual([]);
+
+	// Nor does its place go to the event here that has the same sequence.
+	await append(decide("op_own"));
+	await takeIn([at(2, decide("op_2")), at(3, markOf("op_1"))]);
+	expect(await idsOf()).toEqual(["op_own", "op_2"]);
+	expect(await eventsOf("rev_2")).toHaveLength(1);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(3);
+});
+
+test("back: C22 erase removes the cursors, so the same events come back after the next sign-in", async () => {
+	const read = [at(1, markOf("op_1"))];
+	await takeIn(read);
+	await store.erase();
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(0);
+	expect(await takeIn(read)).toBe(1);
+	expect(await markedIn()).toEqual(["file_1"]);
+});
+
+test("back: C22 a log of the version before keeps its events, none with a place", async () => {
+	const event = await markHere("op_here");
+	await store.close();
+	const old = new DatabaseSync(pathOf("log.sqlite"));
+	old.exec(
+		"DROP TABLE cursors; ALTER TABLE events DROP COLUMN service_sequence; PRAGMA user_version = 3",
+	);
+	old.close();
+
+	store = await open();
+
+	expect(await eventsOf()).toEqual([event]);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(0);
+	await takeIn([at(1, unmarkOf("op_1")), at(2, markOf("op_here"))]);
+	expect(await idsOf()).toEqual(["op_1", "op_here"]);
 });

@@ -293,8 +293,9 @@ const readFrom = async (hosted: StandIn, manifest: SnapshotManifest, evidence: A
 	return readBack({
 		service,
 		pinned: await pinPullRequest(service, pull),
+		localPolicy: "full-analysis",
 		accountId: "user_1",
-		review: { reviewId: LOCAL_REVIEW, manifest, evidence },
+		review: { reviewId: LOCAL_REVIEW, manifest, behaviorChanges: [], evidence },
 		after: 0,
 	});
 };

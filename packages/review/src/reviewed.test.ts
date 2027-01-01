@@ -66,8 +66,11 @@ test("a decision is replaced by a later one of its reviewer on its snapshot, and
 		expect(isReplacedDecision(first, [first, did(decide, "cmp_1", elsewhere)])).toBe(false);
 	}
 	const second = did(decide, "cmp_1");
-	expect(isReplacedDecision(first, [second, first])).toBe(true);
-	expect(isReplacedDecision(second, [second, first])).toBe(false);
+	expect(isReplacedDecision(first, [first, second])).toBe(true);
+	expect(isReplacedDecision(second, [first, second])).toBe(false);
+	// The order that's given counts, and not that of the sequences.
+	expect(isReplacedDecision(first, [second, first])).toBe(false);
+	expect(isReplacedDecision(second, [second, first])).toBe(true);
 	// A mark isn't a decision, so none takes its place.
 	expect(isReplacedDecision(marked, [second])).toBe(false);
 });

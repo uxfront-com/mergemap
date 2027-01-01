@@ -20,6 +20,11 @@ export interface LocalSync {
 	signInNeeded: boolean;
 	/** The snapshot, and every action still in the pending log. Any other action is synced. */
 	items: Array<Pick<Item, "kind" | "id" | "state" | "reason">>;
+	/**
+	 * The sequence of the last event that came back from the service and changed the work. Another one
+	 * than before means that the work has to be read again.
+	 */
+	takenIn?: number;
 }
 
 /** An unsent comment at its place. */
@@ -48,6 +53,9 @@ export function localRoutes(fetch: Fetch, base = "/api/local") {
 		},
 		/** @throws ReviewApiError `not_found` from a command that doesn't sync. */
 		sync: async (): Promise<LocalSync> => (await request(["sync"])).json(),
+		/** Has the command send and read now, and says where things stand once it has. */
+		syncNow: async (): Promise<LocalSync> =>
+			(await request(["sync"], "", { method: "POST" })).json(),
 		/** Says what the page has shown. The command counts the first of each. */
 		async reached(name: Milestone): Promise<void> {
 			await request(["milestones"], "", json("POST", { name }));

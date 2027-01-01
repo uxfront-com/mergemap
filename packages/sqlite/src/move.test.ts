@@ -90,7 +90,7 @@ test.concurrent("C11: a store takes the place of an empty one, and never of one 
 test.concurrent.for([
 	["marks", "(1, 'r', 'u', 'c', 'f', '{}')"],
 	["operations", "(1, 'u', 'op', '[]')"],
-	["events", "('r', 1, 'u', 'op', '{}')"],
+	["events", "('r', 1, 'u', 'op', '{}', NULL)"],
 	["drafts", "(1, 'r', 'u', 'c', 'p', '{}')"],
 	["reviews", "('r', 'snap_1')"],
 ])("C11: one row in %s alone is work, which no move replaces", async ([table, row], context) => {

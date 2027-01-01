@@ -196,11 +196,16 @@ async function serveUntilEnded(
 ): Promise<void> {
 	const loop =
 		"service" in sharing
-			? await shareOpened(sharing, { reviewId, manifest, behaviorChanges, evidence }, store, {
-					directory: dataFolder(),
-					say,
-					report: complain,
-				})
+			? await shareOpened(
+					sharing,
+					{ reviewId, manifest, behaviorChanges, evidence, patterns },
+					store,
+					{
+						directory: dataFolder(),
+						say,
+						report: complain,
+					},
+				)
 			: undefined;
 	const server = await serve({
 		host: localHost(
@@ -219,6 +224,7 @@ async function serveUntilEnded(
 			reached: times.reached,
 			sync: async () =>
 				loop?.state() ?? { isSharing: false, signInNeeded: isEnded(sharing), items: [] },
+			syncNow: async () => loop?.syncNow(),
 		},
 		files: readAppFiles(appFolder),
 		page: firstPage(reviewId, manifest),
