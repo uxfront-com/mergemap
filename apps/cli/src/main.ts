@@ -142,7 +142,6 @@ async function makeSnapshot(
 		},
 	});
 	const { manifest, behaviorChanges, evidence, citationProblems } = found;
-	signal.throwIfAborted();
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId, manifest.comparison);
 	for (const problem of citationProblems) {
 		say(problem);
