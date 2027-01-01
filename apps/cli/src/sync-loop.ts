@@ -2,8 +2,16 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import type { ReviewEvent } from "@mergemap/contracts";
 import { isReplacedDecision } from "@mergemap/review";
-import type { PendingAction, PendingLog, ReviewStore } from "@mergemap/sqlite";
-import { isPinned, pendingItems, readBack, syncReview, SyncServiceError } from "@mergemap/sync";
+import type { LocalStore, PendingAction, PendingLog, ReviewStore } from "@mergemap/sqlite";
+import {
+	isPinned,
+	pendingItems,
+	readBack,
+	readHostedMarks,
+	syncReview,
+	SyncServiceError,
+	unmarksElsewhere,
+} from "@mergemap/sync";
 import type {
 	DataPolicy,
 	Item,
@@ -15,6 +23,7 @@ import type {
 	SyncService,
 } from "@mergemap/sync";
 
+import { savedManifest, takeOffOn } from "./carry";
 import { LOCAL } from "./local-host";
 import {
 	caughtUpLine,
@@ -43,8 +52,9 @@ export interface LocalSync {
 	/** The snapshot, and every action still in the pending log. Any other action is synced. */
 	items: Array<Pick<Item, "kind" | "id" | "state"> & { reason?: Reason | typeof FOR_LATEST_RUN }>;
 	/**
-	 * The sequence here of the last event that came back and changed the reviewer's work. Another one
-	 * than before means that a page has to read the work again.
+	 * Goes up when something came back and changed the reviewer's work. Another one than before means
+	 * that a page has to read the work again. It's the sequence here of the last such event, and one
+	 * more for each time that marks came back with no event.
 	 */
 	takenIn?: number;
 }
@@ -74,7 +84,11 @@ export interface SyncLoopOptions {
 	review: LocalReview;
 	pending: PendingLog;
 	/** Where what the reviewer did on the service is kept, and which snapshot the review is at. */
-	reviews: Pick<ReviewStore, "cursor" | "takeIn" | "snapshotId">;
+	reviews: Pick<ReviewStore, "comparisons" | "cursor" | "takeIn" | "takeMarks" | "snapshotId">;
+	/** The saved analyses, which say the files of an earlier comparison. */
+	snapshots: Pick<LocalStore["snapshots"], "manifest">;
+	/** Whether this run settled which marks carry to its comparison, as `moveReview` says. */
+	areMarksRuledOn: boolean;
 	/** Every event of the review, in the order that counts, also the ones that left `pending`. */
 	events(): Promise<Array<ReviewEvent>>;
 	say(line: string): void;
@@ -119,11 +133,19 @@ export function syncLoop({
 	review,
 	pending,
 	reviews,
+	snapshots,
+	areMarksRuledOn,
 	events,
 	say,
 	report,
 	announce,
 }: SyncLoopOptions): SyncLoop {
+	const scope = {
+		reviewId: review.reviewId,
+		reviewerId: LOCAL,
+		comparisonId: review.manifest.comparison.id,
+	};
+	const takeOff = takeOffOn(review.reviewId, review);
 	const snapshot: Item = { kind: "snapshot", id: review.manifest.snapshotId, state: "pending" };
 	let pinned = given;
 	let isAnnounced = false;
@@ -132,7 +154,11 @@ export function syncLoop({
 	/** What was last said of the items that aren't on the service. */
 	let told = "";
 	let wasShared = false;
-	let takenIn: number | undefined;
+	let lastTakenIn: number | undefined;
+	/** How often marks came back from the service with no event. */
+	let marksTaken = 0;
+	/** Whether the marks on the service are still to be read. */
+	let areMarksDue = true;
 	/** The sync under way, with any that follows it at once. */
 	let running: Promise<void> | undefined;
 	let isChanged = false;
@@ -192,13 +218,25 @@ export function syncLoop({
 		return syncReview({ service, pinned, localPolicy, accountId, review, pending: sendable, sent });
 	}
 
+	/** The reviewer's unmarks among events on other comparisons, under the IDs they have here. */
+	async function unmarksIn(on: Pinned, elsewhere: Array<ReviewEvent>): Promise<Array<ReviewEvent>> {
+		const had = await reviews.comparisons(review.reviewId);
+		const earlier = had.flatMap(({ snapshotId, comparison: { base, head } = {} }) =>
+			base === undefined || head === undefined
+				? []
+				: [{ base, head, manifest: () => savedManifest(snapshots, snapshotId) }],
+		);
+		const knownIds = new Set((await events()).map(({ operationId }) => operationId));
+		return unmarksElsewhere({ service, pinned: on, review, earlier, events: elsewhere, knownIds });
+	}
+
 	/**
-	 * Takes in what the reviewer did on the service since the last time. Nobody else's work is theirs,
-	 * and an event on another comparison waits for the run that opens it.
+	 * Takes in what the reviewer did on the service since the last time. Nobody else's work is theirs.
+	 * Of what they did on another comparison, only an unmark counts here. The rest waits for the run
+	 * that opens it.
 	 */
 	async function takeBack(on: Pinned): Promise<void> {
-		const { reviewId, manifest, patterns } = review;
-		const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
+		const { manifest, patterns } = review;
 		const read = (after: number) =>
 			readBack({ service, pinned: on, localPolicy, accountId, review, after });
 		const cursor = await reviews.cursor(scope, on.reviewId);
@@ -216,12 +254,26 @@ export function syncLoop({
 		if (answer.cursor === cursor && answer.events.length === 0) {
 			return;
 		}
-		const own = answer.events.filter(
-			(event) => event.actorId === LOCAL && event.comparisonId === scope.comparisonId,
-		);
-		const given = { serviceReviewId: on.reviewId, after, events: own, cursor: answer.cursor };
+		const own = answer.events.filter((event) => event.actorId === LOCAL);
+		const isHere = (event: ReviewEvent) => event.comparisonId === scope.comparisonId;
+		const elsewhere = own.filter((event) => !isHere(event));
+		let taken = own.filter(isHere);
+		if (elsewhere.length > 0) {
+			areMarksDue = true;
+			taken = [...taken, ...(await unmarksIn(on, elsewhere))];
+		}
+		const given = { serviceReviewId: on.reviewId, after, events: taken, cursor: answer.cursor };
 		const content = { files: manifest.files, patterns };
-		takenIn = (await reviews.takeIn(scope, given, content)) ?? takenIn;
+		lastTakenIn = (await reviews.takeIn(scope, given, content, takeOff)) ?? lastTakenIn;
+	}
+
+	/** Takes in the marks that the service carried to this comparison and that are missing here. */
+	async function takeMarks(on: Pinned): Promise<void> {
+		const hosted = await readHostedMarks({ service, pinned: on, localPolicy, accountId, review });
+		if (await reviews.takeMarks(scope, hosted, areMarksRuledOn)) {
+			marksTaken += 1;
+		}
+		areMarksDue = false;
 	}
 
 	/**
@@ -245,6 +297,9 @@ export function syncLoop({
 		}
 		try {
 			await takeBack(pinned);
+			if (areMarksDue) {
+				await takeMarks(pinned);
+			}
 			return undefined;
 		} catch (error) {
 			if (error instanceof SyncServiceError) {
@@ -398,7 +453,9 @@ export function syncLoop({
 			isSharing: true,
 			signInNeeded: last.signInNeeded,
 			items: (await itemsNow()).map(shown),
-			...(takenIn !== undefined && { takenIn }),
+			...((lastTakenIn !== undefined || marksTaken > 0) && {
+				takenIn: (lastTakenIn ?? 0) + marksTaken,
+			}),
 		}),
 		async stop() {
 			await Promise.race([running, sleep(LAST_WAIT_MS)]);

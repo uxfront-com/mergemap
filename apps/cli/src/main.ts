@@ -80,6 +80,8 @@ interface Opening {
 	notices: Array<string>;
 	/** A sentence for each citation of a description that gives no link. */
 	citationProblems: Array<string>;
+	/** Whether this run settled which marks carry, as `moveReview` says. */
+	areMarksRuledOn: boolean;
 }
 
 /** What the page says of the descriptions that aren't used. */
@@ -149,7 +151,8 @@ async function makeSnapshot(
 	});
 	const { manifest, behaviorChanges, evidence, citationProblems } = found;
 	const patterns = groups?.patterns ?? [];
-	await moveReview(store, reviewId, { manifest, behaviorChanges, patterns }, say);
+	const opened = { manifest, behaviorChanges, patterns };
+	const areMarksRuledOn = await moveReview(store, reviewId, opened, say);
 	for (const problem of citationProblems) {
 		say(problem);
 	}
@@ -165,6 +168,7 @@ async function makeSnapshot(
 		evidence,
 		notices: [...unusedIndexes, ...(isPushed ? [] : [notPushed]), ...notices],
 		citationProblems,
+		areMarksRuledOn,
 	};
 	return withGroups(opening, groups);
 }
@@ -174,7 +178,9 @@ async function earlierSnapshot(
 	reviewId: string,
 	store: LocalStore,
 ): Promise<
-	| (Omit<Opening, "patterns" | "notices" | "citationProblems"> & { groups?: SavedGroups })
+	| (Omit<Opening, "patterns" | "notices" | "citationProblems" | "areMarksRuledOn"> & {
+			groups?: SavedGroups;
+	  })
 	| undefined
 > {
 	const snapshotId = await store.reviews.snapshotId(reviewId);
@@ -209,7 +215,15 @@ const isEnded = (sharing: Sharing | NotSharing): boolean =>
 async function serveUntilEnded(
 	repository: GitRepository,
 	{ reviewId, title }: ChosenComparison,
-	{ manifest, behaviorChanges, evidence, patterns, notices, citationProblems }: Opening,
+	{
+		manifest,
+		behaviorChanges,
+		evidence,
+		patterns,
+		notices,
+		citationProblems,
+		areMarksRuledOn,
+	}: Opening,
 	sharing: Sharing | NotSharing,
 	store: LocalStore,
 	options: Options,
@@ -227,6 +241,7 @@ async function serveUntilEnded(
 						say,
 						report: complain,
 					},
+					{ areMarksRuledOn },
 				)
 			: undefined;
 	const host = localHost(
@@ -414,7 +429,8 @@ async function review(options: Options): Promise<number> {
 			const earlier = `This is the earlier review, from ${base} to ${head}.`;
 			say(earlier);
 			const notices = [messageOf(made.error), earlier];
-			opening = withGroups({ ...rest, notices, citationProblems: [] }, groups);
+			const about = { notices, citationProblems: [], areMarksRuledOn: true };
+			opening = withGroups({ ...rest, ...about }, groups);
 		} else {
 			opening = made;
 			say(`Analysis: ${times.elapsed()}`);

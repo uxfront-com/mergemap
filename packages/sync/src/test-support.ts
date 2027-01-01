@@ -18,7 +18,8 @@ import type {
 	ReviewEvent,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { patchDigest } from "@mergemap/review";
+import { carryMarks, filesInLatest, patchDigest, ruleVersions } from "@mergemap/review";
+import type { CarriedContent } from "@mergemap/review";
 import type { LocalStore, StoreLocation } from "@mergemap/sqlite";
 import { Hono } from "hono";
 
@@ -390,6 +391,7 @@ export async function standIn({
 	policy = "structured-evidence",
 	readPull = () => examplePull,
 	repositories,
+	isCarrying = false,
 }: {
 	policy?: unknown;
 	/**
@@ -399,6 +401,11 @@ export async function standIn({
 	readPull?: (pullNumber: number) => PullRequest | "none" | undefined;
 	/** The repositories that the person and the GitHub App both reach. All of them, by default. */
 	repositories?: Array<string>;
+	/**
+	 * Whether the review moves on with each reviewer's marks, also when the pull request returns to
+	 * commits that it had. A service from before leaves them behind.
+	 */
+	isCarrying?: boolean;
 } = {}) {
 	const memory = memoryHost([{ ...(await madeUpReview(HOSTED_REVIEW)), title: "Hosted" }]);
 	let behaviorChanges: Array<BehaviorChange> = [];
@@ -419,6 +426,49 @@ export async function standIn({
 	/** The repository of each binding, by the binding's ID. */
 	const bindings = new Map<string, string>();
 	const requests: Array<Received> = [];
+
+	/** Shows what a completed run sent, and carries the marks to it by the rules of every host. */
+	async function show({
+		manifest,
+		behaviorChanges: changes = [],
+		evidence: findings = [],
+		patterns: groups = [],
+	}: HeldRun): Promise<void> {
+		if (manifest === undefined) {
+			throw new Error("The run isn't completed.");
+		}
+		const before = await host.review({ id: "user_1" }, HOSTED_REVIEW);
+		behaviorChanges = changes;
+		evidence = findings;
+		patterns = groups;
+		const had = before?.history?.comparisons ?? [];
+		host.move(HOSTED_REVIEW, manifest);
+		const { id: comparisonId } = manifest.comparison;
+		if (!isCarrying || before === undefined || before.manifest.comparison.id === comparisonId) {
+			return;
+		}
+		const latest: CarriedContent = { manifest, behaviorChanges, patterns };
+		for (const id of ["user_1", "user_2"] satisfies Array<MemoryUser["id"]>) {
+			const sameIds = new Map<string, Record<string, string>>();
+			const marks = [];
+			for (const { comparisonId: asked } of had) {
+				const held = await memory.review({ id }, HOSTED_REVIEW, { comparisonId: asked });
+				if (held !== undefined && asked !== undefined) {
+					sameIds.set(asked, filesInLatest(held.manifest, manifest));
+					marks.push(...held.marks);
+				}
+			}
+			const reviewer = { reviewId: HOSTED_REVIEW, reviewerId: id };
+			const { events } = before;
+			const latestFileId = (on: { comparisonId: string; fileId: string }) =>
+				on.comparisonId === comparisonId ? on.fileId : sameIds.get(on.comparisonId)?.[on.fileId];
+			const about = { marks, events, latestFileId };
+			const carried = await carryMarks(reviewer, before, latest, about, ruleVersions);
+			await memory.transaction({ id }, HOSTED_REVIEW, (held) =>
+				held.marks.transaction({ ...reviewer, comparisonId }, (on) => on.put(carried.marks)),
+			);
+		}
+	}
 
 	const service = {
 		requests,
@@ -486,6 +536,12 @@ export async function standIn({
 		const comparison = comparisonOf(seen);
 		const id = `row_${comparison.id}`;
 		comparisons.set(id, comparison);
+		const earlier = [...runs.values()]
+			.filter((run) => run.comparisonId === id && run.manifest !== undefined)
+			.at(-1);
+		if (isCarrying && earlier !== undefined) {
+			await show(earlier);
+		}
 		return c.json({
 			id,
 			reviewId: HOSTED_REVIEW,
@@ -590,10 +646,7 @@ export async function standIn({
 		run.behaviorChanges = changes;
 		run.evidence = findings;
 		run.patterns = groups;
-		behaviorChanges = changes;
-		evidence = findings;
-		patterns = groups;
-		host.move(HOSTED_REVIEW, manifest);
+		await show(run);
 		return c.json({ runId: c.req.param("id"), snapshotId: manifest.snapshotId });
 	});
 	app.route("/api/v1", reviewRoutes(host));

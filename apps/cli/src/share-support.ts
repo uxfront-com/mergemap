@@ -218,11 +218,17 @@ export async function setUp({
 		const { sharing, lines } = done;
 		const loop: SyncLoop | undefined =
 			"service" in sharing
-				? await shareOpened(sharing, { ...review, patterns: [] }, store, {
-						directory,
-						say: (line) => void lines.push(line),
-						report: (error) => void lines.push(String(error)),
-					})
+				? await shareOpened(
+						sharing,
+						{ ...review, patterns: [] },
+						store,
+						{
+							directory,
+							say: (line) => void lines.push(line),
+							report: (error) => void lines.push(String(error)),
+						},
+						{ areMarksRuledOn: true },
+					)
 				: undefined;
 		return { review, store, loop };
 	}

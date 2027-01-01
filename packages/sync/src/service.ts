@@ -11,6 +11,7 @@ import type {
 	Pattern,
 	ReviewEvent,
 	ReviewEventRequest,
+	ReviewMark,
 	SnapshotManifest,
 } from "@mergemap/contracts";
 
@@ -109,6 +110,7 @@ interface Answer {
 	behaviorChanges?: unknown;
 	evidence?: unknown;
 	patterns?: unknown;
+	marks?: unknown;
 	marksGroups?: unknown;
 	targetBranch?: unknown;
 	code?: unknown;
@@ -119,7 +121,7 @@ export interface SyncService {
 	/** Posts a document, and gives the answer's. */
 	post(path: Array<string>, body: RequestBody, timeLimit?: number): Promise<Answer>;
 	/** Gets a document. */
-	get(path: Array<string>, timeLimit?: number): Promise<Answer>;
+	get(path: Array<string>, timeLimit?: number, query?: string): Promise<Answer>;
 	/** Puts a file under a run's lease. */
 	put(path: Array<string>, file: string, lease: string): Promise<Answer>;
 	reviews: ReviewClient;
@@ -191,11 +193,12 @@ export function connectSync({
 		path: Array<string>,
 		timeLimit: number,
 		init?: RequestInit,
-	): Promise<Answer> => (await requestsTo(within(timeLimit), base)(path, "", init)).json();
+		query?: string,
+	): Promise<Answer> => (await requestsTo(within(timeLimit), base)(path, query, init)).json();
 	return {
 		post: (path, body, timeLimit = TIME_LIMIT_MS) =>
 			call(path, timeLimit, { method: "POST", body: JSON.stringify(body) }),
-		get: (path, timeLimit = TIME_LIMIT_MS) => call(path, timeLimit),
+		get: (path, timeLimit = TIME_LIMIT_MS, query) => call(path, timeLimit, undefined, query),
 		put: (path, file, lease) =>
 			call(path, SNAPSHOT_LIMIT_MS, {
 				method: "PUT",
@@ -371,15 +374,71 @@ interface Shown {
 	behaviorChanges: unknown;
 	evidence: unknown;
 	patterns: unknown;
+	/** Those of the signed-in account. */
+	marks: unknown;
+}
+
+/** The comparison of a manifest that isn't checked yet. */
+export function shownComparisonId(manifest: unknown): string {
+	const { comparison } = (manifest ?? {}) as { comparison?: { id?: unknown } | null };
+	return textOf(comparison?.id);
 }
 
 /** What a review shows now. */
 export async function readShown(service: SyncService, reviewId: string): Promise<Shown> {
-	const { manifest, behaviorChanges, evidence, patterns } = await service.get(
+	const { manifest, behaviorChanges, evidence, patterns, marks } = await service.get(
 		["reviews", reviewId],
 		SNAPSHOT_LIMIT_MS,
 	);
-	return { manifest, behaviorChanges, evidence, patterns };
+	return { manifest, behaviorChanges, evidence, patterns, marks };
+}
+
+/**
+ * The manifest of a comparison that a review had, or nothing when the service can't give it any more.
+ */
+export async function readEarlier(
+	service: SyncService,
+	reviewId: string,
+	comparisonId: string,
+): Promise<SnapshotManifest | undefined> {
+	let manifest: unknown;
+	try {
+		const query = `?comparison=${encodeURIComponent(comparisonId)}`;
+		({ manifest } = await service.get(["reviews", reviewId], SNAPSHOT_LIMIT_MS, query));
+	} catch (error) {
+		if (error instanceof SyncServiceError && !error.signInNeeded && !error.isPassing) {
+			return undefined;
+		}
+		throw error;
+	}
+	const result = validate("snapshot-manifest", manifest);
+	if (!result.ok) {
+		throw new SyncServiceError();
+	}
+	// A service from before the parameter answers the latest comparison, whatever is asked.
+	return result.value.comparison.id === comparisonId ? result.value : undefined;
+}
+
+/** The signed-in account's marks on a comparison, or nothing when the review shows another one. */
+export async function readMarks(
+	service: SyncService,
+	reviewId: string,
+	comparisonId: string,
+): Promise<Array<ReviewMark> | undefined> {
+	const { manifest, marks } = await readShown(service, reviewId);
+	if (shownComparisonId(manifest) !== comparisonId) {
+		return undefined;
+	}
+	if (!Array.isArray(marks)) {
+		throw new SyncServiceError();
+	}
+	return marks.map((mark) => {
+		const result = validate("review-mark", mark);
+		if (!result.ok) {
+			throw new SyncServiceError();
+		}
+		return result.value;
+	});
 }
 
 /** Whether the service takes the marks of a group. One that doesn't say so doesn't. */

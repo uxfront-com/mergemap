@@ -1,13 +1,14 @@
-import type { ReviewAction } from "@mergemap/contracts";
+import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
 import { behaviorAround, behaviorDigest } from "@mergemap/review";
 import { expect, test } from "vitest";
 
 import { fileIdsOf } from "./project";
-import { readBack } from "./read-back";
+import { readBack, unmarksElsewhere } from "./read-back";
 import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
 import {
 	act,
+	answer,
 	behaviorOn,
 	commentOn,
 	connectTo,
@@ -182,4 +183,129 @@ test("a mark from the service has the digest of the behavior here, or reads as o
 	// A snapshot that can't be sent has no digest there.
 	const unsendable = { ...review, manifest: { ...manifest, evidenceIds: ["ev_missing"] } };
 	expect(await digestsOf("full-analysis", unsendable)).toEqual([outdated, outdated, outdated]);
+});
+
+/** The reviewer's work on the example's first commit, read by a run on the next one. */
+async function readFromNext(path?: string) {
+	const texts = path === undefined ? {} : { path };
+	const repositoryId = "repo_local";
+	let current = examplePull;
+	const hosted = await standIn({ policy: "full-analysis", readPull: () => current });
+	const manifest = await exampleManifest(texts, { ...examplePull, repositoryId });
+	await syncTo(hosted, await temporaryStore(), manifest);
+	const shown = (await hosted.shown()).manifest;
+	current = { ...examplePull, head: "b".repeat(40) };
+	const next = await exampleManifest(texts, { ...current, repositoryId });
+	const service = connectTo(hosted);
+	const pinned = await pinPullRequest(service, pull);
+	const eventOf = (operationId: string, action: ReviewAction): ReviewEvent => ({
+		sequence: 1,
+		operationId,
+		snapshotId: shown.snapshotId,
+		action,
+		actorId: "local",
+		reviewId: LOCAL_REVIEW,
+		comparisonId: shown.comparison.id,
+		at: "2026-01-05T10:00:00Z",
+	});
+	hosted.requests.length = 0;
+	return {
+		hosted,
+		manifest,
+		shown,
+		eventOf,
+		unmarks: (
+			events: Array<ReviewEvent>,
+			{ saved, knownIds = [] }: { saved: "readable" | "gone" | "never"; knownIds?: Array<string> },
+		) =>
+			unmarksElsewhere({
+				service,
+				pinned,
+				review: {
+					reviewId: LOCAL_REVIEW,
+					manifest: next,
+					behaviorChanges: [],
+					evidence: [],
+					patterns: [],
+				},
+				earlier:
+					saved === "never"
+						? []
+						: [
+								{
+									base: manifest.comparison.base,
+									head: manifest.comparison.head,
+									manifest: async () => (saved === "readable" ? manifest : undefined),
+								},
+							],
+				events,
+				knownIds: new Set(knownIds),
+			}),
+	};
+}
+
+test("late: C8 an unmark on an earlier comparison gets its local IDs, from here or by its path", async () => {
+	const { hosted, manifest, shown, eventOf, unmarks } = await readFromNext();
+	// The last one is a removed file, which has only its old path.
+	const sent = shown.files.map(({ fileId }, place) =>
+		eventOf(`op_${place}`, { kind: "unmark-file", fileId }),
+	);
+	const undo = eventOf("op_undo", { kind: "undo-group", batchId: "op_group" });
+	const others = [
+		eventOf("op_decide", decide("Looks right.")),
+		eventOf("op_mark", { ...markOn(shown) }),
+	];
+	const { id: comparisonId } = manifest.comparison;
+	const local = [
+		...sent.map((event, place) => ({
+			...event,
+			comparisonId,
+			action: { kind: "unmark-file", fileId: manifest.files[place]?.fileId },
+		})),
+		{ ...undo, comparisonId },
+	];
+	for (const [saved, requests] of [
+		["readable", 0],
+		["gone", 1],
+		["never", 1],
+	] as const) {
+		hosted.requests.length = 0;
+		expect(await unmarks([...sent, undo, ...others], { saved })).toEqual(local);
+		expect(hosted.requests, saved).toHaveLength(requests);
+	}
+});
+
+test("late: C8 a withheld name is found here, and is left out once the analysis is gone", async () => {
+	const { manifest, shown, eventOf, unmarks } = await readFromNext(
+		`src/ghp_${"a1B2".repeat(9)}.ts`,
+	);
+	const event = eventOf("op_1", { kind: "unmark-file", fileId: shown.files[0]?.fileId ?? "" });
+	expect(await unmarks([event], { saved: "readable" })).toMatchObject([
+		{ action: { fileId: manifest.files[0]?.fileId } },
+	]);
+	expect(await unmarks([event], { saved: "gone" })).toEqual([]);
+});
+
+test("late: C8 an unmark that the log has is given as it is, with no request", async () => {
+	const { hosted, eventOf, unmarks } = await readFromNext();
+	const event = eventOf("op_1", { kind: "unmark-file", fileId: "file_there" });
+	expect(await unmarks([event], { saved: "never", knownIds: ["op_1"] })).toEqual([event]);
+	expect(hosted.requests).toEqual([]);
+});
+
+test("late: C8 what the service can't name for good is left out, and a failed request is an error", async () => {
+	const { hosted, shown, eventOf, unmarks } = await readFromNext();
+	const event = eventOf("op_1", { kind: "unmark-file", fileId: shown.files[0]?.fileId ?? "" });
+	const undo = eventOf("op_2", { kind: "undo-group", batchId: "op_group" });
+	hosted.before = () => answer(404);
+	expect(await unmarks([event, undo], { saved: "never" })).toEqual([]);
+	// A service from before the parameter answers the latest comparison.
+	const other = { ...shown, comparison: { ...shown.comparison, id: "cmp_other" } };
+	hosted.before = () => Response.json({ manifest: other });
+	expect(await unmarks([event], { saved: "never" })).toEqual([]);
+
+	for (const response of [answer(503), answer(401), Response.json({ manifest: {} })]) {
+		hosted.before = () => response;
+		await expect(unmarks([event], { saved: "never" })).rejects.toThrow("The service");
+	}
 });

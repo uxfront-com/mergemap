@@ -24,6 +24,7 @@ import {
 	readEvents,
 	readShown,
 	sendEvent,
+	shownComparisonId,
 	startRun,
 	SyncServiceError,
 	takesGroupMarks,
@@ -160,13 +161,10 @@ async function isShown(
 		}
 		throw error;
 	}
-	const { comparison } = (shown.manifest ?? {}) as { comparison?: { id?: unknown } };
-	if (typeof comparison?.id !== "string") {
-		throw new SyncServiceError();
-	}
+	const { marks: _marks, ...content } = shown;
 	return (
-		comparison.id !== manifest.comparison.id ||
-		isDeepStrictEqual(shown, { manifest, behaviorChanges, evidence, patterns })
+		shownComparisonId(shown.manifest) !== manifest.comparison.id ||
+		isDeepStrictEqual(content, { manifest, behaviorChanges, evidence, patterns })
 	);
 }
 

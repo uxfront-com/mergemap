@@ -51,7 +51,7 @@ import {
 } from "./share-words";
 import type { Destination } from "./share-words";
 import { syncLoop } from "./sync-loop";
-import type { SyncLoop } from "./sync-loop";
+import type { SyncLoop, SyncLoopOptions } from "./sync-loop";
 import { withheldLines, writeWithheld } from "./withheld-list";
 
 /** How long a request may take before the wait needs a reason. */
@@ -596,8 +596,14 @@ async function announce(
 export async function shareOpened(
 	sharing: Sharing,
 	review: LocalReview,
-	{ pending, drafts, reviews }: Pick<LocalStore, "pending" | "drafts" | "reviews">,
+	{
+		pending,
+		drafts,
+		reviews,
+		snapshots,
+	}: Pick<LocalStore, "pending" | "drafts" | "reviews" | "snapshots">,
 	tools: Pick<ShareTools, "directory" | "say" | "report">,
+	{ areMarksRuledOn }: Pick<SyncLoopOptions, "areMarksRuledOn">,
 ): Promise<SyncLoop> {
 	const { reviewId, manifest } = review;
 	const { service, session, pull, pinned, revisions, remember, policy } = sharing;
@@ -634,6 +640,8 @@ export async function shareOpened(
 		review,
 		pending,
 		reviews,
+		snapshots,
+		areMarksRuledOn,
 		events: () => reviews.transaction(reviewId, async (held) => held.events),
 		say: tools.say,
 		report: tools.report,

@@ -2,7 +2,7 @@ import { reviewRoutes } from "@mergemap/api";
 import type { ReviewAnswer } from "@mergemap/api";
 import { blobs, files, madeUpReview, movedOn, pushedOn } from "@mergemap/api/made-up-review";
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
-import type { ReviewAction, SnapshotManifest } from "@mergemap/contracts";
+import type { ReviewAction, ReviewEvent, ReviewMark, SnapshotManifest } from "@mergemap/contracts";
 import { temporaryFolder } from "@mergemap/git/test-support";
 import { behaviorDigest, isActive, patchDigest } from "@mergemap/review";
 import { openStore, StoreError } from "@mergemap/sqlite";
@@ -10,7 +10,7 @@ import type { LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
 import { expect, onTestFinished, test } from "vitest";
 
-import { moveReview, notCarried } from "./carry";
+import { moveReview, notCarried, takeOffOn } from "./carry";
 import { LOCAL, localHost } from "./local-host";
 
 const reviewId = "rev_1";
@@ -205,4 +205,65 @@ test("a log that doesn't say which comparison it left still tells of marks that 
 	await store.snapshots.clear();
 	await run(movedOn(review), { reviews });
 	expect(said).toEqual([notCarried]);
+});
+
+test("late: C8 an unmark from there takes off its own file, and not a newer mark with no event here", async () => {
+	const { manifest } = await madeUpReview();
+	const at = "2026-01-05T10:00:00Z";
+	const markBy = (operationId: string, fileId: string): ReviewMark => ({
+		reviewId,
+		reviewerId: LOCAL,
+		comparisonId: manifest.comparison.id,
+		fileId,
+		patchDigest: `sha256:${"3".repeat(64)}`,
+		contextDigest,
+		operationId,
+		history: [{ kind: "marked", operationId, actorId: LOCAL, at }],
+	});
+	const unmarkBy = (operationId: string, fileId: string): ReviewEvent => ({
+		sequence: 1,
+		operationId,
+		snapshotId: "snap_0",
+		action: { kind: "unmark-file", fileId },
+		actorId: LOCAL,
+		reviewId,
+		comparisonId: "cmp_0",
+		at,
+	});
+	// The first was unmarked and marked again there, and only the unmark is in the log.
+	const marks = [markBy("op_there", files.changed), markBy("op_old", files.lost)];
+	const added = unmarkBy("op_new", files.lost);
+	const events = [unmarkBy("op_known", files.changed), added];
+	const takeOff = takeOffOn(reviewId, { manifest, behaviorChanges: [], patterns: [] });
+
+	const off = await takeOff([added], { marks, events });
+
+	expect(off.map((mark) => [mark.fileId, isActive(mark)])).toEqual([[files.lost, false]]);
+});
+
+test("late: C8 a mark that arrives after its unmark comes off", async () => {
+	const { manifest } = await madeUpReview();
+	const by = { actorId: LOCAL, at: "2026-01-05T10:00:00Z" };
+	const on = { ...by, reviewId, snapshotId: "snap_0" };
+	const comparisonId = manifest.comparison.id;
+	const mark: ReviewMark = {
+		reviewId,
+		reviewerId: LOCAL,
+		comparisonId,
+		fileId: files.changed,
+		patchDigest: `sha256:${"3".repeat(64)}`,
+		contextDigest,
+		operationId: "op_mark",
+		history: [{ ...by, kind: "marked", operationId: "op_mark" }],
+	};
+	const unmark: ReviewAction = { kind: "unmark-file", fileId: files.changed };
+	const events: Array<ReviewEvent> = [
+		{ ...on, sequence: 1, operationId: "op_mark", comparisonId, action: markOf(files.changed) },
+		{ ...on, sequence: 2, operationId: "op_unmark", comparisonId: "cmp_0", action: unmark },
+	];
+	const takeOff = takeOffOn(reviewId, { manifest, behaviorChanges: [], patterns: [] });
+
+	const off = await takeOff([], { marks: [mark], events });
+
+	expect(off.map(isActive)).toEqual([false]);
 });

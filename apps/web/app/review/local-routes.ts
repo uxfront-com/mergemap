@@ -26,8 +26,8 @@ export interface LocalSync {
 	/** The snapshot, and every action still in the pending log. Any other action is synced. */
 	items: Array<Pick<Item, "kind" | "id" | "state"> & { reason?: LocalReason }>;
 	/**
-	 * The sequence of the last event that came back from the service and changed the work. Another one
-	 * than before means that the work has to be read again.
+	 * Goes up when something came back from the service and changed the work. Another one than before
+	 * means that the work has to be read again.
 	 */
 	takenIn?: number;
 	/**

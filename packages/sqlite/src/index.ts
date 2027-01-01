@@ -3,6 +3,7 @@ export type { StoreErrorCode } from "./error";
 export type { Operation, PendingAction, PendingEvent, PendingLog, PendingMarks } from "./log";
 export type {
 	CommentDraft,
+	DoneReview,
 	DraftStore,
 	LeftReview,
 	MarkCarrier,
@@ -10,6 +11,7 @@ export type {
 	ReviewLog,
 	ReviewStore,
 	SavedComparison,
+	TakeOff,
 } from "./reviews";
 export type { SavedGroups, SnapshotStore } from "./snapshots";
 export { moveStore, openStore } from "./store";
