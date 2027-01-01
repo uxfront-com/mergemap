@@ -189,7 +189,7 @@ test("C14: what a reviewer writes is saved on this machine, for a browser that k
 	await expect(code(page).locator("[data-comment]")).toContainText("Why 3?");
 	await expect(button(page, "Comment on line 2")).toBeFocused();
 	await button(page, "Mark & next").click();
-	await expect(page.getByText("1 of 3")).toBeVisible();
+	await expect(page.locator(".review-progress")).toContainText("1 of 3");
 	await button(page, "Finish review").click();
 	const dialog = page.getByRole("dialog");
 	await expect(dialog).toContainText("Your decision is saved on this machine.");
@@ -203,7 +203,7 @@ test("C14: what a reviewer writes is saved on this machine, for a browser that k
 	await serve(later, command);
 	await later.goto(new URL(changes, page.url()).href);
 	await expect(code(later).locator("[data-comment]")).toContainText("Why 3?");
-	await expect(later.getByText("1 of 3")).toBeVisible();
+	await expect(later.locator(".review-progress")).toContainText("1 of 3");
 	await expect(later.getByText(/^Approved at/)).toBeVisible();
 	await other.close();
 });
@@ -225,7 +225,7 @@ test("C14: a write that fails keeps what was typed, says why and shows nothing a
 	await expect(code(page).locator("[data-comment]")).toHaveCount(0);
 	await button(page, "Mark & next").click();
 	await expect(code(page).locator(".diff-path")).toHaveAttribute("title", "src/changed.ts");
-	await expect(page.getByText("0 of 3")).toBeVisible();
+	await expect(page.locator(".review-progress")).toContainText("0 of 3");
 
 	await button(page, "Finish review").click();
 	const dialog = page.getByRole("dialog");
@@ -301,7 +301,8 @@ test("C17: the page reports the map, and a patch or the sentence in its place, o
 	const both = [{ name: "map" }, { name: "patch" }];
 	const sorted = () =>
 		milestones(served).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-	await page.goto(changes);
+	// Tree's order is the manifest's, where the binary file comes next.
+	await page.goto(`${changes}&view=tree`);
 	await expect.poll(sorted).toEqual(both);
 	await button(page, "Mark & next").click();
 	await expect(code(page)).toContainText("This is a binary file.");
@@ -396,7 +397,8 @@ test("C14: text that wasn't saved outlasts its editor and a visit to another fil
 }) => {
 	const { command } = await serve(page);
 	const drafts = await onDrafts(page);
-	await page.goto(changes);
+	// Tree's order is the manifest's, where the binary file comes next.
+	await page.goto(`${changes}&view=tree`);
 	await button(page, "Comment on line 2").click();
 	drafts.answer = "refused";
 	await editor(page).fill("Why 3?");

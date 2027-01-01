@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { mapSelection } from "./map-selection";
 import {
 	contextOf,
+	fallbackOf,
 	filterFiles,
 	nextUnreviewed,
 	noFilter,
@@ -258,4 +259,86 @@ test("C19: a row of Tree and its point on the map open the same, in either compa
 			}
 		}
 	}
+});
+
+const fallbackNames = (made: Parameters<typeof fallbackOf>[0]) =>
+	fallbackOf(made).map(({ name, fileIds }) => [name, fileIds]);
+
+test("uncovered: C2 C14 a file with one owner is under it, and the others have two groups", () => {
+	expect(fallbackNames({ ...review(), paths: [] })).toEqual([
+		["One", ["file_a"]],
+		["Three", ["file_test"]],
+		["Several owners", ["file_shared"]],
+		["No owner", ["file_free"]],
+	]);
+	expect(fallbackNames(listed())).toEqual([
+		["One", ["file_a"]],
+		["Three", ["file_test"]],
+	]);
+});
+
+test("uncovered: C10 the groups hold still, whatever order the records come in", () => {
+	const made = { ...review(), paths: [] };
+	const { systems, subsystems, files } = made.manifest;
+	const turned = {
+		...made.manifest,
+		systems: systems.toReversed(),
+		subsystems: subsystems.toReversed(),
+		files: files.toReversed(),
+	};
+	expect(fallbackOf({ ...made, manifest: turned })).toEqual(fallbackOf(made));
+	expect(orderOf("plan", { ...made, manifest: turned })).toEqual(orderOf("plan", made));
+});
+
+test("uncovered: C11 with owners that contradict each other, every file is under No owner", () => {
+	const { manifest } = review();
+	const broken = { ...manifest, systems: [] };
+	expect(fallbackNames({ manifest: broken, paths: [] })).toEqual([
+		["No owner", ["file_a", "file_free", "file_test", "file_shared"]],
+	]);
+});
+
+test("uncovered: C2 two subsystems of one name say their systems", () => {
+	const made = review();
+	const subsystems = made.manifest.subsystems.map((subsystem) => ({ ...subsystem, name: "API" }));
+	const names = fallbackNames({ manifest: { ...made.manifest, subsystems }, paths: [] });
+	expect(names.slice(0, 2).map(([name]) => name)).toEqual(["API, System A", "API, System B"]);
+});
+
+test("uncovered: C10 subsystems go by their system's name, their own, then their ID", () => {
+	const { manifest } = review();
+	const [file] = manifest.files;
+	if (file === undefined) {
+		throw new Error("The made-up review has no file.");
+	}
+	// The IDs sort the other way from the names, and the records come in neither order.
+	const made = {
+		...manifest,
+		systems: [
+			{ id: "sys_1", name: "Web" },
+			{ id: "sys_2", name: "Core" },
+		],
+		subsystems: [
+			{ id: "sub_1", name: "Alpha", systemId: "sys_1" },
+			{ id: "sub_2", name: "Storage", systemId: "sys_2" },
+			{ id: "sub_4", name: "Queue", systemId: "sys_2" },
+			{ id: "sub_3", name: "Queue", systemId: "sys_2" },
+		],
+		// Every file has the same path, so only its ID is left to sort by.
+		files: [
+			["file_5", "sub_1"],
+			["file_4", "sub_1"],
+			["file_3", "sub_2"],
+			["file_2", "sub_3"],
+			["file_1", "sub_4"],
+		].map(([fileId = "", owner = ""]) => ({ ...file, fileId, ownerIds: [owner] })),
+	};
+	expect(fallbackOf({ manifest: made, paths: [] }).map(({ id, fileIds }) => [id, fileIds])).toEqual(
+		[
+			["sub_3", ["file_2"]],
+			["sub_4", ["file_1"]],
+			["sub_2", ["file_3"]],
+			["sub_1", ["file_4", "file_5"]],
+		],
+	);
 });

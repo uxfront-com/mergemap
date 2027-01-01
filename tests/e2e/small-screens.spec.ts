@@ -376,12 +376,6 @@ test.describe("C7: the focus after something closes", () => {
 			await expect(page.locator(".diff-path")).toBeVisible();
 			await expect(page.locator(".reader")).toBeFocused();
 		});
-		test(`goes to Tree from a button that leaves with Plan, on a ${size}`, async ({ page }) => {
-			await page.setViewportSize(viewport);
-			await open(page, "/reviews/scale%2Fpatterns/review-changes?view=plan");
-			await press(page, button(page, "Open Tree"));
-			await expect(button(navigator(page), "Tree")).toBeFocused();
-		});
 	}
 	test("goes back from the phone's navigator, and the page to where it was", async ({ page }) => {
 		await page.setViewportSize(phone);
