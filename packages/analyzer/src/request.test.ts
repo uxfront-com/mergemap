@@ -182,33 +182,31 @@ describe("a chunk", () => {
 	});
 });
 
+/** What is sent of these indexes: each one's line as it is, and the bytes of its chunks. */
+async function sentOf(indexes: AnalysisRequest["indexes"]) {
+	const { messages } = await messagesOf({ ...requestOf(1), indexes });
+	const types = messages.map(({ type }) => type);
+	const found: Array<{ content: string; name: string; chunks: Array<Buffer> }> = [];
+	const lasts: Array<boolean> = [];
+	for (const message of messages.slice(1, types.indexOf("file"))) {
+		if (message.type === "index") {
+			found.push({ ...message, chunks: [] });
+		} else {
+			const chunks = found.at(-1)?.chunks ?? [];
+			expect(message).toMatchObject({ type: "chunk", index: chunks.length });
+			chunks.push(Buffer.from(message.data, "base64"));
+			lasts.push(message.last);
+		}
+	}
+	// Each index says which chunk is its last one.
+	expect(lasts).toEqual(
+		found.flatMap(({ chunks }) => chunks.map((_, at) => at === chunks.length - 1)),
+	);
+	return found;
+}
+
 describe("the indexes", () => {
 	const commit = "c".repeat(40);
-	/** What is sent of these indexes: each one's line as it is, and the bytes of its chunks. */
-	async function sentOf(indexes: AnalysisRequest["indexes"]) {
-		const { messages } = await messagesOf({ ...requestOf(1), indexes });
-		const types = messages.map(({ type }) => type);
-		const sent = messages.slice(1, types.indexOf("file"));
-		const lasts: Array<boolean> = [];
-		const found = sent.reduce<Array<{ content: string; name: string; chunks: Array<Buffer> }>>(
-			(found, message) => {
-				if (message.type === "index") {
-					return [...found, { ...message, chunks: [] }];
-				}
-				const chunks = found.at(-1)?.chunks ?? [];
-				expect(message).toMatchObject({ type: "chunk", index: chunks.length });
-				chunks.push(Buffer.from(message.data, "base64"));
-				lasts.push(message.last);
-				return found;
-			},
-			[],
-		);
-		// Each index says which chunk is its last one.
-		expect(lasts).toEqual(
-			found.flatMap(({ chunks }) => chunks.map((_, at) => at === chunks.length - 1)),
-		);
-		return found;
-	}
 
 	test("go before the files, in chunks that each fit", async () => {
 		const bytes = Buffer.from(Array.from({ length: limits.chunk * 2 + 1 }, (_, at) => at % 251));

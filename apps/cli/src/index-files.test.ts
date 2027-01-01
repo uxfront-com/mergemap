@@ -49,13 +49,13 @@ test("an index or a commit file that can't be read ends the command", () => {
 });
 
 test("only what the engine says of an index is a warning about one", () => {
-	const of = (id: string) => ({
-		type: "diagnostic" as const,
-		requestId: "req_1",
-		severity: "warning" as const,
+	const unsigned = { type: "diagnostic", requestId: "req_1", severity: "warning" } as const;
+	const messages = ["typescript", "scip"].map((id) => ({
+		...unsigned,
 		message: `From ${id}.`,
 		producer: { id, version: "1" },
-	});
-	const { producer: _, ...unsigned } = of("none");
-	expect(indexWarnings([of("typescript"), of("scip"), unsigned])).toEqual(["From scip."]);
+	}));
+	expect(indexWarnings([...messages, { ...unsigned, message: "From nobody." }])).toEqual([
+		"From scip.",
+	]);
 });
