@@ -10,10 +10,11 @@ import { coverageLine, rootCoverages } from "../review/coverage";
 import { countsOf, filesIn, findingsOn } from "../review/impact";
 import type { Place } from "../review/impact";
 import { reviewNames } from "../review/map-text";
-import { contextOf, nextUnreviewed, orderOf } from "../review/navigator";
+import { nextUnreviewed, orderOf } from "../review/navigator";
 import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import { checkWords } from "../review/provider-check";
+import { openingOf } from "../review/routes";
 import type { Selected } from "../review/selection";
 import { counted, dateText, findingsText } from "../review/words";
 import { useFindingsStore } from "../stores/findings";
@@ -115,16 +116,11 @@ const markerOf = computed(() => {
 
 const reviewed = computed(() => files.filter(({ fileId }) => work.marked.has(fileId)).length);
 const nextFile = computed(() => {
-	const { view } = selected;
-	const fileId = nextUnreviewed(orderOf(view, review), work.marked, undefined);
+	const { view, path } = selected;
+	const fileId = nextUnreviewed(orderOf(view, review, path?.id), work.marked, undefined);
 	return (
 		fileId &&
-		selection.linkTo("review-changes", {
-			fileId,
-			anchorId: undefined,
-			line: undefined,
-			...contextOf(view, review, fileId, {}),
-		})
+		selection.linkTo("review-changes", openingOf(view, review, fileId, { pathId: path?.id }))
 	);
 });
 </script>

@@ -33,20 +33,20 @@ async function sentence(count: number, hasPaths: boolean, isReadOnly: boolean): 
 }
 
 test.each([
-	[338, true, false, "No path covers these 338 files, so review them here, by owner."],
-	[1, true, false, "No path covers this file, so review it here, by owner."],
-	[1200, false, false, "This review has no path, so review all 1,200 files here, by owner."],
-	[1, false, false, "This review has no path, so review its one file here, by owner."],
+	[338, true, false, "No route covers these 338 files, so review them here, by owner."],
+	[1, true, false, "No route covers this file, so review it here, by owner."],
+	[1200, false, false, "This review has no route, so review all 1,200 files here, by owner."],
+	[1, false, false, "This review has no route, so review its one file here, by owner."],
 ])("uncovered: C6 %i files, with paths %s, are asked to be reviewed", async (...row) => {
 	const [count, hasPaths, isReadOnly, words] = row;
 	expect(await sentence(count, hasPaths, isReadOnly)).toBe(words);
 });
 
 test.each([
-	[338, true, "No path covers these 338 files, so they're listed here, by owner."],
-	[1, true, "No path covers this file, so it's listed here, by owner."],
-	[7, false, "No path is known in this comparison, so all 7 files are listed here, by owner."],
-	[1, false, "No path is known in this comparison, so its one file is listed here, by owner."],
+	[338, true, "No route covers these 338 files, so they're listed here, by owner."],
+	[1, true, "No route covers this file, so it's listed here, by owner."],
+	[7, false, "No route is known in this comparison, so all 7 files are listed here, by owner."],
+	[1, false, "No route is known in this comparison, so its one file is listed here, by owner."],
 ])(
 	"uncovered: C6 %i files of a read-only comparison, with paths %s, are only listed",
 	async (count, hasPaths, words) => {

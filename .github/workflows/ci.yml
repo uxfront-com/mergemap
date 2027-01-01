@@ -157,7 +157,7 @@ jobs:
           pnpm run build
           pnpm exec playwright test --config playwright.browsers.config.ts
 
-  # Times the reader's map and three heavy cases against tests/benchmark/budgets.ts. It has a runner
+  # Times the reader's map and five heavy cases against tests/benchmark/budgets.ts. It has a runner
   # of its own, since a timing needs a machine that runs nothing else.
   benchmark:
     name: Benchmark
