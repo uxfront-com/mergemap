@@ -87,7 +87,8 @@ describe("a review on a host that reads its groups only to mark one", () => {
 			...host,
 			transaction: async (viewer, reviewId, work, request) => {
 				if (request === undefined) {
-					throw new Error("The host wasn't told what is asked.");
+					// No case expects this status, so a wrapper that drops the request fails its case.
+					throw new HTTPException(501);
 				}
 				return host.transaction(viewer, reviewId, ({ patterns, ...held }) =>
 					work(request.action.kind === "mark-group" ? { ...held, patterns } : held),
