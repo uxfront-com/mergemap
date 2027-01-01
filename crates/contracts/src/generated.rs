@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "6.1.0";
+pub const SCHEMA_VERSION: &str = "6.2.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -111,6 +111,14 @@ What one adapter found in one file.*/
         edges: ::std::vec::Vec<SpannedEdge>,
         #[serde(rename = "fileId")]
         file_id: Id,
+        ///Whether each link from this file that the other side has from the same producer, and this side lacks, is known to be gone. False when one may only have been left out here. A producer that never compares the sides leaves it out.
+        #[serde(
+            rename = "linksComplete",
+            default,
+            deserialize_with = "::json_serde::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        links_complete: ::std::option::Option<bool>,
         producer: Producer,
         references: ::std::vec::Vec<Reference>,
         #[serde(rename = "requestId")]
@@ -156,7 +164,7 @@ What one adapter found in one file.*/
 The last message of an answered request. A result counts only with it.*/
     #[serde(rename = "complete")]
     Complete {
-        ///The engine first, then each adapter it ran with, then `scip` when it used an index.
+        ///The engine first, then each adapter it ran with, then `http` when it linked a call to an API, and `scip` when it used an index.
         analyzers: ::std::vec::Vec<Producer>,
         #[serde(rename = "requestId")]
         request_id: Id,
@@ -1201,6 +1209,7 @@ impl ::std::str::FromStr for DeclarationKind {
     PartialOrd
 )]
 pub struct DependencyEdge {
+    ///The places in the source file, then those in each file the relationship goes through.
     pub anchors: ::std::vec::Vec<Anchor>,
     pub id: Id,
     pub kind: DependencyEdgeKind,
@@ -1943,6 +1952,23 @@ pub struct FileSide {
     #[serde(rename = "fileId")]
     pub file_id: Id,
     pub side: Side,
+}
+///A byte range in a file of the same side.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub struct FileSpan {
+    #[serde(rename = "fileId")]
+    pub file_id: Id,
+    pub span: ByteSpan,
 }
 ///`Id`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -3408,6 +3434,9 @@ pub struct SnapshotOwnership {
 pub struct SpannedEdge {
     pub edge: DependencyEdge,
     pub spans: ::std::vec::Vec<ByteSpan>,
+    ///The places in other files that the edge goes through, in order, like an operation of an API specification and then the route that answers it.
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub via: ::std::vec::Vec<FileSpan>,
 }
 ///`Subsystem`
 #[derive(

@@ -5,7 +5,7 @@ use std::{collections::HashMap, fmt};
 use mergemap_contracts::{Id, Producer};
 use mergemap_language_core::{CapabilityName, LanguageAnalyzer};
 
-use crate::{ENGINE_ID, index};
+use crate::{ENGINE_ID, http, index};
 
 /// The adapters of one engine, in the order of their IDs.
 pub struct Registry {
@@ -61,9 +61,9 @@ impl Registry {
             .find(|pair| pair[0] == pair[1])
             .map(|pair| pair[0])
             .or_else(|| {
-                ids.iter()
-                    .copied()
-                    .find(|id| [ENGINE_ID, index::PRODUCER_ID].contains(&id.as_str()))
+                ids.iter().copied().find(|id| {
+                    [ENGINE_ID, http::PRODUCER_ID, index::PRODUCER_ID].contains(&id.as_str())
+                })
             });
         match taken {
             Some(id) => Err(RegistryError::DuplicateId(id.clone())),

@@ -236,6 +236,10 @@
 					"items": {
 						"$ref": "#/$defs/SpannedEdge"
 					}
+				},
+				"linksComplete": {
+					"description": "Whether each link from this file that the other side has from the same producer, and this side lacks, is known to be gone. False when one may only have been left out here. A producer that never compares the sides leaves it out.",
+					"type": "boolean"
 				}
 			}
 		},
@@ -300,7 +304,7 @@
 					"$ref": "common.schema.json#/$defs/Id"
 				},
 				"analyzers": {
-					"description": "The engine first, then each adapter it ran with, then `scip` when it used an index.",
+					"description": "The engine first, then each adapter it ran with, then `http` when it linked a call to an API, and `scip` when it used an index.",
 					"type": "array",
 					"items": {
 						"$ref": "common.schema.json#/$defs/Producer"
@@ -402,6 +406,20 @@
 				}
 			}
 		},
+		"FileSpan": {
+			"title": "FileSpan",
+			"description": "A byte range in a file of the same side.",
+			"type": "object",
+			"required": ["fileId", "span"],
+			"properties": {
+				"fileId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"span": {
+					"$ref": "#/$defs/ByteSpan"
+				}
+			}
+		},
 		"SpannedEdge": {
 			"title": "SpannedEdge",
 			"description": "An edge, and where in its source file it comes from. The edge's `anchors` is empty: whoever assembles the snapshot builds the anchors from the spans.",
@@ -415,6 +433,13 @@
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/ByteSpan"
+					}
+				},
+				"via": {
+					"description": "The places in other files that the edge goes through, in order, like an operation of an API specification and then the route that answers it.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/FileSpan"
 					}
 				}
 			}

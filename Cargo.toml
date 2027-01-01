@@ -5,6 +5,7 @@ members = [
 	"crates/cli",
 	"crates/contracts",
 	"crates/engine",
+	"crates/frameworks",
 	"crates/languages/*",
 	"crates/parsers/*",
 ]

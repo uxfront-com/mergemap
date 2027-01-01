@@ -10,7 +10,12 @@ workspace = true
 
 [dependencies]
 mergemap-contracts = { path = "../contracts" }
+mergemap-frameworks = { path = "../frameworks" }
 mergemap-language-core = { path = "../languages/core" }
 mergemap-parser-scip = { path = "../parsers/scip" }
 serde = "1"
 serde_json = "1"
+
+[dev-dependencies]
+mergemap-language-python = { path = "../languages/python" }
+mergemap-language-typescript = { path = "../languages/typescript" }
