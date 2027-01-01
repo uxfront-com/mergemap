@@ -1,5 +1,5 @@
 import type { Pattern, ReviewPath, SnapshotManifest } from "@mergemap/contracts";
-import { InconsistentTopologyError, resolveOwnership } from "@mergemap/graph";
+import { byCodePoint, InconsistentTopologyError, resolveOwnership } from "@mergemap/graph";
 import type { FileOwnership, OwnedFile } from "@mergemap/graph";
 import { isTestPath } from "@mergemap/review";
 
@@ -98,6 +98,45 @@ export function pruneTree(
 	});
 }
 
+/**
+ * The changed files no path has a step for, under the owners that Tree gives them: each subsystem,
+ * then the files with several owners, then the ones with none. The order comes from the names
+ * alone, so the same review gives the same list whatever order its records come in.
+ */
+export function fallbackOf({
+	manifest,
+	paths,
+}: {
+	manifest: SnapshotManifest;
+	paths: Array<ReviewPath>;
+}): Array<TreeGroup> {
+	const covered = new Set(paths.flatMap(filesOfPath));
+	const pathById = new Map(manifest.files.map((file) => [file.fileId, pathOf(file)]));
+	const byPath = (a: string, b: string): number =>
+		byCodePoint(pathById.get(a) ?? "", pathById.get(b) ?? "") || byCodePoint(a, b);
+
+	const names = manifest.subsystems.map(({ name }) => name);
+	const isShared = (name: string): boolean => names.indexOf(name) !== names.lastIndexOf(name);
+
+	const left = pruneTree(treeOf(manifest), (fileId) => !covered.has(fileId));
+	const subsystems = left
+		.flatMap((system) => system.groups.map((group) => ({ system: system.name, group })))
+		.sort(
+			(a, b) =>
+				byCodePoint(a.system, b.system) ||
+				byCodePoint(a.group.name, b.group.name) ||
+				byCodePoint(a.group.id, b.group.id),
+		)
+		.map(({ system, group }) =>
+			isShared(group.name) ? { ...group, name: `${group.name}, ${system}` } : group,
+		);
+	const others = left.filter(({ kind }) => kind !== "system");
+	return [...subsystems, ...others].map((group) => ({
+		...group,
+		fileIds: [...group.fileIds].sort(byPath),
+	}));
+}
+
 /** One row of Tree, in the order it shows. */
 export type TreeRow = {
 	key: string;
@@ -191,15 +230,18 @@ const filesOfPattern = ({ matches, exceptions }: Pattern): Array<string> =>
 	[...matches, ...exceptions].map(({ fileId }) => fileId);
 
 /**
- * Every changed file once, in the order a view lists them. What Plan or Patterns doesn't list
- * comes after, in Tree's order, so going from file to file reaches them all.
+ * Every changed file once, in the order a view lists them. What Patterns doesn't list comes after,
+ * in Tree's order, so going from file to file reaches them all. Plan lists every one itself.
  */
 export function orderOf(
 	view: View,
 	review: BehaviorSource & { paths: Array<ReviewPath>; patterns: Array<Pattern> },
 ): Array<string> {
 	const listed = {
-		plan: () => review.paths.flatMap(filesOfPath),
+		plan: () => [
+			...review.paths.flatMap(filesOfPath),
+			...fallbackOf(review).flatMap(({ fileIds }) => fileIds),
+		],
 		patterns: () => review.patterns.flatMap(filesOfPattern),
 		tree: () => [],
 	}[view]();

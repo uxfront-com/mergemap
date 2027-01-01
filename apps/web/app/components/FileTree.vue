@@ -1,3 +1,18 @@
+<script lang="ts">
+/** What a row says of a file. */
+export interface FileRow {
+	name: string;
+	detail?: string;
+	isMarked: boolean;
+	findings: number;
+}
+/** What a chosen row opens: a file, or its owner with every file of it that shows. */
+export interface RowTarget {
+	kind: "system" | "subsystem" | "file";
+	fileIds: Array<string>;
+}
+</script>
+
 <script setup lang="ts">
 import { ChevronDown, ChevronRight } from "@lucide/vue";
 import { computed, onMounted, ref, useTemplateRef, watch } from "vue";
@@ -11,25 +26,22 @@ import ListPages from "./ListPages.vue";
 import { useMeasuredHeight } from "./measured-height";
 import { useWindowedRows } from "./windowed-rows";
 
-const { tree, openFileId, scope, isSearching, describe } = defineProps<{
+const { tree, openFileId, scope, isSearching, describe, countOf } = defineProps<{
+	/** What the list goes by. */
+	label: string;
+	/** What its pages go by, after “Pages of”. */
+	pagesName: string;
 	/** The groups that show, with only the files a filter keeps. */
 	tree: Array<TreeGroup>;
 	openFileId?: string;
 	scope: Scope;
 	/** While a filter is on, every group is open, so each match shows with its parents. */
 	isSearching: boolean;
-	marked: ReadonlySet<string>;
-	/** What a row says of a file. */
-	describe: (fileId: string) => {
-		name: string;
-		detail?: string;
-		isMarked: boolean;
-		findings: number;
-	};
+	/** How many files of a group are reviewed, like “2 of 5”. */
+	countOf: (group: TreeGroup) => string;
+	describe: (fileId: string) => FileRow;
 }>();
-const emit = defineEmits<{
-	select: [target: { kind: "system" | "subsystem" | "file"; fileIds: Array<string> }];
-}>();
+const emit = defineEmits<{ select: [target: RowTarget] }>();
 
 const closed = ref(new Set<string>());
 const rows = computed(() => treeRows(tree, (key) => !isSearching && closed.value.has(key)));
@@ -141,13 +153,13 @@ async function showOpenFile(): Promise<void> {
 		closed.value.delete(key);
 	}
 	const key = `file ${fileId}`;
+	// Only now, since the open groups are another list of rows.
+	const index = rows.value.findIndex((row) => row.key === key);
+	if (index === -1) {
+		return;
+	}
 	active.value = key;
-	// Not the row that is found now: the open groups are another list of rows.
-	await reach(
-		rows.value.findIndex((row) => row.key === key),
-		"",
-		(row) => row.scrollIntoView({ block: "nearest" }),
-	);
+	await reach(index, "", (row) => row.scrollIntoView({ block: "nearest" }));
 }
 watch(() => openFileId, showOpenFile);
 onMounted(showOpenFile);
@@ -156,7 +168,7 @@ onMounted(showOpenFile);
 <template>
 	<div v-if="isLong" ref="tools" class="tree-tools">
 		<ListPages
-			name="Tree"
+			:name="pagesName"
 			rows="Rows"
 			:span="span"
 			:count="count"
@@ -164,13 +176,7 @@ onMounted(showOpenFile);
 			@turn="turnTo"
 		/>
 	</div>
-	<div
-		ref="list"
-		class="tree"
-		:class="{ 'is-windowed': isLong }"
-		role="tree"
-		aria-label="Changed files"
-	>
+	<div ref="list" class="tree" :class="{ 'is-windowed': isLong }" role="tree" :aria-label="label">
 		<template v-for="{ index, gap, row } in shown" :key="row?.key ?? `gap ${index}`">
 			<div
 				v-if="row === undefined"
@@ -202,10 +208,7 @@ onMounted(showOpenFile);
 						<component :is="row.isOpen ? ChevronDown : ChevronRight" :size="16" />
 					</span>
 					<span class="file-text">{{ row.group.name }}</span>
-					<small>
-						{{ row.group.fileIds.filter((fileId) => marked.has(fileId)).length }} of
-						{{ row.group.fileIds.length }}<span class="visually-hidden"> reviewed</span>
-					</small>
+					<small> {{ countOf(row.group) }}<span class="visually-hidden"> reviewed</span> </small>
 				</template>
 				<FileLabel v-else v-bind="describe(row.fileId)" />
 			</div>
@@ -238,7 +241,7 @@ onMounted(showOpenFile);
 }
 
 /* Browsers differ on whether what sticks goes up to the list's edge or to its padding. */
-.navigator-list:has(> .tree-tools) {
+.navigator-list:has(.tree-tools) {
 	padding-block-start: 0;
 }
 

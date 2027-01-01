@@ -9,6 +9,7 @@ import { noneWords } from "../review/comparisons";
 import { activeBatches, incompleteFiles, previewGroup } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import {
+	fallbackOf,
 	filterFiles,
 	isFiltering,
 	noFilter,
@@ -16,7 +17,7 @@ import {
 	searchTexts,
 	treeOf,
 } from "../review/navigator";
-import type { Filter } from "../review/navigator";
+import type { Filter, TreeGroup } from "../review/navigator";
 import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import { pathOf } from "../review/selection";
@@ -24,6 +25,7 @@ import type { Selected } from "../review/selection";
 import { editText, groupName } from "../review/words";
 import FileLabel from "./FileLabel.vue";
 import FileTree from "./FileTree.vue";
+import UncoveredFiles from "./UncoveredFiles.vue";
 
 const { review, selected, marks, marked, names } = defineProps<{
 	review: Review;
@@ -40,8 +42,6 @@ const emit = defineEmits<{
 	select: [change: Partial<Selection>];
 	group: [pattern: Pattern];
 	undo: [batchId: string, patternId: string];
-	/** Opens Tree and goes to it, from a button that goes away with this view. */
-	tree: [];
 }>();
 const filter = defineModel<Filter>("filter", { required: true });
 
@@ -91,11 +91,11 @@ const paths = computed(() =>
 		}))
 		.filter(({ stops }) => stops.length > 0 || !isFiltering(filter.value)),
 );
-/** How many files no review path has a step for. */
-const unplanned = computed(() => {
-	const planned = new Set(review.paths.flatMap(({ stops }) => stops.map(({ fileId }) => fileId)));
-	return review.manifest.files.filter(({ fileId }) => !planned.has(fileId)).length;
-});
+/** The files no path has a step for, and the ones of them that a filter keeps. */
+const uncovered = computed(() => fallbackOf(review));
+const keptUncovered = computed(() =>
+	pruneTree(uncovered.value, (fileId) => kept.value.has(fileId)),
+);
 
 const patterns = computed(() =>
 	review.patterns
@@ -117,6 +117,7 @@ function doneOf(files: Array<{ fileId: string }>): string {
 	const all = new Set(files.map(({ fileId }) => fileId));
 	return `${[...all].filter((fileId) => marked.has(fileId)).length} of ${all.size}`;
 }
+const countOf = ({ fileIds }: TreeGroup): string => doneOf(fileIds.map((fileId) => ({ fileId })));
 const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
 
 /** Opens a step at its line. One on another revision has none here, and the diff says so. */
@@ -150,8 +151,11 @@ function openRow(row: Parameters<typeof mapSelection>[1]): void {
 const isEmpty = computed(
 	() =>
 		isFiltering(filter.value) &&
-		{ plan: paths.value, patterns: patterns.value, tree: keptTree.value }[selected.view].length ===
-			0,
+		{
+			plan: [...paths.value, ...keptUncovered.value],
+			patterns: patterns.value,
+			tree: keptTree.value,
+		}[selected.view].length === 0,
 );
 const change = (part: Partial<Filter>) => (filter.value = { ...filter.value, ...part });
 const search = useTemplateRef("search");
@@ -208,10 +212,6 @@ async function clearFilter(): Promise<void> {
 			</div>
 
 			<template v-else-if="selected.view === 'plan'">
-				<div v-if="review.paths.length === 0" class="navigator-empty">
-					<p>This review has no path. Tree lists every changed file.</p>
-					<UiButton label="Open Tree" @click="emit('tree')" />
-				</div>
 				<section
 					v-for="{ path, stops, done } in paths"
 					:key="path.id"
@@ -237,13 +237,22 @@ async function clearFilter(): Promise<void> {
 						</li>
 					</ol>
 				</section>
-				<div v-if="review.paths.length > 0 && unplanned > 0" class="navigator-empty">
-					<p>
-						{{ filesText(unplanned) }} {{ unplanned === 1 ? "isn't" : "aren't" }} on a path. Tree
-						lists every changed file.
-					</p>
-					<UiButton label="Open Tree" @click="emit('tree')" />
+				<div v-if="review.paths.length + uncovered.length === 0" class="navigator-empty">
+					<p>This review has no path.</p>
 				</div>
+				<UncoveredFiles
+					v-if="keptUncovered.length > 0"
+					:groups="uncovered"
+					:shown="keptUncovered"
+					:has-paths="review.paths.length > 0"
+					:is-read-only="isReadOnly(review)"
+					:open-file-id="selected.file?.fileId"
+					:scope="selected.scope"
+					:is-searching="isFiltering(filter)"
+					:count-of="countOf"
+					:describe="describe"
+					@select="openRow"
+				/>
 			</template>
 
 			<template v-else-if="selected.view === 'patterns'">
@@ -350,11 +359,13 @@ async function clearFilter(): Promise<void> {
 
 			<FileTree
 				v-else
+				label="Changed files"
+				pages-name="Tree"
 				:tree="keptTree"
 				:open-file-id="selected.file?.fileId"
 				:scope="selected.scope"
 				:is-searching="isFiltering(filter)"
-				:marked="marked"
+				:count-of="countOf"
 				:describe="describe"
 				@select="openRow"
 			/>
