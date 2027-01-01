@@ -24,7 +24,7 @@ export interface DraftRow extends Owner, Spot {
 
 /** Why an action wasn't sent, or wasn't taken. */
 export interface Failure {
-	kind: "other-revision" | "newer-report" | "stricter-policy" | "refused";
+	kind: "other-revision" | "newer-report" | "stricter-policy" | "group-changed" | "refused";
 	/** The service's own words, when it refused. */
 	message?: string;
 }
@@ -191,6 +191,7 @@ const failureKinds = {
 	"other-revision": true,
 	"newer-report": true,
 	"stricter-policy": true,
+	"group-changed": true,
 	refused: true,
 } satisfies Record<Failure["kind"], true>;
 

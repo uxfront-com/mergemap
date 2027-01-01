@@ -1,6 +1,6 @@
 import { ReviewApiError, reviewClient } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
-import type { ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
+import type { ReviewAction, ReviewEventRequest, ReviewMark } from "@mergemap/contracts";
 import { computed, ref, shallowRef } from "vue";
 
 import { missing } from "./address";
@@ -58,7 +58,7 @@ const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
 
 /**
  * Serves the review a run of the `mergemap` command opened, and saves the reviewer's work through
- * it. Nothing is saved on an earlier comparison, and a local review has no pattern.
+ * it. Nothing is saved on an earlier comparison.
  *
  * @param page Whether someone looks at the page, for how often it asks what's synced.
  */
@@ -214,15 +214,40 @@ export function liveReviews(
 		return answer;
 	}
 
+	/** The marks with those that an action wrote, in place of the ones the files had. */
+	function withWritten(marks: Array<ReviewMark>, written: Array<ReviewMark>): Array<ReviewMark> {
+		const files = new Set(written.map(({ fileId }) => fileId));
+		return [...marks.filter(({ fileId }) => !files.has(fileId)), ...written];
+	}
 	async function changeMark(review: Review, action: ReviewAction & { fileId: string }) {
 		const { marks } = await save(review, ["event"], async () => {
 			const answer = await send(review, `file ${action.fileId}`, () => action);
-			const written = new Map(answer.marks.map((mark) => [mark.fileId, mark]));
-			return (work) => ({
-				marks: [...work.marks.filter(({ fileId }) => !written.has(fileId)), ...written.values()],
-			});
+			return (work) => ({ marks: withWritten(work.marks, answer.marks) });
 		});
 		return marks;
+	}
+	/**
+	 * Marks a group or takes its marks off, and gives the event with the marks it wrote. Nothing when
+	 * the review has moved on since the group was shown, which whoever shows it says.
+	 */
+	async function changeGroup(
+		review: Review,
+		about: string,
+		action: Extract<ReviewAction, { kind: "mark-group" | "undo-group" }>,
+	) {
+		let answer: Awaited<ReturnType<typeof send>> | undefined;
+		const { marks } = await save(review, ["event"], async () => {
+			try {
+				answer = await send(review, about, () => action);
+			} catch (error) {
+				if (!isRefusedAs(error, "conflict")) {
+					throw error;
+				}
+				syncing.refused();
+			}
+			return (work) => ({ marks: withWritten(work.marks, answer?.marks ?? []) });
+		});
+		return { answer, marks };
 	}
 	async function changeNotes(
 		review: Review,
@@ -257,7 +282,7 @@ export function liveReviews(
 		citationProblems: computed(() => said.value?.citationProblems ?? []),
 		start,
 		savedWhere: "on this machine",
-		marksGroups: false,
+		marksGroups: ref(true),
 		resolvesFindings: true,
 		sync: syncing.sync,
 		async open(reviewId, comparisonId, since) {
@@ -352,11 +377,38 @@ export function liveReviews(
 					const decision = { kind, body, comparisonId, head, at: event.at };
 					return (notes) => ({ ...notes, decision });
 				}),
-			markGroup: async () => {
-				throw new Error("A group of a local review can't be marked at once yet.");
+			async markGroup(review, { id: patternId, manifestDigest }) {
+				const { answer, marks } = await changeGroup(review, `group ${patternId}`, {
+					kind: "mark-group",
+					patternId,
+					manifestDigest,
+				});
+				return {
+					result:
+						answer === undefined
+							? { ok: false, reason: "stale-preview", fileIds: [] }
+							: {
+									ok: true,
+									inserted: answer.marks,
+									// The batch of a group's marks goes by the operation that made them.
+									batchId: answer.event.operationId,
+									isSending: false,
+								},
+					marks,
+				};
 			},
-			undoGroup: async () => {
-				throw new Error("A group of a local review can't be undone at once yet.");
+			async undoGroup(review, batchId) {
+				const { answer, marks } = await changeGroup(review, `batch ${batchId}`, {
+					kind: "undo-group",
+					batchId,
+				});
+				return {
+					result:
+						answer === undefined
+							? { ok: false }
+							: { ok: true, removed: answer.marks.length, isSending: false },
+					marks,
+				};
 			},
 			setResolved: (review, evidenceId, isResolved) =>
 				changeNotes(review, ["event"], async () => {

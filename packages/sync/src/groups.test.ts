@@ -195,7 +195,10 @@ test.each(policies)(
 	async (policy) => {
 		const { hosted, store } = await setUp({ policy });
 		const secret = "The name secretOfThisFile isn't in the rule.";
-		const told = { ...index, exceptions: index.exceptions.map((it) => ({ ...it, reason: secret })) };
+		const told = {
+			...index,
+			exceptions: index.exceptions.map((it) => ({ ...it, reason: secret })),
+		};
 		await act(store, manifest, markGroup(guides), undoGroup("op_1"), markGroup(told));
 		const sent = [guides, told];
 		const { items } = await syncTo(hosted, store, manifest, { patterns: sent });
@@ -208,7 +211,8 @@ test.each(policies)(
 		);
 		expect(sent.map(({ id }) => id.split("/").at(-1))).toEqual(digests);
 		const edits = ["transformation", "](../index.md#term-", "](./index.md#term-", "guide: ../"];
-		const names = policy === "metadata-only" ? manifest.files.map((file) => file.newPath ?? "") : [];
+		const names =
+			policy === "metadata-only" ? manifest.files.map((file) => file.newPath ?? "") : [];
 		const localIds = manifest.files.map(({ fileId }) => fileId);
 		for (const text of [...words, ...digests, ...edits, ...names, ...localIds]) {
 			expect(text).not.toBe("");

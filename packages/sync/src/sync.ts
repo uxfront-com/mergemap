@@ -519,8 +519,7 @@ async function sendEvents(
 	for (const entry of unsent) {
 		const { event, item } = entry;
 		const { action } = event;
-		const outcome =
-			"commentId" in action ? missing.get(action.commentId) : groups.waitOf(event);
+		const outcome = "commentId" in action ? missing.get(action.commentId) : groups.waitOf(event);
 		if (outcome !== undefined) {
 			change(item, outcome);
 			continue;

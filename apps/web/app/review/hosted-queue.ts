@@ -60,6 +60,11 @@ export interface ReviewQueue {
 	add(at: At, operationId: string, action: ReviewAction): Promise<void>;
 	/** Takes a comment back: one the service can't have goes with all its rows, and is never sent. */
 	removeComment(at: At, operationId: string, commentId: string): Promise<void>;
+	/**
+	 * Takes a group's marks off, and says whether that has to be sent. Marks that the service can't
+	 * have go with their row, and nothing is sent.
+	 */
+	undoGroup(at: At, operationId: string, batchId: string): Promise<boolean>;
 	/** Sends a failed action again, on the report and under the policy of now. */
 	retry(operationId: string): Promise<void>;
 	discard(operationId: string): Promise<void>;
@@ -75,16 +80,25 @@ export interface ReviewQueue {
 export const isOnComment = ({ action }: ActionRow, commentId: string): boolean =>
 	"commentId" in action && action.commentId === commentId;
 
+/** Whether an action takes off the marks that a batch made. */
+const isUndoOf = ({ action }: ActionRow, batchId: string): boolean =>
+	action.kind === "undo-group" && action.batchId === batchId;
+
 /** Whether both actions are on one finding, whose status is only what the later one says. */
 const isSameFinding = (a: ReviewAction, b: ReviewAction): boolean =>
 	"evidenceId" in a && "evidenceId" in b && a.evidenceId === b.evidenceId;
 
+/** Whether both mark the same group, or both undo the same batch. */
+const isSameGroup = (a: ReviewAction, b: ReviewAction): boolean =>
+	("patternId" in a && "patternId" in b && a.patternId === b.patternId) ||
+	("batchId" in a && "batchId" in b && a.batchId === b.batchId);
+
 /**
- * Whether one action replaces what the other says: two decisions, or two actions on one finding or
- * on the mark of one file.
+ * Whether one action replaces what the other says: two decisions, or two actions on one finding, on
+ * the mark of one file or on the marks of one group.
  */
 function isSameSubject(a: ReviewAction, b: ReviewAction): boolean {
-	if (isSameFinding(a, b)) {
+	if (isSameFinding(a, b) || isSameGroup(a, b)) {
 		return true;
 	}
 	return "fileId" in a && "fileId" in b
@@ -168,21 +182,28 @@ export function reviewQueue({
 		events.answered(answer);
 	}
 
-	/** Changes one row, if it's still there, and says whether it was. */
-	async function change(
-		{ operationId }: ActionRow,
-		fields: Pick<ActionRow, "isSent" | "failure">,
-	): Promise<boolean> {
+	/** Keeps that a row may have been sent, if it's still there, and says whether it was. */
+	async function willSend({ operationId }: ActionRow): Promise<boolean> {
 		let isThere = false;
 		await store.changeActions(owner, (rows) => {
 			const row = rows.find((held) => held.operationId === operationId);
 			isThere = row !== undefined;
-			return row === undefined ? {} : { put: [{ ...row, ...fields }] };
+			return row === undefined ? {} : { put: [{ ...row, isSent: true }] };
 		});
 		return isThere;
 	}
+	/** Keeps a row with why it failed. A group that is undone already goes, and its undo with it. */
 	const fail = async (row: ActionRow, failure: Failure): Promise<void> => {
-		await change(row, { isSent: false, failure });
+		await store.changeActions(owner, (rows) => {
+			const held = rows.find(({ operationId }) => operationId === row.operationId);
+			const undone = rows.filter((other) => isUndoOf(other, row.operationId));
+			if (held === undefined) {
+				return {};
+			}
+			return undone.length > 0
+				? { remove: [held, ...undone] }
+				: { put: [{ ...held, isSent: false, failure }] };
+		});
 		events.changed();
 	};
 	const settle = async (row: ActionRow): Promise<void> => {
@@ -257,7 +278,7 @@ export function reviewQueue({
 				await hold(blocked);
 				continue;
 			}
-			if (!(await change(row, { isSent: true }))) {
+			if (!(await willSend(row))) {
 				continue;
 			}
 			const refusal = await send(row);
@@ -267,7 +288,12 @@ export function reviewQueue({
 				conflicting = row.operationId;
 				isChecked = false;
 			} else {
-				await fail(row, { kind: "refused", message: refusal.message });
+				// The review is where it was, so a second conflict on a group is about the group itself.
+				const isChanged = refusal.code === "conflict" && row.action.kind === "mark-group";
+				await fail(
+					row,
+					isChanged ? { kind: "group-changed" } : { kind: "refused", message: refusal.message },
+				);
 			}
 		}
 	}
@@ -367,6 +393,22 @@ export function reviewQueue({
 					? { remove: own }
 					: { put: [rowOf(rows, review, operationId, { kind: "remove-comment", commentId })] };
 			}),
+		async undoGroup(review, operationId, batchId) {
+			let isSent = true;
+			await changeAndRun((rows) => {
+				const batch = rows.find((row) => row.operationId === batchId);
+				isSent = batch === undefined || batch.isSent;
+				if (batch !== undefined && !isSent) {
+					return { remove: [batch] };
+				}
+				const action = { kind: "undo-group", batchId } as const;
+				return {
+					put: [rowOf(rows, review, operationId, action)],
+					remove: rows.filter((row) => row.failure !== undefined && isUndoOf(row, batchId)),
+				};
+			});
+			return isSent;
+		},
 		retry: (operationId) =>
 			changeAndRun((rows) => {
 				const { snapshotId, policy } = current;

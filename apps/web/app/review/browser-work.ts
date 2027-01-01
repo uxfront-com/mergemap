@@ -1,7 +1,7 @@
 import type { ReviewMark } from "@mergemap/contracts";
 import { applyBatch, markFile, undoBatch, unmarkFile } from "@mergemap/review";
 import type { BatchResult, MarkRequest, MarkScope } from "@mergemap/review";
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
 import type { BrowserStore } from "./browser-store";
 import { anchorIn, withComment, withDraft, withoutComment, withResolved } from "./notes";
@@ -38,7 +38,7 @@ export function browserWork({
 
 	return {
 		savedWhere: "in this browser",
-		marksGroups: true,
+		marksGroups: ref(true),
 		resolvesFindings: true,
 		problem: computed(() =>
 			saving.value
@@ -70,18 +70,25 @@ export function browserWork({
 			async markGroup(review, { id, manifestDigest }) {
 				const { scope, manifest, patterns } = review;
 				const pattern = patterns.find((current) => current.id === id);
-				const request = { ...requestOn(review), batchId: crypto.randomUUID(), manifestDigest };
+				const batchId = crypto.randomUUID();
+				const request = { ...requestOn(review), batchId, manifestDigest };
 				const result: BatchResult =
 					pattern === undefined
 						? { ok: false, reason: "stale-preview", fileIds: [] }
 						: await applyBatch(request, { pattern, files: manifest.files }, marks);
-				return { result, marks: await listMarks(scope) };
+				return {
+					result: result.ok ? { ...result, batchId, isSending: false } : result,
+					marks: await listMarks(scope),
+				};
 			},
 			async undoGroup(review, batchId) {
 				const { scope } = review;
 				const { comparisonId } = scope;
 				const { removed } = await undoBatch({ ...requestOn(review), comparisonId, batchId }, marks);
-				return { removed: removed.length, marks: await listMarks(scope) };
+				return {
+					result: { ok: true, removed: removed.length, isSending: false },
+					marks: await listMarks(scope),
+				};
 			},
 			async keepDraft(review, place, body) {
 				const anchor = await anchorIn(place);

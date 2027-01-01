@@ -1,9 +1,11 @@
 import type { KnownComparison } from "@mergemap/api";
+import type { Pattern, PatternSearch } from "@mergemap/contracts";
 
 import type { Selection } from "./address";
+import { incompleteFiles } from "./groups";
 import { isReadOnly, openedIn } from "./opened";
 import type { Review } from "./provider";
-import { shortRevision } from "./words";
+import { counted, shortRevision } from "./words";
 
 /** What the page says of a review's comparisons, and which ones it leads to. */
 export interface ComparisonWords {
@@ -133,15 +135,61 @@ export function inLatest(
 	};
 }
 
-/** Whether the files of a group can be marked at once: on the latest comparison, with every file. */
-export const canMarkGroups = (
+/** Whether the files of a group can be marked at once, and what the reviewer has to know of it. */
+export type GroupMarking =
+	| { isPossible: true; /** What may be missing from the group. */ note?: string }
+	| { isPossible: false; reason: string };
+
+const uncheckedNote =
+	"This review's files weren't compared with GitHub's list, so the group may lack some.";
+
+/**
+ * Whether the files of a group can be marked at once: on the latest comparison, with every file and
+ * all of its change, and where marks of a group are taken.
+ */
+export function canMarkGroups(
 	review: Pick<Review, "history" | "manifest" | "providerCheck">,
+	pattern: Pattern,
 	{ marksGroups }: { marksGroups: boolean },
-): boolean => marksGroups && !isReadOnly(review) && review.providerCheck?.kind !== "incomplete";
+): GroupMarking {
+	const no = (reason: string): GroupMarking => ({ isPossible: false, reason });
+	if (isReadOnly(review)) {
+		return no("This group can't be marked here, since this comparison is read-only.");
+	}
+	if (review.providerCheck?.kind === "incomplete") {
+		return no(
+			"This group can't be marked at once, since this review lacks files that GitHub lists.",
+		);
+	}
+	const incomplete = incompleteFiles(pattern, review.manifest.files).length;
+	if (incomplete > 0) {
+		const files = counted(incomplete, "file");
+		return no(`This group can't be marked at once, since the change of ${files} isn't complete.`);
+	}
+	if (!marksGroups) {
+		return no("This group can't be marked at once yet. Mark each file in its diff.");
+	}
+	return {
+		isPossible: true,
+		...(review.providerCheck?.kind === "unchecked" && { note: uncheckedNote }),
+	};
+}
 
 /** Whether only the changes since a comparison are open, which nothing ever analyzed or checked. */
 export const isSinceOpen = (review: Pick<Review, "history" | "manifest">): boolean =>
 	openedIn(review).since !== undefined;
+
+/** What a review with no group says, by how the search for repeated edits ended. */
+const searchWords: Record<PatternSearch, string> = {
+	complete: "No change repeats across files in this review.",
+	"too-large": "This change is too large to look for repeated edits.",
+	"out-of-time": "Looking for repeated edits took too long, so none are listed.",
+	failed: "Repeated edits couldn't be looked for.",
+};
+/** Of an older review, or one by a later version whose outcome isn't known here. */
+const unknownSearch = "This review doesn't say whether repeated edits were looked for.";
+const searchText = ({ patternSearch }: Review["manifest"]): string =>
+	(patternSearch && searchWords[patternSearch]) ?? unknownSearch;
 
 /** What to say where a place has no finding or no description change, or a review no group. */
 export const noneWords = (review: Pick<Review, "history" | "manifest">) => ({
@@ -154,5 +202,5 @@ export const noneWords = (review: Pick<Review, "history" | "manifest">) => ({
 	// A host may not keep the groups of an earlier comparison, and then it gives none.
 	patterns: isReadOnly(review)
 		? "Repeated changes aren't known in this comparison. Look for them in the latest one."
-		: "No change repeats across files in this review.",
+		: searchText(review.manifest),
 });

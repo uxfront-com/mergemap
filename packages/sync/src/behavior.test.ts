@@ -51,7 +51,12 @@ function recorded(name: string): SnapshotContent {
 	const behaviorChanges = described
 		.filter(({ entity }) => ids.has(entity.id))
 		.map((change) => ({ ...change, origin: "authored" as const, evidenceIds: [], anchors: [] }));
-	return { manifest: { ...manifest, evidenceIds: [] }, behaviorChanges, evidence: [], patterns: [] };
+	return {
+		manifest: { ...manifest, evidenceIds: [] },
+		behaviorChanges,
+		evidence: [],
+		patterns: [],
+	};
 }
 
 const projectionOf = async (

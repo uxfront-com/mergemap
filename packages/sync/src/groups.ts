@@ -66,7 +66,10 @@ export async function projectGroup(
 }
 
 /** What names a group that a reviewer was shown. */
-type ShownGroup = Pick<Extract<ReviewAction, { kind: "mark-group" }>, "patternId" | "manifestDigest">;
+type ShownGroup = Pick<
+	Extract<ReviewAction, { kind: "mark-group" }>,
+	"patternId" | "manifestDigest"
+>;
 
 const shownAs = ({ id: patternId, manifestDigest: digest }: Pattern): ShownGroup => ({
 	patternId,

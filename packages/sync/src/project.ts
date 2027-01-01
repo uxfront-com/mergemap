@@ -60,10 +60,7 @@ export interface Withheld {
 }
 
 /** Why a record can't be sent at all. */
-export type Unsendable =
-	| "unusable-snapshot"
-	| "unusable-id"
-	| "file-not-in-snapshot";
+export type Unsendable = "unusable-snapshot" | "unusable-id" | "file-not-in-snapshot";
 
 /** A snapshot, what changed in the descriptions of its behavior, its findings and its groups. */
 export interface SnapshotContent {

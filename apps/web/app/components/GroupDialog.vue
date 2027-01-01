@@ -13,10 +13,16 @@ const { preview, manifest } = defineProps<{
 	manifest: SnapshotManifest;
 	/** Whether the group changed since it was shown, so nothing was marked. */
 	isStale: boolean;
+	/** Whether the group as it is now can be opened from here. */
+	opensNewest: boolean;
+	/** What may be missing from the group. */
+	note?: string;
+	/** Why the last try marked nothing, when that isn't about the group. */
+	problem?: string;
 	/** Whether a filter is on, which this doesn't follow. */
 	isFiltering: boolean;
 }>();
-const emit = defineEmits<{ close: []; confirm: []; refresh: [] }>();
+const emit = defineEmits<{ close: []; confirm: []; reopen: [] }>();
 
 const paths = computed(() => new Map(manifest.files.map((file) => [file.fileId, pathOf(file)])));
 const pathsOf = (fileIds: Array<string>) =>
@@ -34,8 +40,10 @@ const files = (count: number): string => `${count} ${count === 1 ? "file" : "fil
 	>
 		<div v-if="preview" class="group-preview">
 			<p v-if="isStale" role="alert">
-				This group has changed since you opened it, so nothing was marked. Look at it again first.
+				This group has changed since you opened it, so nothing was marked.
+				<template v-if="!opensNewest">Open this review from the latest mergemap run.</template>
 			</p>
+			<p v-else-if="problem" role="alert">{{ problem }}</p>
 			<dl>
 				<dt>In the group</dt>
 				<dd>{{ files(preview.reviewed.length + preview.unreviewed.length) }}</dd>
@@ -46,6 +54,7 @@ const files = (count: number): string => `${count} ${count === 1 ? "file" : "fil
 				<dt>Not in the group</dt>
 				<dd>{{ files(preview.pattern.exceptions.length) }}</dd>
 			</dl>
+			<p v-if="note">{{ note }}</p>
 			<p v-if="isFiltering">The search and filters don't change what's marked.</p>
 			<ul v-if="preview.pattern.exceptions.length > 0" class="group-exceptions">
 				<li v-for="{ fileId, reason } in preview.pattern.exceptions" :key="fileId">
@@ -69,13 +78,13 @@ const files = (count: number): string => `${count} ${count === 1 ? "file" : "fil
 		<template #actions>
 			<UiButton label="Cancel" @click="emit('close')" />
 			<UiButton
-				v-if="isStale"
-				label="Show the group as it is now"
+				v-if="isStale && opensNewest"
+				label="Open the group as it is now"
 				variant="primary"
-				@click="emit('refresh')"
+				@click="emit('reopen')"
 			/>
 			<UiButton
-				v-else-if="preview && preview.unreviewed.length > 0"
+				v-else-if="!isStale && preview && preview.unreviewed.length > 0"
 				:label="`Mark ${files(preview.unreviewed.length)} as reviewed`"
 				variant="primary"
 				@click="emit('confirm')"

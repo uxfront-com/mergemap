@@ -17,13 +17,14 @@ import {
 
 import type { FileLine, Selection } from "../review/address";
 import { canMarkGroups, isSinceOpen } from "../review/comparisons";
-import { previewGroup } from "../review/groups";
+import { groupNames } from "../review/group-names";
+import { groupNow, previewGroup, representativeOf } from "../review/groups";
 import type { GroupPreview } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import { reviewNames } from "../review/map-text";
 import { isFiltering, orderOf, upcoming } from "../review/navigator";
 import type { Filter } from "../review/navigator";
-import { isReadOnly } from "../review/opened";
+import { isReadOnly, openedIn } from "../review/opened";
 import type { CitedPlace } from "../review/places";
 import type { Review } from "../review/provider";
 import { isFinished, openingOf, placeOf, progressOf, stepAt } from "../review/routes";
@@ -31,7 +32,7 @@ import type { StepPlace } from "../review/routes";
 import type { Selected } from "../review/selection";
 import { counted, finishedText, stepText } from "../review/words";
 import { usePatchStore } from "../stores/patch";
-import { useReviewProvider } from "../stores/review";
+import { useReviewProvider, useReviewStore } from "../stores/review";
 import { useSelectionStore } from "../stores/selection";
 import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
@@ -40,6 +41,7 @@ import CodeDiff from "./CodeDiff.vue";
 import GroupDialog from "./GroupDialog.vue";
 import ImpactMap from "./ImpactMap.vue";
 import { useMeasuredHeight } from "./measured-height";
+import PatternReader from "./PatternReader.vue";
 import ReviewNavigator from "./ReviewNavigator.vue";
 import RouteSteps from "./RouteSteps.vue";
 import RouteStop from "./RouteStop.vue";
@@ -57,6 +59,7 @@ const mapView = defineModel<MapView>("mapView");
 const filter = defineModel<Filter>("filter", { required: true });
 
 const provider = useReviewProvider();
+const reviews = useReviewStore();
 const selection = useSelectionStore();
 const work = useWorkStore();
 const patches = usePatchStore();
@@ -65,6 +68,7 @@ const decisionStanding = computed(() => sync.ofDecision(decided !== undefined));
 
 const { files } = review.manifest;
 const names = reviewNames(review);
+const patternNames = groupNames(review.patterns);
 const readOnly = isReadOnly(review);
 const changedLines = Object.fromEntries(
 	files.flatMap(({ fileId, changedLines: lines }) =>
@@ -96,9 +100,19 @@ const order = computed(() => orderOf(view.value, review, route.value?.id));
 /** The unreviewed files in the order that `Mark & next` opens them. */
 const following = () => upcoming(order.value, work.marked, fileId.value);
 
+/** The open group, which the reader shows while no file is open. */
+const group = computed(() =>
+	view.value === "patterns" && file.value === undefined ? selected.pattern : undefined,
+);
+const representative = computed(() => group.value && representativeOf(group.value, files));
+/** What the reader shows. Another one starts from its top. */
+const readingOf = computed(() => fileId.value ?? group.value?.id);
+
 function loadPatch(): void {
 	if (fileId.value !== undefined && isChanged.value) {
 		void patches.open(review, fileId.value, following());
+	} else if (representative.value !== undefined) {
+		void patches.open(review, representative.value.fileId);
 	} else {
 		patches.leave();
 	}
@@ -116,11 +130,14 @@ function showStart(): void {
 		}
 	}
 }
-// Only another file loads a diff. Another scope or view leaves the open one as it is.
-watch(fileId, async (_, before) => {
+// Only another file or group loads a diff. Another scope or view leaves the open one as it is.
+watch(readingOf, async (_, before) => {
 	loadPatch();
 	reader.value?.scrollTo({ top: 0 });
-	if (before !== undefined) {
+	if (isNavigatorOpen.value && fileId.value === undefined) {
+		// A narrow page stays at the group that was chosen from the list.
+		readingAt = undefined;
+	} else if (before !== undefined) {
 		await nextTick();
 		showStart();
 	}
@@ -159,6 +176,14 @@ async function open(change: Partial<Selection>): Promise<void> {
 		await showReader();
 	}
 	await selection.select({ ...change, ...(change.view === "plan" && stepOnReturn()) });
+}
+/** Goes to the open group, in place of a file of it that is open. */
+async function readGroup(): Promise<void> {
+	if (fileId.value !== undefined) {
+		await selection.select({ fileId: undefined, line: undefined, anchorId: undefined });
+	}
+	await showReader();
+	showStart();
 }
 /** Where the open file's step is when Plan opens again. A line that was opened since stays. */
 function stepOnReturn(): StepPlace | undefined {
@@ -242,20 +267,37 @@ async function start(): Promise<void> {
 
 const preview = shallowRef<GroupPreview>();
 const isStale = ref(false);
+/** Whether the open dialog's last try to mark wasn't saved. */
+const isUnsaved = ref(false);
+/** Whether a group is being marked or undone, since a second press would do it again. */
+let isChangingGroup = false;
+const previewNote = computed(() => {
+	const marking = preview.value && canMarkGroups(review, preview.value.pattern, work);
+	return marking?.isPossible ? marking.note : undefined;
+});
 function show(pattern: Pattern): void {
 	isStale.value = false;
+	isUnsaved.value = false;
 	preview.value = previewGroup(pattern, work.marked);
 }
-/** Shows the group as the review has it now. One the review no longer has is closed. */
-function refresh(): void {
-	const id = preview.value?.pattern.id;
-	const pattern = review.patterns.find((current) => current.id === id);
-	if (pattern === undefined) {
-		preview.value = undefined;
-	} else {
-		show(pattern);
-	}
+/** A batch on its way to the service, and what to say once it's there. */
+const sending = shallowRef<{ batchId: string; text: string; done: string }>();
+function say(batchId: string, isSending: boolean, text: string, done: string): void {
+	message.value = isSending ? text : done;
+	sending.value = isSending ? { batchId, text, done } : undefined;
 }
+watch([sending, () => sync.items], () => {
+	const now = sending.value;
+	const state = now && sync.ofBatch(now.batchId, false)?.state;
+	if (now === undefined || state === "pending") {
+		return;
+	}
+	sending.value = undefined;
+	// Another message may have taken its place. What failed is said at the group.
+	if (message.value === now.text) {
+		message.value = state === undefined ? now.done : "";
+	}
+});
 /** Goes to a part of a group or, when the group is gone, to the filter that took it away. */
 function focusGroup(pattern: string, part: string): void {
 	const group = `[data-pattern="${CSS.escape(pattern)}"] ${part}`;
@@ -264,27 +306,82 @@ function focusGroup(pattern: string, part: string): void {
 		navigator.value?.querySelector<HTMLElement>(".nav-unreviewed");
 	place?.focus();
 }
-async function confirmGroup(): Promise<void> {
-	if (preview.value === undefined) {
+/** Runs one change of a group's marks, unless another one still runs. */
+async function changeGroup(change: () => Promise<void>): Promise<void> {
+	if (isChangingGroup) {
 		return;
 	}
-	const { id } = preview.value.pattern;
-	const result = await work.markGroup(preview.value);
-	if (result.ok) {
-		preview.value = undefined;
-		message.value = `${filesText(result.inserted.length)} marked as reviewed.`;
-		// The button that opened the group is gone, and the one that takes it back is in its place.
-		await nextTick();
-		focusGroup(id, `[data-batch="${result.inserted[0]?.batchId}"]`);
-	} else {
-		isStale.value = true;
+	isChangingGroup = true;
+	try {
+		await change();
+	} finally {
+		isChangingGroup = false;
 	}
 }
-async function undo(batchId: string, pattern: string): Promise<void> {
-	const count = await work.undoGroup(batchId);
-	message.value = `The marks of ${filesText(count)} were removed.`;
-	await nextTick();
-	focusGroup(pattern, ".nav-group-review");
+const confirmGroup = () =>
+	changeGroup(async () => {
+		const shownPreview = preview.value;
+		if (shownPreview === undefined) {
+			return;
+		}
+		isUnsaved.value = false;
+		const result = await work.markGroup(shownPreview);
+		if (!result?.ok) {
+			isStale.value = result !== undefined;
+			isUnsaved.value = result === undefined;
+			return;
+		}
+		const { batchId, inserted, isSending } = result;
+		const marks = counted(inserted.length, "mark");
+		const done = `${filesText(inserted.length)} marked as reviewed.`;
+		preview.value = undefined;
+		say(batchId, isSending, `Sending ${marks} to Mergemap.`, done);
+		// The button that opened the group is gone, and the one that takes it back is in its place.
+		await nextTick();
+		focusGroup(shownPreview.pattern.id, `[data-batch="${batchId}"]`);
+	});
+const undo = (batchId: string, pattern: string) =>
+	changeGroup(async () => {
+		const result = await work.undoGroup(batchId);
+		if (result === undefined) {
+			return;
+		}
+		if (!result.ok) {
+			// The page says beside it where the review is now.
+			message.value = "The marks stay, since the review has moved on.";
+			return;
+		}
+		const { removed, isSending } = result;
+		const done = `The marks of ${filesText(removed)} were removed.`;
+		say(batchId, isSending, `Taking ${counted(removed, "mark")} off on Mergemap.`, done);
+		await nextTick();
+		focusGroup(pattern, ".nav-group-review");
+	});
+/**
+ * Reads the review again and opens a group as it is now, or the list when it isn't there any more.
+ *
+ * @param itemId What failed on the group as it was. It goes, since nothing can send it.
+ */
+async function reopen(old?: Pattern, itemId?: string): Promise<void> {
+	const before = review;
+	const now = await reviews.openNewest();
+	if (now === undefined) {
+		return;
+	}
+	if (itemId !== undefined) {
+		await sync.discard(itemId);
+	}
+	await selection.select({
+		comparisonId: openedIn(now).comparisonId,
+		since: undefined,
+		areaId: undefined,
+		fileId: undefined,
+		line: undefined,
+		anchorId: undefined,
+		pathId: undefined,
+		view: "patterns",
+		patternId: old && groupNow(old, before, now)?.id,
+	});
 }
 const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
 
@@ -312,11 +409,13 @@ const isDone = computed(() => reviewed.value === files.length);
 					:selected="selected"
 					:marks="work.marks"
 					:marked="work.marked"
-					:marks-groups="canMarkGroups(review, work)"
+					:marks-groups="work.marksGroups"
 					:names="names"
 					@select="open"
 					@group="show"
 					@undo="undo"
+					@read="readGroup"
+					@reopen="(itemId, pattern) => reopen(pattern, itemId)"
 				/>
 			</div>
 			<!-- It takes the focus as a file opens, and its name says which. -->
@@ -324,10 +423,24 @@ const isDone = computed(() => reviewed.value === files.length);
 				ref="reader"
 				class="reader"
 				role="group"
-				:aria-label="names.get(fileId ?? '') ?? 'No open file'"
+				:aria-label="
+					names.get(fileId ?? '') ?? (group ? patternNames.get(group.id) : 'No open file')
+				"
 				tabindex="-1"
 			>
-				<div v-if="file === undefined" class="reader-empty">
+				<PatternReader
+					v-if="group"
+					:key="group.id"
+					:pattern="group"
+					:name="patternNames.get(group.id) ?? group.ruleId"
+					:file="representative"
+					:patch="patches.state"
+					:marked="work.marked"
+					@select="open"
+					@retry="loadPatch"
+					@reopen="reopen(group, $event)"
+				/>
+				<div v-else-if="file === undefined" class="reader-empty">
 					<p>No file is open. Choose one from the navigator or the map.</p>
 					<UiButton
 						v-if="readOnly ? files.length > 0 : !isDone"
@@ -433,10 +546,13 @@ const isDone = computed(() => reviewed.value === files.length);
 			:preview="preview"
 			:manifest="review.manifest"
 			:is-stale="isStale"
+			:opens-newest="sync.opensNewest"
+			:note="previewNote"
+			:problem="isUnsaved ? work.problem : undefined"
 			:is-filtering="isFiltering(filter)"
 			@close="preview = undefined"
 			@confirm="confirmGroup"
-			@refresh="refresh"
+			@reopen="reopen(preview?.pattern)"
 		/>
 	</div>
 </template>

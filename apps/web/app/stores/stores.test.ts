@@ -553,8 +553,10 @@ test.each([
 			expect(await write()).toBe(false);
 			expect([work.problem, work.saving]).toEqual([why, false]);
 		}
-		await expect(work.markGroup(preview)).rejects.toBeInstanceOf(NotSavedError);
-		await expect(work.undoGroup("op_1")).rejects.toBeInstanceOf(NotSavedError);
+		for (const write of [() => work.markGroup(preview), () => work.undoGroup("op_1")]) {
+			expect(await write()).toBeUndefined();
+			expect([work.problem, work.saving]).toEqual([why, false]);
+		}
 		await findings.setResolved("ev_two", true);
 		expect([...findings.resolved]).toEqual([]);
 		expect(storage.texts.size).toBe(0);

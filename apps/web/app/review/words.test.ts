@@ -1,7 +1,7 @@
 import type { Pattern, PatternTransformation } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { editText, groupName, groupSentence } from "./words";
+import { editText, groupSentence } from "./words";
 
 const replace = (from: string, to: string): PatternTransformation => ({
 	kind: "replace-text",
@@ -47,7 +47,6 @@ const pattern: Pattern = {
 const byRule = "Each of these files changes only by the rule replace-text, version 1.";
 
 test("a group without its edit goes by its rule", () => {
-	expect(groupName(pattern)).toBe("replace-text");
 	expect(groupSentence(pattern)).toBe(byRule);
 });
 

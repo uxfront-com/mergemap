@@ -49,15 +49,25 @@ export const useReviewStore = defineStore("review", () => {
 
 	/** Opens a review, unless it's already open at that comparison. The latest call wins. */
 	const open = async (reviewId: string, comparisonId?: string, since?: string): Promise<void> => {
-		latest += 1;
-		const call = latest;
 		const { value } = state;
 		if (value.status === "ready" && value.review.id === reviewId) {
 			const opened = openedIn(value.review);
 			if (opened.comparisonId === comparisonId && opened.since === since) {
+				// It ends a call for another one that's still on its way.
+				latest += 1;
 				return;
 			}
 		}
+		await read(reviewId, comparisonId, since);
+	};
+	/** Reads a review, whatever is open. Gives it unless another call came since, or it failed. */
+	const read = async (
+		reviewId: string,
+		comparisonId?: string,
+		since?: string,
+	): Promise<Review | undefined> => {
+		latest += 1;
+		const call = latest;
 		state.value = { status: "loading" };
 		refusal.value = undefined;
 		let next: ReviewState;
@@ -66,9 +76,20 @@ export const useReviewStore = defineStore("review", () => {
 		} catch (error) {
 			next = stateOf(error);
 		}
-		if (call === latest) {
-			state.value = next;
+		if (call !== latest) {
+			return undefined;
 		}
+		state.value = next;
+		return next.status === "ready" ? next.review : undefined;
+	};
+
+	/**
+	 * Reads the open review again, at its newest comparison. An address that names the one that's
+	 * open would change nothing, so whoever calls this goes to the address of what it gives.
+	 */
+	const openNewest = async (): Promise<Review | undefined> => {
+		const { value } = state;
+		return value.status === "ready" ? read(value.review.id) : undefined;
 	};
 
 	watch(
@@ -89,5 +110,5 @@ export const useReviewStore = defineStore("review", () => {
 		return !isRefused;
 	}
 
-	return { state, refusal, open, mayWrite };
+	return { state, refusal, open, openNewest, mayWrite };
 });

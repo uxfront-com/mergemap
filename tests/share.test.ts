@@ -598,7 +598,7 @@ test(
 	{ timeout: TIME_LIMIT },
 	async () => {
 		await openRepeatedEdit();
-		service.marksGroups = true;
+		service.takeGroupMarks();
 		const { command, page } = await shareFirst();
 		await command.printed(/The review is shared\./);
 		const local = await page.read();
