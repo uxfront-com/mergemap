@@ -3,7 +3,7 @@ export type { AnchorResult, FileLine } from "./anchors";
 export { behaviorAround, behaviorEntitiesOf, behaviorOf } from "./behavior";
 export { compareRevisions, ReviewInputError } from "./comparison";
 export type { Inventory } from "./comparison";
-export { behaviorDigest, contextDigest, patchDigest, splitLines } from "./digest";
+export { behaviorDigest, contextDigest, manifestDigest, patchDigest, splitLines } from "./digest";
 export { linesIn, MAX_LINES } from "./lines";
 export type { FileLines, LineRange } from "./lines";
 export { applyBatch, isActive, isComplete, markFile, undoBatch, unmarkFile } from "./marks";
