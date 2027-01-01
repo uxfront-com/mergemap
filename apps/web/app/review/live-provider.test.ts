@@ -1241,13 +1241,13 @@ test("back: C21 what a slow sync took in shows, though something was done here m
 	command.setSync(() => ({ ...shares, items: [] }));
 	const forward = command.fetchAs("user_1");
 	/** What the command's sync waits for. */
-	const gate: { opened?: Promise<void> } = {};
+	let opened = Promise.resolve();
 	let syncs = 0;
 	const provider = liveReviews(async (url, init) => {
 		if (url.endsWith("/sync") && init?.method === "POST") {
 			syncs += 1;
 			// The command answers once it has synced.
-			await gate.opened;
+			await opened;
 		}
 		return forward(url, init);
 	}, who.page);
@@ -1255,7 +1255,7 @@ test("back: C21 what a slow sync took in shows, though something was done here m
 	await vi.waitFor(() => expect(syncs).toBe(1));
 	await aMoment();
 	const { promise, resolve: finish } = Promise.withResolvers<void>();
-	gate.opened = promise;
+	opened = promise;
 	who.comeBack();
 	await vi.waitFor(() => expect(syncs).toBe(2));
 	expect(await work.toggleMark(files.changed)).toBe(true);
