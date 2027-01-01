@@ -232,10 +232,13 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 	};
 }
 
-/** Whether an open `log.sqlite` has a row in any of its tables. */
+/**
+ * Whether an open `log.sqlite` has a row in any of its tables. A comparison is never there without
+ * an event of its review, or its current snapshot.
+ */
 export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
 	file.run((database) =>
-		["operations", "marks", "events", "drafts", "reviews", "comparisons"].some(
+		["operations", "marks", "events", "drafts", "reviews"].some(
 			(table) => database.prepare(`SELECT 1 FROM ${table} LIMIT 1`).get() !== undefined,
 		),
 	);

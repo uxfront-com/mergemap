@@ -93,7 +93,6 @@ test.concurrent.for([
 	["events", "('r', 1, 'u', 'op', '{}')"],
 	["drafts", "(1, 'r', 'u', 'c', 'p', '{}')"],
 	["reviews", "('r', 'snap_1')"],
-	["comparisons", "(1, 'r', 'snap_1', NULL, NULL, NULL)"],
 ])("C11: one row in %s alone is work, which no move replaces", async ([table, row], context) => {
 	const { directory, from, to } = setup(context);
 	await (await openStore(to)).close();
