@@ -237,6 +237,19 @@ const lines = (name: string, side: "old" | "new", startLine: number): Anchor => 
 	target: { kind: "lines", side, startLine, endLine: startLine, contextDigest: digestOf("5") },
 });
 
+test("a stop at the end of a link points at the line the link has there", () => {
+	const call = lines("a", "new", 2);
+	const route = lines("b", "new", 7);
+	const between = lines("api", "new", 4);
+	const input = made({
+		changed: ["a", "b"],
+		edges: [
+			link("a", "b", { kind: "http", anchors: [call, between, lines("b", "old", 6), route] }),
+		],
+	});
+	expect(onlyRoute(input).path.stops.map(({ anchor }) => anchor)).toEqual([whole("a", "2"), route]);
+});
+
 /** An anchor on a whole file. */
 const whole = (name: string, blob: string) => ({
 	comparisonId: comparison.id,

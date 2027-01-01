@@ -355,11 +355,12 @@ function linkReason({ edge, from, to }: Link, stop: RouteFile): string {
 }
 
 /**
- * Where a stop points: the first line of its link when the link starts in the stop's own file, on
- * the head's side if it's there, and the whole file otherwise.
+ * Where a stop points: the first line of its link in the stop's own file, on the head's side if it's
+ * there, and the whole file when the link has no line there.
  */
 function anchorOf({ file, link }: Stop, comparisonId: string): Anchor {
-	const lines = (link?.from === file ? link.edge.anchors : []).flatMap((anchor) =>
+	const own = (link?.edge.anchors ?? []).filter(({ fileId }) => fileId === file.fileId);
+	const lines = own.flatMap((anchor) =>
 		anchor.target.kind === "lines" ? [{ anchor, target: anchor.target }] : [],
 	);
 	const [first] = lines.sort(

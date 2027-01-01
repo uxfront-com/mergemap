@@ -153,6 +153,36 @@ test("a reference with no side counts once, and one on the base alone doesn't co
 	expect(coverageLine({ ...without([]), edges })).toMatch(/ · 3 unresolved references$/);
 });
 
+test("a place in another file that a reference goes through isn't a reference of its own", () => {
+	const edge = reference("called", "new");
+	const [anchor] = edge.anchors;
+	const through = { ...anchor!, fileId: "file_same" };
+	const edges = [{ ...edge, anchors: [anchor!, through, through] }];
+	expect(coverageLine({ ...without([]), edges })).toMatch(/ · 1 unresolved reference$/);
+});
+
+test("a file whose HTTP calls or routes aren't all known never reads as having no dependencies", () => {
+	const all = without([]);
+	const manifest = {
+		...all,
+		coverage: all.coverage.map(({ scope, capabilities }) => ({
+			scope,
+			capabilities: {
+				...capabilities,
+				...(scope.kind === "file" &&
+					scope.fileId === "file_a" && { framework: { status: "partial" as const, reason } }),
+			},
+		})),
+	};
+	const some = "Only part of this was analyzed, so there may be dependencies that aren't listed.";
+	expect(dependenciesNote(manifest, new Set(["file_a"]), 0)).toBe(some);
+	expect(dependenciesNote(manifest, new Set(), 0)).toBe(some);
+	expect(dependenciesNote(manifest, new Set(["file_a"]), 1)).toBeUndefined();
+	expect(dependenciesNote(manifest, new Set(["file_free"]), 0)).toBe(
+		"No dependencies that this change touches",
+	);
+});
+
 test("C3: owners read from the folders are called a guess, with the problem when there is one", () => {
 	const guess =
 		"The systems and subsystems are a guess from the folders, since this revision has no usable codespace.json.";

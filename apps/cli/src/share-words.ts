@@ -126,8 +126,11 @@ const withheldFields = new Map<string, readonly [one: string, many: string]>([
 	["file.oldPath", ["old file path", "old file paths"]],
 	["file.newPath", ["file path", "file paths"]],
 	["unchangedFile.path", ["unchanged file's path", "paths of unchanged files"]],
-	["edge.target.reference", ["import with no file found", "imports with no file found"]],
-	["edge.anchors", ["import's place in its file", "places of imports in their files"]],
+	[
+		"edge.target.reference",
+		["import or call with nothing found", "imports or calls with nothing found"],
+	],
+	["edge.anchors", ["place a link goes through", "places that links go through"]],
 	["coverage.scope.path", ["analyzed folder's path", "paths of analyzed folders"]],
 	["ownership.problem", ["problem with codespace.json", "problems with codespace.json"]],
 	["behaviorChange", ["description of behavior", "descriptions of behavior"]],
