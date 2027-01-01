@@ -572,9 +572,14 @@ impl<'t> Reader<'t, '_> {
     }
 
     fn argument(&self, node: Node<'t>) -> Argument {
-        let is_named = self.grammar.kind(node) == Some(Kind::KeywordArgument);
-        let name = self.grammar.child(node, Field::Name).filter(|_| is_named);
-        let value = self.grammar.child(node, Field::Value).filter(|_| is_named);
+        if self.grammar.kind(node) != Some(Kind::KeywordArgument) {
+            return Argument {
+                name: None,
+                value: self.value(node, 1),
+            };
+        }
+        let name = self.grammar.child(node, Field::Name);
+        let value = self.grammar.child(node, Field::Value);
         Argument {
             name: name.map(|name| self.slice(name).to_owned()),
             value: self.value(value.unwrap_or(node), 1),
@@ -731,8 +736,8 @@ impl<'t> Reader<'t, '_> {
         module.kept.sort_unstable();
         for call in &mut calls {
             let name = references[call.reference].name.as_str();
-            let is_bound = module.binds(name) || module.kept_as(name).next().is_some();
-            call.is_bound = call.receiver.is_none() && is_bound;
+            call.is_bound = call.receiver.is_none()
+                && (module.binds(name) || module.kept_as(name).next().is_some());
         }
         Findings {
             declarations: self.declarations,
