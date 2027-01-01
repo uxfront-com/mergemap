@@ -82,6 +82,10 @@ impl Lines {
         Some(lines)
     }
 
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
     fn split_here(&mut self) {
         self.first_split.get_or_insert(self.starts.len() - 1);
     }

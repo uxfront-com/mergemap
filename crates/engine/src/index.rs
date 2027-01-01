@@ -134,9 +134,7 @@ impl Indexes {
             if !candidate.sides.contains(&file.side) {
                 continue;
             }
-            let documents = candidate.index.documents_at(&file.path);
-            let found: Result<Vec<Uses>, _> = documents.map(|it| it.uses_in(text)).collect();
-            match found {
+            match candidate.index.uses_in(&file.path, text) {
                 Ok(uses) if uses.is_empty() => {}
                 Ok(uses) => {
                     candidate.read.insert((file.side, file.id.clone()), uses);

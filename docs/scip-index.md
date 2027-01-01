@@ -80,6 +80,8 @@ An index that doesn't exist, or that Mergemap isn't allowed to read, ends the co
 
 ## What an index doesn't link
 
+Where Mergemap already links an import, or guesses at the same file, its own link stays as it is, so nothing counts twice.
+
 Some references stay without a link, even with an index that matches:
 
 - **A call that Mergemap doesn't find on its own,** like `(0, run)()`. If a change rewrites a call in that form, its link reads as removed.

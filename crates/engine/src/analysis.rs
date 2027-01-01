@@ -479,7 +479,8 @@ impl<'r> AnalyzedFile<'r> {
             .and_then(Reading::facts)
     }
 
-    /// What the indexes link here that no adapter does, or nothing when none of them read the file.
+    /// What the indexes link here that no adapter does, or nothing when none of them read the file. An
+    /// adapter's guess at the same file counts as its link, so one reference never counts twice.
     fn links_by(
         &self,
         indexes: &MatchingIndexes,
@@ -490,7 +491,6 @@ impl<'r> AnalyzedFile<'r> {
         let links = indexes.links_from((self.side, &self.id, &self.path), &references, files)?;
         let edges = self.readings.iter().flat_map(|reading| &reading.edges);
         let known: HashSet<_> = edges
-            .filter(|it| it.edge.status == DependencyEdgeStatus::Resolved)
             .flat_map(|it| {
                 it.spans
                     .iter()

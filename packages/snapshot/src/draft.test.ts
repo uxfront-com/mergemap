@@ -516,7 +516,7 @@ test("C13 the links of a file that the head deleted read as removed", async () =
 /** What an index says of a file: where the calls at these places lead, and nothing it declares. */
 function indexed(source: DraftFile, target: DraftFile, calls: Parameters<typeof imports>[2] = []) {
 	const producer = { id: "index", version: "1.0.0" };
-	const message = imports(source, target, calls, { producer });
+	const message = imports(source, target, calls, { id: "indexed", producer });
 	return message.type === "facts"
 		? { ...message, producer, edges: calls.length === 0 ? [] : message.edges }
 		: message;
@@ -550,6 +550,25 @@ test("a link that an index borrows from an adapter's reference is new or gone on
 	expect(await read(...before, indexed(files.a, files.b), coverageOf(files.a, whole))).toEqual(
 		removed,
 	);
+	// An adapter links the file there by another name, even if it only guesses, so the link stayed.
+	const renamed = (source: DraftFile, target: DraftFile, fields = {}) => {
+		const message = imports(source, target, [[1, 5]], fields);
+		return [message, indexed(source, target), coverageOf(source, whole)];
+	};
+	const ofIndex = async (...messages: Array<AnalyzerMessage>) => {
+		const { edges } = await finished(draft, [...messages, complete()]);
+		return edges
+			.filter(({ producer }) => producer.id === "index")
+			.map(({ oldStatus, status }) => `${oldStatus}/${status}`);
+	};
+	for (const fields of [{}, candidate]) {
+		expect(await ofIndex(...before, ...renamed(files.a, files.b, fields))).toEqual([
+			"resolved/unresolved",
+		]);
+		expect(await ofIndex(...after, ...renamed(old.a, old.b, fields))).toEqual([
+			"unresolved/resolved",
+		]);
+	}
 	// It wasn't read whole, so the reference may be in the rest.
 	const cut = { ...whole, syntax: because("partial", "Part of it.") };
 	expect(await read(...before, coverageOf(files.a, cut))).toEqual(unknownNow);

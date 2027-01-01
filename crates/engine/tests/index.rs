@@ -534,9 +534,12 @@ fn a_reference_that_leads_to_two_files_links_nothing() {
 }
 
 #[test]
-fn a_link_stays_beside_an_adapters_guess_at_the_same_file() {
+fn c11_an_adapters_guess_at_the_same_file_leaves_no_room_for_a_link() {
     let found = links_of("\"./b.x\"?;\n", &[occurrence(&[0, 0, 7], USES, FILE_B)]);
-    assert_eq!(found, ["new:a.x > new:b.x imports 0-8"]);
+    assert_eq!(found, [""; 0]);
+    let other = occurrence(&[0, 0, 7], USES, "m . . . `c.x`/");
+    let found = links_of("\"./b.x\"?;\n", &[other]);
+    assert_eq!(found, ["new:a.x > new:c.x imports 0-8"]);
 }
 
 #[test]

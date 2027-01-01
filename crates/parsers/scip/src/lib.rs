@@ -2,7 +2,7 @@
 //! in a file's own text. It reads only the bytes and the texts it's handed, and names no language.
 //!
 //! The bytes are read twice. [`Index::read`] checks the whole form and keeps where things are, and
-//! [`Document::uses_in`] reads one document again once its file's text is there. So an index is
+//! [`Index::uses_in`] reads a file's documents again once its text is there. So an index is
 //! never in memory in a second form.
 
 mod lines;
@@ -59,14 +59,7 @@ struct Definition {
     is_empty: bool,
 }
 
-/// One document of an index.
-#[derive(Clone, Copy)]
-pub struct Document<'i> {
-    index: &'i Index,
-    header: &'i DocumentHeader,
-}
-
-/// What one document uses, in the bytes of its file's text.
+/// What an index's documents of one file use, in the bytes of its text.
 #[derive(Debug, Default)]
 pub struct Uses {
     /// In the order of their spans.
@@ -130,17 +123,13 @@ impl Index {
     }
 
     /// The documents with this path, which is one in most indexes.
-    pub fn documents_at(&self, path: &str) -> impl Iterator<Item = Document<'_>> {
+    fn documents_at(&self, path: &str) -> impl Iterator<Item = &DocumentHeader> {
         let first = self
             .documents
             .partition_point(|header| self.bytes[header.path()] < *path.as_bytes());
         self.documents[first..]
             .iter()
             .take_while(move |header| self.bytes[header.path()] == *path.as_bytes())
-            .map(|header| Document {
-                index: self,
-                header,
-            })
     }
 
     pub fn path_of(&self, document: DocumentId) -> &str {
@@ -177,27 +166,55 @@ impl Index {
         target
     }
 
-    /// A text that [`Index::read`] has checked.
-    fn text(&self, place: Range<usize>) -> &str {
-        str::from_utf8(&self.bytes[place]).unwrap_or_default()
-    }
-}
-
-impl Document<'_> {
-    /// Finds the document's uses in its file's text.
+    /// Finds what the index uses in the file at a path, in its text: nothing when no document has
+    /// that path, and one [`Uses`] for each encoding that its documents are in.
     ///
     /// It's a mismatch when a position isn't in the text, when a definition doesn't cover the name
-    /// in its own symbol, or when the document holds another text. A text that passes can still be
+    /// in its own symbol, or when a document holds another text. A text that passes can still be
     /// another one, since an edit can leave every definition where it was.
-    pub fn uses_in(&self, text: &str) -> Result<Uses, Mismatch> {
-        let index = self.index;
-        let held = index.text(self.header.text());
-        if !held.is_empty() && held != text {
-            return Err(Mismatch);
+    pub fn uses_in(&self, path: &str, text: &str) -> Result<Vec<Uses>, Mismatch> {
+        // The text is read once for each encoding, however many documents name the file.
+        let mut read: Vec<(Lines, Vec<Use>)> = Vec::new();
+        for header in self.documents_at(path) {
+            let held = self.text(header.text());
+            if !held.is_empty() && held != text {
+                return Err(Mismatch);
+            }
+            let known = read
+                .iter()
+                .position(|(lines, _)| lines.encoding() == header.encoding);
+            let known = match known {
+                Some(known) => known,
+                None => {
+                    let lines = Lines::new(text, header.encoding).ok_or(Mismatch)?;
+                    read.push((lines, Vec::new()));
+                    read.len() - 1
+                }
+            };
+            let (lines, uses) = &mut read[known];
+            self.add_uses(header, text, lines, uses)?;
         }
-        let lines = Lines::new(text, self.header.encoding).ok_or(Mismatch)?;
-        let mut uses = Vec::new();
-        for occurrence in message::occurrences(&index.bytes, self.header) {
+        Ok(read
+            .into_iter()
+            .map(|(lines, mut uses)| {
+                uses.sort_by_key(|it| (it.span.start, it.span.end));
+                Uses {
+                    uses,
+                    uncounted: lines.uncounted(),
+                }
+            })
+            .collect())
+    }
+
+    /// Adds what one document uses.
+    fn add_uses(
+        &self,
+        header: &DocumentHeader,
+        text: &str,
+        lines: &Lines,
+        uses: &mut Vec<Use>,
+    ) -> Result<(), Mismatch> {
+        for occurrence in message::occurrences(&self.bytes, header) {
             let OccurrenceRecord {
                 symbol,
                 range,
@@ -208,7 +225,7 @@ impl Document<'_> {
                 Place::Uncounted => continue,
                 Place::Outside => return Err(Mismatch),
             };
-            let symbol = index.text(usizes(&symbol));
+            let symbol = self.text(usizes(&symbol));
             if is_definition {
                 let covered = &text[usizes(&span)];
                 // A definition that covers no text, or several lines, isn't at its name.
@@ -216,15 +233,16 @@ impl Document<'_> {
                 if is_named && symbol::plain_name(symbol).is_some_and(|name| name != covered) {
                     return Err(Mismatch);
                 }
-            } else if let Some(target) = index.target_of(symbol) {
+            } else if let Some(target) = self.target_of(symbol) {
                 uses.push(Use { span, target });
             }
         }
-        uses.sort_by_key(|it| (it.span.start, it.span.end));
-        Ok(Uses {
-            uses,
-            uncounted: lines.uncounted(),
-        })
+        Ok(())
+    }
+
+    /// A text that [`Index::read`] has checked.
+    fn text(&self, place: Range<usize>) -> &str {
+        str::from_utf8(&self.bytes[place]).unwrap_or_default()
     }
 }
 

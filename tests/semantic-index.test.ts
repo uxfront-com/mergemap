@@ -232,6 +232,11 @@ test("C6 a side that wasn't read whole confirms nothing", async () => {
 	expect(await callsAfter(broken, both(calls), ["base", "head"])).toBe(WAS_UNKNOWN);
 });
 
+test("C6 a call that goes reads as removed, though its import stays", async () => {
+	const [imported = ""] = calls.split("\n");
+	expect(await callsAfter(both(calls), both(`${imported}\n`), ["base", "head"])).toBe(REMOVED);
+});
+
 test("C6 a function that moves takes its link along", async () => {
 	const moved = {
 		"a.ts": calls.replace("./b", "./d"),
@@ -351,4 +356,66 @@ test("C13 the guide has every message, and the limits it states", () => {
 		expect(guide).toContain(message);
 	}
 	expect(guide).toContain("128 MiB");
+});
+
+/** An index in which one reference on the first line of a file leads to another file. */
+function indexLinking(commit: string, from: string, range: Array<number>, to: string): CaseIndex {
+	const fileSymbol = (path: string) => `made-up npm app 1 \`${path}\`/`;
+	const documentOf = (path: string, uses: Array<{ range: Array<number>; symbol: string }>) => ({
+		relativePath: path,
+		positionEncoding: "UTF16CodeUnitOffsetFromLineStart",
+		occurrences: [{ range: [0, 0, 0], symbol: fileSymbol(path), symbolRoles: 1 }, ...uses],
+	});
+	const index = {
+		documents: [documentOf(from, [{ range, symbol: fileSymbol(to) }]), documentOf(to, [])],
+	};
+	return { name: `${commit}.scip`, commit, index };
+}
+
+/** What the change did to the links from `a.ts` to `b.ts`, by whoever gives each. */
+async function importsAfter(before: string, after: string, sides: Array<"base" | "head">) {
+	const filesOf = (path: string) => ({ "a.ts": `import { f } from "${path}";\n`, "b.ts": b });
+	const indexes = sides.map((side) => {
+		const end = 18 + `"${side === "base" ? before : after}"`.length;
+		return indexLinking(side, "a.ts", [0, 18, end], "b.ts");
+	});
+	const { manifest } = await snapshotOf(filesOf(before), filesOf(after), shipped, indexes);
+	return changedEdges(manifest)
+		.filter(({ target }) => target.kind === "file")
+		.map(({ producer, kind, change }) => `${producer.id} ${kind} ${change}`)
+		.sort();
+}
+
+// No adapter can resolve `@/b` here, and an index can.
+test.each([
+	["@/b", "./b", "head-unknown"],
+	["./b", "@/b", "evidence-changed"],
+	["@/b", "@/b.js", "kept"],
+])(
+	"C6 an import rewritten from %s to %s is still there by the index",
+	async (before, after, withBoth) => {
+		const alone = await importsAfter(before, after, []);
+		const ofIndex = async (...sides: Array<"base" | "head">) => {
+			const said = await importsAfter(before, after, sides);
+			const [own, others] = [true, false].map((isOwn) =>
+				said.filter((it) => it.startsWith(PRODUCER) === isOwn),
+			);
+			expect(others).toEqual(alone);
+			return own?.join();
+		};
+		expect(await ofIndex("base", "head")).toBe(`scip imports ${withBoth}`);
+		for (const side of ["base", "head"] as const) {
+			expect(await ofIndex(side), side).not.toMatch(/added|removed/);
+		}
+	},
+);
+
+test("C11 an import that an adapter guesses at is there once when the index agrees", async () => {
+	const files = { "app.py": "import stray\n", "libs/stray/stray.py": "def go(): pass\n" };
+	const index = indexLinking("head", "app.py", [0, 7, 12], "libs/stray/stray.py");
+	const alone = edgesIn(await askAboutHead(files, shipped));
+	expect(alone.map(({ edge }) => [edge.status, edge.target.kind])).toEqual([["candidate", "file"]]);
+	const messages = await askAboutHead(files, shipped, [index]);
+	expect(analyzersOf(messages)).toContain(PRODUCER);
+	expect(edgesIn(messages)).toEqual(alone);
 });

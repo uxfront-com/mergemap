@@ -204,7 +204,7 @@ function borrowedConfirms(
 		known.push(message);
 	}
 
-	return ({ side, edge: { producer, sourceFileId }, spans }) => {
+	return ({ side, edge: { producer, kind, sourceFileId, target }, spans }) => {
 		const places = new Set(spans.map(placeOf));
 		const here = factsOf.get(factsKey(side, sourceFileId)) ?? [];
 		const reportedBy = here.flatMap(({ producer: { id }, references }) =>
@@ -224,6 +224,20 @@ function borrowedConfirms(
 		}
 		const there = factsOf.get(factsKey(otherSide, sourceFileId)) ?? [];
 		const references = there.flatMap((message) => message.references);
+		// An adapter that leads to the same file there shows that the link stayed. An index leaves such a
+		// link to the adapter, so it has none of its own.
+		const isStillThere = there.some(({ edges }) =>
+			edges.some(
+				({ edge }) =>
+					edge.kind === kind &&
+					target.kind === "file" &&
+					edge.target.kind === "file" &&
+					edge.target.fileId === target.fileId,
+			),
+		);
+		if (isStillThere) {
+			return false;
+		}
 		const own = there.filter((message) => message.producer.id === producer.id);
 		if (own.length === 0) {
 			// A name proves nothing here: a renamed function keeps its link to the same file.

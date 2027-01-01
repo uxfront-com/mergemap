@@ -31,10 +31,10 @@ fn index(encoding: u8, occurrences: &[Vec<u8>]) -> Index {
 }
 
 fn uses(index: &Index, path: &str, text: &str) -> Result<Uses, Mismatch> {
-    let mut documents = index.documents_at(path);
-    let document = documents.next().expect("the index has the document");
-    assert!(documents.next().is_none());
-    document.uses_in(text)
+    let mut found = index.uses_in(path, text)?;
+    let uses = found.pop().expect("the index has the document");
+    assert!(found.is_empty());
+    Ok(uses)
 }
 
 const SOW: &str = "x . . . `b.x`/sow().";
@@ -369,14 +369,12 @@ fn c7_an_index_cut_or_changed_at_any_byte_never_panics() {
             let Ok(index) = Index::read(given) else {
                 return false;
             };
-            for document in index.documents_at(path) {
-                if let Ok(uses) = document.uses_in(text) {
-                    for it in uses.within(&(0..u32::MAX)) {
-                        assert!(
-                            text.get(it.span.start as usize..it.span.end as usize)
-                                .is_some()
-                        );
-                    }
+            for uses in index.uses_in(path, text).unwrap_or_default() {
+                for it in uses.within(&(0..u32::MAX)) {
+                    assert!(
+                        text.get(it.span.start as usize..it.span.end as usize)
+                            .is_some()
+                    );
                 }
             }
             true
@@ -441,4 +439,34 @@ fn a_local_symbol_leads_nowhere() {
     let index = index(UTF8, &occurrences);
     let uses = uses(&index, "a.x", "sow sow").unwrap();
     assert_eq!(uses.within(&(0..7)).count(), 0);
+}
+
+#[test]
+fn documents_of_one_file_are_read_together_for_each_encoding() {
+    let at = |column: i32| [occurrence(&[0, column, column + 3], USES, SOW)];
+    let documents = [
+        document("a.x", UTF8, &at(7)),
+        document("a.x", UTF16, &at(4)),
+        document("a.x", UTF8, &at(3)),
+        document("b.x", UTF8, &[occurrence(&[0, 0, 3], DEFINES, SOW)]),
+    ];
+    let index = Index::read(documents.concat()).unwrap();
+    let starts = |uses: &Uses| -> Vec<u32> {
+        let all = uses.within(&(0..u32::MAX));
+        all.map(|it| it.span.start).collect()
+    };
+    let found = index.uses_in("a.x", "\u{e9} sow sow").unwrap();
+    assert_eq!(
+        found.iter().map(starts).collect::<Vec<_>>(),
+        [vec![3, 7], vec![5]]
+    );
+}
+
+#[test]
+fn c7_a_file_listed_many_times_has_its_text_read_once() {
+    // Read again for each document, this text would take hours.
+    let listed = document("a.x", UTF8, &[]).repeat(1_000_000);
+    let text = "\u{e9}\n".repeat(1_000_000);
+    let index = Index::read(listed).unwrap();
+    assert_eq!(index.uses_in("a.x", &text).unwrap().len(), 1);
 }
