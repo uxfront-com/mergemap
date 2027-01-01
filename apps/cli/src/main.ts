@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { BehaviorChange, Evidence, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@mergemap/contracts";
 import { openRepository, pullRequestsAt } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { openDraft } from "@mergemap/snapshot";
@@ -73,6 +73,7 @@ interface Opening {
 	manifest: SnapshotManifest;
 	behaviorChanges: Array<BehaviorChange>;
 	evidence: Array<Evidence>;
+	patterns: Array<Pattern>;
 	notices: Array<string>;
 	/** A sentence for each citation of a description that gives no link. */
 	citationProblems: Array<string>;
@@ -94,6 +95,20 @@ const leftOutNotice = (count: number): string =>
 	`This change also affects ${count.toLocaleString("en-US")} ${
 		count === 1 ? "link" : "links"
 	} between unchanged files that ${count === 1 ? "isn't" : "aren't"} in the review.`;
+
+/** The snapshot with the edits that repeat in it, which aren't saved, so each run looks for them. */
+async function withPatterns(
+	repository: GitRepository,
+	found: Omit<Opening, "patterns">,
+	signal: AbortSignal,
+): Promise<Opening> {
+	const { patterns, notice } = await patternsIn(repository, found.manifest, signal, complain);
+	if (notice === undefined) {
+		return { ...found, patterns };
+	}
+	say(notice);
+	return { ...found, patterns, notices: [...found.notices, notice] };
+}
 
 /** Analyzes the draft, saves it and makes it the review's current snapshot. */
 async function makeSnapshot(
@@ -121,20 +136,21 @@ async function makeSnapshot(
 		say(notice);
 		notices.unshift(notice);
 	}
-	return {
+	const opening = {
 		manifest,
 		behaviorChanges,
 		evidence,
 		notices: isPushed ? notices : [notPushed, ...notices],
 		citationProblems,
 	};
+	return withPatterns(repository, opening, signal);
 }
 
 /** The review's snapshot from an earlier run, or nothing when there's none this version can read. */
 async function earlierSnapshot(
 	reviewId: string,
 	store: LocalStore,
-): Promise<Omit<Opening, "notices" | "citationProblems"> | undefined> {
+): Promise<Omit<Opening, "patterns" | "notices" | "citationProblems"> | undefined> {
 	const snapshotId = await store.reviews.snapshotId(reviewId);
 	if (snapshotId === undefined) {
 		return undefined;
@@ -164,20 +180,13 @@ const isEnded = (sharing: Sharing | NotSharing): boolean =>
 async function serveUntilEnded(
 	repository: GitRepository,
 	{ reviewId, title }: ChosenComparison,
-	{ manifest, behaviorChanges, evidence, notices, citationProblems }: Opening,
+	{ manifest, behaviorChanges, evidence, patterns, notices, citationProblems }: Opening,
 	sharing: Sharing | NotSharing,
 	store: LocalStore,
 	options: Options,
 	times: Times,
 	signal: AbortSignal,
 ): Promise<void> {
-	const { patterns, notice } = await patternsIn(repository, manifest, signal, complain);
-	if (signal.aborted) {
-		return;
-	}
-	if (notice !== undefined) {
-		say(notice);
-	}
 	const loop =
 		"service" in sharing
 			? await shareOpened(sharing, { reviewId, manifest, behaviorChanges, evidence }, store, {
@@ -197,7 +206,7 @@ async function serveUntilEnded(
 		run: {
 			reviewId,
 			manifest,
-			notices: notice === undefined ? notices : [...notices, notice],
+			notices,
 			citationProblems,
 			drafts: store.drafts,
 			reached: times.reached,
@@ -354,11 +363,11 @@ async function review(options: Options): Promise<number> {
 			const [base, head] = [compared.base, compared.head].map(shortCommit);
 			const earlier = `This is the earlier review, from ${base} to ${head}.`;
 			say(earlier);
-			opening = {
-				...saved,
-				notices: [messageOf(made.error), earlier],
-				citationProblems: [],
-			};
+			const notices = [messageOf(made.error), earlier];
+			opening = await withPatterns(repository, { ...saved, notices, citationProblems: [] }, signal);
+			if (signal.aborted) {
+				return INTERRUPTED;
+			}
 		} else {
 			opening = made;
 			say(`Analysis: ${times.elapsed()}`);

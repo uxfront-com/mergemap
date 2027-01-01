@@ -508,18 +508,25 @@ function endlessSearch() {
 	saveAll("newClock");
 	const folder = join(temporaryFolder(), "dist");
 	cpSync(commandFolder, folder, { recursive: true });
-	writeFileSync(join(folder, "patterns-worker.mjs"), "for (;;) {}\n");
-	return start(repository, ["--target", base], { folder });
+	const begun = join(folder, "begun");
+	writeFileSync(
+		join(folder, "patterns-worker.mjs"),
+		`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(begun)}, "");\nfor (;;) {}\n`,
+	);
+	return { command: start(repository, ["--target", base], { folder }), begun };
 }
 
 test(
 	"a search for repeated edits that doesn't end is given up, and the review opens",
 	{ timeout: TIME_LIMIT },
 	async () => {
-		const command = endlessSearch();
+		const { command } = endlessSearch();
 		const session = await enter(await command.link());
 		const notice = "Looking for repeated edits took too long, so none are listed.";
 		expect(command.output()).toContain(notice);
+		// The time that the command tells has the search in it.
+		const [, seconds] = /^Analysis: (\d+\.\d) s$/m.exec(command.output()) ?? [];
+		expect(Number(seconds)).toBeGreaterThanOrEqual(5);
 		expect(await noticesOf(session)).toContain(notice);
 		const { patterns, manifest } = await reviewOf(session);
 		expect(patterns).toEqual([]);
@@ -528,15 +535,15 @@ test(
 );
 
 test("Ctrl+C ends a search for repeated edits at once", { timeout: TIME_LIMIT }, async () => {
-	const command = endlessSearch();
-	while (!command.output().includes("Analysis:")) {
+	const { command, begun } = endlessSearch();
+	while (!existsSync(begun)) {
 		await sleep(20);
 	}
-	await sleep(200);
 	const asked = performance.now();
 	const { code, output } = await command.ended("SIGINT");
 	expect(performance.now() - asked).toBeLessThan(2000);
 	expect(code).toBe(130);
+	expect(output).toContain("The analysis was stopped.");
 	expect(output).not.toContain("Open the review");
 });
 
