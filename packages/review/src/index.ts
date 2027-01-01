@@ -40,7 +40,7 @@ export { isReplacedDecision, reviewedComparison } from "./reviewed";
 export { routesOf } from "./routes";
 export type { RouteEdge, RouteGap, Routes, RoutesInput } from "./routes";
 export { findPatterns, ruleVersions } from "./rules";
-export { filesInLatest } from "./same-files";
+export { filesInLatest, knownPathOf } from "./same-files";
 export { readStandIn, standIns } from "./stand-ins";
 export type { StandIn } from "./stand-ins";
 export { isTestPath } from "./test-path";

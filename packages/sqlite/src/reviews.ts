@@ -1,12 +1,20 @@
 import { isDeepStrictEqual } from "node:util";
 
 import type { Anchor, Comparison, ReviewEvent, ReviewMark } from "@mergemap/contracts";
-import { inServiceOrder, replayMarks } from "@mergemap/review";
+import { inServiceOrder, isActive, replayMarks } from "@mergemap/review";
 import type { KnownEvent, MarkedContent, MarkScope, MarkStore } from "@mergemap/review";
 
 import type { Database, DatabaseFile } from "./database";
 import { StoreError } from "./error";
-import { marksWithin, readEvent, readMark, transactionGuard, writeMarks } from "./log";
+import {
+	isPending,
+	marksWithin,
+	pendingFileIds,
+	readEvent,
+	readMark,
+	transactionGuard,
+	writeMarks,
+} from "./log";
 import type { Operation } from "./log";
 import { readDocument, readRecord } from "./record";
 
@@ -37,22 +45,29 @@ export interface ReadEvents {
 	serviceReviewId: string;
 	/** The cursor it was read on from. A read from 0 says all over again what the service has. */
 	after: number;
-	/** The reviewer's own events on one comparison, each with the service's sequence. */
+	/**
+	 * The reviewer's own events on one comparison, and what took a mark off on any other, each with
+	 * the service's sequence.
+	 */
 	events: Array<ReviewEvent>;
 	/** Where to read on from next. */
 	cursor: number;
 }
 
-/** What a review leaves as it moves on to another snapshot. */
-export interface LeftReview {
-	/** The snapshot it was at, which the cache may no longer hold. */
-	snapshotId: string;
-	/** The comparison of that snapshot. Unset for one from an old log that didn't say it. */
-	comparisonId?: string;
+/** What was done on a review so far. */
+export interface DoneReview {
 	/** The reviewer's marks on every comparison of the review. */
 	marks: Array<ReviewMark>;
 	/** Every reviewer's events on the review, in the order that counts. */
 	events: Array<ReviewEvent>;
+}
+
+/** What a review leaves as it moves on to another snapshot. */
+export interface LeftReview extends DoneReview {
+	/** The snapshot it was at, which the cache may no longer hold. */
+	snapshotId: string;
+	/** The comparison of that snapshot. Unset for one from an old log that didn't say it. */
+	comparisonId?: string;
 }
 
 /** What carries a reviewer's marks along as a review moves on. */
@@ -63,7 +78,17 @@ export interface MarkCarrier {
 	 * store it may call `snapshots` and nothing else, or it waits for itself.
 	 */
 	carry(left: LeftReview): Promise<Array<ReviewMark>>;
+	/** Names an unmark that has to be sent, each time with another ID. */
+	newOperationId(): string;
 }
+
+/**
+ * Gives the marks, on any comparison, that unmarks from other comparisons take off, as they are then.
+ * It's called inside the transaction, as `MarkCarrier.carry` is.
+ *
+ * @param added The unmarks that weren't here before, so each is newer than any mark without an event.
+ */
+export type TakeOff = (added: Array<ReviewEvent>, done: DoneReview) => Promise<Array<ReviewMark>>;
 
 /** What was done on each review, and which snapshot it is at. */
 export interface ReviewStore {
@@ -73,6 +98,10 @@ export interface ReviewStore {
 	 * Makes a snapshot the review's current one, and its comparison the review's latest. The marks that
 	 * `carrier` gives land together with the move, and none of them is added to `pending`. A review's
 	 * first snapshot has nothing to carry.
+	 *
+	 * A mark that the move takes off gets an unmark of its own in `pending` when what marked it or what
+	 * unmarked it wasn't sent yet. The service orders by what it gets last, so the older mark would
+	 * count there again.
 	 */
 	setSnapshotId(
 		reviewId: string,
@@ -92,10 +121,26 @@ export interface ReviewStore {
 	 * land together. An event that's here already only gets its place in the service's order. None of
 	 * it is added to `pending`.
 	 *
+	 * @param takeOff What the unmarks from other comparisons do. Without it, they only get their place.
 	 * @returns The sequence here of the last event that was read, or nothing when it changed nothing
 	 * of what the events add up to.
 	 */
-	takeIn(scope: MarkScope, read: ReadEvents, content: MarkedContent): Promise<number | undefined>;
+	takeIn(
+		scope: MarkScope,
+		read: ReadEvents,
+		content: MarkedContent,
+		takeOff?: TakeOff,
+	): Promise<number | undefined>;
+	/**
+	 * Takes in the marks that the service has on a comparison and that are missing here, as they are,
+	 * and adds none of them to `pending`. It leaves a file that is marked here, and one with an unsent
+	 * action on any comparison.
+	 *
+	 * @param areRuledOn Whether this machine decided which marks carry to the comparison. Then a mark
+	 * whose event is here stays out, since that decision read the whole text.
+	 * @returns Whether it wrote any.
+	 */
+	takeMarks(scope: MarkScope, hosted: Array<ReviewMark>, areRuledOn: boolean): Promise<boolean>;
 	/** Runs `work` so that its reads and writes land together or not at all. */
 	transaction<T>(reviewId: string, work: (held: ReviewLog) => Promise<T>): Promise<T>;
 }
@@ -134,6 +179,33 @@ function insertEvent(
 			VALUES (?, ?, ?, ?, ?, ?)`,
 		)
 		.run(reviewId, sequence, serviceSequence ?? null, actorId, operationId, JSON.stringify(event));
+}
+
+/** The sequence here of a review's last event, or 0. */
+function lastSequenceIn(database: Database, reviewId: string): number {
+	const row = database
+		.prepare("SELECT max(sequence) AS sequence FROM events WHERE review_id = ?")
+		.get(reviewId);
+	return Number(row?.sequence ?? 0);
+}
+
+/** Adds an event after the review's last one, and to `pending`. */
+function appendEvent(
+	database: Database,
+	reviewId: string,
+	given: Omit<ReviewEvent, "sequence">,
+): ReviewEvent {
+	const event: ReviewEvent = { ...given, sequence: lastSequenceIn(database, reviewId) + 1 };
+	const { actorId, operationId } = event;
+	insertEvent(database, reviewId, { event });
+	// An event that wrote marks is there already, from the marks.
+	database
+		.prepare(
+			`INSERT INTO operations (actor_id, operation_id, marks) VALUES (?, ?, '[]')
+			ON CONFLICT DO NOTHING`,
+		)
+		.run(actorId, operationId);
+	return event;
 }
 
 function cursorIn(
@@ -190,29 +262,29 @@ function forgetPlaces(
 /**
  * Gives each event its place in the service's order, and adds the ones that aren't here yet.
  *
- * @returns The sequence here of the last one, or nothing when none is on this review.
+ * @returns The sequence here of the last one, or nothing when none is on this review, and the events
+ * that weren't here.
  */
 function placeEvents(
 	database: Database,
 	reviewId: string,
 	events: Array<ReviewEvent>,
-): number | undefined {
+): { last?: number; added: Array<ReviewEvent> } {
 	const find = database.prepare(
 		"SELECT review_id, sequence FROM events WHERE actor_id = ? AND operation_id = ?",
 	);
 	const place = database.prepare(
 		"UPDATE events SET service_sequence = ? WHERE review_id = ? AND sequence = ?",
 	);
-	const highest = database
-		.prepare("SELECT max(sequence) AS sequence FROM events WHERE review_id = ?")
-		.get(reviewId);
-	let next = Number(highest?.sequence ?? 0) + 1;
+	let next = lastSequenceIn(database, reviewId) + 1;
 	let last: number | undefined;
+	const added: Array<ReviewEvent> = [];
 	for (const event of events) {
 		const { actorId, operationId, sequence: serviceSequence } = event;
 		const row = find.get(actorId, operationId);
 		if (row === undefined) {
 			insertEvent(database, reviewId, { event: { ...event, sequence: next }, serviceSequence });
+			added.push(event);
 			last = next;
 			next += 1;
 		} else if (row.review_id === reviewId) {
@@ -221,7 +293,7 @@ function placeEvents(
 		}
 		// An operation of another local review of the same pull request stays there.
 	}
-	return last;
+	return { last, added };
 }
 
 /** The reviews kept in an open `log.sqlite`. */
@@ -239,6 +311,16 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 				...(serviceSequence !== null && { serviceSequence: Number(serviceSequence) }),
 			}));
 	const snapshotQuery = "SELECT snapshot_id FROM reviews WHERE review_id = ?";
+	/** One reviewer's marks on every comparison of a review. */
+	const marksOf = (database: Database, reviewId: string, reviewerId: string): Array<ReviewMark> =>
+		database
+			.prepare(
+				"SELECT file_id, record FROM marks WHERE review_id = ? AND reviewer_id = ? ORDER BY position",
+			)
+			.all(reviewId, reviewerId)
+			.map(({ file_id: fileId, record }) =>
+				readMark(`The mark on ${fileId} in ${file.path}`, record),
+			);
 	/** What a review is at, before it moves on, or nothing when it has no snapshot yet. */
 	const leftBy = (
 		database: Database,
@@ -254,20 +336,41 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 		if (row === undefined) {
 			return undefined;
 		}
-		const marks = database
-			.prepare(
-				"SELECT file_id, record FROM marks WHERE review_id = ? AND reviewer_id = ? ORDER BY position",
-			)
-			.all(reviewId, reviewerId)
-			.map(({ file_id: fileId, record }) =>
-				readMark(`The mark on ${fileId} in ${file.path}`, record),
-			);
 		return {
 			snapshotId: String(row.snapshot_id),
 			...(row.comparison_id !== null && { comparisonId: String(row.comparison_id) }),
-			marks,
+			marks: marksOf(database, reviewId, reviewerId),
 			events: inServiceOrder(eventsIn(database, reviewId)),
 		};
+	};
+	/** Adds an unmark for each mark that was taken off while its mark or its unmark wasn't sent. */
+	const sendUnmarks = (
+		database: Database,
+		snapshotId: string,
+		written: Array<ReviewMark>,
+		newOperationId: () => string,
+	): void => {
+		for (const { reviewId, comparisonId, fileId, operationId, history } of written) {
+			const entry = history.at(-1);
+			if (entry?.kind !== "unmarked") {
+				continue;
+			}
+			const { actorId, at } = entry;
+			const isUnsent = [operationId, entry.operationId].some((id) =>
+				isPending(database, { actorId, operationId: id }),
+			);
+			if (isUnsent) {
+				appendEvent(database, reviewId, {
+					operationId: newOperationId(),
+					snapshotId,
+					action: { kind: "unmark-file", fileId },
+					actorId,
+					reviewId,
+					comparisonId,
+					at,
+				});
+			}
+		}
 	};
 	return {
 		async snapshotId(reviewId) {
@@ -281,6 +384,7 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 					const { reviewerId } = carrier;
 					const marks = await carrier.carry(left);
 					writeMarks(database, { reviewId, reviewerId, comparisonId: id }, marks);
+					sendUnmarks(database, snapshotId, marks, carrier.newOperationId);
 				}
 				database
 					.prepare(
@@ -324,7 +428,7 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 		},
 		cursor: (on, serviceReviewId) =>
 			file.run((database) => cursorIn(database, on, serviceReviewId)),
-		takeIn: (scope, read, content) =>
+		takeIn: (scope, read, content, takeOff) =>
 			file.transaction(async (database) => {
 				const { reviewId } = scope;
 				const { after } = read;
@@ -335,7 +439,7 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 				}
 				const before = eventsIn(database, reviewId);
 				forgetPlaces(database, scope, read);
-				const last = placeEvents(database, reviewId, read.events);
+				const { last, added } = placeEvents(database, reviewId, read.events);
 				keepCursor(database, scope, {
 					...read,
 					cursor: after === 0 ? read.cursor : Math.max(cursor, read.cursor),
@@ -360,14 +464,42 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 						return changed.length === 0;
 					},
 				);
+				const elsewhere = added.filter((event) => event.comparisonId !== scope.comparisonId);
+				if (takeOff !== undefined && elsewhere.length > 0) {
+					const marks = marksOf(database, reviewId, scope.reviewerId);
+					for (const mark of await takeOff(elsewhere, { marks, events })) {
+						writeMarks(database, { ...scope, comparisonId: mark.comparisonId }, [mark]);
+					}
+				}
 				return isSame && areMarksSame ? undefined : last;
+			}),
+		takeMarks: (scope, hosted, areRuledOn) =>
+			file.transaction((database) => {
+				const { reviewId, reviewerId, comparisonId } = scope;
+				const marked = new Set(
+					marksOf(database, reviewId, reviewerId).flatMap((mark) =>
+						mark.comparisonId === comparisonId && isActive(mark) ? [mark.fileId] : [],
+					),
+				);
+				const waiting = pendingFileIds(database, reviewId);
+				const find = database.prepare(
+					"SELECT 1 FROM events WHERE actor_id = ? AND operation_id = ?",
+				);
+				const missing = hosted.filter(
+					(mark) =>
+						isActive(mark) &&
+						!marked.has(mark.fileId) &&
+						!waiting.has(mark.fileId) &&
+						!(areRuledOn && find.get(reviewerId, mark.operationId) !== undefined),
+				);
+				writeMarks(database, scope, missing);
+				return missing.length > 0;
 			}),
 		transaction: (reviewId, work) =>
 			file.transaction(async (database) => {
 				const guard = transactionGuard("events");
 				const known = eventsIn(database, reviewId);
 				const snapshot = database.prepare(snapshotQuery).get(reviewId);
-				let last = known.at(-1)?.event.sequence ?? 0;
 				const held: ReviewLog = {
 					snapshotId: snapshot && String(snapshot.snapshot_id),
 					marks: {
@@ -388,18 +520,7 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 					},
 					async append(given) {
 						guard.check();
-						const event: ReviewEvent = { ...given, sequence: last + 1 };
-						const { actorId, operationId } = event;
-						insertEvent(database, reviewId, { event });
-						// An event that wrote marks is there already, from the marks.
-						database
-							.prepare(
-								`INSERT INTO operations (actor_id, operation_id, marks) VALUES (?, ?, '[]')
-								ON CONFLICT DO NOTHING`,
-							)
-							.run(actorId, operationId);
-						last = event.sequence;
-						return event;
+						return appendEvent(database, reviewId, given);
 					},
 				};
 				try {

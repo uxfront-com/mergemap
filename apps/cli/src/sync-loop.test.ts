@@ -1,15 +1,19 @@
-import type { ReviewAction, SnapshotManifest } from "@mergemap/contracts";
+import { reviewRoutes } from "@mergemap/api";
+import type { BehaviorChange, Pattern, ReviewAction, SnapshotManifest } from "@mergemap/contracts";
 import { temporaryFolder } from "@mergemap/git/test-support";
-import { notesOf } from "@mergemap/review";
+import { behaviorDigest, isActive, manifestDigest, notesOf } from "@mergemap/review";
 import { openStore } from "@mergemap/sqlite";
 import { pinPullRequest } from "@mergemap/sync";
 import {
 	act,
 	answer,
+	behaviorOn,
 	commentOn,
 	connectTo,
 	decide,
 	exampleManifest,
+	examplePull,
+	exampleTexts,
 	HOSTED_REVIEW,
 	LOCAL_REVIEW,
 	locationIn,
@@ -17,8 +21,11 @@ import {
 	pull,
 	standIn,
 } from "@mergemap/sync/test-support";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { Hono } from "hono";
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
+import { moveReview } from "./carry";
+import { LOCAL, localHost } from "./local-host";
 import { sharedLine } from "./share-words";
 import { syncLoop } from "./sync-loop";
 
@@ -64,6 +71,8 @@ async function loopOn({
 		},
 		pending: store.pending,
 		reviews: store.reviews,
+		snapshots: store.snapshots,
+		areMarksRuledOn: true,
 		events: () => store.reviews.transaction(LOCAL_REVIEW, async ({ events }) => events),
 		say: (line) => void lines.push(line),
 		report: (error) => void problems.push(error),
@@ -712,4 +721,428 @@ test("follow: C25 a review that comes back to this run's comparison is sent by i
 	expect(await hosted.events()).toHaveLength(1);
 	expect(hosted.requests.some(isRead)).toBe(true);
 	expect((await loop.state()).items).toHaveLength(1);
+});
+
+const noRepository: Parameters<typeof localHost>[1] = {
+	text: async () => undefined,
+	texts: async () => {},
+	filesAt: async () => [],
+	changes: async () => [],
+	committedAt: async () => "2026-01-05T10:00:00Z",
+};
+const ownText = await behaviorDigest([]);
+/** The names in these tests of the example's files, by their place. */
+const names = ["a", "b", "c", "d"] as const;
+type Name = (typeof names)[number];
+
+/** One commit of the pull request, as a run analyzes it. */
+interface Commit {
+	pull: typeof examplePull;
+	manifest: SnapshotManifest;
+	behaviorChanges: Array<BehaviorChange>;
+	patterns: Array<Pattern>;
+}
+
+/** The same change on a commit of its own, with a group of the first three files. */
+async function commitOf(digit: string, texts: Partial<typeof exampleTexts> = {}): Promise<Commit> {
+	const onCommit = { ...examplePull, head: digit.repeat(40) };
+	const example = await exampleManifest(texts, onCommit);
+	const files = example.files.map((file) => ({ ...file, coverage: "complete" as const }));
+	const manifest = { ...example, files, snapshotId: `snap_${digit}` };
+	const ids = files.slice(0, 3).map(({ fileId }) => fileId);
+	const about = {
+		id: `${digit}/replace-text`,
+		ruleId: "replace-text",
+		ruleVersion: "1",
+		comparisonId: manifest.comparison.id,
+	};
+	const group: Pattern = {
+		...about,
+		manifestDigest: await manifestDigest(about, files.slice(0, 3)),
+		candidates: ids,
+		matches: ids.map((fileId) => ({ fileId, occurrences: 1 })),
+		exceptions: [],
+	};
+	return { pull: onCommit, manifest, behaviorChanges: [], patterns: [group] };
+}
+
+/**
+ * One shared review on a pull request that gets pushed to, with a service that carries marks. Each
+ * run of the command works as the real one does: it saves its analysis, moves the review and syncs.
+ */
+async function sharedReview() {
+	const a = await commitOf("a");
+	let current = a.pull;
+	const hosted = await standIn({
+		policy: "full-analysis",
+		readPull: () => current,
+		isCarrying: true,
+	});
+	hosted.marksGroups = true;
+	const store = await openStore(locationIn(temporaryFolder()));
+	onTestFinished(() => store.close());
+	const service = connectTo(hosted);
+	const pin = () => pinPullRequest(service, pull);
+	let operations = 0;
+	let isFromStart = false;
+	const cursor: typeof store.reviews.cursor = (...on) =>
+		isFromStart ? Promise.resolve(0) : store.reviews.cursor(...on);
+
+	async function run({ pull: pushed, ...opened }: Commit, { isSynced = true } = {}) {
+		const { manifest, behaviorChanges, patterns } = opened;
+		current = pushed;
+		await store.snapshots.save(manifest, [], behaviorChanges, [], { search: "complete", patterns });
+		const areMarksRuledOn = await moveReview(store, LOCAL_REVIEW, opened, () => {});
+		const review = { reviewId: LOCAL_REVIEW, evidence: [], ...opened };
+		const problems: Array<unknown> = [];
+		const loop = syncLoop({
+			service,
+			pinned: await pin(),
+			pin,
+			isKnown: true,
+			localPolicy: "full-analysis",
+			accountId: "user_1",
+			review,
+			pending: store.pending,
+			reviews: { ...store.reviews, cursor },
+			snapshots: store.snapshots,
+			areMarksRuledOn,
+			events: () => store.reviews.transaction(LOCAL_REVIEW, async ({ events }) => events),
+			say: () => {},
+			report: (error) => void problems.push(error),
+			announce: async () => {},
+		});
+		const host = localHost(store, noRepository, { ...review, title: "Local" }, () => {});
+		const app = new Hono().route("/", reviewRoutes(host));
+		const sync = async () => {
+			await loop.syncNow();
+			expect(problems).toEqual([]);
+		};
+		if (isSynced) {
+			await sync();
+		}
+		const scope = {
+			reviewId: LOCAL_REVIEW,
+			reviewerId: LOCAL,
+			comparisonId: manifest.comparison.id,
+		};
+		return {
+			loop,
+			sync,
+			/** Acts on the local page, and gives the operation. */
+			async act(action: ReviewAction): Promise<string> {
+				operations += 1;
+				const operationId = `op_${operations}`;
+				const { snapshotId } = manifest;
+				const response = await app.request(`/reviews/${LOCAL_REVIEW}/events`, {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ operationId, snapshotId, action }),
+				});
+				expect(response.status).toBe(201);
+				return operationId;
+			},
+			file: (name: Name): string => manifest.files[names.indexOf(name)]?.fileId ?? "",
+			/** The files that the local page lists as marked. */
+			async marked(): Promise<Array<Name>> {
+				const marks = await store.marks.transaction(scope, (held) => held.list());
+				const active = new Set(marks.filter(isActive).map(({ fileId }) => fileId));
+				return names.filter((_, place) => active.has(manifest.files[place]?.fileId ?? ""));
+			},
+		};
+	}
+	type Run = Awaited<ReturnType<typeof run>>;
+
+	/** The files that the hosted page lists as marked. */
+	async function markedThere(): Promise<Array<Name>> {
+		const { manifest, marks } = await hosted.shown();
+		const active = new Set(marks.filter(isActive).map(({ fileId }) => fileId));
+		return names.filter((_, place) => active.has(manifest.files[place]?.fileId ?? ""));
+	}
+	const pendingIds = async () =>
+		(await store.pending.list()).actions.map(({ operationId }) => operationId);
+	return {
+		a,
+		hosted,
+		store,
+		run,
+		markedThere,
+		pendingIds,
+		/** Acts on the hosted page, on the commit that it shows. */
+		async actThere(operationId: string, kind: "mark-file" | "unmark-file", name: Name) {
+			const { manifest } = await hosted.shown();
+			const fileId = manifest.files[names.indexOf(name)]?.fileId ?? "";
+			const action: ReviewAction =
+				kind === "mark-file" ? { kind, fileId, contextDigest: ownText } : { kind, fileId };
+			await actThere(hosted, operationId, action);
+		},
+		/** Both pages list these files, also once more work is synced and once all of it is replayed. */
+		async expectBoth(opened: Run, marked: Array<Name>) {
+			const lists = async () => ({ here: await opened.marked(), there: await markedThere() });
+			const both = { here: marked, there: marked };
+			expect(await lists()).toEqual(both);
+			await opened.act(decide("More work."));
+			operations += 1;
+			// Something new from there has the marks made again from their events.
+			await actThere(hosted, `op_there_${operations}`, decide("More work there."));
+			await opened.sync();
+			expect(await lists(), "after more work").toEqual(both);
+			isFromStart = true;
+			await opened.sync();
+			isFromStart = false;
+			expect(await lists(), "after a read from 0").toEqual(both);
+			expect(await pendingIds()).toEqual([]);
+		},
+	};
+}
+const markOf = (fileId: string): ReviewAction => ({
+	kind: "mark-file",
+	fileId,
+	contextDigest: ownText,
+});
+const unmarkOf = (fileId: string): ReviewAction => ({ kind: "unmark-file", fileId });
+const markGroupOf = ({ patterns }: Commit): ReviewAction => ({
+	kind: "mark-group",
+	patternId: patterns[0]?.id ?? "",
+	manifestDigest: patterns[0]?.manifestDigest ?? "",
+});
+
+test("late: C7 an unmark holds once its older mark is sent after it", async () => {
+	const { a, hosted, run, markedThere, pendingIds } = await sharedReview();
+	const first = await run(a, { isSynced: false });
+	const marked = await first.act(markOf(first.file("a")));
+	const second = await run(await commitOf("b"));
+	expect(await second.marked()).toEqual(["a"]);
+	const unmarked = await second.act(unmarkOf(second.file("a")));
+	await second.sync();
+	expect(await pendingIds()).toEqual([marked]);
+
+	const back = await run(a, { isSynced: false });
+	expect(await back.marked()).toEqual([]);
+	const waiting = await pendingIds();
+	expect(waiting).toEqual([marked, expect.any(String)]);
+	await back.sync();
+
+	const order = (await hosted.events()).map(({ operationId }) => operationId);
+	expect(order).toEqual([unmarked, ...waiting]);
+	expect([await back.marked(), await markedThere()]).toEqual([[], []]);
+});
+
+test("late: C7 one file of a group that was unmarked holds, and the others stay marked", async () => {
+	const { a, run, markedThere, pendingIds } = await sharedReview();
+	const first = await run(a, { isSynced: false });
+	const marked = await first.act(markGroupOf(a));
+	const second = await run(await commitOf("b"));
+	await second.act(unmarkOf(second.file("b")));
+	await second.sync();
+
+	const back = await run(a, { isSynced: false });
+	expect(await pendingIds()).toEqual([marked, expect.any(String)]);
+	await back.sync();
+
+	expect([await back.marked(), await markedThere()]).toEqual([
+		["a", "c"],
+		["a", "c"],
+	]);
+	expect(await pendingIds()).toEqual([]);
+});
+
+test("late: C7 a second return sends nothing more, and neither does one whose work was all sent", async () => {
+	const { a, hosted, run, markedThere, pendingIds } = await sharedReview();
+	const b = await commitOf("b");
+	const first = await run(a, { isSynced: false });
+	await first.act(markOf(first.file("a")));
+	const second = await run(b);
+	await second.act(unmarkOf(second.file("a")));
+	await second.sync();
+	await run(a, { isSynced: false });
+	const waiting = await pendingIds();
+	await run(b, { isSynced: false });
+	const back = await run(a, { isSynced: false });
+	expect(await pendingIds()).toEqual(waiting);
+	await back.sync();
+
+	await back.act(markOf(back.file("b")));
+	await back.sync();
+	const again = await run(b);
+	await again.act(unmarkOf(again.file("b")));
+	await again.sync();
+	const sent = await hosted.events();
+	const last = await run(a);
+	expect(await hosted.events()).toEqual(sent);
+	expect([await last.marked(), await markedThere()]).toEqual([[], []]);
+});
+
+test("late: C8 a mark made there before the push", async () => {
+	const { a, run, actThere: there, expectBoth } = await sharedReview();
+	await run(a);
+	await there("op_there", "mark-file", "a");
+	const second = await run(await commitOf("b"));
+	expect((await second.loop.state()).takenIn).toBe(1);
+	await expectBoth(second, ["a"]);
+	// It's the reviewer's own here too, so they can take it off.
+	await second.act(unmarkOf(second.file("a")));
+	await second.sync();
+	await expectBoth(second, []);
+});
+
+test("late: C8 a file unmarked there before the push, and one that was marked again", async () => {
+	const { a, run, actThere: there, expectBoth } = await sharedReview();
+	const first = await run(a);
+	for (const name of ["a", "b", "c"] as const) {
+		await first.act(markOf(first.file(name)));
+	}
+	await first.sync();
+	await there("op_u1", "unmark-file", "a");
+	await there("op_u2", "unmark-file", "b");
+	await there("op_m2", "mark-file", "b");
+	const second = await run(await commitOf("b"));
+	await expectBoth(second, ["b", "c"]);
+	const third = await run(await commitOf("c"));
+	await expectBoth(third, ["b", "c"]);
+	await expectBoth(await run(a), ["b", "c"]);
+});
+
+test("late: C8 a file unmarked there after the push", async () => {
+	const { a, run, actThere: there, expectBoth } = await sharedReview();
+	const first = await run(a);
+	await first.act(markOf(first.file("a")));
+	await first.act(markOf(first.file("b")));
+	await first.sync();
+	const second = await run(await commitOf("b"));
+	await there("op_there", "unmark-file", "a");
+	await second.sync();
+	await expectBoth(second, ["b"]);
+});
+
+test("late: C8 a group undone there before the push", async () => {
+	const { a, hosted, run, expectBoth } = await sharedReview();
+	const first = await run(a);
+	await first.act(markOf(first.file("a")));
+	const batchId = await first.act(markGroupOf(a));
+	await first.sync();
+	await actThere(hosted, "op_there", { kind: "undo-group", batchId });
+	const second = await run(await commitOf("b"));
+	await expectBoth(second, ["a"]);
+	const back = await run(a, { isSynced: false });
+	expect(await back.marked()).toEqual(["a"]);
+	await back.sync();
+	await expectBoth(back, ["a"]);
+});
+
+test("late: C8 the saved analysis was cleared before the next run", async () => {
+	const { a, store, run, actThere: there, expectBoth } = await sharedReview();
+	const first = await run(a);
+	await first.act(markOf(first.file("d")));
+	await first.act(markGroupOf(a));
+	await first.sync();
+	await there("op_there", "unmark-file", "a");
+	await store.snapshots.clear();
+	const second = await run(await commitOf("b"));
+	await expectBoth(second, ["b", "c", "d"]);
+});
+
+test("late: C8 a file with unsent work here stays as it is here", async () => {
+	const { a, run, markedThere, pendingIds, actThere: there } = await sharedReview();
+	const first = await run(a);
+	await first.act(markOf(first.file("a")));
+	await first.sync();
+	const unsent = await first.act(unmarkOf(first.file("a")));
+	await there("op_u", "unmark-file", "a");
+	await there("op_m", "mark-file", "a");
+	await there("op_b", "mark-file", "b");
+	const second = await run(await commitOf("b"));
+	expect(await pendingIds()).toEqual([unsent]);
+	expect([await second.marked(), await markedThere()]).toEqual([["b"], ["a", "b"]]);
+});
+
+test("late: C8 a file whose name is withheld reopens there, and only there", async () => {
+	const { run, hosted, markedThere } = await sharedReview();
+	// A name that looks like a credential never leaves the machine.
+	const secret = { path: `src/ghp_${"a1B2".repeat(9)}.ts` };
+	const first = await run(await commitOf("a", secret));
+	await first.act(markOf(first.file("a")));
+	await first.act(markOf(first.file("b")));
+	await first.sync();
+	expect((await hosted.shown()).manifest.files[0]?.newPath).not.toContain("ghp_");
+	const second = await run(await commitOf("b", secret));
+	expect([await second.marked(), await markedThere()]).toEqual([["a", "b"], ["b"]]);
+
+	// Unmarked there, it's still known here which file that was.
+	await second.act(unmarkOf(second.file("b")));
+	await second.sync();
+	await second.act(markOf(second.file("a")));
+	await second.sync();
+	const { manifest } = await hosted.shown();
+	const fileId = manifest.files[0]?.fileId ?? "";
+	await actThere(hosted, "op_there", { kind: "unmark-file", fileId });
+	const third = await run(await commitOf("c", secret));
+	expect([await third.marked(), await markedThere()]).toEqual([[], []]);
+});
+
+test("late: C8 a mark that was never sent before the push shows here only", async () => {
+	const { a, run, markedThere, pendingIds } = await sharedReview();
+	const first = await run(a);
+	const unsent = await first.act(markOf(first.file("a")));
+	const second = await run(await commitOf("b"));
+	expect([await second.marked(), await markedThere()]).toEqual([["a"], []]);
+	expect(await pendingIds()).toEqual([unsent]);
+});
+
+test("late: a mark made there on a return holds here after more work, over an older unmark here", async () => {
+	const { a, run, actThere: there, expectBoth } = await sharedReview();
+	const b = await commitOf("b");
+	await run(a);
+	const second = await run(b);
+	await second.act(markOf(second.file("a")));
+	await second.act(unmarkOf(second.file("a")));
+	await second.sync();
+	await run(a);
+	await there("op_there", "mark-file", "a");
+	await expectBoth(await run(b), ["a"]);
+});
+
+test("late: an unmark on a commit whose analysis is gone is found by its path, or left", async () => {
+	for (const [isGoneThere, marked] of [
+		[false, ["b"]],
+		[true, ["a", "b"]],
+	] as const) {
+		const { a, store, hosted, run, actThere: there } = await sharedReview();
+		const first = await run(a);
+		await first.act(markOf(first.file("a")));
+		await first.act(markOf(first.file("b")));
+		await first.sync();
+		const second = await run(await commitOf("b"));
+		// The commit before gets an unmark while this one is open, and its analysis is gone.
+		await run(a, { isSynced: false });
+		await there("op_there", "unmark-file", "a");
+		await run(await commitOf("b"), { isSynced: false });
+		await store.snapshots.clear();
+		hosted.requests.length = 0;
+		if (isGoneThere) {
+			hosted.before = ({ method, path }) =>
+				method === "GET" && path.endsWith(HOSTED_REVIEW) ? answer(404) : undefined;
+		}
+		await second.sync();
+		expect(await second.marked()).toEqual(marked);
+		expect(vi.getTimerCount()).toBe(0);
+	}
+});
+
+test("late: a read of the marks that fails is tried again, and undoes nothing that was sent", async () => {
+	const { a, hosted, run, pendingIds, actThere: there } = await sharedReview();
+	const first = await run(a);
+	await first.act(markOf(first.file("b")));
+	await first.sync();
+	await there("op_there", "mark-file", "a");
+	hosted.before = ({ method, path }) =>
+		method === "GET" && path.endsWith(HOSTED_REVIEW) ? answer(503) : undefined;
+	const second = await run(await commitOf("b"));
+	expect([await second.marked(), await pendingIds()]).toEqual([["b"], []]);
+	expect((await second.loop.state()).items).toMatchObject([{ state: "synced" }]);
+
+	hosted.before = () => undefined;
+	await vi.advanceTimersByTimeAsync(30 * SECOND);
+	await until(async () => expect(await second.marked()).toEqual(["a", "b"]));
+	expect(vi.getTimerCount()).toBe(0);
 });

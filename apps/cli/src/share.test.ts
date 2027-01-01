@@ -278,6 +278,7 @@ async function recordedReview(policy: string) {
 			say: (line) => void lines.push(line),
 			report: (error) => void lines.push(String(error)),
 		},
+		{ areMarksRuledOn: true },
 	);
 	const preview = await previewSync({ pinned, localPolicy: "full-analysis", review });
 	return { hosted, loop, lines, preview, directory: there.directory, review, store };

@@ -48,12 +48,13 @@ export interface MarkedContent {
 	patterns: Array<Pattern>;
 }
 
-/** What is left of a mark without the operations that events tell of, or nothing. */
+/** What a mark was before the first operation that an event tells of, or nothing. */
 function withoutEvents(mark: ReviewMark, told: ReadonlySet<string>): ReviewMark | undefined {
-	const history = mark.history.filter(({ operationId }) => !told.has(operationId));
-	if (history.length === mark.history.length) {
+	const first = mark.history.findIndex(({ operationId }) => told.has(operationId));
+	if (first === -1) {
 		return mark;
 	}
+	const history = mark.history.slice(0, first);
 	const marked = history.filter(({ kind }) => kind === "marked").at(-1);
 	if (marked === undefined) {
 		return undefined;
@@ -107,7 +108,7 @@ interface CarriedEntry {
 	entry: ReviewMarkEvent;
 }
 
-/** Puts back what one operation on another comparison left in marks here, as `carryMarks` wrote it. */
+/** Puts entries back in marks here, in their order, as `carryMarks` or the service wrote them. */
 function replayCarried(
 	carried: Array<CarriedEntry>,
 	scope: MarkScope,
@@ -115,22 +116,26 @@ function replayCarried(
 ): Promise<void> {
 	return store.transaction(scope, async (marks) => {
 		const existing = new Map((await marks.list()).map((mark) => [mark.fileId, mark]));
-		await marks.put(
-			carried.flatMap(({ mark, entry }) => {
-				const made = existing.get(mark.fileId);
-				if (entry.kind === "marked") {
-					return [markOf(mark, made?.history ?? [], entry)];
-				}
-				return made !== undefined && isActive(made) ? [withEvent(made, entry)] : [];
-			}),
-		);
+		const written = new Map<string, ReviewMark>();
+		for (const { mark, entry } of carried) {
+			const { fileId } = mark;
+			const made = written.get(fileId) ?? existing.get(fileId);
+			if (entry.kind === "marked") {
+				written.set(fileId, markOf(mark, made?.history ?? [], entry));
+			} else if (made !== undefined && isActive(made)) {
+				written.set(fileId, withEvent(made, entry));
+			}
+		}
+		await marks.put([...written.values()]);
 	});
 }
 
 /**
  * Makes one reviewer's marks on a comparison again from their events. What was carried to a mark
- * from another comparison counts at the place of its own event. What no event tells of, in a mark
- * from an old log, stays as it is, and so does a mark on a file that the comparison doesn't list.
+ * from another comparison counts at the place of its own event. What no event tells of counts right
+ * after the operation that it follows in the mark's history, as in a mark that the service gave, or
+ * before all the others, as in one from an old log. A mark on a file that the comparison doesn't list
+ * stays as it is.
  *
  * @param events The events in the order that counts, those of every comparison of the review. Those
  * of anyone else are left out.
@@ -149,17 +154,23 @@ export async function replayMarks(
 	const store = memoryMarkStore(
 		marks.flatMap((mark) => (files.has(mark.fileId) ? (withoutEvents(mark, told) ?? []) : [])),
 	);
+	/** The entries of each operation here, each with those after it that no event tells of. */
 	const carried = new Map<string, Array<CarriedEntry>>();
 	for (const mark of marks) {
+		let last: string | undefined;
 		for (const entry of files.has(mark.fileId) ? mark.history : []) {
-			const ofOperation = carried.get(entry.operationId) ?? [];
-			ofOperation.push({ mark, entry });
-			carried.set(entry.operationId, ofOperation);
+			last = told.has(entry.operationId) ? entry.operationId : last;
+			if (last !== undefined) {
+				const ofOperation = carried.get(last) ?? [];
+				ofOperation.push({ mark, entry });
+				carried.set(last, ofOperation);
+			}
 		}
 	}
 	for (const { action, actorId, operationId, at, comparisonId: madeOn } of own) {
+		const entries = carried.get(operationId) ?? [];
 		if (madeOn !== comparisonId) {
-			await replayCarried(carried.get(operationId) ?? [], scope, store);
+			await replayCarried(entries, scope, store);
 			continue;
 		}
 		const by = { reviewId, reviewerId, actorId, operationId, at };
@@ -184,6 +195,10 @@ export async function replayMarks(
 			case "undo-group":
 				await undoBatch({ ...by, comparisonId, batchId: action.batchId }, store);
 				break;
+		}
+		const untold = entries.filter(({ entry }) => entry.operationId !== operationId);
+		if (untold.length > 0) {
+			await replayCarried(untold, scope, store);
 		}
 	}
 	return [...marks.filter(({ fileId }) => !files.has(fileId)), ...store.marks(scope)];

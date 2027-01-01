@@ -120,6 +120,30 @@ function record(database: Database, action: PendingMarks, path: string): void {
 	}
 }
 
+/** Whether an operation is still to be sent. */
+export const isPending = (database: Database, { actorId, operationId }: Operation): boolean =>
+	database
+		.prepare("SELECT 1 FROM operations WHERE actor_id = ? AND operation_id = ?")
+		.get(actorId, operationId) !== undefined;
+
+/** The files of a review that an unsent action marked or unmarked, on any comparison. */
+export const pendingFileIds = (database: Database, reviewId: string): Set<string> =>
+	new Set(
+		database
+			.prepare(
+				// An entry that can't be read names no file, and `list` reports it.
+				`SELECT value ->> '$.fileId' AS file_id
+				FROM operations, json_each(CASE WHEN json_valid(marks) THEN marks ELSE '[]' END)
+				WHERE value ->> '$.reviewId' = ?
+				UNION
+				SELECT record ->> '$.action.fileId' AS file_id
+				FROM operations JOIN events USING (actor_id, operation_id)
+				WHERE review_id = ? AND json_valid(record) AND file_id IS NOT NULL`,
+			)
+			.all(reviewId, reviewId)
+			.map((row) => String(row.file_id)),
+	);
+
 /** Refuses to go on once a transaction has ended, when a write would land outside it. */
 export function transactionGuard(what: string) {
 	let ended = false;

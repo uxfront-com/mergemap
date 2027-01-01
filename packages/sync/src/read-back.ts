@@ -1,5 +1,7 @@
 import type { EventsAnswer } from "@mergemap/api";
-import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
+import type { Comparison, ReviewAction, ReviewEvent, SnapshotManifest } from "@mergemap/contracts";
+import { knownPathOf } from "@mergemap/review";
+import { comparisonIdOf, fileIdOf } from "@mergemap/snapshot";
 
 import { localGroupOf } from "./groups";
 import {
@@ -10,12 +12,12 @@ import {
 	sentSnapshotIdOf,
 } from "./project";
 import type { EventScope, SentIds, SnapshotContent } from "./project";
-import { readEvents } from "./service";
+import { readEarlier, readEvents } from "./service";
 import type { Pinned, SyncService } from "./service";
 import { projectReview } from "./sync";
 
 /** The reviewer's own ID in every store on this machine. */
-const LOCAL_ACTOR = "local";
+export const LOCAL_ACTOR = "local";
 
 /** A review as this machine holds it. */
 export interface LocalReview extends SnapshotContent {
@@ -117,4 +119,94 @@ export async function readBack({
 		};
 	});
 	return { events: await Promise.all(known), cursor };
+}
+
+/** A comparison that the review had on this machine. */
+export interface EarlierComparison extends Pick<Comparison, "base" | "head"> {
+	/** Its saved manifest, or nothing once that's gone. */
+	manifest(): Promise<SnapshotManifest | undefined>;
+}
+
+/**
+ * The reviewer's events that took a mark off on another comparison than the pinned one, with the IDs
+ * this machine knows that comparison and its file by. Its saved manifest says which file it was, and
+ * without that the service is asked, where a path says it. An event that neither can name is left
+ * out, and so is every other kind.
+ *
+ * @param events Some of those that `readBack` gave.
+ * @param knownIds The operations that are in the log here. Their events are given as they are, since
+ * the log has them with its own IDs.
+ * @throws SyncServiceError when the service can't be reached, or can't answer right now.
+ */
+export async function unmarksElsewhere({
+	service,
+	pinned,
+	review,
+	earlier,
+	events,
+	knownIds,
+}: {
+	service: SyncService;
+	pinned: Pinned;
+	review: LocalReview;
+	earlier: Array<EarlierComparison>;
+	events: Array<ReviewEvent>;
+	knownIds: ReadonlySet<string>;
+}): Promise<Array<ReviewEvent>> {
+	const { repositoryId } = review.manifest.comparison;
+	const namesOn = (comparisonId: string) => {
+		// Both sides make the ID alike, each with its own ID of the repository.
+		const here = earlier.find(
+			(had) => comparisonIdOf(pinned.comparison.repositoryId, had) === comparisonId,
+		);
+		let saved: Promise<Map<string, string> | undefined> | undefined;
+		const savedFiles = () =>
+			(saved ??= (async () => {
+				const manifest = await here?.manifest();
+				return manifest && fileIdsOf(manifest, { id: comparisonId }).local;
+			})());
+		let asked: ReturnType<typeof readEarlier> | undefined;
+		const there = () => (asked ??= readEarlier(service, pinned.reviewId, comparisonId));
+		return {
+			async comparisonId(): Promise<string | undefined> {
+				const revisions = here ?? (await there())?.comparison;
+				return revisions && comparisonIdOf(repositoryId, revisions);
+			},
+			async fileId(sentId: string): Promise<string | undefined> {
+				const known = (await savedFiles())?.get(sentId);
+				if (known !== undefined) {
+					return known;
+				}
+				const file = (await there())?.files.find(({ fileId }) => fileId === sentId);
+				const path = file && knownPathOf(file);
+				return path === undefined ? undefined : fileIdOf(path);
+			},
+		};
+	};
+	const names = new Map<string, ReturnType<typeof namesOn>>();
+	const unmarks: Array<ReviewEvent> = [];
+	for (const event of events) {
+		const { action, operationId } = event;
+		if (action.kind !== "unmark-file" && action.kind !== "undo-group") {
+			continue;
+		}
+		if (knownIds.has(operationId)) {
+			unmarks.push(event);
+			continue;
+		}
+		const on = names.get(event.comparisonId) ?? namesOn(event.comparisonId);
+		names.set(event.comparisonId, on);
+		const comparisonId = await on.comparisonId();
+		const fileId = action.kind === "unmark-file" ? await on.fileId(action.fileId) : undefined;
+		if (comparisonId === undefined) {
+			continue;
+		}
+		if (action.kind === "undo-group") {
+			// A batch goes by its operation, which is the same on both sides.
+			unmarks.push({ ...event, comparisonId });
+		} else if (fileId !== undefined) {
+			unmarks.push({ ...event, comparisonId, action: { kind: action.kind, fileId } });
+		}
+	}
+	return unmarks;
 }

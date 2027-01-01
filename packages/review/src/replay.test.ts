@@ -424,3 +424,22 @@ test("a carried mark on a file that isn't listed stays, once", async () => {
 		held,
 	);
 });
+
+test("late: C8 an entry that no event tells of keeps its place after the one before it", async () => {
+	// The service marked it again on another comparison, which the log here has no event of.
+	const held = [carried("a", ["marked", "op_1"], ["unmarked", "op_22"], ["marked", "op_there"])];
+	for (const on of [eventOf, elsewhere]) {
+		const events = [on("op_1", mark("1")), on("op_22", unmark())];
+		expect(await replayMarks(scope, events, held, content)).toEqual(held);
+
+		const later = [...events, eventOf("op_333", unmark())];
+		const [made] = await replayMarks(scope, later, held, content);
+		expect(made?.history.map(({ operationId }) => operationId)).toEqual([
+			"op_1",
+			"op_22",
+			"op_there",
+			"op_333",
+		]);
+		expect(made && isActive(made)).toBe(false);
+	}
+});
