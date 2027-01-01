@@ -176,4 +176,4 @@ jobs:
           pnpm --filter @mergemap/ui exec playwright install --only-shell chromium
 
       - name: Build the app and run the benchmark
-        run: pnpm run benchmark --project=ci -g "Plan with" --repeat-each=10
+        run: pnpm run benchmark --project=ci

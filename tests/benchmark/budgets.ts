@@ -29,5 +29,5 @@ export const heavyBudgets = {
 	anchors: 92_000,
 	diff: 1500,
 	tree: 82,
-	plan: 100,
+	plan: 70,
 };
