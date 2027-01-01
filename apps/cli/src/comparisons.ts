@@ -52,11 +52,10 @@ const unanalyzed: Array<AnalyzerMessage> = [
 	},
 ];
 
-/** The changes from the head of one comparison to that of another, which nothing analyzes. */
+/** The changes from one commit to another, which nothing analyzes. */
 async function changesSince(
 	repository: ComparisonSources["repository"],
-	{ head: base }: Comparison,
-	{ repositoryId, head }: Comparison,
+	{ repositoryId, base, head }: Pick<Comparison, "repositoryId" | "base" | "head">,
 ): Promise<OpenComparison> {
 	const revisions = { targetTip: base, base, head, method: "explicit" } as const;
 	const draft = await openDraft(repository, { repositoryId, revisions });
@@ -98,6 +97,16 @@ interface Earlier {
 	snapshotId: string;
 	known: KnownComparison;
 }
+
+/** A comparison the review had, the run's own included, and how to open it. */
+interface Had {
+	known: KnownComparison;
+	open(): Promise<OpenComparison>;
+}
+
+/** The head of a comparison. Only one from an old log needs its saved snapshot to say it. */
+const headOf = async ({ known, open }: Had): Promise<string> =>
+	known.head ?? (await open()).manifest.comparison.head;
 
 /** Whether a saved record can never be read by this version. Any other error is a failure. */
 const isUnreadable = (error: unknown): boolean =>
@@ -179,16 +188,16 @@ export function reviewComparisons(
 		});
 
 	/** @throws UnreadableComparisonError when Git doesn't have both heads any more. */
-	const since = (before: Comparison, after: Comparison) =>
-		makeOnce(`${before.head} ${after.head}`, async () => {
+	const changesBetween = (base: string, head: string) =>
+		makeOnce(`${base} ${head}`, async () => {
 			try {
-				return await changesSince(repository, before, after);
+				return await changesSince(repository, { repositoryId: own.repositoryId, base, head });
 			} catch (error) {
 				if (!isLost(error)) {
 					throw error;
 				}
 				report(error);
-				throw new UnreadableComparisonError(`${before.head} can't be compared.`, {
+				throw new UnreadableComparisonError(`${base} can't be compared with ${head}.`, {
 					cause: error,
 				});
 			}
@@ -198,31 +207,28 @@ export function reviewComparisons(
 	 * Opens what is asked for, or the run's own comparison. Nothing for a comparison the review never
 	 * had.
 	 *
+	 * The changes since a comparison need only the two heads, so they outlive the saved snapshots.
+	 *
 	 * @throws UnreadableComparisonError for one it had, and that can't be read any more.
 	 */
 	return async function open(asked: AskedComparison = {}): Promise<ShownComparison | undefined> {
-		const earlier = await listEarlier();
-		const find = async (id: string): Promise<OpenComparison | undefined> => {
-			const found = earlier.find(({ known }) => known.comparisonId === id);
-			return id === own.id ? latest : found && read(found);
-		};
-		const { comparisonId = own.id } = asked;
-		const [before, after] = [
-			asked.since === undefined ? undefined : await find(asked.since),
-			await find(comparisonId),
+		const { comparisonId = own.id, since } = asked;
+		const { id, base, head } = own;
+		const had: Array<Had> = [
+			...(await listEarlier()).map((one) => ({ known: one.known, open: () => read(one) })),
+			{ known: { kind: "readable", comparisonId: id, base, head }, open: async () => latest },
 		];
-		if (after === undefined || (asked.since !== undefined && before === undefined)) {
+		const find = (wanted: string) => had.find(({ known }) => known.comparisonId === wanted);
+		const after = find(comparisonId);
+		const before = since === undefined ? undefined : find(since);
+		if (after === undefined || (since !== undefined && before === undefined)) {
 			return undefined;
 		}
 		const shown =
 			before === undefined
-				? after
-				: await since(before.manifest.comparison, after.manifest.comparison);
-		const { id, base, head } = own;
-		const comparisons: Array<KnownComparison> = [
-			...earlier.map(({ known }) => known),
-			{ kind: "readable", comparisonId: id, base, head },
-		];
+				? await after.open()
+				: await changesBetween(await headOf(before), await headOf(after));
+		const comparisons = had.map(({ known }) => known);
 		const known = new Set(comparisons.map((comparison) => comparison.comparisonId));
 		return {
 			...shown,
@@ -233,7 +239,7 @@ export function reviewComparisons(
 					events.filter((event) => known.has(event.comparisonId)),
 					viewerId,
 				),
-				opened: { comparisonId, since: asked.since },
+				opened: { comparisonId, since },
 				...(shown !== latest && { inLatest: filesInLatest(shown.manifest, latest.manifest) }),
 			}),
 		};

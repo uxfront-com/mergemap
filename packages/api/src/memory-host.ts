@@ -182,12 +182,12 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 
 	type Held = NonNullable<ReturnType<typeof seenBy>>;
 
-	/** The comparisons the review had, each with its snapshot while it can be read. */
+	/** The comparisons the review had, each with its snapshot, and whether that was lost. */
 	const historyOf = ({ snapshots, history, lost }: Held) =>
 		history.map((snapshotId) => {
 			const manifest = readSnapshotManifest(snapshots.get(snapshotId));
 			const { id: comparisonId, base, head } = manifest.comparison;
-			return { comparisonId, base, head, manifest: lost.has(snapshotId) ? undefined : manifest };
+			return { comparisonId, base, head, manifest, isLost: lost.has(snapshotId) };
 		});
 
 	/** What is asked for. Nothing for a comparison that the review never had. */
@@ -207,24 +207,25 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 		if (head === undefined || (since !== undefined && before === undefined)) {
 			return undefined;
 		}
-		if (head.manifest === undefined || (before !== undefined && before.manifest === undefined)) {
+		// The changes since a comparison need only the two heads, which a real host has in Git.
+		if (before === undefined && head.isLost) {
 			throw new UnreadableComparisonError("The snapshot was lost.");
 		}
 		const manifest =
-			before?.manifest === undefined
-				? head.manifest
-				: await changesSince(before.manifest, head.manifest);
+			before === undefined ? head.manifest : await changesSince(before.manifest, head.manifest);
 		const isLatest = head === latest && before === undefined;
 		return {
 			manifest,
 			history: {
-				comparisons: had.map(({ manifest: readable, ...known }) => ({
-					kind: readable === undefined ? "unreadable" : "readable",
-					...known,
+				comparisons: had.map(({ comparisonId: id, base, head: commit, isLost }) => ({
+					kind: isLost ? "unreadable" : "readable",
+					comparisonId: id,
+					base,
+					head: commit,
 				})),
 				opened: { comparisonId: head.comparisonId, since },
 				...(!isLatest &&
-					latest?.manifest !== undefined && {
+					latest !== undefined && {
 						inLatest: filesInLatest(manifest, latest.manifest),
 					}),
 			},

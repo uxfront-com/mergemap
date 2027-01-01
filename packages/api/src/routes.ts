@@ -85,6 +85,7 @@ function checkOf(check: ProviderCheck): ProviderCheck {
 function historyOf(history: ComparisonHistory): ComparisonHistory {
 	const { comparisons, reviewedId, opened, inLatest } = history;
 	return {
+		// Both branches are the same, since the type only takes each kind by itself.
 		comparisons: comparisons.map(({ kind, comparisonId, base, head }) =>
 			kind === "readable" ? { kind, comparisonId, base, head } : { kind, comparisonId, base, head },
 		),

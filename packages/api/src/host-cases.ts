@@ -1243,7 +1243,6 @@ export function historyHostCases<V extends { id: string }>(
 		const line = `${firstLine}&comparison=cmp_1`;
 		for (const response of [
 			await caller.getReview(earlier),
-			await caller.getReview(since),
 			await caller.getPatch(files.changed, { line }),
 			await caller.getAnchor(files.changed, { line: "&comparison=cmp_1" }),
 			await caller.getLines(files.changed, { line }),
@@ -1306,6 +1305,20 @@ export function historyHostCases<V extends { id: string }>(
 		expect(await lines.json()).toEqual({ firstLine: 1, lines: ["export const limit = 1;\n"] });
 		const anchored = await caller.getAnchor(String(logo), { ...at, line: "&since=cmp_1" });
 		expect(anchored.status).toBe(200);
+	});
+
+	test("comparison: C2 the changes since a comparison outlive its saved snapshot", async () => {
+		const { caller, pushed, move, lose } = await opened();
+		await move(pushed);
+		const { manifest } = await caller.reviewAt(since);
+		await lose("snap_1");
+
+		const after = await caller.reviewAt(since);
+		expect(after.manifest).toEqual(manifest);
+		expect(after.history?.comparisons[0]).toMatchObject({ kind: "unreadable" });
+		const [, changed] = manifest.files.map(({ fileId }) => fileId);
+		const at = { snapshotId: manifest.snapshotId, line: "&since=cmp_1" };
+		expect((await caller.getPatch(String(changed), at)).status).toBe(200);
 	});
 
 	test("comparison: C2 a snapshot isn't read as another comparison than its own", async () => {

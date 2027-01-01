@@ -231,6 +231,27 @@ test("the changes since a comparison with the same head are none", async () => {
 	expect(shown?.history([], "local").inLatest).toEqual({});
 });
 
+test("C2 the changes since a comparison need only Git, once the saved snapshots are cleared", async () => {
+	const { base, first, second, third, store, run } = await pushedTwice();
+	const ids = [await run(base, first), await run(base, second)].map(({ id }) => id);
+	const asked = [{ since: ids[0] }, { comparisonId: ids[1], since: ids[0] }];
+	const kept = await run(base, third);
+	const listed = await Promise.all(asked.map(kept.open));
+	await store.snapshots.clear();
+
+	const { open } = await run(base, third);
+	const again = await Promise.all(asked.map(open));
+
+	expect(again.map((shown) => shown?.manifest)).toEqual(listed.map((shown) => shown?.manifest));
+	expect(again.map((shown) => shown?.manifest.files.length)).toEqual([2, 2]);
+	expect(again[0]?.history([], "local").comparisons).toMatchObject([
+		{ kind: "unreadable", head: first },
+		{ kind: "unreadable", head: second },
+		{ kind: "readable", head: third },
+	]);
+	await expect(open({ comparisonId: ids[0] })).rejects.toThrow(UnreadableComparisonError);
+});
+
 test("a comparison whose commits Git no longer has still opens, and nothing since it does", async () => {
 	const { made, base, first, second, reported, run } = await pushedTwice();
 	const before = await run(base, first);
@@ -291,6 +312,10 @@ test("a comparison saved by another major version is listed, and opening it name
 		{ kind: "readable", comparisonId: after.id },
 	]);
 	await expect(open({ comparisonId: before.id })).rejects.toBe(error);
+	expect((await open({ since: before.id }))?.manifest.comparison).toMatchObject({
+		base: first,
+		head: second,
+	});
 });
 
 test("a comparison from an older log says what its snapshot still knows, and is never left out", async () => {
@@ -313,7 +338,9 @@ test("a comparison from an older log says what its snapshot still knows, and is 
 		{ kind: "readable", comparisonId: before.id, base, head: first },
 		{ kind: "readable", comparisonId: after.id, base, head: second },
 	]);
-	await expect(open({ comparisonId: "cmp_half" })).rejects.toThrow(UnreadableComparisonError);
+	for (const asked of [{ comparisonId: "cmp_half" }, { since: "cmp_half" }]) {
+		await expect(open(asked)).rejects.toThrow(UnreadableComparisonError);
+	}
 });
 
 test("a comparison that an older log names twice is listed once, where it came last", async () => {

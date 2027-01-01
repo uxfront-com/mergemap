@@ -20,8 +20,9 @@ import type { FileLine } from "./address";
 
 /**
  * One review at one comparison, as a screen reads it: the whole pull request as it is or as it was
- * before, the changes since an earlier comparison, or one commit. The evidence, the behavior changes, the checks and the commits are always the whole
- * pull request's, and each anchor names the comparison it's on.
+ * before, the changes since an earlier comparison, or one commit. The evidence, the behavior
+ * changes, the checks and the commits are always the whole pull request's, and each anchor names
+ * the comparison it's on.
  */
 export interface Review {
 	id: string;

@@ -42,7 +42,10 @@ export interface AskedComparison {
 	since?: string;
 }
 
-/** One comparison a review had. What isn't known of an unreadable one is left out. */
+/**
+ * One comparison a review had. What isn't known of an unreadable one is left out. One with a `head`
+ * can still be asked for as `since`, which needs only that commit, and not what was saved.
+ */
 export type KnownComparison =
 	| { kind: "readable"; comparisonId: string; base: string; head: string }
 	| { kind: "unreadable"; comparisonId?: string; base?: string; head?: string };
