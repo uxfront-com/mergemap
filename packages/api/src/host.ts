@@ -83,6 +83,11 @@ export interface ReviewContent {
 	binding?: ReviewBinding;
 	/** Only on a service that compares a pull request's files with the provider's list. */
 	providerCheck?: ProviderCheck;
+	/**
+	 * The full commit the pull request is on, when that isn't the head of the review's latest
+	 * comparison. Unset when it is, and on a host that can't tell.
+	 */
+	newerHead?: string;
 	title?: string;
 	pullRequest?: PullRequest;
 	/** Every check that ran, or `null` when nobody could read them, which isn't that none ran. */
