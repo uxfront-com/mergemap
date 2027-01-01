@@ -5,6 +5,7 @@ import { computed, useTemplateRef } from "vue";
 
 import type { Scope } from "../review/address";
 import { behaviorAt } from "../review/behavior";
+import { noneWords } from "../review/comparisons";
 import { citedPlaces } from "../review/places";
 import type { CitedPlace } from "../review/places";
 import type { Review } from "../review/provider";
@@ -72,7 +73,9 @@ function placesOf({ id, anchors, evidenceIds }: BehaviorChange) {
 			</nav>
 		</header>
 		<div class="behavior">
-			<p v-if="documents.length === 0" class="diff-message">No description change</p>
+			<p v-if="documents.length === 0" class="diff-message">
+				{{ noneWords(review).behavior }}
+			</p>
 			<article v-for="{ kind, id, name, isNew, sections } in documents" :key="`${kind} ${id}`">
 				<h4 v-if="documents.length > 1 || isNew">
 					{{ kind === "file" ? (names.get(id) ?? name) : name }}

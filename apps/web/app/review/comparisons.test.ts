@@ -1,0 +1,184 @@
+import type { ComparisonHistory, KnownComparison, ProviderCheck } from "@mergemap/api";
+import { expect, test } from "vitest";
+
+import { canMarkGroups, comparisonWords, inLatest, noneWords } from "./comparisons";
+import type { Review } from "./provider";
+import { madeUpReview } from "./test-support";
+
+const commit = (digit: string): string => digit.repeat(40);
+/** The comparison `cmp_<n>`, whose head is the digit `n` over and over. */
+const had = (n: number, change: Partial<KnownComparison> = {}): KnownComparison =>
+	({
+		kind: "readable",
+		comparisonId: `cmp_${n}`,
+		base: commit("a"),
+		head: commit(String(n)),
+		...change,
+	}) as KnownComparison;
+const lost = { kind: "unreadable" } as const;
+/** An old log's comparison, of which only its place in the history is left. */
+const unknown = { ...lost, base: undefined, head: undefined };
+
+const at = (
+	comparisons: Array<KnownComparison>,
+	history: Partial<ComparisonHistory> = {},
+	change: Partial<Review> = {},
+): Review => ({
+	...madeUpReview(),
+	...change,
+	history: {
+		comparisons,
+		opened: { comparisonId: comparisons.at(-1)?.comparisonId ?? "" },
+		...history,
+	},
+});
+const linksOf = (review: Review) =>
+	comparisonWords(review)?.links.map(({ label, change }) => [label, change]);
+const notesOf = (review: Review) => comparisonWords(review)?.notes;
+
+const readOnly = "This comparison is read-only. Work goes on the latest one.";
+const first = "This is the review's first comparison.";
+const neverReviewed =
+	"You haven't reviewed an earlier comparison, so there's nothing to compare with.";
+const reviewedLatest = "Your review is on the latest commit.";
+const toPrevious = ["Previous comparison", { comparisonId: "cmp_1" }];
+const toLatest = ["Latest comparison", { comparisonId: "cmp_2" }];
+const toSince = ["Changes since your review", { comparisonId: "cmp_2", since: "cmp_1" }];
+
+test("a provider with no history has nothing to say", () => {
+	expect(comparisonWords(madeUpReview())).toBeUndefined();
+});
+
+test.each<[string, Review, Array<string>, Array<unknown>]>([
+	["no earlier comparison", at([had(1)]), [first], []],
+	["no earlier comparison, and a review on it", at([had(1)], { reviewedId: "cmp_1" }), [first], []],
+	["no earlier review by this user", at([had(1), had(2)]), [neverReviewed], [toPrevious]],
+	[
+		"an earlier comparison that can't be read",
+		at([had(1, lost), had(2)]),
+		["The earlier comparison 1111111 can't be read any more.", neverReviewed],
+		[],
+	],
+	[
+		"an earlier comparison of which no head is known",
+		at([had(1, unknown), had(2)], { reviewedId: "cmp_1" }),
+		["An earlier comparison can't be read any more."],
+		[],
+	],
+	[
+		"a reviewed comparison before the previous one, of which no head is known",
+		at([had(0, unknown), had(1), had(2)], { reviewedId: "cmp_0" }),
+		["The comparison you reviewed can't be read any more."],
+		[toPrevious],
+	],
+	[
+		"a review on the latest comparison",
+		at([had(1), had(2)], { reviewedId: "cmp_2" }),
+		[reviewedLatest],
+		[toPrevious],
+	],
+	[
+		"a review on the latest head, when only the base moved since",
+		at([had(1), had(2, { head: commit("1") })], { reviewedId: "cmp_1" }),
+		[reviewedLatest],
+		[toPrevious],
+	],
+])("C3 on the latest: %s", (_, review, notes, links) => {
+	expect(comparisonWords(review)?.title).toBe("Latest comparison");
+	expect(notesOf(review)).toEqual(notes);
+	expect(linksOf(review)).toEqual(links);
+});
+
+test("the changes since a review go by its head, also when the comparison can't be read", () => {
+	const review = at([had(1, lost), had(2)], { reviewedId: "cmp_1" });
+	expect(linksOf(review)).toEqual([toSince]);
+	expect(notesOf(review)).toEqual(["The earlier comparison 1111111 can't be read any more."]);
+});
+
+test("an earlier comparison leads to the one before it, to the changes and to the latest", () => {
+	const opened = { comparisonId: "cmp_1" };
+	const review = at([had(0), had(1), had(2)], { opened, reviewedId: "cmp_1" });
+	expect(comparisonWords(review)).toMatchObject({ title: "Earlier comparison", notes: [readOnly] });
+	expect(linksOf(review)).toEqual([
+		toLatest,
+		["Previous comparison", { comparisonId: "cmp_0" }],
+		toSince,
+	]);
+	expect(notesOf(at([had(1), had(2)], { opened }))).toEqual([readOnly, first]);
+	// The one before is named and never skipped, so the one before that gets no link.
+	const gone = at([had(0), had(1, lost), had(2), had(3)], { opened: { comparisonId: "cmp_2" } });
+	expect(notesOf(gone)).toContain("The earlier comparison 1111111 can't be read any more.");
+	expect(linksOf(gone)).toEqual([["Latest comparison", { comparisonId: "cmp_3" }]]);
+});
+
+test("the changes since a comparison say whose they are, and what is peculiar to them", () => {
+	const since = { opened: { comparisonId: "cmp_2", since: "cmp_1" }, reviewedId: "cmp_1" };
+	const { manifest } = madeUpReview();
+	const files = manifest.files.filter(({ ownerIds }) => ownerIds.length > 0);
+	const owned = { manifest: { ...manifest, files } };
+
+	const own = at([had(1), had(2)], since, owned);
+	expect(comparisonWords(own)).toMatchObject({
+		title: "Changes since your review",
+		notes: [readOnly],
+	});
+	expect(linksOf(own)).toEqual([toLatest, toPrevious]);
+	expect(comparisonWords(at([had(1), had(2)], { opened: since.opened }, owned))?.title).toBe(
+		"Changes since an earlier comparison",
+	);
+
+	expect(notesOf(at([had(1), had(2, { base: commit("b") })], since, owned))).toEqual([
+		readOnly,
+		"The target changed between these commits, so some edits may come from the target branch.",
+	]);
+	// A base that isn't known is no base that moved.
+	expect(notesOf(at([had(1, { ...lost, base: undefined }), had(2)], since, owned))).not.toContain(
+		"The target changed between these commits, so some edits may come from the target branch.",
+	);
+	expect(notesOf(at([had(1), had(2)], since))).toContain(
+		"Some owners aren't known here. Their files are under No owner.",
+	);
+	const none = { manifest: { ...manifest, files: [] } };
+	expect(notesOf(at([had(1), had(2)], since, none))).toContain("Both commits hold the same files.");
+});
+
+test("C5 a file leads to the same one in the latest comparison, or says why it can't", () => {
+	const review = at(
+		[had(1), had(2)],
+		{ opened: { comparisonId: "cmp_1" }, inLatest: { file_a: "file_other_id" } },
+		{ withheld: new Set(["file_free"]) },
+	);
+	expect(inLatest(review, "file_a")).toEqual({
+		change: { comparisonId: "cmp_2", fileId: "file_other_id" },
+	});
+	expect(inLatest(review, "file_shared")).toEqual({
+		note: "The latest comparison lists no file under this path.",
+	});
+	expect(inLatest(review, "file_free")).toEqual({
+		note: "This file can't be followed to the latest comparison, because its name is restricted.",
+	});
+});
+
+const totals = { files: 3, added: 1, removed: 1 };
+const incomplete: ProviderCheck = { kind: "incomplete", ...totals, missing: 1 };
+const earlier = { opened: { comparisonId: "cmp_1" } };
+const changes = { opened: { comparisonId: "cmp_2", since: "cmp_1" } };
+test.each<[string, boolean, Review]>([
+	["the latest", true, at([had(1), had(2)])],
+	["a provider with no history", true, madeUpReview()],
+	["a complete latest", true, at([had(1)], {}, { providerCheck: { kind: "complete", ...totals } })],
+	["an incomplete latest", false, at([had(1)], {}, { providerCheck: incomplete })],
+	["the previous one", false, at([had(1), had(2)], earlier)],
+	["the changes since a review", false, at([had(1), had(2)], changes)],
+])("C11 whether a group can be marked at once on %s: %s", (_, isAllowed, review) => {
+	expect(canMarkGroups(review, { marksGroups: true })).toBe(isAllowed);
+	expect(canMarkGroups(review, { marksGroups: false })).toBe(false);
+});
+
+test("the changes since a comparison never read as if nothing was found in them", () => {
+	expect(noneWords(at([had(1), had(2)], changes))).toEqual({
+		findings: "Findings belong to the latest comparison.",
+		behavior: "Descriptions are compared in the latest comparison, and not here.",
+	});
+	expect(noneWords(at([had(1), had(2)], earlier)).findings).toBe("No findings");
+});

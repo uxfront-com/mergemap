@@ -16,15 +16,18 @@ import {
 } from "vue";
 
 import type { FileLine, Selection } from "../review/address";
+import { canMarkGroups, isSinceOpen } from "../review/comparisons";
 import { previewGroup } from "../review/groups";
 import type { GroupPreview } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import { reviewNames } from "../review/map-text";
 import { contextOf, isFiltering, orderOf, upcoming } from "../review/navigator";
 import type { Filter } from "../review/navigator";
+import { isReadOnly } from "../review/opened";
 import type { CitedPlace } from "../review/places";
 import type { Review } from "../review/provider";
 import type { Selected } from "../review/selection";
+import { counted } from "../review/words";
 import { usePatchStore } from "../stores/patch";
 import { useReviewProvider } from "../stores/review";
 import { useSelectionStore } from "../stores/selection";
@@ -58,6 +61,7 @@ const decisionStanding = computed(() => sync.ofDecision(decided !== undefined));
 
 const { files } = review.manifest;
 const names = reviewNames(review);
+const readOnly = isReadOnly(review);
 const changedLines = Object.fromEntries(
 	files.flatMap(({ fileId, changedLines: lines }) =>
 		lines === undefined ? [] : [[fileId, lines.added + lines.removed]],
@@ -195,7 +199,7 @@ async function openNext(next: string): Promise<void> {
 }
 /** Its button goes away with the empty reader, so the focus goes to what took its place. */
 async function start(): Promise<void> {
-	const [first] = following();
+	const [first] = readOnly ? order.value : following();
 	if (first !== undefined) {
 		await openNext(first);
 		reader.value?.focus({ preventScroll: true });
@@ -274,7 +278,7 @@ const isDone = computed(() => reviewed.value === files.length);
 					:selected="selected"
 					:marks="work.marks"
 					:marked="work.marked"
-					:marks-groups="work.marksGroups"
+					:marks-groups="canMarkGroups(review, work)"
 					:names="names"
 					@select="open"
 					@group="show"
@@ -292,7 +296,11 @@ const isDone = computed(() => reviewed.value === files.length);
 			>
 				<div v-if="file === undefined" class="reader-empty">
 					<p>No file is open. Choose one from the navigator or the map.</p>
-					<UiButton v-if="!isDone" label="Open the first unreviewed file" @click="start" />
+					<UiButton
+						v-if="readOnly ? files.length > 0 : !isDone"
+						:label="readOnly ? 'Open the first file' : 'Open the first unreviewed file'"
+						@click="start"
+					/>
 				</div>
 				<template v-else>
 					<BehaviorDiff
@@ -342,7 +350,11 @@ const isDone = computed(() => reviewed.value === files.length);
 			>
 				<template #icon><PanelLeft :size="16" /></template>
 			</UiButton>
-			<p class="review-progress">
+			<!-- Nobody reviews the changes since a comparison, so there's no progress to tell. -->
+			<p v-if="isSinceOpen(review)" class="review-progress">
+				{{ counted(files.length, "changed file") }}
+			</p>
+			<p v-else class="review-progress">
 				<progress :value="reviewed" :max="files.length" aria-label="Reviewed files" />
 				<span>{{ reviewed }} of {{ files.length }}<span class="review-wide"> reviewed</span></span>
 			</p>
@@ -353,17 +365,19 @@ const isDone = computed(() => reviewed.value === files.length);
 				<p v-if="decided">{{ decided }}</p>
 				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
 			</div>
-			<UiButton
-				:label="decided ? 'Update decision' : 'Finish review'"
-				:variant="isDone ? 'primary' : 'secondary'"
-				@click="emit('finish')"
-			/>
-			<UiButton
-				label="Mark & next"
-				:variant="isDone ? 'secondary' : 'primary'"
-				:disabled="!isChanged"
-				@click="markAndGoOn"
-			/>
+			<template v-if="!readOnly">
+				<UiButton
+					:label="decided ? 'Update decision' : 'Finish review'"
+					:variant="isDone ? 'primary' : 'secondary'"
+					@click="emit('finish')"
+				/>
+				<UiButton
+					label="Mark & next"
+					:variant="isDone ? 'secondary' : 'primary'"
+					:disabled="!isChanged"
+					@click="markAndGoOn"
+				/>
+			</template>
 		</footer>
 		<GroupDialog
 			:preview="preview"

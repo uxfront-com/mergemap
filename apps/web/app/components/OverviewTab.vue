@@ -5,11 +5,13 @@ import { computed, nextTick, ref, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
 import type { Selection } from "../review/address";
+import { isSinceOpen } from "../review/comparisons";
 import { coverageLine, rootCoverages } from "../review/coverage";
 import { countsOf, filesIn, findingsOn } from "../review/impact";
 import type { Place } from "../review/impact";
 import { reviewNames } from "../review/map-text";
 import { contextOf, nextUnreviewed, orderOf } from "../review/navigator";
+import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import { checkWords } from "../review/provider-check";
 import type { Selected } from "../review/selection";
@@ -43,6 +45,8 @@ const decisionStanding = computed(() => sync.ofDecision(decided !== undefined));
 const { files } = review.manifest;
 const names = reviewNames(review);
 const isWhole = review.manifest === review.full;
+const readOnly = isReadOnly(review);
+const isSince = isSinceOpen(review);
 const changedLines = Object.fromEntries(
 	files.flatMap(({ fileId, changedLines: lines }) =>
 		lines === undefined ? [] : [[fileId, lines.added + lines.removed]],
@@ -55,7 +59,8 @@ const countTexts = [
 	counted(counts.systems, "system"),
 	`${counts.touched} of ${counted(counts.subsystems, "subsystem")} touched`,
 	counted(counts.files, "file"),
-	counted(counts.findings, "finding"),
+	// Nothing looked for findings in these changes, which isn't that they have none.
+	...(isSince ? [] : [counted(counts.findings, "finding")]),
 	`${counted(counts.unresolved, "file")} with unresolved coverage`,
 	...(filesCheck?.as === "count" ? [filesCheck.text] : []),
 ];
@@ -135,20 +140,24 @@ const nextFile = computed(() => {
 				</p>
 				<p v-else class="overview-opened">The author gave no description.</p>
 			</div>
-			<div class="overview-next">
+			<div v-if="!isSince" class="overview-next">
 				<p class="review-progress">
 					<progress :value="reviewed" :max="files.length" aria-label="Reviewed files" />
 					<span>{{ reviewed }} of {{ counted(files.length, "file") }} reviewed</span>
 				</p>
 				<p v-if="decided" class="overview-opened">{{ decided }}</p>
 				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
-				<RouterLink v-if="nextFile" class="action-link" :to="nextFile">Review next file</RouterLink>
-				<UiButton
-					v-else-if="isWhole"
-					:label="decided ? 'Update decision' : 'Finish review'"
-					variant="primary"
-					@click="emit('finish')"
-				/>
+				<template v-if="!readOnly">
+					<RouterLink v-if="nextFile" class="action-link" :to="nextFile"
+						>Review next file</RouterLink
+					>
+					<UiButton
+						v-else-if="isWhole"
+						:label="decided ? 'Update decision' : 'Finish review'"
+						variant="primary"
+						@click="emit('finish')"
+					/>
+				</template>
 			</div>
 		</header>
 		<ul class="overview-counts">

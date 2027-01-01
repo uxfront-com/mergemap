@@ -11,6 +11,7 @@ import type { FileLine } from "../review/address";
 import { codeHunks, patchMessage } from "../review/code-lines";
 import type { CodeLine } from "../review/code-lines";
 import { unanalyzed } from "../review/coverage";
+import { isReadOnly } from "../review/opened";
 import { linesAt, placeNotes } from "../review/placement";
 import { citedPlaces, linesOn, lineText } from "../review/places";
 import type { CitedPlace } from "../review/places";
@@ -81,6 +82,8 @@ const emit = defineEmits<{
 }>();
 
 const sync = useSyncStore();
+/** Nothing can be written here, so the lines themselves take the keys that their buttons have. */
+const readOnly = computed(() => isReadOnly(review));
 const markStanding = computed(() => sync.ofMark(file.fileId, isMarked));
 
 const change = computed(() => review.manifest.files.find(({ fileId }) => fileId === file.fileId));
@@ -476,7 +479,8 @@ function step(event: KeyboardEvent, index: number): void {
 	const next = rowAfterKey(event, index, lines.value.length);
 	if (next !== undefined) {
 		event.preventDefault();
-		void rows.reach(next, " .code-comment", (button) => button.focus());
+		const part = readOnly.value ? "[data-line]" : " .code-comment";
+		void rows.reach(next, part, (target) => target.focus());
 	}
 }
 /** The line that a search went to last, while it has the text that is searched for. */
@@ -587,24 +591,32 @@ defineExpose({
 			</p>
 			<div v-if="change" class="diff-tools">
 				<SyncStatus v-if="markStanding" :standing="markStanding" />
-				<UiButton
-					:data-comment-on="wholeFile"
-					:label="commentLabel(wholeFile, 'this file')"
-					:title="commentLabel(wholeFile, 'this file')"
-					variant="quiet"
-					icon-only
-					:aria-expanded="editing === wholeFile"
-					@click="edit(wholeFile)"
-				>
-					<template #icon>
-						<MessageSquareText v-if="written.has(wholeFile)" class="has-draft" :size="16" />
-						<MessageSquarePlus v-else :size="16" />
-					</template>
-				</UiButton>
-				<!-- The box says whether it's on, since the word alone reads as done. -->
-				<UiButton label="Reviewed" :pressed="isMarked" @click="emit('toggle')">
-					<template #icon><component :is="isMarked ? SquareCheck : Square" :size="16" /></template>
-				</UiButton>
+				<template v-if="!readOnly">
+					<UiButton
+						:data-comment-on="wholeFile"
+						:label="commentLabel(wholeFile, 'this file')"
+						:title="commentLabel(wholeFile, 'this file')"
+						variant="quiet"
+						icon-only
+						:aria-expanded="editing === wholeFile"
+						@click="edit(wholeFile)"
+					>
+						<template #icon>
+							<MessageSquareText v-if="written.has(wholeFile)" class="has-draft" :size="16" />
+							<MessageSquarePlus v-else :size="16" />
+						</template>
+					</UiButton>
+					<!-- The box says whether it's on, since the word alone reads as done. -->
+					<UiButton label="Reviewed" :pressed="isMarked" @click="emit('toggle')">
+						<template #icon
+							><component :is="isMarked ? SquareCheck : Square" :size="16"
+						/></template>
+					</UiButton>
+				</template>
+				<p v-else-if="isMarked" class="diff-reviewed">
+					<SquareCheck :size="16" aria-hidden="true" />
+					Reviewed
+				</p>
 			</div>
 			<div v-if="isLong" class="diff-long">
 				<FindInDiff
@@ -684,6 +696,7 @@ defineExpose({
 						:where="item.where"
 						:message="why"
 						:is-removed="isRemoved(item.comment)"
+						:is-read-only="readOnly"
 						:standing="sync.ofComment(item.comment.id)"
 						@remove="remove(item.comment)"
 						@restore="emit('restore', item.comment)"
@@ -719,7 +732,9 @@ defineExpose({
 				<caption class="visually-hidden">
 					Changed lines of
 					{{ file.path
-					}}. In the first column, the arrow keys go from line to line.
+					}}.
+					{{ readOnly ? "The" : "In the first column, the" }}
+					arrow keys go from line to line.
 				</caption>
 				<thead class="visually-hidden">
 					<tr aria-rowindex="1">
@@ -758,10 +773,19 @@ defineExpose({
 								:aria-rowindex="rowNumbers[index]"
 								:data-cited="isCited(line) ? '' : undefined"
 								:aria-current="isCited(line) ? 'true' : undefined"
-								tabindex="-1"
+								:tabindex="readOnly && index === activeIndex ? 0 : -1"
+								v-on="
+									readOnly
+										? {
+												focus: () => (active = lineName(line.at)),
+												keydown: (event: KeyboardEvent) => step(event, index),
+											}
+										: {}
+								"
 							>
 								<td>
 									<button
+										v-if="!readOnly"
 										type="button"
 										class="code-comment"
 										:data-comment-on="lineName(line.at)"
@@ -809,6 +833,7 @@ defineExpose({
 										:comment="note.comment"
 										:where="note.where"
 										:is-removed="isRemoved(note.comment)"
+										:is-read-only="readOnly"
 										:standing="sync.ofComment(note.comment.id)"
 										@remove="remove(note.comment)"
 										@restore="emit('restore', note.comment)"
@@ -893,6 +918,13 @@ defineExpose({
 	.diff-head:has(> .diff-long) {
 		position: static;
 	}
+}
+
+.diff-reviewed {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--ui--spacing--xs);
+	color: var(--ui--base--muted);
 }
 
 .diff-moves {

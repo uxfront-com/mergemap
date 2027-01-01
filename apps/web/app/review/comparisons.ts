@@ -1,0 +1,155 @@
+import type { KnownComparison } from "@mergemap/api";
+
+import type { Selection } from "./address";
+import { isReadOnly, openedIn } from "./opened";
+import type { Review } from "./provider";
+import { shortRevision } from "./words";
+
+/** What the page says of a review's comparisons, and which ones it leads to. */
+export interface ComparisonWords {
+	title: string;
+	/** The ones that can be opened from here. */
+	links: Array<{ label: string; to: "latest" | "previous" | "since"; change: Partial<Selection> }>;
+	/** What the reader has to know of the open one, and why another one has no link. */
+	notes: Array<string>;
+}
+
+const readOnlyNote = "This comparison is read-only. Work goes on the latest one.";
+const firstNote = "This is the review's first comparison.";
+const neverReviewedNote =
+	"You haven't reviewed an earlier comparison, so there's nothing to compare with.";
+const reviewedLatestNote = "Your review is on the latest commit.";
+const lostReviewNote = "The comparison you reviewed can't be read any more.";
+const movedBaseNote =
+	"The target changed between these commits, so some edits may come from the target branch.";
+const sameFilesNote = "Both commits hold the same files.";
+const missingOwnersNote = "Some owners aren't known here. Their files are under No owner.";
+
+const lostNote = ({ head }: KnownComparison): string =>
+	head === undefined
+		? "An earlier comparison can't be read any more."
+		: `The earlier comparison ${shortRevision(head)} can't be read any more.`;
+
+/** What is peculiar to the changes since a comparison. */
+function sinceNotes(
+	{ manifest }: Review,
+	before: KnownComparison | undefined,
+	after: KnownComparison | undefined,
+): Array<string> {
+	const isBaseKnown = before?.base !== undefined && after?.base !== undefined;
+	return [
+		...(isBaseKnown && before.base !== after.base ? [movedBaseNote] : []),
+		...(manifest.files.length === 0 ? [sameFilesNote] : []),
+		...(manifest.files.some(({ ownerIds }) => ownerIds.length === 0) ? [missingOwnersNote] : []),
+	];
+}
+
+/** Names the open comparison, and the way to the others. Nothing for a provider with no history. */
+export function comparisonWords(review: Review): ComparisonWords | undefined {
+	const { history } = review;
+	const latest = history?.comparisons.at(-1);
+	if (history === undefined || latest?.comparisonId === undefined) {
+		return undefined;
+	}
+	const { comparisons, reviewedId } = history;
+	const opened = openedIn(review);
+	const find = (id: string | undefined) =>
+		id === undefined ? undefined : comparisons.find(({ comparisonId }) => comparisonId === id);
+	const open = find(opened.comparisonId);
+	const previous = open && comparisons[comparisons.indexOf(open) - 1];
+	const reviewed = find(reviewedId);
+	const isSince = opened.since !== undefined;
+	const isLatest = !isReadOnly(review);
+
+	const links: ComparisonWords["links"] = [];
+	const notes: Array<string> = [];
+	if (!isLatest) {
+		links.push({
+			label: "Latest comparison",
+			to: "latest",
+			change: { comparisonId: latest.comparisonId },
+		});
+		notes.push(readOnlyNote);
+	}
+	if (isSince) {
+		notes.push(...sinceNotes(review, find(opened.since), open));
+	}
+
+	if (previous?.kind === "readable") {
+		links.push({
+			label: "Previous comparison",
+			to: "previous",
+			change: { comparisonId: previous.comparisonId },
+		});
+	} else {
+		notes.push(previous === undefined ? firstNote : lostNote(previous));
+	}
+
+	// The two heads are all it needs, so an unreadable comparison still serves when its own is known.
+	const isOnLatestHead =
+		reviewed !== undefined && (reviewed === latest || reviewed.head === latest.head);
+	if (reviewed?.head !== undefined && !isOnLatestHead) {
+		if (opened.since !== reviewedId) {
+			links.push({
+				label: "Changes since your review",
+				to: "since",
+				change: { comparisonId: latest.comparisonId, since: reviewedId },
+			});
+		}
+	} else if (isLatest && previous !== undefined) {
+		if (isOnLatestHead) {
+			notes.push(reviewedLatestNote);
+		} else if (reviewed === undefined) {
+			notes.push(neverReviewedNote);
+		} else if (reviewed !== previous) {
+			notes.push(lostReviewNote);
+		}
+	}
+
+	const sinceTitle =
+		opened.since === reviewedId
+			? "Changes since your review"
+			: "Changes since an earlier comparison";
+	return {
+		title: isSince ? sinceTitle : isLatest ? "Latest comparison" : "Earlier comparison",
+		links,
+		notes,
+	};
+}
+
+/** Where a file of a read-only comparison is in the latest one, or why it can't be followed there. */
+export function inLatest(
+	{ history, withheld }: Review,
+	fileId: string,
+): { change: Partial<Selection> } | { note: string } {
+	const same = history?.inLatest?.[fileId];
+	if (same !== undefined) {
+		return { change: { comparisonId: history?.comparisons.at(-1)?.comparisonId, fileId: same } };
+	}
+	return {
+		note: withheld?.has(fileId)
+			? "This file can't be followed to the latest comparison, because its name is restricted."
+			: "The latest comparison lists no file under this path.",
+	};
+}
+
+/** Whether the files of a group can be marked at once: on the latest comparison, with every file. */
+export const canMarkGroups = (
+	review: Pick<Review, "history" | "manifest" | "providerCheck">,
+	{ marksGroups }: { marksGroups: boolean },
+): boolean => marksGroups && !isReadOnly(review) && review.providerCheck?.kind !== "incomplete";
+
+/** Whether only the changes since a comparison are open, which nothing ever analyzed or checked. */
+export const isSinceOpen = (review: Pick<Review, "history" | "manifest">): boolean =>
+	openedIn(review).since !== undefined;
+
+/** What to say where a place has no finding or no description change. */
+export const noneWords = (
+	review: Pick<Review, "history" | "manifest">,
+): { findings: string; behavior: string } =>
+	isSinceOpen(review)
+		? {
+				findings: "Findings belong to the latest comparison.",
+				behavior: "Descriptions are compared in the latest comparison, and not here.",
+			}
+		: { findings: "No findings", behavior: "No description change" };
