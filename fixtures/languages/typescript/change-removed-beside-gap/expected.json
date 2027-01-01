@@ -1,0 +1,49 @@
+{
+	"about": "An import is gone from a file with a gap that was there before, so the dependency is removed all the same.",
+	"files": {
+		"a.ts": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "@/x",
+					"line": 1,
+					"text": "import \"@/x\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		},
+		"b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference."
+		}
+	},
+	"change": [
+		{
+			"from": "a.ts",
+			"kind": "imports",
+			"to": "b.ts",
+			"status": "resolved",
+			"sides": ["old"]
+		},
+		{
+			"from": "a.ts",
+			"kind": "imports",
+			"reference": "@/x",
+			"status": "unresolved",
+			"sides": ["old", "new"]
+		}
+	]
+}

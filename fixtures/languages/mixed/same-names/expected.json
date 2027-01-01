@@ -1,0 +1,57 @@
+{
+	"about": "Two files share a folder and a base name, and an import in each language leads to the file of its own.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"jobs.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"main.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "./jobs",
+					"line": 1,
+					"text": "import \"./jobs\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "jobs.ts"
+						}
+					]
+				}
+			]
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "jobs",
+					"line": 1,
+					"text": "jobs",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "jobs.py"
+						}
+					]
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}
