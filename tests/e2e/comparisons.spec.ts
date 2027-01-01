@@ -487,6 +487,12 @@ test("comparisons: C5 Back from an open decision to an earlier comparison leaves
 	await page.goBack();
 	await expectOpen(page, "Earlier comparison", base, first);
 	await expect(page.getByRole("dialog")).toHaveCount(0);
+
+	// Nor does the dialog come back by itself where a decision can be made.
+	await link(page, toLatest).click();
+	await expectOpen(page, "Latest comparison", base, second);
+	await expect(button(page, "Mark & next")).toBeVisible();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
 test("comparisons: C5 a comparison whose files are all marked still opens its first file", async ({
@@ -714,6 +720,13 @@ test("comparisons: C8 a read-only diff is one stop for Tab, and the arrow keys g
 	await page.goto(`${changes}?comparison=cmp_1&view=tree&file=${files.changed}`);
 	const rows = code(page).locator("tr[data-line]");
 	await expect(rows).toHaveCount(5);
+	// It has no column for comments, which a screen reader would name on every line.
+	await expect(code(page).getByRole("columnheader")).toHaveText([
+		"Old line",
+		"New line",
+		"Change",
+		"Code",
+	]);
 	await expect(code(page).locator('tr[tabindex="0"]')).toHaveCount(1);
 	await tabTo(page, code(page).locator('tr[tabindex="0"]'));
 	await page.keyboard.press("Home");

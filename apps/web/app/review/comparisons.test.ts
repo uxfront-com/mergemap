@@ -178,10 +178,21 @@ test.each<[string, boolean, Review]>([
 	expect(canMarkGroups(review, { marksGroups: false })).toBe(false);
 });
 
-test("the changes since a comparison never read as if nothing was found in them", () => {
+test("C3 nothing reads as if it was looked for and not found, where that isn't known", () => {
+	const unknownGroups =
+		"Repeated changes aren't known in this comparison. Look for them in the latest one.";
 	expect(noneWords(at([had(1), had(2)], changes))).toEqual({
 		findings: "Findings belong to the latest comparison.",
 		behavior: "Descriptions are compared in the latest comparison, and not here.",
+		patterns: unknownGroups,
 	});
-	expect(noneWords(at([had(1), had(2)], earlier)).findings).toBe("No findings");
+	// An earlier one has its own findings and descriptions, and a host may not keep its groups.
+	expect(noneWords(at([had(1), had(2)], earlier))).toEqual({
+		findings: "No findings",
+		behavior: "No description change",
+		patterns: unknownGroups,
+	});
+	expect(noneWords(at([had(1), had(2)])).patterns).toBe(
+		"No change repeats across files in this review.",
+	);
 });

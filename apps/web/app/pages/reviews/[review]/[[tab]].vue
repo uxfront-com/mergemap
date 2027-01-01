@@ -91,6 +91,11 @@ const decided = computed(() => {
 	const { decision } = work.notes;
 	return decision && `${decisionWords[decision.kind]} at ${shortRevision(decision.head)}`;
 });
+// Back can leave an open dialog for a comparison that takes no decision.
+watch(
+	() => review.value !== undefined && isReadOnly(review.value),
+	() => (isDeciding.value = false),
+);
 const unreviewed = computed(
 	() => review.value?.manifest.files.filter(({ fileId }) => !work.marked.has(fileId)).length ?? 0,
 );
@@ -373,7 +378,6 @@ watch(
 				</template>
 			</main>
 			<DecisionDialog
-				v-if="!isReadOnly(review)"
 				:open="isDeciding"
 				:decision="work.notes.decision"
 				:findings="findings.open"

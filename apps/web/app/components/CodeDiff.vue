@@ -738,7 +738,8 @@ defineExpose({
 				</caption>
 				<thead class="visually-hidden">
 					<tr aria-rowindex="1">
-						<th scope="col">Comment</th>
+						<th v-if="!readOnly" scope="col">Comment</th>
+						<td v-else />
 						<th scope="col">Old line</th>
 						<th scope="col">New line</th>
 						<th scope="col">Change</th>

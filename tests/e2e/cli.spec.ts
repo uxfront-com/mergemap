@@ -496,6 +496,44 @@ test("a repeated edit is a group that says what it is, and offers no button yet"
 	await expect(page.getByRole("button", { name: /^(Review as a group|Undo)/ })).toHaveCount(0);
 });
 
+/** Three files with the same line, so an edit of it is a group. */
+const threeFiles = (clock: string): Files =>
+	Object.fromEntries(["a", "b", "c"].map((name) => [`src/${name}.ts`, `use(${clock});\n`]));
+
+test("comparisons: C3 a group of the latest comparison isn't denied once it's the earlier one", async ({
+	page,
+}) => {
+	const repository = checkout(threeFiles("oldClock"), () => threeFiles("newClock"));
+	const command = start(repository);
+	await open(page, await command.link());
+	const navigator = page.getByRole("navigation", { name: "Review navigator" });
+	const showPatterns = () => button(page, "Patterns").click();
+	await showPatterns();
+	await expect(navigator.locator("[data-pattern]")).toHaveCount(1);
+	await button(page, "Finish review").click();
+	await page.getByRole("dialog").getByRole("textbox").fill("Good so far.");
+	await button(page, "Save decision").click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await command.ended("SIGINT");
+
+	commit(repository, threeFiles("lastClock"));
+	repository.git("push", "--quiet", "origin", "feature");
+	await open(page, await start(repository).link());
+	const strip = page.getByRole("region", { name: "Open comparison" });
+	for (const name of ["Previous comparison", "Changes since your review"]) {
+		await strip.getByRole("link", { name, exact: true }).click();
+		await expect(strip).toContainText("This comparison is read-only.");
+		await showPatterns();
+		await expect(navigator).toContainText(
+			"Repeated changes aren't known in this comparison. Look for them in the latest one.",
+		);
+		await expect(navigator).not.toContainText("No change repeats");
+	}
+	await strip.getByRole("link", { name: "Latest comparison", exact: true }).click();
+	await showPatterns();
+	await expect(navigator.locator("[data-pattern]")).toHaveCount(1);
+});
+
 test("C15: the six tabs break no rule of the policy, which runs no script but the app's", async ({
 	page,
 }) => {
