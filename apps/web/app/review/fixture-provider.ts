@@ -9,7 +9,8 @@ import { browserStore } from "./browser-store";
 import type { Lock } from "./browser-store";
 import { browserWork } from "./browser-work";
 import { NotFoundError, NoTextError } from "./provider";
-import type { ReviewProvider } from "./provider";
+import type { Review, ReviewProvider } from "./provider";
+import { withRoutes } from "./routes";
 
 /** Who reviews a fixture that records no mark. */
 const localReviewer = "local";
@@ -72,7 +73,7 @@ export function fixtureReviews(
 			if (manifest === undefined) {
 				throw new NotFoundError(missing("comparison", id));
 			}
-			return {
+			const atComparison: Review = {
 				id: name,
 				scope: { ...scopeOf(name, fixture), comparisonId: id },
 				manifest,
@@ -84,9 +85,16 @@ export function fixtureReviews(
 				evidence: review.evidence,
 				behaviorChanges: review.behaviorChanges,
 				patterns: review.patterns,
-				// A path names no comparison of its own, and its stops are on the whole pull request.
-				paths: manifest === full ? review.paths : [],
+				paths: [],
 			};
+			// A path names no comparison of its own, and its stops are on the whole pull request.
+			return manifest === full
+				? withRoutes({
+						...atComparison,
+						paths: review.paths,
+						teaching: new Set(review.paths.map((path) => path.id)),
+					})
+				: atComparison;
 		},
 		async patch(review, fileId) {
 			const [, fixture] = await fixtureOf(review.id);

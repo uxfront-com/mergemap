@@ -193,13 +193,19 @@ const filesOfPattern = ({ matches, exceptions }: Pattern): Array<string> =>
 /**
  * Every changed file once, in the order a view lists them. What Plan or Patterns doesn't list
  * comes after, in Tree's order, so going from file to file reaches them all.
+ *
+ * @param pathId The chosen path, whose files Plan puts first.
  */
 export function orderOf(
 	view: View,
 	review: BehaviorSource & { paths: Array<ReviewPath>; patterns: Array<Pattern> },
+	pathId?: string,
 ): Array<string> {
 	const listed = {
-		plan: () => review.paths.flatMap(filesOfPath),
+		plan: () => [
+			...review.paths.filter(({ id }) => id === pathId).flatMap(filesOfPath),
+			...review.paths.flatMap(filesOfPath),
+		],
 		patterns: () => review.patterns.flatMap(filesOfPattern),
 		tree: () => [],
 	}[view]();

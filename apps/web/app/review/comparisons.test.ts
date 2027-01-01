@@ -184,12 +184,14 @@ test("C3 nothing reads as if it was looked for and not found, where that isn't k
 	expect(noneWords(at([had(1), had(2)], changes))).toEqual({
 		findings: "Findings belong to the latest comparison.",
 		behavior: "Descriptions are compared in the latest comparison, and not here.",
+		routes: "These changes weren't analyzed, so they have no route.",
 		patterns: unknownGroups,
 	});
 	// An earlier one has its own findings and descriptions, and a host may not keep its groups.
 	expect(noneWords(at([had(1), had(2)], earlier))).toEqual({
 		findings: "No findings",
 		behavior: "No description change",
+		routes: "This review has no route.",
 		patterns: unknownGroups,
 	});
 	expect(noneWords(at([had(1), had(2)])).patterns).toBe(

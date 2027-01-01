@@ -3,7 +3,13 @@ import { readFileSync } from "node:fs";
 import { expect, test as base } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
-import type { Anchor, FilePatch, PatchLine, SnapshotManifest } from "../../packages/contracts/src";
+import type {
+	Anchor,
+	FilePatch,
+	PatchLine,
+	ReviewPath,
+	SnapshotManifest,
+} from "../../packages/contracts/src";
 import { contextDigest, resolveAnchor } from "../../packages/review/src";
 import type { TerrainLayout } from "../../packages/terrain/src";
 import { reviewOf } from "../../packages/terrain/src/test-support";
@@ -280,6 +286,73 @@ test("heavy: Tree with 3,250 files", async ({ page }) => {
 	const last = page.getByRole("treeitem").last();
 	await expect(last).toHaveAttribute("aria-setsize", /./);
 	report("Tree with 3,250 files", time, heavyBudgets.tree, { unit: " ms" });
+});
+
+/** The routes of a large review: as many as one with 170 entry points has, each this long. */
+const ROUTES = 170;
+const ROUTE_STEPS = 92;
+/** Gives the open review these routes, in place of its own. */
+const showRoutes = (page: Page): Promise<void> =>
+	page.evaluate(
+		([count, length]) => {
+			const store: unknown = window
+				.useNuxtApp()
+				.vueApp.config.globalProperties.$pinia._s.get("review");
+			const reviews = store as {
+				state: { review: { manifest: SnapshotManifest; paths: Array<ReviewPath> } };
+			};
+			const { state } = reviews;
+			const { comparison, files } = state.review.manifest;
+			const paths = Array.from({ length: count }, (_, route): ReviewPath => ({
+				id: `route_${route}`,
+				question: `What does the change to src/entry-${route}.ts lead to?`,
+				origin: "deterministic",
+				edgeIds: [],
+				stops: Array.from({ length }, (__, step) => {
+					const { fileId = "", newBlob } = files[(route + step) % files.length] ?? {};
+					return {
+						fileId,
+						anchor: {
+							comparisonId: comparison.id,
+							fileId,
+							blob: newBlob ?? "0".repeat(40),
+							state: "current",
+							target: { kind: "file" },
+						},
+						reason: `src/entry-${route}.ts imports this file.`,
+					};
+				}),
+			}));
+			reviews.state = { ...state, review: { ...state.review, paths } };
+		},
+		[ROUTES, ROUTE_STEPS] as const,
+	);
+/** Opens Plan, and gives how long that took, in ms. */
+const openPlan = (page: Page): Promise<number> =>
+	page.getByRole("button", { name: "Plan", exact: true }).evaluate(async (button) => {
+		const start = performance.now();
+		button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		do {
+			for (let frame = 0; frame < 2; frame += 1) {
+				await new Promise((resolve) => {
+					requestAnimationFrame(resolve);
+				});
+			}
+		} while (document.querySelector("[data-route]") === null);
+		return performance.now() - start;
+	});
+
+test(`heavy: Plan with ${ROUTES} routes`, async ({ page }) => {
+	await open(page);
+	await openTree(page);
+	await showRoutes(page);
+	await expect(page.getByText("Drawing the map…")).toHaveCount(0, { timeout: 0 });
+	const time = await openPlan(page);
+	const plan = page.getByRole("navigation", { name: "Review navigator" });
+	await expect(plan.locator("[data-route]")).toHaveCount(ROUTES);
+	await expect(plan).toContainText(`${ROUTES} routes`);
+	await expect(plan.locator("[data-file]")).toHaveCount(ROUTE_STEPS);
+	report(`Plan with ${ROUTES} routes`, time, heavyBudgets.plan, { unit: " ms" });
 });
 
 /** How many steps take a list from its top to its bottom. */

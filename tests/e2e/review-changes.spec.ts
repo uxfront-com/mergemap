@@ -611,13 +611,6 @@ test("C10: Plan, Patterns and Tree keep the open file, and Plan says why each st
 	}
 });
 
-test("a review with no path says so, and leads to Tree", async ({ page }) => {
-	await open(page, "/reviews/scale%2Fanchors/review-changes");
-	await expect(navigator(page)).toContainText("This review has no path.");
-	await navigator(page).getByRole("button", { name: "Open Tree" }).click();
-	await expect(navigator(page).getByRole("tree")).toBeVisible();
-});
-
 for (const { width, height } of [
 	{ width: 1440, height: 900 },
 	{ width: 1280, height: 720 },

@@ -4,6 +4,7 @@ import type {
 	LineForm,
 	Pattern,
 	PatternTransformation,
+	ReviewPath,
 } from "@mergemap/contracts";
 
 import type { Notes } from "./provider";
@@ -32,6 +33,17 @@ export const decisionWords: Record<NonNullable<Notes["decision"]>["kind"], strin
 	comment: "Commented",
 	"request-changes": "Changes requested",
 };
+
+const originWords: Record<ReviewPath["origin"], string> = {
+	authored: "Authored",
+	deterministic: "Automatic",
+	model: "Suggested by a model",
+};
+/** Who made a route. One of a recorded sample is there to teach, whatever its own origin says. */
+export const routeLabel = (
+	{ id, origin }: Pick<ReviewPath, "id" | "origin">,
+	teaching: ReadonlySet<string> | undefined,
+): string => (teaching?.has(id) ? "Teaching route" : originWords[origin]);
 
 /** A count and what it counts, like `1 file` or `18 files`. */
 export const counted = (count: number, one: string, many = `${one}s`): string =>
@@ -107,3 +119,17 @@ export function groupSentence({ transformation, ruleId, ruleVersion }: Pattern):
 			: `${edit.join("")}.`;
 	return `${shown} ${rule}`;
 }
+
+/** What a route whose changed files are all marked leaves, which is never said to be nothing. */
+export const finishedText = (outside: number): string =>
+	[
+		"Every changed file on this route is reviewed.",
+		outside > 0 &&
+			`${counted(outside, "changed file")} outside it ${outside === 1 ? "isn't" : "aren't"} reviewed.`,
+	]
+		.filter(Boolean)
+		.join(" ");
+
+/** Which step of a route is open, which counts from 0. */
+export const stepText = (step: number, { stops }: ReviewPath): string =>
+	`Step ${step + 1} of ${stops.length}`;

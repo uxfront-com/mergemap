@@ -21,13 +21,15 @@ import { previewGroup } from "../review/groups";
 import type { GroupPreview } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import { reviewNames } from "../review/map-text";
-import { contextOf, isFiltering, orderOf, upcoming } from "../review/navigator";
+import { isFiltering, orderOf, upcoming } from "../review/navigator";
 import type { Filter } from "../review/navigator";
 import { isReadOnly } from "../review/opened";
 import type { CitedPlace } from "../review/places";
 import type { Review } from "../review/provider";
+import { isFinished, openingOf, placeOf, progressOf, stepAt } from "../review/routes";
+import type { StepPlace } from "../review/routes";
 import type { Selected } from "../review/selection";
-import { counted } from "../review/words";
+import { counted, finishedText, stepText } from "../review/words";
 import { usePatchStore } from "../stores/patch";
 import { useReviewProvider } from "../stores/review";
 import { useSelectionStore } from "../stores/selection";
@@ -39,6 +41,8 @@ import GroupDialog from "./GroupDialog.vue";
 import ImpactMap from "./ImpactMap.vue";
 import { useMeasuredHeight } from "./measured-height";
 import ReviewNavigator from "./ReviewNavigator.vue";
+import RouteSteps from "./RouteSteps.vue";
+import RouteStop from "./RouteStop.vue";
 import SyncStatus from "./SyncStatus.vue";
 
 const { review, selected, decided } = defineProps<{
@@ -84,8 +88,11 @@ useMeasuredHeight(useTemplateRef("bar"), "--bar-height");
 const isNavigatorOpen = ref(fileId.value === undefined);
 
 const view = computed(() => selected.view);
+/** The route that the reviewer follows, which only Plan shows. */
+const route = computed(() => (view.value === "plan" ? selected.path : undefined));
+const step = computed(() => route.value && stepAt(route.value, fileId.value, selected.line));
 /** Worked out once for each view, since it takes a while on thousands of files. */
-const order = computed(() => orderOf(view.value, review));
+const order = computed(() => orderOf(view.value, review, route.value?.id));
 /** The unreviewed files in the order that `Mark & next` opens them. */
 const following = () => upcoming(order.value, work.marked, fileId.value);
 
@@ -145,12 +152,34 @@ async function showReader(): Promise<void> {
 	}
 }
 async function open(change: Partial<Selection>): Promise<void> {
+	hasStepped.value = false;
 	message.value = "";
 	if (change.fileId !== undefined) {
 		// First, since a diff can only show its place where the reader shows.
 		await showReader();
 	}
-	await selection.select(change);
+	await selection.select({ ...change, ...(change.view === "plan" && stepOnReturn()) });
+}
+/** Where the open file's step is when Plan opens again. A line that was opened since stays. */
+function stepOnReturn(): StepPlace | undefined {
+	const { path, line, anchor } = selected;
+	const stop = path?.stops.find((candidate) => candidate.fileId === fileId.value);
+	return path && stop && !line && !anchor ? placeOf(files, path, stop) : undefined;
+}
+/** Whether the bar's steps were the last to open a file. */
+const hasStepped = ref(false);
+/** The step they went to, while no other message is there to say what happened. */
+const stepped = computed(() =>
+	hasStepped.value && !message.value && route.value && step.value !== undefined
+		? `${stepText(step.value, route.value)}: ${names.get(fileId.value ?? "")}`
+		: undefined,
+);
+/** Goes to a step from the bar, whose button keeps the focus. */
+async function openStep(place: StepPlace): Promise<void> {
+	message.value = "";
+	hasStepped.value = true;
+	await hideNavigator();
+	await selection.select(place);
 }
 function openPoint(point: TerrainPoint): void {
 	const opened = mapSelection(review.manifest, point, fileId.value);
@@ -180,6 +209,7 @@ async function markAndGoOn(): Promise<void> {
 		return;
 	}
 	const [next] = following();
+	const followed = step.value === undefined ? undefined : route.value;
 	if (!(await work.mark(marked))) {
 		return;
 	}
@@ -188,14 +218,18 @@ async function markAndGoOn(): Promise<void> {
 		message.value = `${name} is reviewed. No unreviewed file is left.`;
 		return;
 	}
+	const progress = followed && progressOf(files, followed, work.marked);
 	await openNext(next);
-	message.value = `${name} is reviewed. ${names.get(next) ?? next} is open.`;
+	message.value = [
+		`${name} is reviewed.`,
+		...(progress && isFinished(progress) ? [finishedText(progress.outside)] : []),
+		`${names.get(next) ?? next} is open.`,
+	].join(" ");
 }
 async function openNext(next: string): Promise<void> {
 	const { pathId, patternId } = selection.address.selection;
-	const context = contextOf(selected.view, review, next, { pathId, patternId });
 	await showReader();
-	await selection.select({ fileId: next, ...context });
+	await selection.select(openingOf(view.value, review, next, { pathId, patternId }));
 }
 /** Its button goes away with the empty reader, so the focus goes to what took its place. */
 async function start(): Promise<void> {
@@ -303,6 +337,13 @@ const isDone = computed(() => reviewed.value === files.length);
 					/>
 				</div>
 				<template v-else>
+					<RouteStop
+						v-if="route && step !== undefined"
+						:review="review"
+						:route="route"
+						:step="step"
+						:names="names"
+					/>
 					<BehaviorDiff
 						:review="review"
 						:file="file"
@@ -358,7 +399,17 @@ const isDone = computed(() => reviewed.value === files.length);
 				<progress :value="reviewed" :max="files.length" aria-label="Reviewed files" />
 				<span>{{ reviewed }} of {{ files.length }}<span class="review-wide"> reviewed</span></span>
 			</p>
-			<p class="review-status" role="status">{{ message }}</p>
+			<RouteSteps
+				v-if="route"
+				:review="review"
+				:route="route"
+				:selected="selected"
+				:open="openStep"
+			/>
+			<!-- The steps beside it already show where the reader is, so this only says it. -->
+			<p class="review-status" role="status">
+				{{ message }}<span v-if="stepped" class="visually-hidden">{{ stepped }}</span>
+			</p>
 			<!-- On a narrow page the alert that says this can be scrolled away. Its reader heard it. -->
 			<p v-if="work.problem" class="review-problem" aria-hidden="true">{{ work.problem }}</p>
 			<div v-if="decided || decisionStanding" class="review-decision">
@@ -626,8 +677,27 @@ const isDone = computed(() => reviewed.value === files.length);
 		display: block;
 	}
 
+	/* So do the steps, with a button at each end where a thumb reaches it. */
+	.review-bar > .route-steps {
+		flex-basis: 100%;
+		order: -1;
+		justify-content: space-between;
+	}
+
+	/* Large text breaks between the buttons, so neither leaves the page. */
+	.route-steps > p {
+		min-inline-size: 0;
+		text-align: center;
+		white-space: normal;
+	}
+
 	.review-status:empty {
 		display: none;
+	}
+
+	/* It takes no row for what only a screen reader hears. */
+	.review-status:has(> .visually-hidden) {
+		position: absolute;
 	}
 
 	.review-progress {
