@@ -524,6 +524,15 @@ mod tests {
 
     #[test]
     fn says_what_a_text_is() {
+        let nested = |depth| {
+            format!(
+                "openapi: 3.1.0\na: {}{}\n",
+                "[".repeat(depth),
+                "]".repeat(depth)
+            )
+        };
+        // The map around the lists is the first level.
+        let (deepest, deeper) = (nested(DEEPEST - 1), nested(DEEPEST));
         let deep = format!("openapi: 3.1.0\na: {}", "[".repeat(100_000));
         let long = format!("openapi: 3.1.0\na: [{}]\n", "0,".repeat(MOST_EVENTS));
         // Each name stands for ten of the one before it.
@@ -545,6 +554,8 @@ mod tests {
             ("openapi: 3.1.0\npaths: {\n", "NotValid"),
             ("openapi: 3.1.0\n---\nopenapi: 3.1.0\n", "NotValid"),
             ("{\"openapi\": \"3.1.0\", \"paths\": {\"/a\":", "NotValid"),
+            (&deepest, "Read"),
+            (&deeper, "NotValid"),
             (&deep, "NotValid"),
             (&long, "NotValid"),
             ("openapi: 2.0\n", "OtherVersion"),

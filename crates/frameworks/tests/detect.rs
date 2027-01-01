@@ -179,6 +179,10 @@ fn every_part_of_the_proof_is_needed() {
     let mounted = format!("{handler}\nmain = FastAPI()\nmain.mount('/v1', app)\n");
     let mounts_files = format!("{handler}\napp.mount('/static', StaticFiles(directory='a'))\n");
     let constant = handler.replace("'/jobs/{job_id}/cancel'", "PATH");
+    let methods = handler.replace(
+        "post('/jobs/{job_id}/cancel'",
+        "api_route('/jobs/{job_id}/cancel', methods=METHODS",
+    );
     let long = handler.replace("{job_id}/", "{rest:path}/");
     let slashed = handler.replace("cancel'", "cancel/'");
     let of_host = format!("{specification}servers:\n  - url: https://api.example.com\n");
@@ -200,6 +204,11 @@ fn every_part_of_the_proof_is_needed() {
         (
             "a path of the route that isn't written out",
             app(&constant),
+            &[UNANSWERED],
+        ),
+        (
+            "methods of the route that aren't written out",
+            app(&methods),
             &[UNANSWERED],
         ),
         ("a parameter of any length", app(&long), &guessed),
@@ -255,6 +264,16 @@ fn a_second_route_or_operation_leaves_a_guess() {
             "the same operation",
             ("b.yaml", SPECIFICATION.1),
             vec![GUESSED_BY_PATH],
+        ),
+        (
+            "one on a server whose address isn't known",
+            (
+                "b.yaml",
+                Some(
+                    "openapi: 3.1.0\nservers: [{url: '{base}'}]\npaths:\n  /cancel:\n    post: {}\n",
+                ),
+            ),
+            vec![GUESSED],
         ),
         (
             "a Python file that isn't read whole",
@@ -527,7 +546,8 @@ fn left_out_as_the_handler_says_less_than_before() {
         .1
         .unwrap()
         .replace("'/jobs/{job_id}/cancel'", "PATH");
-    for text in [None, Some("def (:\n"), Some(&moved)] {
+    let added = "from a import app, cancel\n\napp.add_api_route('/jobs/{job_id}/cancel', cancel)\n";
+    for text in [None, Some("def (:\n"), Some(&moved), Some(added)] {
         let without = [CLIENT, SPECIFICATION, ("app.py", text)];
         for (old, new, at) in [(&with, &without, 1), (&without, &with, 0)] {
             let seen = compare(old, new);
