@@ -8,6 +8,7 @@ import { expect, test, vi } from "vitest";
 import { createApp, watch } from "vue";
 
 import { reviewProviderKey, useReviewStore } from "../stores/review";
+import { useSyncStore } from "../stores/sync";
 import { useWorkStore } from "../stores/work";
 import { liveReviews } from "./live-provider";
 import { madeUpCommand } from "./live-support";
@@ -430,10 +431,10 @@ async function storesOn(provider: ReviewProvider) {
 	createApp({ render: () => null })
 		.use(pinia)
 		.provide(reviewProviderKey, provider);
-	const [reviews, work] = [useReviewStore(pinia), useWorkStore(pinia)];
+	const [reviews, work, sync] = [useReviewStore(pinia), useWorkStore(pinia), useSyncStore(pinia)];
 	await reviews.open("rev_1");
 	await vi.waitFor(() => expect(work.isRead).toBe(true));
-	return { reviews, work };
+	return { reviews, work, sync };
 }
 
 test("C14: the store says whether each action was saved, and shows only what was", async () => {
@@ -597,7 +598,8 @@ test("C21 what an earlier page did shows as restricted or failed, with its reaso
 		{
 			about: { action: { kind: "add-comment", body: "Why 3?" } },
 			state: "restricted",
-			reason: "The text looks like it holds an access token, so it stays on this machine.",
+			reason:
+				"The text looks like it holds an access token, so it stays on this machine. To share the comment, remove it and write it again without that text. If it holds no secret, use other words.",
 			isElsewhere: false,
 		},
 		{
@@ -628,6 +630,57 @@ test("C21 what an earlier page did shows as restricted or failed, with its reaso
 	await vi.waitFor(() => expect(provider.sync?.items.value).toHaveLength(2));
 	expect(provider.sync?.items.value?.[1]?.about).toMatchObject({ action: { kind: "mark-file" } });
 	expect(looks()).toEqual(["0", "2"]);
+});
+
+const heldBack = (id = "") =>
+	({ kind: "event", id, state: "restricted", reason: "holds-a-password" }) as const;
+const passwordText = "The text looks like it holds a password, so it stays on this machine.";
+
+test("a decision that was held back says how to share it, until a later one takes its place", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	await first.work.decide(first.review, "comment", "password: hunter2");
+	command.setSync(([held]) => ({ ...shares, items: [heldBack(held)] }));
+	const before = await pageOn(command);
+	await vi.waitFor(() => expect(before.provider.sync?.items.value).toHaveLength(1));
+	const { sync } = await storesOn(before.provider);
+	expect(sync.ofDecision(true)).toMatchObject({
+		state: "restricted",
+		reason: `${passwordText} To share the decision, update it without that text. If it holds no secret, use other words.`,
+	});
+
+	await before.work.decide(before.review, "comment", "Looks good.");
+	// On the page it was made on, and on the next one.
+	for (const { provider } of [before, await pageOn(command)]) {
+		const stores = await storesOn(provider);
+		await vi.waitFor(() => expect(stores.sync.ofDecision(true)).toEqual({ state: "synced" }));
+		expect(stores.sync.items).toMatchObject([{ state: "restricted", reason: passwordText }]);
+	}
+});
+
+test("a decision made while the earlier ones are looked up still counts as the last", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	await first.work.decide(first.review, "comment", "password: hunter2");
+	command.setSync(([held]) => ({ ...shares, items: [heldBack(held)] }));
+	const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+	const forward = command.fetchAs("user_1");
+	let isLookedUp = false;
+	const provider = liveReviews(async (url, init) => {
+		const answer = await forward(url, init);
+		if (url.includes("/events?")) {
+			isLookedUp = true;
+			await gate;
+		}
+		return answer;
+	});
+	const review = await provider.open("rev_1");
+	await vi.waitFor(() => expect(isLookedUp).toBe(true));
+	await provider.work.decide(review, "comment", "Looks good.");
+	release();
+	const { sync } = await storesOn(provider);
+	await vi.waitFor(() => expect(sync.items).toMatchObject([{ state: "restricted" }]));
+	expect(sync.ofDecision(true)).toEqual({ state: "synced" });
 });
 
 test("C21 a command that doesn't sync is asked once, and one that doesn't share shows none", async () => {

@@ -3,6 +3,7 @@ import { expect, test } from "vitest";
 import { temporaryStore } from "./store-support";
 import {
 	act,
+	behaviorOn,
 	commentOn,
 	decide,
 	exampleManifest,
@@ -73,6 +74,93 @@ test.each(secrets)("C4 %j stays on the machine", async (text, secret, kind) => {
 	expect(sent?.systems[0]).toEqual({ id: "withheld-system-1", name: "Withheld system 1" });
 });
 
+const value = token("k7Qx9Lm2", "Vt5Rw8Zpa");
+const word = token("corvantedul", "mspire");
+
+/** What a reviewer writes in a sentence, with a space in the name or letters only in the value. */
+const written: Array<[text: string, secret: string, kind: TextProblem]> = [
+	[`api key is ${value}`, value, "holds-a-secret"],
+	[`api key: ${value}`, value, "holds-a-secret"],
+	[`access key is ${value}`, value, "holds-a-secret"],
+	[`token ${value}`, value, "holds-a-secret"],
+	[`the password is ${word}`, word, "holds-a-password"],
+	[`private key is ${value}`, value, "holds-a-secret"],
+	[`api_key is ${value}`, value, "holds-a-secret"],
+	[`secret is ${value}`, value, "holds-a-secret"],
+	// Beside the planted ones.
+	[`The secret key is \`${value}\`.`, value, "holds-a-secret"],
+	[`The **API key** is **${value}**, for now.`, value, "holds-a-secret"],
+	[`The signing key is\n${value}`, value, "holds-a-secret"],
+	[`The password is password: ${word}`, word, "holds-a-password"],
+	[`PASSPHRASE: ${word.toUpperCase()}`, word.toUpperCase(), "holds-a-password"],
+	[`The token is "${word}"`, word, "holds-a-secret"],
+	[`The token ${token("a1b2c3", "d4e5f6")} is old`, "a1b2c3", "holds-a-secret"],
+];
+
+test.each(written)(
+	"%j is sent in no comment, decision or description",
+	async (text, secret, kind) => {
+		const store = await temporaryStore();
+		const hosted = await standIn();
+		const manifest = await exampleManifest();
+		await act(store, manifest, commentOn(manifest, `Look: ${text}`), decide(text));
+
+		const result = await syncTo(hosted, store, manifest, {
+			behaviorChanges: [
+				behaviorOn(manifest, { proposedText: text }),
+				behaviorOn(manifest, { sectionId: "last", proposedText: `It is paid once.\n${text}` }),
+			],
+		});
+
+		expect(summaryOf(result.items)).toEqual([
+			"snap_local synced",
+			`op_1 restricted ${kind}`,
+			`op_2 restricted ${kind}`,
+		]);
+		const kept = result.items[0]?.withheld?.filter(({ field }) => field === "behaviorChange");
+		expect(kept?.map(({ reason }) => reason)).toEqual(["secret", "secret"]);
+		expect(hosted.manifests()).toHaveLength(1);
+		expect(hosted.bodies()).not.toContain(secret);
+	},
+);
+
+test.each([
+	"The token expires after an hour",
+	"The password is required",
+	"The API key is missing",
+	"The password is misconfigured here",
+	"The private key is base64-encoded.",
+	"The encryption key is AES-256-GCM.",
+	"The signing key is RSA-2048.",
+	"A token bucket limits each caller",
+	"The token sha256-hashed stays",
+	"API key: see the runbook",
+	"The secret key is rotated every 90 days",
+])("the sentence %j is sent, in a comment and in a description", (text) => {
+	expect(reviewerTextProblem(text)).toBeUndefined();
+	expect(textProblem("behavior", text)).toBeUndefined();
+});
+
+test("a comment written again without its secret is shared, and the secret never is", async () => {
+	const store = await temporaryStore();
+	const hosted = await standIn();
+	const manifest = await exampleManifest();
+	await act(store, manifest, commentOn(manifest, `the password is ${word}`));
+	for (const run of [1, 2]) {
+		const { items } = await syncTo(hosted, store, manifest);
+		expect(summaryOf(items).slice(1), `run ${run}`).toEqual(["op_1 restricted holds-a-password"]);
+	}
+
+	const again = "The password is in the vault.";
+	const removal = { kind: "remove-comment", commentId: "comment_1" } as const;
+	await act(store, manifest, removal, commentOn(manifest, again, "comment_2"));
+	await syncTo(hosted, store, manifest);
+
+	const sent = (await hosted.events()).map(({ action }) => "body" in action && action.body);
+	expect(sent).toEqual([again]);
+	expect(hosted.bodies()).not.toContain(word);
+});
+
 test("C4 harmless sentences are sent", async () => {
 	const harmless = [
 		"The token is refreshed after 30 minutes.",
@@ -131,6 +219,16 @@ test.each([
 	"password: ",
 	"api_key",
 	"://",
+	"api key ",
+	"api   ",
+	"token ",
+	"tokens: ",
+	"token a1-",
+	"token 1aaaaaaaaaaaaaaaa",
+	"pwd=",
+	"the password is ",
+	"password is aaaaaaaaaaaaaa",
+	"secret is a-",
 ])("C4 the check of 256 KiB of %j takes under a second", (part) => {
 	expect(timeOf(() => void reviewerTextProblem(filled(part)))).toBeLessThan(1000);
 });

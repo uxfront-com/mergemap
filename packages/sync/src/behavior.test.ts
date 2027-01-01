@@ -197,6 +197,15 @@ const sourceLines = [
 	"</template>",
 	"print x",
 	"i++",
+	"puts total",
+	"begin transaction",
+	"render widget",
+	"loop do",
+	"sort by name",
+	"x = 1",
+	"SELECT name FROM users",
+	"total",
+	'"It isn\'t paid yet.",',
 ];
 
 test.each(sourceLines)("C15: the source line %j is withheld", async (line) => {
@@ -267,6 +276,13 @@ const markdown = [
 	"For orders over $100, a person decides – always.",
 	"---",
 	"",
+	"Refund limits",
+	"- late refunds",
+	"## retry limits",
+	"paid once.",
+	"only once (see above)",
+	"a refund is paid",
+	"https://example.com/runbook",
 	"Se plătește o singură dată. 支払いは一度だけです。 🎉",
 ];
 
