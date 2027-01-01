@@ -82,7 +82,7 @@ test("the engine answers a request in messages of the contract", { timeout: buil
 });
 
 test(
-	"the versions of the engine and its adapter follow their sources",
+	"the versions of the engine and its adapters follow their sources",
 	{ timeout: buildTime },
 	() => {
 		const { results } = answerTo(messages);
@@ -93,6 +93,7 @@ test(
 				...request,
 				analyzers: [
 					{ id: "mergemap-engine", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
+					{ id: "python", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
 					{ id: "typescript", version: expect.stringMatching(/^0\.0\.0\+[0-9a-f]{16}$/) },
 				],
 			},

@@ -1,0 +1,52 @@
+{
+	"about": "A known gap: two imports that name their module only when they run. A plain text names it here.",
+	"files": {
+		"main.py": {
+			"syntax": "available",
+			"semantics": "partial: 2 imports are only known at run time.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "importlib",
+					"line": 1,
+					"text": "importlib"
+				},
+				{
+					"kind": "call",
+					"name": "import_module",
+					"line": 2,
+					"text": "import_module"
+				},
+				{
+					"kind": "call",
+					"name": "__import__",
+					"line": 3,
+					"text": "__import__"
+				},
+				{
+					"kind": "import",
+					"name": "tool",
+					"line": 4,
+					"text": "__import__(\"tool\")",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "tool.py"
+						}
+					]
+				}
+			]
+		},
+		"tool.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 2 imports in Python files are only known at run time."
+		}
+	}
+}

@@ -1,0 +1,170 @@
+{
+	"about": "Each kind of declaration and reference of a module, all after characters of several bytes.",
+	"files": {
+		"shop/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"shop/prices.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "rate",
+					"line": 1,
+					"text": "rate = 1"
+				}
+			]
+		},
+		"shop/till.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "currency",
+					"line": 7,
+					"text": "currency, label = \"€\", \"🛒 Basket\""
+				},
+				{
+					"kind": "value",
+					"name": "label",
+					"line": 7,
+					"text": "currency, label = \"€\", \"🛒 Basket\""
+				},
+				{
+					"kind": "value",
+					"name": "size",
+					"line": 8,
+					"text": "size: int"
+				},
+				{
+					"kind": "function",
+					"name": "double",
+					"line": 9,
+					"text": "double = lambda price: price * 2"
+				},
+				{
+					"kind": "type",
+					"name": "Price",
+					"line": 10,
+					"text": "type Price = int"
+				},
+				{
+					"kind": "class",
+					"name": "Till",
+					"line": 14,
+					"text": "class Till(Base):\n    open = False\n\n    @property\n    async def total(self):\n        import importlib\n        kept = importlib.import_module(\"shop.prices\")\n        return round(kept.sum())\n\n    def print(self): return text.dumps(label)"
+				},
+				{
+					"kind": "value",
+					"name": "open",
+					"line": 15,
+					"text": "open = False"
+				},
+				{
+					"kind": "function",
+					"name": "total",
+					"line": 18,
+					"text": "async def total(self):\n        import importlib\n        kept = importlib.import_module(\"shop.prices\")\n        return round(kept.sum())"
+				},
+				{
+					"kind": "function",
+					"name": "print",
+					"line": 23,
+					"text": "def print(self): return text.dumps(label)"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "__future__.annotations",
+					"line": 2,
+					"text": "annotations"
+				},
+				{
+					"kind": "import",
+					"name": "json",
+					"line": 3,
+					"text": "json as text"
+				},
+				{
+					"kind": "import",
+					"name": ".prices.rate",
+					"line": 4,
+					"text": "rate as factor",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "shop/prices.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "shop.prices.*",
+					"line": 5,
+					"text": "*",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "shop/prices.py"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "register",
+					"line": 13,
+					"text": "register"
+				},
+				{
+					"kind": "import",
+					"name": "importlib",
+					"line": 19,
+					"text": "importlib"
+				},
+				{
+					"kind": "import",
+					"name": "shop.prices",
+					"line": 20,
+					"text": "importlib.import_module(\"shop.prices\")",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "shop/prices.py"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "round",
+					"line": 21,
+					"text": "round"
+				},
+				{
+					"kind": "call",
+					"name": "sum",
+					"line": 21,
+					"text": "sum"
+				},
+				{
+					"kind": "call",
+					"name": "dumps",
+					"line": 23,
+					"text": "dumps"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

@@ -1,0 +1,94 @@
+{
+	"about": "Known gaps: a relative import that leaves the repository, modules that aren't there and a name nobody binds. A package that answers for any name is a guess.",
+	"files": {
+		"app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "__getattr__",
+					"line": 1,
+					"text": "def __getattr__(name): ..."
+				}
+			]
+		},
+		"app/plain/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/main.py": {
+			"syntax": "available",
+			"semantics": "partial: 4 unresolved references.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "...above",
+					"line": 1,
+					"text": "above",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": ".gone.it",
+					"line": 2,
+					"text": "it",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "app.lost",
+					"line": 3,
+					"text": "app.lost",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "app.plain.nothing",
+					"line": 4,
+					"text": "nothing",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "app.anything",
+					"line": 5,
+					"text": "anything",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "candidate",
+							"to": "app/__init__.py"
+						}
+					]
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 4 unresolved references in Python files."
+		}
+	}
+}
