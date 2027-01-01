@@ -37,12 +37,27 @@ export const fixedSentences = {
 		"The parser couldn't read part of this file.",
 		"Part of this file couldn't be read, so it may import more.",
 	],
+	http: [
+		"The HTTP detector failed.",
+		"It uses an HTTP library that isn't read.",
+		"It may have HTTP calls or routes that aren't read.",
+		"An API specification couldn't be read, so its links are unknown.",
+		"It isn't a valid API specification.",
+		"Its version of OpenAPI isn't read.",
+		"Some of its paths are in other documents.",
+	],
 };
 
-/** The sentences of the adapters that start with a count. The Python one names its files. */
+/** The sentences that start with a count. The Python ones name their files, and the HTTP ones a call
+ * or a route. */
 const countedSentences = [
 	String.raw`unresolved references?(?: in Python files)?\.`,
 	String.raw`(?:import(?: in Python files)? is|imports(?: in Python files)? are) only known at run time\.`,
+	String.raw`HTTP (?:call is|calls are|route is|routes are) only known at run time\.`,
+	String.raw`HTTP (?:call has|calls have) no handler that was read\.`,
+	String.raw`HTTP (?:call matches|calls match) (?:no route that was read|too many routes to list)\.`,
+	String.raw`HTTP (?:route has|routes have) no caller that was found\.`,
+	String.raw`HTTP routes? may have callers that aren't listed\.`,
 	String.raw`(?:Python )?files? (?:couldn't be read|could only be read in part)(?:, so there may be more imports)?\.`,
 ].map((rest) => String.raw`\d{1,10} ${rest}`);
 

@@ -40,6 +40,13 @@ function analysisOf(
 	return held.every((status) => status === "unavailable") ? "not-at-all" : "in-part";
 }
 
+/** Whether a file of a place has a call or a route whose other end may not be known. */
+const hasPartialFramework = ({ coverage }: Covered, fileIds: ReadonlySet<string>): boolean =>
+	coverage.some(
+		({ scope, capabilities: { framework } }) =>
+			scope.kind === "file" && fileIds.has(scope.fileId) && framework.status === "partial",
+	);
+
 const changedIn = ({ files }: Pick<Held, "files">): Set<string> =>
 	new Set(files.map(({ fileId }) => fileId));
 const filesOf = ({ files, unchangedFiles }: Held): Set<string> =>
@@ -60,7 +67,8 @@ export function dependenciesNote(
 ): string | undefined {
 	const changed = changedIn(manifest);
 	const isChangedOnly = [...fileIds].every((fileId) => changed.has(fileId));
-	const analysis = analysisOf(manifest, fileIds.size === 0 ? filesOf(manifest) : fileIds);
+	const held = fileIds.size === 0 ? filesOf(manifest) : fileIds;
+	const analysis = analysisOf(manifest, held);
 	if (shown > 0) {
 		if (analysis !== "whole") {
 			return "Some files weren't analyzed, so there may be more dependencies.";
@@ -70,7 +78,7 @@ export function dependenciesNote(
 	if (analysis === "not-at-all") {
 		return "Dependencies weren't analyzed.";
 	}
-	if (analysis === "in-part") {
+	if (analysis === "in-part" || hasPartialFramework(manifest, held)) {
 		return "Only part of this was analyzed, so there may be dependencies that aren't listed.";
 	}
 	if ((fileIds.size === 0 || !isChangedOnly) && isAtUnchangedLimit(manifest)) {
@@ -135,8 +143,10 @@ function reachOf(record: Coverage | undefined): Reach {
 function unresolvedIn({ edges }: Pick<Held, "edges">, fileIds: ReadonlySet<string>): number {
 	return edges
 		.filter(({ sourceFileId, target }) => target.kind === "unresolved" && fileIds.has(sourceFileId))
-		.reduce((total, { anchors }) => {
-			const sides = anchors.flatMap(({ target }) => (target.kind === "lines" ? [target.side] : []));
+		.reduce((total, { sourceFileId, anchors }) => {
+			// The others are in files that the reference goes through, like an API specification.
+			const own = anchors.filter(({ fileId }) => fileId === sourceFileId);
+			const sides = own.flatMap(({ target }) => (target.kind === "lines" ? [target.side] : []));
 			return total + (sides.length === 0 ? 1 : sides.filter((side) => side === "new").length);
 		}, 0);
 }

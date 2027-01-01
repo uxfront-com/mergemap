@@ -4,6 +4,7 @@ import type {
 	Capabilities,
 	DependencyEdge,
 	FactsMessage,
+	FileSpan,
 	Reference,
 } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
@@ -30,6 +31,8 @@ interface Sighting {
 	edge: DependencyEdge;
 	source: SideFile;
 	spans: Array<ByteSpan>;
+	/** The places in other files of the side that the edge goes through. */
+	via: Array<FileSpan>;
 }
 
 /** One edge of the snapshot, as each side that has it says it is. */
@@ -64,7 +67,7 @@ function sightingsOf(
 ): Map<string, Sighting> {
 	const sightings = new Map<string, Sighting>();
 	for (const message of facts.filter((it) => it.side === side)) {
-		for (const { edge, spans } of message.edges) {
+		for (const { edge, spans, via = [] } of message.edges) {
 			const source = findFile(side, edge.sourceFileId);
 			if (source === undefined || edge.sourceFileId !== message.fileId) {
 				throw invalid(edge, `doesn't start at a file its ${side} side has`);
@@ -72,11 +75,20 @@ function sightingsOf(
 			if (edge.target.kind === "file" && findFile(side, edge.target.fileId) === undefined) {
 				throw invalid(edge, `ends at a file its ${side} side doesn't have`);
 			}
+			if (via.some(({ fileId }) => findFile(side, fileId) === undefined)) {
+				throw invalid(edge, `goes through a file its ${side} side doesn't have`);
+			}
 			if (spans.length === 0) {
 				throw invalid(edge, "has no place in the text, so nothing says which side it's on");
 			}
-			const known = sightings.get(edge.id)?.spans ?? [];
-			sightings.set(edge.id, { side, edge, source, spans: [...known, ...spans] });
+			const known = sightings.get(edge.id);
+			sightings.set(edge.id, {
+				side,
+				edge,
+				source,
+				spans: [...(known?.spans ?? []), ...spans],
+				via: [...(known?.via ?? []), ...via],
+			});
 		}
 	}
 	return sightings;
@@ -217,7 +229,8 @@ function headConfirms(
  *
  * A link is borrowed when its place is a reference that only another producer reported, as an index
  * gives a target to a call that an adapter found. The side may have the same reference and no index
- * to link it, so a missing link there proves little.
+ * to link it, so a missing link there proves little. A producer that compares the sides itself says it
+ * with `linksComplete`, and nothing else is asked then.
  */
 function borrowedConfirms(
 	facts: Array<FactsMessage>,
@@ -253,6 +266,11 @@ function borrowedConfirms(
 			return false;
 		}
 		const there = factsOf.get(factsKey(otherSide, sourceFileId)) ?? [];
+		const own = there.filter((message) => message.producer.id === producer.id);
+		const isComplete = own.flatMap(({ linksComplete }) => linksComplete ?? []);
+		if (isComplete.length > 0) {
+			return !isComplete.includes(false);
+		}
 		const references = there.flatMap((message) => message.references);
 		// An adapter that leads to the same file there shows that the link stayed. An index leaves such a
 		// link to the adapter, so it has none of its own.
@@ -268,7 +286,6 @@ function borrowedConfirms(
 		if (isStillThere) {
 			return false;
 		}
-		const own = there.filter((message) => message.producer.id === producer.id);
 		if (own.length === 0) {
 			// A name proves nothing here: a renamed function keeps its link to the same file.
 			const kinds = new Set(reportedBy.map(([, { kind }]) => kind));
@@ -327,21 +344,43 @@ function joinSides(
 	});
 }
 
-/** Reads the text of each edge's source, and turns the spans into anchors. */
-async function anchorsBySighting(
+/** What an edge points at in one file. */
+interface Place {
+	edge: DependencyEdge;
+	side: Side;
+	file: SideFile;
+	spans: Array<ByteSpan>;
+}
+
+/** The place of a sighting in each file it goes through, in the order it goes. */
+function placesThrough({ edge, side, via }: Sighting, findFile: FindFile): Array<Place> {
+	const places = new Map<string, Place>();
+	for (const { fileId, span } of via) {
+		const file = findFile(side, fileId);
+		if (file !== undefined) {
+			const place = places.get(fileId) ?? { edge, side, file, spans: [] };
+			places.set(fileId, place);
+			place.spans.push(span);
+		}
+	}
+	return [...places.values()];
+}
+
+/** Reads the text of each place's file, and turns the spans into anchors. */
+async function anchorsByPlace(
 	repository: Pick<GitRepository, "texts">,
 	comparisonId: string,
-	sightings: Array<Sighting>,
-): Promise<Map<Sighting, Array<Anchor>>> {
-	const byBlob = new Map<string, Array<Sighting>>();
-	for (const sighting of sightings) {
-		const { blob } = sighting.source;
+	places: Array<Place>,
+): Promise<Map<Place, Array<Anchor>>> {
+	const byBlob = new Map<string, Array<Place>>();
+	for (const place of places) {
+		const { blob } = place.file;
 		const others = byBlob.get(blob) ?? [];
 		byBlob.set(blob, others);
-		others.push(sighting);
+		others.push(place);
 	}
 	const blobs = [...byBlob.keys()];
-	const anchors = new Map<Sighting, Array<Anchor>>();
+	const anchors = new Map<Place, Array<Anchor>>();
 	for (let start = 0; start < blobs.length; start += TEXTS_AT_ONCE) {
 		const texts = new Map<string, string | undefined>();
 		await repository.texts(blobs.slice(start, start + TEXTS_AT_ONCE), (blob, text) =>
@@ -349,20 +388,20 @@ async function anchorsBySighting(
 		);
 		for (const [blob, text] of texts) {
 			const table = text === undefined ? undefined : lineTable(text);
-			for (const sighting of byBlob.get(blob) ?? []) {
-				const { side, edge, source, spans } = sighting;
+			for (const place of byBlob.get(blob) ?? []) {
+				const { side, edge, file, spans } = place;
 				if (table === undefined) {
 					throw new SnapshotError(
 						"missing-text",
-						`The text of ${source.path} on the ${side} side can't be read, and the edge ${edge.id} points into it.`,
+						`The text of ${file.path} on the ${side} side can't be read, and the edge ${edge.id} points into it.`,
 					);
 				}
-				const place = { comparisonId, fileId: source.fileId, blob, side };
-				const found = await anchorsOf(place, table, spans);
+				const at = { comparisonId, fileId: file.fileId, blob, side };
+				const found = await anchorsOf(at, table, spans);
 				if (found === undefined) {
-					throw invalid(edge, `points past the text of ${source.path} on its ${side} side`);
+					throw invalid(edge, `points past the text of ${file.path} on its ${side} side`);
 				}
-				anchors.set(sighting, found);
+				anchors.set(place, found);
 			}
 		}
 	}
@@ -370,12 +409,14 @@ async function anchorsBySighting(
 }
 
 /**
- * The edges of a snapshot, from the facts of both sides: those the change touches. An edge between
- * two unchanged files is here only when the two sides are known to differ on it.
+ * The edges of a snapshot, from the facts of both sides: those the change touches, at either end or
+ * in a file they go through. An edge between unchanged files is here only when the two sides are
+ * known to differ on it.
  *
  * An edge on both sides is one, with the head's ID and status, and `oldStatus` where the base's
  * status differs. Its anchors say which sides it's on, and `changedEdges` in `@mergemap/graph` reads
- * from them what the change did to it.
+ * from them what the change did to it. Those in the source come first, then those in each file the
+ * edge goes through.
  *
  * @throws SnapshotError `invalid-evidence` for an edge that names a file or a place its side
  * doesn't have, and `missing-text` when the text it points into can't be read.
@@ -417,7 +458,9 @@ export async function assembleEdges(
 	const between: Array<Joined> = [];
 	for (const link of joinSides(links, headOf, confirms, borrowed)) {
 		const { sourceFileId, target } = link.edge;
-		if (isChanged(sourceFileId) || (target.kind === "file" && isChanged(target.fileId))) {
+		const through = link.sightings.flatMap(({ via }) => via.map(({ fileId }) => fileId));
+		const ends = target.kind === "file" ? [sourceFileId, target.fileId] : [sourceFileId];
+		if ([...ends, ...through].some(isChanged)) {
 			touched.push(link);
 		} else if (link.differs) {
 			between.push(link);
@@ -426,16 +469,28 @@ export async function assembleEdges(
 	between.sort((a, b) => byCodePoint(a.edge.id, b.edge.id));
 	const kept = [...touched, ...between.slice(0, UNCHANGED_LIMIT)];
 
-	const anchors = await anchorsBySighting(
+	const placed = kept.map(({ edge, sightings }) => ({
+		edge,
+		places: [
+			...sightings.map(({ edge: own, side, source, spans }) => ({
+				edge: own,
+				side,
+				file: source,
+				spans,
+			})),
+			...sightings.flatMap((sighting) => placesThrough(sighting, findFile)),
+		],
+	}));
+	const anchors = await anchorsByPlace(
 		repository,
 		comparisonId,
-		kept.flatMap(({ sightings }) => sightings),
+		placed.flatMap(({ places }) => places),
 	);
 	return {
-		edges: kept
-			.map(({ edge, sightings }) => ({
+		edges: placed
+			.map(({ edge, places }) => ({
 				...edge,
-				anchors: sightings.flatMap((sighting) => anchors.get(sighting) ?? []),
+				anchors: places.flatMap((place) => anchors.get(place) ?? []),
 			}))
 			.sort((a, b) => byCodePoint(a.id, b.id)),
 		leftOut: Math.max(0, between.length - UNCHANGED_LIMIT),

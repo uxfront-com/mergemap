@@ -156,6 +156,7 @@ const writers: Record<keyof typeof fixedSentences, Array<string>> = {
 		"crates/languages/typescript/src/resolve.rs",
 	],
 	python: ["crates/languages/python/src/lib.rs", "crates/languages/python/src/resolve.rs"],
+	http: ["crates/engine/src/http.rs", "crates/frameworks/src/lib.rs"],
 };
 
 test("each sentence that may leave is still the one its source writes", () => {

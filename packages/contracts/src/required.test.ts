@@ -441,7 +441,7 @@ const otherCases: Array<{
 			producer,
 			declarations: [{ name: "schedule", kind: "function", span }],
 			references: [{ name: "./executor", kind: "import", span }],
-			edges: [{ edge, spans: [span] }],
+			edges: [{ edge, spans: [span], via: [{ fileId: "file_openapi", span }] }],
 		},
 		paths: [
 			"type",
@@ -464,6 +464,8 @@ const otherCases: Array<{
 			"edges.0.spans",
 			"edges.0.spans.0.start",
 			"edges.0.spans.0.end",
+			"edges.0.via.0.fileId",
+			"edges.0.via.0.span",
 		],
 	},
 	{

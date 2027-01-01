@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "6.1.0";
+export const SCHEMA_VERSION = "6.2.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -194,6 +194,10 @@ export interface FactsMessage {
 	declarations: Array<Declaration>;
 	references: Array<Reference>;
 	edges: Array<SpannedEdge>;
+	/**
+	 * Whether each link from this file that the other side has from the same producer, and this side lacks, is known to be gone. False when one may only have been left out here. A producer that never compares the sides leaves it out.
+	 */
+	linksComplete?: boolean;
 }
 /**
  * The analyzer or adapter that produced a fact.
@@ -240,6 +244,10 @@ export interface Reference {
 export interface SpannedEdge {
 	edge: DependencyEdge;
 	spans: Array<ByteSpan>;
+	/**
+	 * The places in other files that the edge goes through, in order, like an operation of an API specification and then the route that answers it.
+	 */
+	via?: Array<FileSpan>;
 }
 /**
  * One directed relationship from a file, kept apart from any review path's narrative steps.
@@ -266,6 +274,9 @@ export interface DependencyEdge {
 	 */
 	oldStatus?: "resolved" | "unresolved" | "candidate";
 	producer: Producer;
+	/**
+	 * The places in the source file, then those in each file the relationship goes through.
+	 */
 	anchors: Array<Anchor>;
 }
 export interface FileEdgeTarget {
@@ -298,6 +309,13 @@ export interface LinesTarget {
 	startLine: number;
 	endLine: number;
 	contextDigest: string;
+}
+/**
+ * A byte range in a file of the same side.
+ */
+export interface FileSpan {
+	fileId: string;
+	span: ByteSpan;
 }
 export interface DiagnosticMessage {
 	type: "diagnostic";
@@ -370,7 +388,7 @@ export interface CompleteMessage {
 	type: "complete";
 	requestId: string;
 	/**
-	 * The engine first, then each adapter it ran with, then `scip` when it used an index.
+	 * The engine first, then each adapter it ran with, then `http` when it linked a call to an API, and `scip` when it used an index.
 	 */
 	analyzers: Array<Producer>;
 }

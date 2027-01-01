@@ -1,0 +1,266 @@
+{
+	"about": "Six services with the route that one call fits, so none of them is listed and each side says why.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP call matches too many routes to list.",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch"
+				}
+			]
+		},
+		"audio/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route may have callers that aren't listed.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"billing/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route may have callers that aren't listed.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"email/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route may have callers that aren't listed.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"image/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route may have callers that aren't listed.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"text/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route may have callers that aren't listed.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"video/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route may have callers that aren't listed.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

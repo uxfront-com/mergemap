@@ -1,0 +1,193 @@
+{
+	"about": "Two services with the same operation, each with a client and a specification, so no link can say which one it leads to.",
+	"files": {
+		"billing/jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch",
+					"edges": [
+						{
+							"kind": "http",
+							"status": "candidate",
+							"to": "billing/main.py",
+							"via": [
+								{
+									"file": "billing/main.py",
+									"line": 6,
+									"text": "post"
+								}
+							]
+						},
+						{
+							"kind": "http",
+							"status": "candidate",
+							"to": "video/main.py",
+							"via": [
+								{
+									"file": "video/main.py",
+									"line": 6,
+									"text": "post"
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		"billing/openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		},
+		"billing/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"video/jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch",
+					"edges": [
+						{
+							"kind": "http",
+							"status": "candidate",
+							"to": "billing/main.py",
+							"via": [
+								{
+									"file": "billing/main.py",
+									"line": 6,
+									"text": "post"
+								}
+							]
+						},
+						{
+							"kind": "http",
+							"status": "candidate",
+							"to": "video/main.py",
+							"via": [
+								{
+									"file": "video/main.py",
+									"line": 6,
+									"text": "post"
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		"video/openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		},
+		"video/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

@@ -173,6 +173,7 @@
 					"$ref": "#/$defs/Producer"
 				},
 				"anchors": {
+					"description": "The places in the source file, then those in each file the relationship goes through.",
 					"type": "array",
 					"items": {
 						"$ref": "anchor.schema.json"

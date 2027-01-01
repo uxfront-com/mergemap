@@ -6,7 +6,8 @@
 use std::ops::Range;
 
 use mergemap_language_core::{
-    ByteSpan, Declaration, DeclarationKind, Reference, ReferenceKind, Text,
+    Argument, ByteSpan, Call, Declaration, DeclarationKind, Piece, Reference, ReferenceKind, Text,
+    Value,
 };
 use mergemap_parser_tree_sitter::{Node, Tree, TreeCursor};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,7 @@ use crate::grammar::{Field, Grammar, Kind};
 pub struct Findings {
     pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
+    pub calls: Vec<Call>,
     /// The places the parser couldn't read.
     pub unread: Vec<ByteSpan>,
     pub module: Module,
@@ -85,6 +87,8 @@ pub fn read(grammar: &Grammar, text: &str, tree: &Tree) -> Findings {
         references: Vec::new(),
         unread: Vec::new(),
         module: Module::default(),
+        named: None,
+        decorator: None,
     };
     // An import can come after the function that uses it, so these come first.
     if text.contains(LOADER_MODULE) {
@@ -172,6 +176,8 @@ enum Gives {
 
 struct Found {
     reference: Reference,
+    /// For a call, what is written in it.
+    call: Option<Call>,
     module_length: Option<usize>,
     gives: Gives,
 }
@@ -203,6 +209,10 @@ struct Reader<'t, 'g> {
     references: Vec<Found>,
     unread: Vec<ByteSpan>,
     module: Module,
+    /// The value that a name is given, by its node's ID, until the cursor gets there.
+    named: Option<(usize, &'t str)>,
+    /// The same for what a decorator holds.
+    decorator: Option<usize>,
 }
 
 impl<'t> Reader<'t, '_> {
@@ -234,6 +244,7 @@ impl<'t> Reader<'t, '_> {
             }
             Kind::Import | Kind::ImportFrom | Kind::FutureImport => self.import(node),
             Kind::Call => self.call(node),
+            Kind::Decorator => self.decorator = self.first_child(node).map(|it| it.id()),
             _ => {}
         }
     }
@@ -307,6 +318,9 @@ impl<'t> Reader<'t, '_> {
             return;
         };
         let value = self.grammar.child(node, Field::Right);
+        self.named = value
+            .filter(|_| self.grammar.kind(target) == Some(Kind::Identifier))
+            .map(|value| (self.plain(value).id(), self.slice(target)));
         let holds_function = value.and_then(|it| self.grammar.kind(it)) == Some(Kind::Lambda);
         // What a function declares for itself is no fact, except for the functions and classes.
         let kind = if holds_function {
@@ -505,6 +519,11 @@ impl<'t> Reader<'t, '_> {
                 };
                 (self.grammar.child(callee, Field::Object), name)
             }
+            Some(Kind::Call) => {
+                // What is called is what the inner call gives, as when that one decorates.
+                self.decorator = Some(callee.id());
+                return;
+            }
             _ => return,
         };
         let called = self.slice(name);
@@ -522,8 +541,135 @@ impl<'t> Reader<'t, '_> {
             );
         } else {
             self.module.at_run_time += usize::from(loads);
+            let before = self.references.len();
             self.refer(ReferenceKind::Call, called, span(name));
+            if self.references.len() > before {
+                let written = self.written_in(node, object);
+                self.references[before].call = Some(written);
+            }
         }
+    }
+
+    /// What is written in a call. Its reference has no position yet.
+    fn written_in(&self, call: Node<'t>, object: Option<Node<'t>>) -> Call {
+        let arguments = self.grammar.child(call, Field::Arguments);
+        let arguments = arguments.map_or_else(Vec::new, |it| self.children(it));
+        let is_spread = |it: &Node<'t>| {
+            let kind = self.grammar.kind(*it);
+            matches!(kind, Some(Kind::Splat | Kind::DictionarySplat))
+        };
+        Call {
+            reference: 0,
+            receiver: object.map(|it| self.value(it, 0)),
+            is_whole: !arguments.iter().any(is_spread),
+            arguments: arguments
+                .into_iter()
+                .filter(|it| !is_spread(it))
+                .map(|it| self.argument(it))
+                .collect(),
+            bound_to: self
+                .named
+                .filter(|(value, _)| *value == call.id())
+                .map(|(_, name)| name.to_owned()),
+            decorates: self.decorator == Some(call.id()),
+            is_bound: false,
+        }
+    }
+
+    fn argument(&self, node: Node<'t>) -> Argument {
+        if self.grammar.kind(node) != Some(Kind::KeywordArgument) {
+            return Argument {
+                name: None,
+                value: self.value(node, 1),
+            };
+        }
+        let name = self.grammar.child(node, Field::Name);
+        let value = self.grammar.child(node, Field::Value);
+        Argument {
+            name: name.map(|name| self.slice(name).to_owned()),
+            value: self.value(value.unwrap_or(node), 1),
+        }
+    }
+
+    /// An expression without the parentheses around it.
+    fn plain(&self, node: Node<'t>) -> Node<'t> {
+        let mut node = node;
+        while self.grammar.kind(node) == Some(Kind::Group)
+            && let Some(inside) = self.first_child(node)
+        {
+            node = inside;
+        }
+        node
+    }
+
+    /// A value as it's written, with what it holds to a depth of `levels`.
+    fn value(&self, node: Node<'t>, levels: usize) -> Value {
+        let node = self.plain(node);
+        match self.grammar.kind(node) {
+            Some(Kind::Identifier) => Value::Name(self.slice(node).to_owned()),
+            Some(Kind::String) => self.text_of(node),
+            Some(Kind::Call) => {
+                let callee = self.grammar.child(node, Field::Function);
+                let name = callee.and_then(|callee| match self.grammar.kind(callee)? {
+                    Kind::Identifier => Some(callee),
+                    Kind::Attribute => self.grammar.child(callee, Field::Attribute),
+                    _ => None,
+                });
+                name.map_or(Value::Unknown, |name| {
+                    Value::Called(self.slice(name).to_owned())
+                })
+            }
+            Some(Kind::Names) if levels > 0 => {
+                let items = self.children(node).into_iter();
+                Value::List(items.map(|it| self.value(it, levels - 1)).collect())
+            }
+            Some(Kind::Dictionary) if levels > 0 => {
+                let mut fields = Vec::new();
+                let mut is_whole = true;
+                for pair in self.children(node) {
+                    let key = self.grammar.child(pair, Field::Key);
+                    let value = self.grammar.child(pair, Field::Value);
+                    let key = key.map(|key| self.value(key, 0));
+                    match (&key, value) {
+                        (Some(Value::Text(pieces)), Some(value))
+                            if let [Piece::Written(key)] = &pieces[..] =>
+                        {
+                            fields.push((key.clone(), self.value(value, levels - 1)));
+                        }
+                        _ => is_whole = false,
+                    }
+                }
+                Value::Fields { fields, is_whole }
+            }
+            _ => Value::Unknown,
+        }
+    }
+
+    /// The parts of a text, with a gap for each value in an f-string. Bytes are no text.
+    fn text_of(&self, node: Node<'t>) -> Value {
+        let mut pieces = Vec::new();
+        let mut prefix = String::new();
+        for part in self.children(node) {
+            match self.grammar.kind(part) {
+                Some(Kind::StringStart) => prefix = self.slice(part).to_ascii_lowercase(),
+                Some(Kind::StringContent) => {
+                    let written = self.slice(part);
+                    let has_escape = written.contains('\\') && !prefix.contains('r');
+                    let has_brace = prefix.contains('f') && written.contains(['{', '}']);
+                    if has_escape || has_brace {
+                        return Value::Unknown;
+                    }
+                    pieces.push(Piece::Written(written.to_owned()));
+                }
+                Some(Kind::Interpolation) => pieces.push(Piece::Unknown),
+                Some(Kind::StringEnd) => {}
+                _ => return Value::Unknown,
+            }
+        }
+        if prefix.trim_end_matches(['"', '\'']).contains('b') {
+            return Value::Unknown;
+        }
+        Value::Text(pieces)
     }
 
     /// The module that the first argument of a call names, or nothing when it depends on a value or
@@ -555,6 +701,7 @@ impl<'t> Reader<'t, '_> {
         if let Ok(name) = Text::try_from(name) {
             self.references.push(Found {
                 reference: Reference { name, kind, span },
+                call: None,
                 module_length: None,
                 gives: Gives::Nothing,
             });
@@ -571,6 +718,7 @@ impl<'t> Reader<'t, '_> {
         module.binds.sort_unstable();
         module.binds.dedup();
         let mut references = Vec::with_capacity(self.references.len());
+        let mut calls = Vec::new();
         for (position, found) in self.references.into_iter().enumerate() {
             let name = found.reference.name.as_str();
             if let Some(length) = found.module_length {
@@ -584,12 +732,22 @@ impl<'t> Reader<'t, '_> {
                 }
                 Gives::Star => module.stars.push(position),
             }
+            calls.extend(found.call.map(|call| Call {
+                reference: position,
+                ..call
+            }));
             references.push(found.reference);
         }
         module.kept.sort_unstable();
+        for call in &mut calls {
+            let name = references[call.reference].name.as_str();
+            call.is_bound = call.receiver.is_none()
+                && (module.binds(name) || module.kept_as(name).next().is_some());
+        }
         Findings {
             declarations: self.declarations,
             references,
+            calls,
             unread: self.unread,
             module,
         }

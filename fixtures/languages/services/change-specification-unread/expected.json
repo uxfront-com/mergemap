@@ -1,0 +1,100 @@
+{
+	"about": "The specification can't be read any more, so nobody can say what became of the link it proved.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: An API specification couldn't be read, so its links are unknown.",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch",
+					"edges": [
+						{
+							"kind": "http",
+							"status": "candidate",
+							"to": "main.py",
+							"via": [
+								{
+									"file": "main.py",
+									"line": 6,
+									"text": "post"
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		"openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "unavailable: It isn't a valid API specification."
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"change": [
+		{
+			"from": "jobs.ts",
+			"kind": "http",
+			"to": "main.py",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

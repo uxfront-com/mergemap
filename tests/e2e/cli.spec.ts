@@ -931,6 +931,59 @@ test("C20: a connection of a real repository is on the map at each level, and in
 	}
 });
 
+/** A route, the operation it answers and the client that calls it. The change is in the route alone. */
+const served = (text: string) => `from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.post("/jobs/{job_id}/cancel")
+def cancel(job_id: str) -> None:
+    """${text}"""
+`;
+const clientAndHandler = () =>
+	checkout(
+		{
+			"web/src/jobs.ts":
+				'export const cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: "POST" });\n',
+			"api/openapi.yaml":
+				"openapi: 3.1.0\npaths:\n  /jobs/{id}/cancel:\n    post:\n      operationId: cancelJob\n",
+			"api/app/main.py": served("Stops a job."),
+		},
+		() => ({ "api/app/main.py": served("Stops a job for good.") }),
+	);
+
+test("services: C10 a changed route shows the client that calls it, which has no mark of a change", async ({
+	page,
+}) => {
+	const manifest = await open(page, await start(clientAndHandler()).link());
+	expect(manifest.files).toHaveLength(1);
+	const unchanged = manifest.unchangedFiles.map(({ path }) => path);
+	expect(unchanged).toEqual(["api/openapi.yaml", "web/src/jobs.ts"]);
+	const [handler] = manifest.files;
+	const sentence = "jobs.ts sends HTTP requests to main.py";
+	for (const viewport of [
+		{ width: 1440, height: 900 },
+		{ width: 390, height: 844 },
+	]) {
+		await page.setViewportSize(viewport);
+		await at(page, "overview", `?file=${handler?.fileId}&scope=file`);
+		await expect(details(page).getByText(sentence, { exact: true })).toBeVisible();
+		await expect(details(page).getByText("Review this file")).toBeVisible();
+		// A point counts the changed files it stands for, and the client's has none.
+		await expect(point(page, /^api, 1 file$/)).toBeAttached();
+		await expect(point(page, /^web, no changed files$/)).toBeAttached();
+		await expect(map(page).getByText("Connections not drawn: 0")).toBeAttached();
+
+		// The same connection from the other end, where nothing calls the file a changed one.
+		await details(page).getByRole("button", { name: "jobs.ts", exact: true }).click();
+		await expect(details(page).getByRole("heading", { level: 4 })).toHaveText("jobs.ts");
+		await expect(details(page).getByText(sentence, { exact: true })).toBeVisible();
+		await expect(details(page).getByText("Open this file")).toBeVisible();
+		await expect(details(page).getByText("Review this file")).toHaveCount(0);
+	}
+});
+
 test("C14: only tests changed, so the map says so, and shows them once it's asked", async ({
 	page,
 }) => {

@@ -1,0 +1,17 @@
+[package]
+name = "mergemap-frameworks"
+version = "0.0.0"
+edition = "2024"
+license = "FSL-1.1-ALv2"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+mergemap-language-core = { path = "../languages/core" }
+saphyr-parser = "0.5.0"
+
+[dev-dependencies]
+mergemap-language-python = { path = "../languages/python" }
+mergemap-language-typescript = { path = "../languages/typescript" }

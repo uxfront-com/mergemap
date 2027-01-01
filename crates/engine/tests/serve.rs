@@ -108,6 +108,8 @@ fn extracts(file: &SourceFile<'_>) -> Result<Extraction, AdapterError> {
                 span,
             }],
             private: String::new(),
+            calls: None,
+            mentions: None,
         },
         diagnostics: vec![],
         coverage: vec![

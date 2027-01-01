@@ -1,0 +1,96 @@
+{
+	"about": "The call moves to a library that isn't read, so nobody can say what became of the link.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: It uses an HTTP library that isn't read.",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 3,
+					"text": "cancel = (jobId: string) => axios.post(`/jobs/${jobId}/cancel`)"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "axios",
+					"line": 1,
+					"text": "import axios from \"axios\";"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 3,
+					"text": "post"
+				}
+			]
+		},
+		"package.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		},
+		"openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route has no caller that was found.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"change": [
+		{
+			"from": "jobs.ts",
+			"kind": "http",
+			"to": "main.py",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

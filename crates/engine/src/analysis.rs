@@ -6,14 +6,17 @@ use std::{
     mem,
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
 };
 
 use mergemap_contracts::{
     AnalyzerMessage, AnalyzerMessageSeverity, ByteSpan, Capabilities, Capability, Coverage,
-    CoverageScope, DependencyEdge, DependencyEdgeStatus, DependencyEdgeTarget, FileSide, Id,
-    Producer, Reference, Side, SpannedEdge, Text,
+    CoverageScope, DependencyEdge, DependencyEdgeStatus, DependencyEdgeTarget, FileSide, FileSpan,
+    Id, Producer, Reference, Side, SpannedEdge, Text,
 };
 use mergemap_language_core::{
     AdapterError, CapabilityName, CapabilityReport, Diagnostic, Extraction, FileFacts, Place,
@@ -24,6 +27,7 @@ use crate::{
     ENGINE_ID,
     cache::{Cache, Extracted, Key},
     facts::{self, FactsLine, json_length},
+    http::{self, HttpLinks, HttpResults, SpecificationRead, Specifications, read_specification},
     index::{Indexes, MatchingIndexes},
     registry::{Registered, Registry},
     request::{Content, SentFile, SentIndex},
@@ -44,6 +48,11 @@ const LOST_EDGE: &str = "A dependency of this file is too long to report.";
 /// a parser takes, so files read side by side need no more memory than that one does.
 const BATCH: usize = 2 * 1024 * 1024;
 
+/// The same for the texts that may be API specifications, which wait apart so that no adapter waits for
+/// one. It's the size of the largest file, since their reader needs little more memory than the text,
+/// and a repository often has several large ones side by side.
+const SPECIFICATION_BATCH: usize = 10 * 1024 * 1024;
+
 /// The most files to read at once. The rest of the machine is for whoever else uses it.
 const MOST_THREADS: usize = 4;
 
@@ -52,29 +61,43 @@ pub(crate) struct Analysis<'r> {
     registry: &'r Registry,
     waiting: Vec<SentFile>,
     waiting_bytes: usize,
+    /// Each text that may be a specification, once, with the place for what it is.
+    waiting_specifications: Vec<(String, SpecificationRead)>,
+    waiting_specification_bytes: usize,
     files: Vec<AnalyzedFile<'r>>,
     cache: Cache<'r>,
     indexes: Indexes,
+    specifications: Specifications,
 }
 
-struct AnalyzedFile<'r> {
-    id: Id,
+pub(crate) struct AnalyzedFile<'r> {
+    pub id: Id,
     side: Side,
-    path: Text,
+    pub path: Text,
     /// Why no adapter read the file, for one that none did.
     unread: &'static str,
     /// One for each adapter that claims the file, in the order of their IDs.
     readings: Vec<Reading<'r>>,
     /// The links of the indexes that read the file, or nothing when none did.
     indexed: Option<Vec<SpannedEdge>>,
+    /// What its text is as an API specification, or nothing when it has none or can't be one.
+    pub specification: Option<SpecificationRead>,
+    http: HttpResults,
     diagnostics: Vec<(&'r Producer, Diagnostic)>,
 }
 
-/// A text for one adapter to read, and the place for what it gives.
-struct Job<'a> {
-    adapter: &'a Registered,
-    source: SourceFile<'a>,
-    place: Extracted,
+/// A text for one adapter to read, or for the reader of API specifications, and the place for what it
+/// gives.
+enum Job<'a> {
+    Adapter {
+        adapter: &'a Registered,
+        source: SourceFile<'a>,
+        place: Extracted,
+    },
+    Specification {
+        text: &'a str,
+        place: SpecificationRead,
+    },
 }
 
 /// One adapter's results for one file.
@@ -108,9 +131,12 @@ impl<'r> Analysis<'r> {
             registry,
             waiting: Vec::new(),
             waiting_bytes: 0,
+            waiting_specifications: Vec::new(),
+            waiting_specification_bytes: 0,
             files: Vec::new(),
             cache: Cache::default(),
             indexes,
+            specifications: Specifications::default(),
         }
     }
 
@@ -138,7 +164,9 @@ impl<'r> Analysis<'r> {
         let waiting = mem::take(&mut self.waiting);
         self.waiting_bytes = 0;
         let mut jobs = Vec::new();
+        let mut unread = Vec::with_capacity(waiting.len());
         for file in &waiting {
+            let specification = self.specifications.place(file);
             let mut analyzed = AnalyzedFile {
                 id: file.id.clone(),
                 side: file.side,
@@ -151,6 +179,8 @@ impl<'r> Analysis<'r> {
                 },
                 readings: Vec::new(),
                 indexed: None,
+                specification: specification.as_ref().map(|(place, _)| Arc::clone(place)),
+                http: HttpResults::default(),
                 diagnostics: Vec::new(),
             };
             if let Content::Text(text) = &file.content {
@@ -161,7 +191,7 @@ impl<'r> Analysis<'r> {
                             kind,
                             producer: &adapter.producer,
                         });
-                        jobs.push(Job {
+                        jobs.push(Job::Adapter {
                             adapter,
                             source: SourceFile { kind, text },
                             place: Extracted::clone(&place),
@@ -176,11 +206,23 @@ impl<'r> Analysis<'r> {
                 }
             }
             self.files.push(analyzed);
+            unread.push(specification.filter(|(_, is_new)| *is_new));
         }
         run(&jobs);
         let first = self.files.len() - waiting.len();
         for file in &mut self.files[first..] {
             file.report();
+        }
+        for (file, place) in waiting.into_iter().zip(unread) {
+            let (Content::Text(text), Some((place, _))) = (file.content, place) else {
+                continue;
+            };
+            if self.waiting_specification_bytes + text.len() > SPECIFICATION_BATCH {
+                self.waiting_specification_bytes = 0;
+                read_all(&mem::take(&mut self.waiting_specifications));
+            }
+            self.waiting_specification_bytes += text.len();
+            self.waiting_specifications.push((text, place));
         }
     }
 
@@ -189,14 +231,27 @@ impl<'r> Analysis<'r> {
     pub fn finish(mut self, request_id: &Id) -> Vec<AnalyzerMessage> {
         self.extract_waiting();
         let (indexes, refused) = self.indexes.settle();
-        let mut sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+        // Only the detector needs the specifications, so they're read while the adapters link the files.
+        let specifications = mem::take(&mut self.waiting_specifications);
+        let mut sides = thread::scope(|scope| {
+            let read = || read_all(&specifications);
+            let helper = thread::Builder::new().spawn_scoped(scope, read);
+            let sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
+            if helper.is_err() {
+                read();
+            }
+            sides
+        });
         let [(_, old), (_, new)] = &mut sides;
         old.cover_roots_of(new);
         new.cover_roots_of(old);
         self.link_by(&indexes);
+        let detector = http::producer();
+        let failed = self.link_http(&detector);
+        let has_links = self.files.iter().any(|file| file.http.links.is_some());
         let mut messages = Vec::new();
         for file in self.files {
-            file.write(request_id, &indexes.producer, &mut messages);
+            file.write(request_id, &indexes.producer, &detector, &mut messages);
         }
         for (side, results) in &sides {
             for (path, reports) in &results.roots {
@@ -208,7 +263,7 @@ impl<'r> Analysis<'r> {
                 messages.push(AnalyzerMessage::Coverage {
                     request_id: request_id.clone(),
                     side: *side,
-                    coverage: coverage(scope, &reports, "No adapter reads this root."),
+                    coverage: coverage(scope, &reports, &[], "No adapter reads this root."),
                 });
             }
         }
@@ -220,6 +275,9 @@ impl<'r> Analysis<'r> {
         for found in refused {
             messages.push(diagnostic(request_id, None, &indexes.producer, found));
         }
+        if let Some(found) = failed {
+            messages.push(diagnostic(request_id, None, &detector, found));
+        }
         let engine = Producer {
             id: Id::try_from(ENGINE_ID).expect("the engine's ID isn't empty"),
             version: text(env!("ENGINE_VERSION").to_owned()),
@@ -229,6 +287,7 @@ impl<'r> Analysis<'r> {
             request_id: request_id.clone(),
             analyzers: std::iter::once(engine)
                 .chain(adapters.map(|adapter| adapter.producer.clone()))
+                .chain(has_links.then_some(detector))
                 .chain((!indexes.is_empty()).then(|| indexes.producer.clone()))
                 .collect(),
         });
@@ -253,6 +312,23 @@ impl<'r> Analysis<'r> {
         for (file, links) in self.files.iter_mut().zip(indexed) {
             file.indexed = links;
         }
+    }
+
+    /// Adds what the HTTP detector finds over both sides, and returns what to say when it failed.
+    fn link_http(&mut self, detector: &Producer) -> Option<Diagnostic> {
+        let of_side = |side| move |file: &&AnalyzedFile<'r>| file.side == side;
+        let [old, new] = [Side::Old, Side::New]
+            .map(|side| self.files.iter().filter(of_side(side)).collect::<Vec<_>>());
+        let (results, failed) = self.specifications.link(detector, [&old, &new]);
+        let [mut old, mut new] = results.map(Vec::into_iter);
+        for file in &mut self.files {
+            let results = match file.side {
+                Side::Old => &mut old,
+                Side::New => &mut new,
+            };
+            file.http = results.next().expect("each file of a side has results");
+        }
+        failed
     }
 
     /// Runs every adapter over one side, and adds what each found to its files.
@@ -345,6 +421,7 @@ impl<'r> Analysis<'r> {
             linked.push((
                 edge(&adapter.producer, link, &reference.name),
                 reference.span,
+                Vec::new(),
             ));
         }
         Ok(Resolved {
@@ -479,6 +556,15 @@ impl<'r> AnalyzedFile<'r> {
             .and_then(Reading::facts)
     }
 
+    /// What the adapter that hands over calls found here, with how far it got.
+    pub fn facts_with_calls(&self) -> Option<(&[CapabilityReport], &FileFacts)> {
+        self.readings.iter().find_map(|reading| {
+            let facts = reading.facts()?;
+            facts.calls.as_ref()?;
+            Some((reading.coverage.as_slice(), facts))
+        })
+    }
+
     /// What the indexes link here that no adapter does, or nothing when none of them read the file. An
     /// adapter's guess at the same file counts as its link, so one reference never counts twice.
     fn links_by(
@@ -501,13 +587,20 @@ impl<'r> AnalyzedFile<'r> {
             let reference = references[link.reference];
             let edge = edge(&indexes.producer, link, &reference.name);
             let is_new = !known.contains(&(edge.kind, &edge.target, reference.span));
-            is_new.then_some((edge, reference.span))
+            is_new.then_some((edge, reference.span, Vec::new()))
         });
         Some(joined(linked))
     }
 
-    /// The file's messages: each adapter's facts, what the indexes link, the diagnostics, then the one coverage record.
-    fn write(mut self, request_id: &Id, indexer: &Producer, messages: &mut Vec<AnalyzerMessage>) {
+    /// The file's messages: each adapter's facts, what the indexes link, what the HTTP detector does,
+    /// the diagnostics, then the one coverage record.
+    fn write(
+        mut self,
+        request_id: &Id,
+        indexer: &Producer,
+        detector: &Producer,
+        messages: &mut Vec<AnalyzerMessage>,
+    ) {
         for reading in &mut self.readings {
             let edges = mem::take(&mut reading.edges);
             let Some(facts) = reading.facts() else {
@@ -521,6 +614,7 @@ impl<'r> AnalyzedFile<'r> {
                 declarations: line.declarations,
                 references: line.references,
                 edges: line.edges,
+                links_complete: None,
             };
             let empty = json_length(&message(FactsLine::default()));
             let split = facts::split(empty, &facts.declarations, &facts.references, edges);
@@ -546,6 +640,7 @@ impl<'r> AnalyzedFile<'r> {
                 declarations: line.declarations,
                 references: line.references,
                 edges: line.edges,
+                links_complete: None,
             };
             let split = facts::split(json_length(&message(FactsLine::default())), &[], &[], edges);
             // These messages say the file's links are all here. With one that no line can hold,
@@ -553,6 +648,28 @@ impl<'r> AnalyzedFile<'r> {
             if !split.lost_edge {
                 messages.extend(split.lines.into_iter().map(message));
             }
+        }
+        let mut framework: Vec<_> = self.http.framework.take().into_iter().collect();
+        if let Some(HttpLinks { edges, is_complete }) = self.http.links.take() {
+            let message = |line: FactsLine, is_complete| AnalyzerMessage::Facts {
+                request_id: request_id.clone(),
+                file_id: self.id.clone(),
+                side: self.side,
+                producer: detector.clone(),
+                declarations: line.declarations,
+                references: line.references,
+                edges: line.edges,
+                links_complete: Some(is_complete),
+            };
+            // `false` is the longer of the two.
+            let empty = json_length(&message(FactsLine::default(), false));
+            let split = facts::split(empty, &[], &[], edges);
+            if split.lost_edge {
+                framework.push(Capability::Partial(text(LOST_EDGE.to_owned())));
+            }
+            let is_complete = is_complete && !split.lost_edge;
+            let lines = split.lines.into_iter();
+            messages.extend(lines.map(|line| message(line, is_complete)));
         }
         let reports: Vec<_> = self
             .readings
@@ -562,7 +679,7 @@ impl<'r> AnalyzedFile<'r> {
         let scope = CoverageScope::File {
             file_id: self.id.clone(),
         };
-        let coverage = coverage(scope, &reports, self.unread);
+        let coverage = coverage(scope, &reports, &framework, self.unread);
         for (producer, found) in self.diagnostics {
             let file = FileSide {
                 file_id: self.id.clone(),
@@ -592,12 +709,34 @@ impl Reading<'_> {
     }
 }
 
+/// Finds out what each text is as an API specification.
+fn read_all(specifications: &[(String, SpecificationRead)]) {
+    let jobs = specifications
+        .iter()
+        .map(|(text, place)| Job::Specification {
+            text,
+            place: Arc::clone(place),
+        });
+    run(&jobs.collect::<Vec<_>>());
+}
+
 /// Does every job, each text once, on this thread and on a few more when the system gives them.
 fn run(jobs: &[Job<'_>]) {
     let next = AtomicUsize::new(0);
     let work = || {
         while let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-            job.place.get_or_init(|| extract(job.adapter, &job.source));
+            match job {
+                Job::Adapter {
+                    adapter,
+                    source,
+                    place,
+                } => {
+                    place.get_or_init(|| extract(adapter, source));
+                }
+                Job::Specification { text, place } => {
+                    place.get_or_init(|| read_specification(text));
+                }
+            }
         }
     };
     let threads = thread::available_parallelism().map_or(1, NonZero::get);
@@ -632,11 +771,13 @@ fn extract(adapter: &Registered, file: &SourceFile<'_>) -> Result<Extraction, Ad
 
 /// Calls an adapter, and turns a panic into an error that quotes nothing: a panic's message can
 /// hold source text.
-fn guarded<T>(call: impl FnOnce() -> Result<T, AdapterError>) -> Result<T, AdapterError> {
+pub(crate) fn guarded<T>(
+    call: impl FnOnce() -> Result<T, AdapterError>,
+) -> Result<T, AdapterError> {
     catch_unwind(AssertUnwindSafe(call)).unwrap_or_else(|_| Err(refused(PANICKED)))
 }
 
-fn refused(reason: &str) -> AdapterError {
+pub(crate) fn refused(reason: &str) -> AdapterError {
     AdapterError {
         message: reason.to_owned(),
     }
@@ -650,26 +791,38 @@ fn check_capability(adapter: &Registered, report: &CapabilityReport) -> Result<(
     }
 }
 
+/// A link's edge, its place in the source, and the places in other files that it goes through.
+type Link = (DependencyEdge, ByteSpan, Vec<FileSpan>);
+
+/// The same of an edge, with every place in its source.
+type Links = (DependencyEdge, BTreeSet<ByteSpan>, Vec<FileSpan>);
+
 /// One edge for the links with the same source and ID, in an order of their own.
-fn joined(links: impl IntoIterator<Item = (DependencyEdge, ByteSpan)>) -> Vec<SpannedEdge> {
-    let mut edges: BTreeMap<(Id, Id), (DependencyEdge, BTreeSet<ByteSpan>)> = BTreeMap::new();
-    for (edge, span) in links {
-        let (_, spans) = edges
+pub(crate) fn joined(links: impl IntoIterator<Item = Link>) -> Vec<SpannedEdge> {
+    let mut edges: BTreeMap<(Id, Id), Links> = BTreeMap::new();
+    for (edge, span, through) in links {
+        let (_, spans, via) = edges
             .entry((edge.source_file_id.clone(), edge.id.clone()))
-            .or_insert_with(|| (edge, BTreeSet::new()));
+            .or_insert_with(|| (edge, BTreeSet::new(), Vec::new()));
         spans.insert(span);
+        via.extend(through);
     }
     edges
         .into_values()
-        .map(|(edge, spans)| SpannedEdge {
-            edge,
-            spans: spans.into_iter().collect(),
+        .map(|(edge, spans, mut via)| {
+            let mut seen = HashSet::new();
+            via.retain(|place| seen.insert(place.clone()));
+            SpannedEdge {
+                edge,
+                spans: spans.into_iter().collect(),
+                via,
+            }
         })
         .collect()
 }
 
 /// The edge of one link. Its anchors stay empty, for whoever assembles the snapshot to fill.
-fn edge(producer: &Producer, link: ResolvedEdge, name: &Text) -> DependencyEdge {
+pub(crate) fn edge(producer: &Producer, link: ResolvedEdge, name: &Text) -> DependencyEdge {
     let (target, status) = match link.target {
         ResolvedTarget::File(file_id) => (
             DependencyEdgeTarget::File { file_id },
@@ -714,14 +867,19 @@ fn edge(producer: &Producer, link: ResolvedEdge, name: &Text) -> DependencyEdge 
 }
 
 /// The five capabilities of one file or root, from the reports of the adapters that read it.
-/// `unread` says why there are none.
+/// `framework` is what the engine itself adds to theirs, and `unread` says why there are none.
 fn coverage(
     scope: CoverageScope,
     readings: &[(&Registered, &[CapabilityReport])],
+    framework: &[Capability],
     unread: &str,
 ) -> Coverage {
     let status = |capability| {
-        if readings.is_empty() {
+        let detected = match capability {
+            CapabilityName::Framework => framework,
+            _ => &[],
+        };
+        if readings.is_empty() && detected.is_empty() {
             return Capability::Unavailable(text(unread.to_owned()));
         }
         let declared = readings
@@ -741,7 +899,7 @@ fn coverage(
             }
             given
         });
-        combine(statuses)
+        combine(statuses.chain(detected.iter().cloned()))
     };
     Coverage {
         scope,

@@ -3,10 +3,14 @@
 //! They visit every node once with a cursor, and never recurse: a tree can be as deep as its file
 //! is long. A Tree-sitter query would leave matches out of a deep file without a word.
 
-use std::ops::Range;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use mergemap_language_core::{
-    ByteSpan, Declaration, DeclarationKind, Reference, ReferenceKind, Text,
+    Argument, ByteSpan, Call, Declaration, DeclarationKind, Names, Piece, Reference, ReferenceKind,
+    Text, Value,
 };
 use mergemap_parser_tree_sitter::{Node, Tree};
 
@@ -17,6 +21,10 @@ use crate::grammar::{Field, Grammar, Kind};
 pub struct Findings {
     pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
+    pub calls: Vec<Call>,
+    pub mentions: Names,
+    /// The names that an import or a declaration gives a meaning, wherever it is in the file.
+    bound: HashSet<String>,
     /// The places the parser couldn't read.
     pub unread: Vec<ByteSpan>,
     /// How many imports name their module only when they run.
@@ -28,11 +36,15 @@ pub struct Findings {
 impl Findings {
     /// Adds what one tree holds. The text is the whole file's.
     pub fn read(&mut self, grammar: &Grammar, text: &str, tree: &Tree) {
+        let first_call = self.calls.len();
         let mut reader = Reader {
             grammar,
             text,
             found: self,
             functions: 0,
+            named: None,
+            decorator: None,
+            written: HashMap::new(),
         };
         let mut cursor = tree.walk();
         loop {
@@ -44,6 +56,7 @@ impl Findings {
             }
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
+                    reader.keep_mentions(first_call);
                     return;
                 }
                 reader.functions -= usize::from(reader.is_function(cursor.node()));
@@ -63,8 +76,20 @@ impl Findings {
     /// callee, and a component's own gap is found before its scripts are read.
     pub fn sort(&mut self) {
         self.declarations.sort_by_key(|it| it.span.start);
-        self.references.sort_by_key(|it| it.span.start);
         self.unread.sort_by_key(|span| span.start);
+        let mut order: Vec<usize> = (0..self.references.len()).collect();
+        order.sort_by_key(|at| self.references[*at].span.start);
+        let mut position_of = vec![0; order.len()];
+        for (position, at) in order.iter().enumerate() {
+            position_of[*at] = position;
+        }
+        self.references.sort_by_key(|it| it.span.start);
+        for call in &mut self.calls {
+            call.reference = position_of[call.reference];
+            call.is_bound = call.receiver.is_none()
+                && self.bound.contains(&*self.references[call.reference].name);
+        }
+        self.calls.sort_by_key(|call| call.reference);
     }
 }
 
@@ -77,6 +102,12 @@ struct Reader<'t, 'f> {
     /// How many functions the cursor is inside of. What a function declares for itself is no fact,
     /// except for the functions and classes.
     functions: usize,
+    /// The value that a name is given, by its node's ID, until the cursor gets there.
+    named: Option<(usize, &'t str)>,
+    /// The same for what a decorator holds.
+    decorator: Option<usize>,
+    /// How often each name is written, but as the name of a method.
+    written: HashMap<&'t str, isize>,
 }
 
 impl<'t> Reader<'t, '_> {
@@ -89,8 +120,36 @@ impl<'t> Reader<'t, '_> {
         };
         let is_outside = self.functions == 0;
         match kind {
-            Kind::Function | Kind::Method => self.declare_named(DeclarationKind::Function, node),
-            Kind::Class => self.declare_named(DeclarationKind::Class, node),
+            Kind::Method => {
+                self.declare_named(DeclarationKind::Function, node);
+                if let Some(name) = self.grammar.child(node, Field::Name) {
+                    // The cursor comes to the name later, and counts it once.
+                    *self.written.entry(self.slice(name)).or_default() -= 1;
+                }
+            }
+            Kind::Identifier | Kind::Shorthand | Kind::PropertyName => self.write(node),
+            Kind::Subscript => {
+                let index = self.grammar.child(node, Field::Index);
+                if let Some(name) = index.and_then(|index| self.literal(index)) {
+                    *self.written.entry(name).or_default() += 1;
+                }
+            }
+            Kind::Function => {
+                self.declare_named(DeclarationKind::Function, node);
+                self.bind_name(self.grammar.child(node, Field::Name));
+            }
+            Kind::Class => {
+                self.declare_named(DeclarationKind::Class, node);
+                self.bind_name(self.grammar.child(node, Field::Name));
+            }
+            Kind::ImportClause | Kind::NamespaceImport | Kind::ImportRequire => {
+                self.bind_name(self.child_of_kind(node, Kind::Identifier));
+            }
+            Kind::ImportSpecifier => {
+                let alias = self.grammar.child(node, Field::Alias);
+                self.bind_name(alias.or_else(|| self.grammar.child(node, Field::Name)));
+            }
+            Kind::Decorator => self.decorator = self.first_child(node).map(|it| it.id()),
             Kind::ClassBody => self.overloads(node),
             Kind::ClassField => {
                 // The grammars give its name two fields.
@@ -133,6 +192,23 @@ impl<'t> Reader<'t, '_> {
         }
     }
 
+    fn write(&mut self, name: Node<'t>) {
+        *self.written.entry(self.slice(name)).or_default() += 1;
+    }
+
+    /// Keeps each name that is written more often than it's called in this tree.
+    fn keep_mentions(self, first_call: usize) {
+        let mut written = self.written;
+        let found = self.found;
+        for call in &found.calls[first_call..] {
+            if let Some(count) = written.get_mut(found.references[call.reference].name.as_str()) {
+                *count -= 1;
+            }
+        }
+        let names = written.into_iter().filter(|(_, count)| *count > 0);
+        found.mentions.extend(names.map(|(name, _)| name));
+    }
+
     fn is_function(&self, node: Node<'_>) -> bool {
         matches!(
             self.grammar.kind(node),
@@ -170,6 +246,12 @@ impl<'t> Reader<'t, '_> {
             return;
         };
         let value = self.grammar.child(node, Field::Value);
+        for name in self.names_in(name) {
+            self.bind_name(Some(name));
+        }
+        self.named = value
+            .filter(|_| self.grammar.kind(name) == Some(Kind::Identifier))
+            .map(|value| (self.plain(value).id(), self.slice(name)));
         let holds_function =
             value.and_then(|value| self.grammar.kind(value)) == Some(Kind::FunctionValue);
         if holds_function && self.grammar.kind(name) == Some(Kind::Identifier) {
@@ -181,12 +263,18 @@ impl<'t> Reader<'t, '_> {
 
     /// Declares each name a pattern binds, with the span of the whole declaration.
     fn bind(&mut self, pattern: Node<'t>, declaration: Node<'t>) {
+        for name in self.names_in(pattern) {
+            self.declare(DeclarationKind::Value, self.slice(name), declaration);
+        }
+    }
+
+    /// Each name a pattern binds, in order.
+    fn names_in(&self, pattern: Node<'t>) -> Vec<Node<'t>> {
+        let mut names = Vec::new();
         let mut waiting = vec![pattern];
         while let Some(node) = waiting.pop() {
             match self.grammar.kind(node) {
-                Some(Kind::Identifier) => {
-                    self.declare(DeclarationKind::Value, self.slice(node), declaration);
-                }
+                Some(Kind::Identifier) => names.push(node),
                 Some(Kind::PairPattern) => waiting.extend(self.grammar.child(node, Field::Value)),
                 Some(Kind::AssignmentPattern) => {
                     waiting.extend(self.grammar.child(node, Field::Left));
@@ -200,11 +288,18 @@ impl<'t> Reader<'t, '_> {
                 _ => {}
             }
         }
+        names
+    }
+
+    fn bind_name(&mut self, name: Option<Node<'t>>) {
+        if let Some(name) = name {
+            self.found.bound.insert(self.slice(name).to_owned());
+        }
     }
 
     fn call(&mut self, node: Node<'t>, callee: Field) {
         if let Some(callee) = self.grammar.child(node, callee) {
-            self.refer_to(callee, |reader| {
+            self.refer_to(Some(node), callee, |reader| {
                 let arguments = reader.grammar.child(node, Field::Arguments)?;
                 let first = reader.first_child(arguments)?;
                 Some((reader.literal(first)?, node.end_byte()))
@@ -221,14 +316,15 @@ impl<'t> Reader<'t, '_> {
         if let Some(arguments) = after_type_arguments(self.text, left.end_byte())
             && self.grammar.has_types
         {
-            self.refer_to(left, |reader| quoted_argument(reader.text, arguments));
+            self.refer_to(None, left, |reader| quoted_argument(reader.text, arguments));
         }
     }
 
     /// Adds what a callee names. `argument` gives the text of the only argument that matters, one
-    /// that names a module, and the end of the call.
+    /// that names a module, and the end of the call. `call` is nothing when the grammar sees none.
     fn refer_to(
         &mut self,
+        call: Option<Node<'t>>,
         callee: Node<'t>,
         argument: impl FnOnce(&Self) -> Option<(&'t str, usize)>,
     ) {
@@ -254,8 +350,146 @@ impl<'t> Reader<'t, '_> {
             self.found.refer(ReferenceKind::Import, module, span);
         } else {
             self.found.at_run_time += usize::from(loads);
+            let reference = self.found.references.len();
             self.found.refer(ReferenceKind::Call, called, span(name));
+            if self.found.references.len() > reference {
+                let receiver = self.grammar.child(callee, Field::Object);
+                let receiver = receiver.map(|it| self.value(it, 0));
+                let written = self.written_in(call, reference, receiver);
+                self.found.calls.push(written);
+            }
         }
+    }
+
+    /// What is written in a call of a reference.
+    fn written_in(
+        &self,
+        call: Option<Node<'t>>,
+        reference: usize,
+        receiver: Option<Value>,
+    ) -> Call {
+        let arguments = call.and_then(|call| self.grammar.child(call, Field::Arguments));
+        // A tagged template is a call to the grammar, and `new A` has no list.
+        let has_list = arguments.is_some_and(|it| self.slice(it).starts_with('('));
+        let arguments = arguments.filter(|_| has_list);
+        let arguments = arguments.map_or_else(Vec::new, |it| self.children(it));
+        let is_new = call.is_some_and(|it| self.grammar.kind(it) == Some(Kind::New));
+        let id = call.map(|call| call.id());
+        Call {
+            reference,
+            receiver,
+            is_whole: (has_list || is_new)
+                && !arguments
+                    .iter()
+                    .any(|it| self.grammar.kind(*it) == Some(Kind::Spread)),
+            arguments: arguments
+                .into_iter()
+                .map(|it| Argument {
+                    name: None,
+                    value: self.value(it, 1),
+                })
+                .collect(),
+            bound_to: self
+                .named
+                .filter(|(value, _)| Some(*value) == id)
+                .map(|(_, name)| name.to_owned()),
+            decorates: id.is_some() && self.decorator == id,
+            is_bound: false,
+        }
+    }
+
+    /// An expression without what is around it and keeps its value.
+    fn plain(&self, node: Node<'t>) -> Node<'t> {
+        let mut node = node;
+        while let Some(Kind::Wrapper | Kind::Group) = self.grammar.kind(node)
+            && let Some(inside) = self.first_child(node)
+        {
+            node = inside;
+        }
+        node
+    }
+
+    /// A value as it's written, with what it holds to a depth of `levels`.
+    fn value(&self, node: Node<'t>, levels: usize) -> Value {
+        let node = self.plain(node);
+        match self.grammar.kind(node) {
+            Some(Kind::Identifier | Kind::Shorthand) => Value::Name(self.slice(node).to_owned()),
+            Some(Kind::String | Kind::Template) => self.text_of(node),
+            Some(kind @ (Kind::Call | Kind::New)) => {
+                let callee = match kind {
+                    Kind::New => Field::Constructor,
+                    _ => Field::Function,
+                };
+                let callee = self.grammar.child(node, callee).map(|it| self.plain(it));
+                let name = callee.and_then(|callee| match self.grammar.kind(callee)? {
+                    Kind::Identifier => Some(callee),
+                    Kind::Member => self.grammar.child(callee, Field::Property),
+                    _ => None,
+                });
+                name.map_or(Value::Unknown, |name| {
+                    Value::Called(self.slice(name).to_owned())
+                })
+            }
+            Some(Kind::Array) if levels > 0 => {
+                let items = self.children(node).into_iter();
+                Value::List(items.map(|it| self.value(it, levels - 1)).collect())
+            }
+            Some(Kind::Object) if levels > 0 => self.fields_of(node, levels),
+            _ => Value::Unknown,
+        }
+    }
+
+    fn fields_of(&self, object: Node<'t>, levels: usize) -> Value {
+        let mut fields = Vec::new();
+        let mut is_whole = true;
+        for member in self.children(object) {
+            let field = match self.grammar.kind(member) {
+                Some(Kind::Shorthand) => Some((self.slice(member), member)),
+                Some(Kind::Pair) => self.grammar.child(member, Field::Key).and_then(|key| {
+                    let name = match self.grammar.kind(key) {
+                        Some(Kind::PropertyName) => Some(self.slice(key)),
+                        _ => self.literal(key),
+                    };
+                    name.zip(self.grammar.child(member, Field::Value))
+                }),
+                _ => None,
+            };
+            match field {
+                Some((name, value)) => {
+                    fields.push((name.to_owned(), self.value(value, levels - 1)));
+                }
+                None => is_whole = false,
+            }
+        }
+        Value::Fields { fields, is_whole }
+    }
+
+    /// The parts of a text: what is between its quotes, with a gap for each `${…}`.
+    fn text_of(&self, node: Node<'t>) -> Value {
+        let mut pieces = Vec::new();
+        let mut start = node.start_byte() + 1;
+        let end = node.end_byte().saturating_sub(1).max(start);
+        let substitutions = node
+            .children(&mut node.walk())
+            .filter(|it| self.grammar.kind(*it) == Some(Kind::Substitution))
+            .map(|it| (it.start_byte(), Some(it.end_byte())))
+            .collect::<Vec<_>>();
+        for (until, next) in substitutions.into_iter().chain([(end, None)]) {
+            let Some(written) = self.text.get(start..until) else {
+                return Value::Unknown;
+            };
+            if written.contains('\\') {
+                return Value::Unknown;
+            }
+            if !written.is_empty() {
+                pieces.push(Piece::Written(written.to_owned()));
+            }
+            if let Some(next) = next {
+                pieces.push(Piece::Unknown);
+                start = next;
+            }
+        }
+        Value::Text(pieces)
     }
 
     /// The expression that a callee is once nothing is around it, and where the callee starts.
