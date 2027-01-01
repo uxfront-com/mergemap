@@ -1,14 +1,16 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "6.0.0";
+export const SCHEMA_VERSION = "6.1.0";
 
 export const PROTOCOL_VERSION = 1;
 
 /**
- * One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes).
+ * One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes), without those of its indexes.
  */
 export type AnalyzerMessage =
 	| AnalyzeMessage
+	| IndexMessage
+	| ChunkMessage
 	| FileMessage
 	| SourceMessage
 	| EndMessage
@@ -18,6 +20,10 @@ export type AnalyzerMessage =
 	| CoverageMessage
 	| CompleteMessage
 	| FailedMessage;
+/**
+ * What the request carries of an index. Only `data` has `chunk` messages after it. An index that takes the request's indexes over 128 MiB (134217728 bytes) together is sent as `truncated`.
+ */
+export type IndexContent = "data" | "truncated";
 export type Capability = AvailableCapability | PartialCapability | UnavailableCapability;
 /**
  * The body of every API error. An unknown and a forbidden resource both get not_found. refused is for a request that isn't allowed wherever it points, rate_limited for one that came too soon after others, and internal_error for an unexpected failure.
@@ -84,7 +90,7 @@ export interface Records {
 	"snapshot-manifest": SnapshotManifest;
 }
 /**
- * Opens a request. Its files follow, then `end`.
+ * Opens a request. Its indexes follow if it has any, then its files, then `end`.
  */
 export interface AnalyzeMessage {
 	type: "analyze";
@@ -92,6 +98,38 @@ export interface AnalyzeMessage {
 	protocolVersion: number;
 	base: string;
 	head: string;
+}
+/**
+ * A SCIP index of the code of one side. The engine uses it only when it's shown to match that side.
+ */
+export interface IndexMessage {
+	type: "index";
+	requestId: string;
+	/**
+	 * The name of the index's file, without its folder.
+	 */
+	name: string;
+	/**
+	 * The commit the index was made from, or null when nothing says so.
+	 */
+	commit: string | null;
+	content: IndexContent;
+}
+/**
+ * One chunk of the `data` index announced just before it.
+ */
+export interface ChunkMessage {
+	type: "chunk";
+	requestId: string;
+	/**
+	 * The chunk's place in its index, from 0.
+	 */
+	index: number;
+	last: boolean;
+	/**
+	 * At most 128 KiB (131072 bytes) of the index, as base64 with its padding. Empty for an empty index.
+	 */
+	data: string;
 }
 /**
  * One file on one side: `old` is the base and `new` is the head. A request has at most 200000, both sides together.
@@ -332,7 +370,7 @@ export interface CompleteMessage {
 	type: "complete";
 	requestId: string;
 	/**
-	 * The engine first, then each adapter it ran with.
+	 * The engine first, then each adapter it ran with, then `scip` when it used an index.
 	 */
 	analyzers: Array<Producer>;
 }

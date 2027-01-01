@@ -1,10 +1,13 @@
 //! The analysis engine: it reads one request, runs the language adapters over it and answers
-//! with facts, diagnostics and coverage for every file. It reads and writes only the streams it's
+//! with facts, diagnostics and coverage for every file, and with the links of a SCIP index that
+//! matches. It reads and writes only the streams it's
 //! handed, and knows no language itself.
 
 mod analysis;
+mod base64;
 mod cache;
 mod facts;
+mod index;
 mod registry;
 mod request;
 mod serve;

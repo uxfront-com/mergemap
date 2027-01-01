@@ -1,0 +1,63 @@
+{
+	"about": "A SCIP index of the head revision: a call that no adapter links leads to the file that declares the function.",
+	"files": {
+		"basket.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "label",
+					"line": 3,
+					"text": "label = \"🛒\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./round",
+					"line": 1,
+					"text": "import { round } from \"./round\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "round.ts"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "round",
+					"line": 3,
+					"text": "round",
+					"edges": [
+						{
+							"kind": "calls",
+							"status": "resolved",
+							"to": "round.ts"
+						}
+					]
+				}
+			]
+		},
+		"round.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "round",
+					"line": 1,
+					"text": "function round(value: number): number {\n\treturn value;\n}"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

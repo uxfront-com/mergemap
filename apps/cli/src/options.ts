@@ -13,6 +13,8 @@ export interface Options {
 	/** Whether to open the browser. */
 	open: boolean;
 	clearCache: boolean;
+	/** The paths of the SCIP indexes to link calls with. */
+	indexes: Array<string>;
 	/** The number of the pull request to share the review on. */
 	pull?: number;
 	/** The widest policy to share under. */
@@ -26,7 +28,7 @@ export type Command =
 	| { name: "sign-out"; discardUnsent: boolean };
 
 const usage = `Usage: mergemap [--target <ref>] [--head <ref>] [--base <commit>] [--no-open] [--clear-cache]
-                [--pull <number>] [--policy <name>]
+                [--index <file>]... [--pull <number>] [--policy <name>]
        mergemap sign-in [--no-open]
        mergemap sign-out [--discard-unsent]`;
 
@@ -59,11 +61,12 @@ export function readOptions(args: Array<string>): Options {
 				base: { type: "string" },
 				"no-open": { type: "boolean", default: false },
 				"clear-cache": { type: "boolean", default: false },
+				index: { type: "string", multiple: true, default: [] },
 				pull: { type: "string" },
 				policy: { type: "string" },
 			},
 		});
-		const { target, head, base, policy } = values;
+		const { target, head, base, policy, index: indexes } = values;
 		const pull = values.pull === undefined ? undefined : readPull(values.pull);
 		if (values.pull !== undefined && pull === undefined) {
 			throw new Error("--pull takes the number of a pull request, like --pull 12.");
@@ -72,7 +75,7 @@ export function readOptions(args: Array<string>): Options {
 			throw new Error(`--policy takes one of ${policies.join(", ")}.`);
 		}
 		const [open, clearCache] = [!values["no-open"], values["clear-cache"]];
-		return { target, head, base, open, clearCache, pull, policy };
+		return { target, head, base, open, clearCache, indexes, pull, policy };
 	});
 }
 

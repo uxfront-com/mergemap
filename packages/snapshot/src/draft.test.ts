@@ -513,6 +513,68 @@ test("C13 the links of a file that the head deleted read as removed", async () =
 	expect(asRead(manifest)).toEqual(["file -/resolved old"]);
 });
 
+/** What an index says of a file: where the calls at these places lead, and nothing it declares. */
+function indexed(source: DraftFile, target: DraftFile, calls: Parameters<typeof imports>[2] = []) {
+	const producer = { id: "index", version: "1.0.0" };
+	const message = imports(source, target, calls, { id: "indexed", producer });
+	return message.type === "facts"
+		? { ...message, producer, edges: calls.length === 0 ? [] : message.edges }
+		: message;
+}
+
+test("a link that an index borrows from an adapter's reference is new or gone only when the other side can tell", async () => {
+	const { draft, old, new: files } = await oneChange();
+	const first: Parameters<typeof imports>[2] = [[0, 5]];
+	const before = [mentions(old.a), indexed(old.a, old.b, first), coverageOf(old.a, whole)];
+	const after = [mentions(files.a), indexed(files.a, files.b, first), coverageOf(files.a, whole)];
+	const read = async (...messages: Array<AnalyzerMessage>) =>
+		asRead(await finished(draft, [...messages, complete()]));
+	const removed = ["file -/resolved old"];
+	const added = ["file -/resolved new"];
+	const unknownNow = ["file resolved/unresolved old"];
+	const unknownBefore = ["file unresolved/resolved new"];
+	const nowhere = (source: DraftFile, target: DraftFile) => [
+		mentions(source),
+		indexed(source, target),
+		coverageOf(source, whole),
+	];
+
+	// The other side has the reference, and no index links it there.
+	expect(await read(...before, mentions(files.a), coverageOf(files.a, whole))).toEqual(unknownNow);
+	expect(await read(...after, mentions(old.a), coverageOf(old.a, whole))).toEqual(unknownBefore);
+	expect(await read(...before, ...nowhere(files.a, files.b))).toEqual(unknownNow);
+	expect(await read(...after, ...nowhere(old.a, old.b))).toEqual(unknownBefore);
+	// It was read whole and has no such reference, with an index or without one.
+	expect(await read(...before, coverageOf(files.a, whole))).toEqual(removed);
+	expect(await read(...after, coverageOf(old.a, whole))).toEqual(added);
+	expect(await read(...before, indexed(files.a, files.b), coverageOf(files.a, whole))).toEqual(
+		removed,
+	);
+	// An adapter links the file there by another name, even if it only guesses, so the link stayed.
+	const renamed = (source: DraftFile, target: DraftFile, fields = {}) => {
+		const message = imports(source, target, [[1, 5]], fields);
+		return [message, indexed(source, target), coverageOf(source, whole)];
+	};
+	const ofIndex = async (...messages: Array<AnalyzerMessage>) => {
+		const { edges } = await finished(draft, [...messages, complete()]);
+		return edges
+			.filter(({ producer }) => producer.id === "index")
+			.map(({ oldStatus, status }) => `${oldStatus}/${status}`);
+	};
+	for (const fields of [{}, candidate]) {
+		expect(await ofIndex(...before, ...renamed(files.a, files.b, fields))).toEqual([
+			"resolved/unresolved",
+		]);
+		expect(await ofIndex(...after, ...renamed(old.a, old.b, fields))).toEqual([
+			"unresolved/resolved",
+		]);
+	}
+	// It wasn't read whole, so the reference may be in the rest.
+	const cut = { ...whole, syntax: because("partial", "Part of it.") };
+	expect(await read(...before, coverageOf(files.a, cut))).toEqual(unknownNow);
+	expect(await read(...after, coverageOf(old.a, cut))).toEqual(unknownBefore);
+});
+
 /** One changed file, and unchanged ones: `b`, and `count` more that hold the same line. */
 async function unchangedFiles(count: number) {
 	const repository = createRepository();

@@ -85,9 +85,10 @@ fixtures/languages/<language>/<case>/
   expected.json
   source/head/<path>
   source/base/<path>
+  source/index/<name>.json
 ```
 
-`source/head/` is the project. `source/base/` is what it was before, only for a case about a change. `expected.json` says what the engine has to answer, in the shape of `Expected` in `tests/conformance.ts`:
+`source/head/` is the project. `source/base/` is what it was before, only for a case about a change. `source/index/` holds the SCIP indexes that the engine gets with them, only for a case about one. `expected.json` says what the engine has to answer, in the shape of `Expected` in `tests/conformance.ts`:
 
 ```json
 {
@@ -118,6 +119,15 @@ fixtures/languages/<language>/<case>/
 - **`text` is exactly what the fact's span covers,** and `line` is where it starts. The suite compares the two as bytes. The text has to start on that line only once, or the suite can't tell which one you mean and refuses the case. In `join = (...parts) => parts.join("/")`, the call `join` is such a text, so break the line before `parts`.
 - **`edges` is where a reference leads.** A resolved one names its file in `to`. A reference with no `edges` leads out of the repository, like an import of a package from outside, and is no gap.
 - **`change` lists every edge of the finished review,** only for a case with a `source/base/`. `was` is the edge's status on the base where it differs, and `sides` says which texts it's in. A removed dependency is `resolved` on `old` alone, and one that nobody can confirm is `unresolved`, with `was` as `resolved`. `from` is the source's path on the head, or on the base when the head doesn't have the file.
+
+An index in a case is JSON, so a person can review it:
+
+```json
+{ "commit": "head", "index": { "documents": [{ "relativePath": "a.ts", "occurrences": [] }] } }
+```
+
+- **`commit` is the commit it says it was made from:** `head`, `base`, or a commit ID for an index that doesn't match.
+- **`index` is the index in SCIP's own JSON form.** `tests/scip.ts` encodes it with the schema that SCIP publishes.
 
 The comparison goes both ways, so a fact the case doesn't list fails too. Whatever a case says, a file with an unresolved reference also fails when its `semantics` is `available`, or when its reason doesn't give their number. Diagnostics and the `framework` capability aren't compared.
 

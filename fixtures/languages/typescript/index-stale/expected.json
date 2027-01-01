@@ -1,0 +1,56 @@
+{
+	"about": "A SCIP index of another revision, with the same paths: it isn't used, so the call leads nowhere.",
+	"files": {
+		"basket.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "label",
+					"line": 3,
+					"text": "label = \"🛒\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "./round",
+					"line": 1,
+					"text": "import { round } from \"./round\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "round.ts"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "round",
+					"line": 3,
+					"text": "round"
+				}
+			]
+		},
+		"round.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "round",
+					"line": 1,
+					"text": "function round(value: number): number {\n\treturn value;\n}"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

@@ -181,3 +181,71 @@ describe("a chunk", () => {
 		}
 	});
 });
+
+/** What is sent of these indexes: each one's line as it is, and the bytes of its chunks. */
+async function sentOf(indexes: AnalysisRequest["indexes"]) {
+	const { messages } = await messagesOf({ ...requestOf(1), indexes });
+	const types = messages.map(({ type }) => type);
+	const found: Array<{ content: string; name: string; chunks: Array<Buffer> }> = [];
+	const lasts: Array<boolean> = [];
+	for (const message of messages.slice(1, types.indexOf("file"))) {
+		if (message.type === "index") {
+			found.push({ ...message, chunks: [] });
+		} else {
+			const chunks = found.at(-1)?.chunks ?? [];
+			expect(message).toMatchObject({ type: "chunk", index: chunks.length });
+			chunks.push(Buffer.from(message.data, "base64"));
+			lasts.push(message.last);
+		}
+	}
+	// Each index says which chunk is its last one.
+	expect(lasts).toEqual(
+		found.flatMap(({ chunks }) => chunks.map((_, at) => at === chunks.length - 1)),
+	);
+	return found;
+}
+
+describe("the indexes", () => {
+	const commit = "c".repeat(40);
+
+	test("go before the files, in chunks that each fit", async () => {
+		const bytes = Buffer.from(Array.from({ length: limits.chunk * 2 + 1 }, (_, at) => at % 251));
+		const [first, empty, exact] = await sentOf([
+			// A view into a larger buffer sends only its own bytes.
+			{ name: "index.scip", commit, content: bytes.subarray(1) },
+			{ name: "empty.scip", commit: null, content: new Uint8Array() },
+			{ name: "exact.scip", commit, content: bytes.subarray(0, limits.chunk) },
+		]);
+		expect(first).toMatchObject({ name: "index.scip", commit, content: "data" });
+		expect(first?.chunks.map(({ length }) => length)).toEqual([limits.chunk, limits.chunk]);
+		expect(Buffer.concat(first?.chunks ?? []).equals(bytes.subarray(1))).toBe(true);
+		expect(empty).toMatchObject({ commit: null, content: "data" });
+		expect(empty?.chunks.map(({ length }) => length)).toEqual([0]);
+		expect(exact?.chunks.map(({ length }) => length)).toEqual([limits.chunk]);
+	});
+
+	test("are truncated past their limit together, and one left out takes no room", async () => {
+		const half = new Uint8Array(limits.indexes / 2);
+		const sent = await sentOf([
+			{ name: "1", commit, content: half },
+			{ name: "2", commit, content: "truncated" },
+			{ name: "3", commit, content: new Uint8Array(half.length + 1) },
+			{ name: "4", commit, content: half },
+			{ name: "5", commit, content: new Uint8Array(1) },
+		]);
+		expect(sent.map(({ name, content, chunks }) => [name, content, chunks.length > 0])).toEqual([
+			["1", "data", true],
+			["2", "truncated", false],
+			["3", "truncated", false],
+			["4", "data", true],
+			["5", "truncated", false],
+		]);
+	});
+
+	test("leave no file out", () => {
+		const unchanged = [fileAt(1)];
+		const content = new Uint8Array(limits.indexes);
+		const indexes = Array.from({ length: 9 }, () => ({ name: "i", commit, content }));
+		expect(planRequest("req_1", { ...requestOf(1), unchanged, indexes }).leftOut).toBe(0);
+	});
+});

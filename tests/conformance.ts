@@ -10,6 +10,7 @@ import type {
 	SnapshotManifest,
 } from "../packages/contracts/src";
 import { filesIn } from "./fixtures";
+import type { CaseIndex } from "./scip";
 
 // What every language adapter is held to. A case is a small project and what an adapter has to say
 // of it, and nothing here knows which language it's in.
@@ -17,6 +18,7 @@ import { filesIn } from "./fixtures";
 const expectedName = "expected.json";
 const headFolder = "source/head";
 const baseFolder = "source/base";
+const indexFolder = "source/index";
 
 /** What an adapter covers, each as `available`, or as `partial: <the reason>`. */
 export interface Covered {
@@ -77,6 +79,8 @@ export interface Case {
 	expected: Expected;
 	head: Record<string, string>;
 	base?: Record<string, string>;
+	/** The indexes the engine gets with the files. */
+	indexes?: Array<CaseIndex>;
 }
 
 /** One way an answer differs from its case. A project root stands in for the file it's about. */
@@ -116,6 +120,14 @@ function textsIn(root: string, folder: string): Record<string, string> {
 	);
 }
 
+/** A case's indexes, each from a file that a person can read. */
+function indexesIn(root: string, name: string): Array<CaseIndex> {
+	return Object.entries(textsIn(root, `${name}/${indexFolder}`)).map(([file, text]) => ({
+		...(JSON.parse(text) as Omit<CaseIndex, "name">),
+		name: file,
+	}));
+}
+
 /**
  * Reads the case in a folder, by its path from `root`.
  *
@@ -138,6 +150,7 @@ export function readCase(root: string, name: string): Case {
 		expected,
 		head: textsIn(root, `${name}/${headFolder}`),
 		...(hasBase && { base: textsIn(root, `${name}/${baseFolder}`) }),
+		...(existsSync(join(root, name, indexFolder)) && { indexes: indexesIn(root, name) }),
 	};
 }
 

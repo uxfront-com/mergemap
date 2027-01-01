@@ -1148,12 +1148,14 @@ fn the_schema_quotes_the_limits() {
         file,
         request,
         files,
+        indexes,
     } = Limits::default();
     for quoted in [
         format!("({line} bytes)"),
         format!("({chunk} bytes)"),
         format!("({file} bytes)"),
         format!("({request} bytes)"),
+        format!("({indexes} bytes)"),
         format!("at most {files},"),
     ] {
         assert!(schema.contains(&quoted), "{quoted}");

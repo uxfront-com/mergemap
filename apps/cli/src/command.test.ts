@@ -18,7 +18,14 @@ import { askNumber, askText, askYesNo, complain, printable, say } from "./termin
 import { startTimes } from "./times";
 
 test("C1: reads the arguments, and says how to use the ones it takes", () => {
-	const none = { target: undefined, head: "HEAD", base: undefined, open: true, clearCache: false };
+	const none = {
+		target: undefined,
+		head: "HEAD",
+		base: undefined,
+		open: true,
+		clearCache: false,
+		indexes: [],
+	};
 	expect(readOptions([])).toEqual(none);
 	const given = ["--target", "main", "--head=topic", "--base", "abc", "--no-open", "--clear-cache"];
 	expect(readOptions(given)).toEqual({
@@ -27,8 +34,11 @@ test("C1: reads the arguments, and says how to use the ones it takes", () => {
 		base: "abc",
 		open: false,
 		clearCache: true,
+		indexes: [],
 	});
-	for (const wrong of [["--targt", "main"], ["main"], ["--target"], ["--no-open=1"]]) {
+	const { indexes } = readOptions(["--index", "base.scip", "--index=head.scip"]);
+	expect(indexes).toEqual(["base.scip", "head.scip"]);
+	for (const wrong of [["--targt", "main"], ["main"], ["--target"], ["--no-open=1"], ["--index"]]) {
 		expect(() => readOptions(wrong)).toThrow(CommandError);
 		expect(() => readOptions(wrong)).toThrow("Usage: mergemap");
 	}

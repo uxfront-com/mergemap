@@ -1,0 +1,42 @@
+{
+	"commit": "cccccccccccccccccccccccccccccccccccccccc",
+	"index": {
+		"documents": [
+			{
+				"relativePath": "basket.ts",
+				"occurrences": [
+					{
+						"range": [0, 0, 0],
+						"symbol": "made npm garden 1.0.0 `basket.ts`/",
+						"symbolRoles": 1
+					},
+					{
+						"range": [0, 22, 31],
+						"symbol": "made npm garden 1.0.0 `round.ts`/"
+					},
+					{
+						"range": [2, 20, 25],
+						"symbol": "made npm garden 1.0.0 `round.ts`/round()."
+					}
+				],
+				"positionEncoding": "UTF16CodeUnitOffsetFromLineStart"
+			},
+			{
+				"relativePath": "round.ts",
+				"occurrences": [
+					{
+						"range": [0, 0, 0],
+						"symbol": "made npm garden 1.0.0 `round.ts`/",
+						"symbolRoles": 1
+					},
+					{
+						"range": [0, 16, 21],
+						"symbol": "made npm garden 1.0.0 `round.ts`/round().",
+						"symbolRoles": 1
+					}
+				],
+				"positionEncoding": "UTF16CodeUnitOffsetFromLineStart"
+			}
+		]
+	}
+}

@@ -389,6 +389,7 @@ version = "0.0.0"
 dependencies = [
  "mergemap-contracts",
  "mergemap-language-core",
+ "mergemap-parser-scip",
  "serde",
  "serde_json",
 ]
@@ -423,6 +424,10 @@ dependencies = [
  "tree-sitter-javascript",
  "tree-sitter-typescript",
 ]
+
+[[package]]
+name = "mergemap-parser-scip"
+version = "0.0.0"
 
 [[package]]
 name = "mergemap-parser-tree-sitter"

@@ -2,7 +2,7 @@
 //! result, and never reads as `available`.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     mem,
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -13,7 +13,7 @@ use std::{
 use mergemap_contracts::{
     AnalyzerMessage, AnalyzerMessageSeverity, ByteSpan, Capabilities, Capability, Coverage,
     CoverageScope, DependencyEdge, DependencyEdgeStatus, DependencyEdgeTarget, FileSide, Id,
-    Producer, Side, SpannedEdge, Text,
+    Producer, Reference, Side, SpannedEdge, Text,
 };
 use mergemap_language_core::{
     AdapterError, CapabilityName, CapabilityReport, Diagnostic, Extraction, FileFacts, Place,
@@ -24,8 +24,9 @@ use crate::{
     ENGINE_ID,
     cache::{Cache, Extracted, Key},
     facts::{self, FactsLine, json_length},
+    index::{Indexes, MatchingIndexes},
     registry::{Registered, Registry},
-    request::{Content, SentFile},
+    request::{Content, SentFile, SentIndex},
 };
 
 // Why the engine refuses what an adapter returned.
@@ -53,6 +54,7 @@ pub(crate) struct Analysis<'r> {
     waiting_bytes: usize,
     files: Vec<AnalyzedFile<'r>>,
     cache: Cache<'r>,
+    indexes: Indexes,
 }
 
 struct AnalyzedFile<'r> {
@@ -63,6 +65,8 @@ struct AnalyzedFile<'r> {
     unread: &'static str,
     /// One for each adapter that claims the file, in the order of their IDs.
     readings: Vec<Reading<'r>>,
+    /// The links of the indexes that read the file, or nothing when none did.
+    indexed: Option<Vec<SpannedEdge>>,
     diagnostics: Vec<(&'r Producer, Diagnostic)>,
 }
 
@@ -99,18 +103,25 @@ struct Resolved {
 }
 
 impl<'r> Analysis<'r> {
-    pub fn new(registry: &'r Registry) -> Self {
+    pub fn new(registry: &'r Registry, indexes: Indexes) -> Self {
         Self {
             registry,
             waiting: Vec::new(),
             waiting_bytes: 0,
             files: Vec::new(),
             cache: Cache::default(),
+            indexes,
         }
+    }
+
+    /// Takes one index, before the files it's checked against.
+    pub fn add_index(&mut self, index: SentIndex) {
+        self.indexes.add(index);
     }
 
     /// Takes one file. The adapters read it once enough text waits.
     pub fn add(&mut self, file: SentFile) {
+        self.indexes.check(&file);
         let bytes = match &file.content {
             Content::Text(text) => text.len(),
             _ => 0,
@@ -139,6 +150,7 @@ impl<'r> Analysis<'r> {
                     Content::Inaccessible => "This file's text isn't available.",
                 },
                 readings: Vec::new(),
+                indexed: None,
                 diagnostics: Vec::new(),
             };
             if let Content::Text(text) = &file.content {
@@ -176,13 +188,15 @@ impl<'r> Analysis<'r> {
     /// project roots, then what is about no file.
     pub fn finish(mut self, request_id: &Id) -> Vec<AnalyzerMessage> {
         self.extract_waiting();
+        let (indexes, refused) = self.indexes.settle();
         let mut sides = [Side::Old, Side::New].map(|side| (side, self.resolve(side)));
         let [(_, old), (_, new)] = &mut sides;
         old.cover_roots_of(new);
         new.cover_roots_of(old);
+        self.link_by(&indexes);
         let mut messages = Vec::new();
         for file in self.files {
-            file.write(request_id, &mut messages);
+            file.write(request_id, &indexes.producer, &mut messages);
         }
         for (side, results) in &sides {
             for (path, reports) in &results.roots {
@@ -203,6 +217,9 @@ impl<'r> Analysis<'r> {
                 messages.push(diagnostic(request_id, None, producer, found));
             }
         }
+        for found in refused {
+            messages.push(diagnostic(request_id, None, &indexes.producer, found));
+        }
         let engine = Producer {
             id: Id::try_from(ENGINE_ID).expect("the engine's ID isn't empty"),
             version: text(env!("ENGINE_VERSION").to_owned()),
@@ -212,9 +229,30 @@ impl<'r> Analysis<'r> {
             request_id: request_id.clone(),
             analyzers: std::iter::once(engine)
                 .chain(adapters.map(|adapter| adapter.producer.clone()))
+                .chain((!indexes.is_empty()).then(|| indexes.producer.clone()))
                 .collect(),
         });
         messages
+    }
+
+    /// Adds what the indexes say of the references that the adapters found.
+    fn link_by(&mut self, indexes: &MatchingIndexes) {
+        if indexes.is_empty() {
+            return;
+        }
+        let mut of_side = HashMap::from([Side::Old, Side::New].map(|side| (side, HashMap::new())));
+        for file in &self.files {
+            let files = of_side.entry(file.side).or_default();
+            files.insert(file.path.as_str(), &file.id);
+        }
+        let indexed: Vec<_> = self
+            .files
+            .iter()
+            .map(|file| file.links_by(indexes, &of_side[&file.side]))
+            .collect();
+        for (file, links) in self.files.iter_mut().zip(indexed) {
+            file.indexed = links;
+        }
     }
 
     /// Runs every adapter over one side, and adds what each found to its files.
@@ -295,8 +333,7 @@ impl<'r> Analysis<'r> {
             }
             check_capability(adapter, report)?;
         }
-        // By source and ID, so links with the same ID become one edge, in an order of their own.
-        let mut linked: BTreeMap<(Id, Id), (DependencyEdge, BTreeSet<ByteSpan>)> = BTreeMap::new();
+        let mut linked = Vec::new();
         for link in edges {
             if let ResolvedTarget::File(id) | ResolvedTarget::Candidate(id) = &link.target {
                 file_of(id)?;
@@ -305,18 +342,13 @@ impl<'r> Analysis<'r> {
             let reference = facts
                 .and_then(|facts| facts.references.get(link.reference))
                 .ok_or_else(|| refused(BAD_REFERENCE))?;
-            let edge = edge(&adapter.producer, link, &reference.name);
-            let (_, spans) = linked
-                .entry((edge.source_file_id.clone(), edge.id.clone()))
-                .or_insert_with(|| (edge, BTreeSet::new()));
-            spans.insert(reference.span);
+            linked.push((
+                edge(&adapter.producer, link, &reference.name),
+                reference.span,
+            ));
         }
-        let edges = linked.into_values().map(|(edge, spans)| SpannedEdge {
-            edge,
-            spans: spans.into_iter().collect(),
-        });
         Ok(Resolved {
-            edges: edges.collect(),
+            edges: joined(linked),
             diagnostics,
             coverage,
         })
@@ -447,8 +479,35 @@ impl<'r> AnalyzedFile<'r> {
             .and_then(Reading::facts)
     }
 
-    /// The file's messages: each adapter's facts, the diagnostics, then the one coverage record.
-    fn write(mut self, request_id: &Id, messages: &mut Vec<AnalyzerMessage>) {
+    /// What the indexes link here that no adapter does, or nothing when none of them read the file. An
+    /// adapter's guess at the same file counts as its link, so one reference never counts twice.
+    fn links_by(
+        &self,
+        indexes: &MatchingIndexes,
+        files: &HashMap<&str, &Id>,
+    ) -> Option<Vec<SpannedEdge>> {
+        let facts = self.readings.iter().filter_map(Reading::facts);
+        let references: Vec<&Reference> = facts.flat_map(|facts| &facts.references).collect();
+        let links = indexes.links_from((self.side, &self.id, &self.path), &references, files)?;
+        let edges = self.readings.iter().flat_map(|reading| &reading.edges);
+        let known: HashSet<_> = edges
+            .flat_map(|it| {
+                it.spans
+                    .iter()
+                    .map(|span| (it.edge.kind, &it.edge.target, *span))
+            })
+            .collect();
+        let linked = links.into_iter().filter_map(|link| {
+            let reference = references[link.reference];
+            let edge = edge(&indexes.producer, link, &reference.name);
+            let is_new = !known.contains(&(edge.kind, &edge.target, reference.span));
+            is_new.then_some((edge, reference.span))
+        });
+        Some(joined(linked))
+    }
+
+    /// The file's messages: each adapter's facts, what the indexes link, the diagnostics, then the one coverage record.
+    fn write(mut self, request_id: &Id, indexer: &Producer, messages: &mut Vec<AnalyzerMessage>) {
         for reading in &mut self.readings {
             let edges = mem::take(&mut reading.edges);
             let Some(facts) = reading.facts() else {
@@ -476,6 +535,23 @@ impl<'r> AnalyzedFile<'r> {
                         status: Capability::Partial(text(reason.to_owned())),
                     });
                 }
+            }
+        }
+        if let Some(edges) = self.indexed.take() {
+            let message = |line: FactsLine| AnalyzerMessage::Facts {
+                request_id: request_id.clone(),
+                file_id: self.id.clone(),
+                side: self.side,
+                producer: indexer.clone(),
+                declarations: line.declarations,
+                references: line.references,
+                edges: line.edges,
+            };
+            let split = facts::split(json_length(&message(FactsLine::default())), &[], &[], edges);
+            // These messages say the file's links are all here. With one that no line can hold,
+            // the file counts as one that no index read.
+            if !split.lost_edge {
+                messages.extend(split.lines.into_iter().map(message));
             }
         }
         let reports: Vec<_> = self
@@ -572,6 +648,24 @@ fn check_capability(adapter: &Registered, report: &CapabilityReport) -> Result<(
     } else {
         Err(refused(BAD_CAPABILITY))
     }
+}
+
+/// One edge for the links with the same source and ID, in an order of their own.
+fn joined(links: impl IntoIterator<Item = (DependencyEdge, ByteSpan)>) -> Vec<SpannedEdge> {
+    let mut edges: BTreeMap<(Id, Id), (DependencyEdge, BTreeSet<ByteSpan>)> = BTreeMap::new();
+    for (edge, span) in links {
+        let (_, spans) = edges
+            .entry((edge.source_file_id.clone(), edge.id.clone()))
+            .or_insert_with(|| (edge, BTreeSet::new()));
+        spans.insert(span);
+    }
+    edges
+        .into_values()
+        .map(|(edge, spans)| SpannedEdge {
+            edge,
+            spans: spans.into_iter().collect(),
+        })
+        .collect()
 }
 
 /// The edge of one link. Its anchors stay empty, for whoever assembles the snapshot to fill.

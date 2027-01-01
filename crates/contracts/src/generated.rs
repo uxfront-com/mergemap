@@ -1,11 +1,11 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "6.0.0";
+pub const SCHEMA_VERSION: &str = "6.1.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
-///One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes).
+///One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes), without those of its indexes.
 #[derive(
     ::serde::Deserialize,
     ::serde::Serialize,
@@ -21,13 +21,40 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub enum AnalyzerMessage {
     /**AnalyzeMessage
 
-Opens a request. Its files follow, then `end`.*/
+Opens a request. Its indexes follow if it has any, then its files, then `end`.*/
     #[serde(rename = "analyze")]
     Analyze {
         base: ObjectId,
         head: ObjectId,
         #[serde(rename = "protocolVersion")]
         protocol_version: ::std::num::NonZeroU32,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+    },
+    /**IndexMessage
+
+A SCIP index of the code of one side. The engine uses it only when it's shown to match that side.*/
+    #[serde(rename = "index")]
+    Index {
+        ///The commit the index was made from, or null when nothing says so.
+        #[serde(deserialize_with = "::std::option::Option::deserialize")]
+        commit: ::std::option::Option<ObjectId>,
+        content: IndexContent,
+        ///The name of the index's file, without its folder.
+        name: Text,
+        #[serde(rename = "requestId")]
+        request_id: Id,
+    },
+    /**ChunkMessage
+
+One chunk of the `data` index announced just before it.*/
+    #[serde(rename = "chunk")]
+    Chunk {
+        ///At most 128 KiB (131072 bytes) of the index, as base64 with its padding. Empty for an empty index.
+        data: ::std::string::String,
+        ///The chunk's place in its index, from 0.
+        index: u32,
+        last: bool,
         #[serde(rename = "requestId")]
         request_id: Id,
     },
@@ -129,7 +156,7 @@ What one adapter found in one file.*/
 The last message of an answered request. A result counts only with it.*/
     #[serde(rename = "complete")]
     Complete {
-        ///The engine first, then each adapter it ran with.
+        ///The engine first, then each adapter it ran with, then `scip` when it used an index.
         analyzers: ::std::vec::Vec<Producer>,
         #[serde(rename = "requestId")]
         request_id: Id,
@@ -2025,6 +2052,61 @@ impl ::std::str::FromStr for IncompatibleSchemaVersionApiErrorCode {
     ) -> ::std::result::Result<Self, self::error::ConversionError> {
         match value {
             "incompatible_schema_version" => Ok(Self::IncompatibleSchemaVersion),
+            _ => Err("invalid value".into()),
+        }
+    }
+}
+///What the request carries of an index. Only `data` has `chunk` messages after it. An index that takes the request's indexes over 128 MiB (134217728 bytes) together is sent as `truncated`.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Copy,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum IndexContent {
+    #[serde(rename = "data")]
+    Data,
+    #[serde(rename = "truncated")]
+    Truncated,
+}
+impl ::std::convert::TryFrom<&str> for IndexContent {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String> for IndexContent {
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        value.parse()
+    }
+}
+impl ::std::fmt::Display for IndexContent {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        match *self {
+            Self::Data => f.write_str("data"),
+            Self::Truncated => f.write_str("truncated"),
+        }
+    }
+}
+impl ::std::str::FromStr for IndexContent {
+    type Err = self::error::ConversionError;
+    fn from_str(
+        value: &str,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        match value {
+            "data" => Ok(Self::Data),
+            "truncated" => Ok(Self::Truncated),
             _ => Err("invalid value".into()),
         }
     }

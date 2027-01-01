@@ -216,6 +216,8 @@ const file = {
 	content: "text",
 };
 const end = { type: "end", ...request, files: 1 };
+const index = { type: "index", ...request, name: "index.scip", commit, content: "data" };
+const chunk = { type: "chunk", ...request, index: 0, last: true, data: "" };
 const producer = { id: "typescript", version: "1.0.0" };
 const facts = {
 	type: "facts",
@@ -270,6 +272,13 @@ const otherCases: Array<
 	["file message", "analyzer-message", file, "path", ""],
 	["file message", "analyzer-message", file, "blob", "none"],
 	["file message", "analyzer-message", file, "content", "empty"],
+	["index message", "analyzer-message", index, "name", ""],
+	["index message", "analyzer-message", index, "commit", "HEAD"],
+	["index message", "analyzer-message", index, "content", "text"],
+	["chunk message", "analyzer-message", chunk, "index", -1],
+	["chunk message", "analyzer-message", chunk, "index", tooLarge],
+	["chunk message", "analyzer-message", chunk, "last", "yes"],
+	["chunk message", "analyzer-message", chunk, "data", null],
 	["end message", "analyzer-message", end, "files", -1],
 	["end message", "analyzer-message", end, "files", 0.5],
 	["end message", "analyzer-message", end, "files", tooLarge],

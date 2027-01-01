@@ -1,5 +1,12 @@
 import { PROTOCOL_VERSION } from "@mergemap/contracts";
-import type { AnalyzeMessage, EndMessage, FileMessage, SourceMessage } from "@mergemap/contracts";
+import type {
+	AnalyzeMessage,
+	ChunkMessage,
+	EndMessage,
+	FileMessage,
+	IndexMessage,
+	SourceMessage,
+} from "@mergemap/contracts";
 
 import { AnalyzerError } from "./error";
 
@@ -8,14 +15,16 @@ const MIB = 1024 * KIB;
 
 /** The most a request can hold: the engine's own `Limits`, in `crates/engine/src/request.rs`. */
 export const limits = {
-	/** The bytes of UTF-8 in one chunk. */
+	/** The bytes in one chunk of a file, as UTF-8, or of an index. */
 	chunk: 128 * KIB,
 	/** The bytes of UTF-8 in one file. */
 	file: 10 * MIB,
-	/** The bytes of all the lines, with their line ends. */
+	/** The bytes of all the lines but those of the indexes, with their line ends. */
 	request: 512 * MIB,
 	/** The `file` messages, both sides together. */
 	files: 200_000,
+	/** The bytes of all the indexes together. */
+	indexes: 128 * MIB,
 } as const;
 
 /** The most bytes of UTF-8 that one UTF-16 unit can take. */
@@ -35,6 +44,16 @@ export type FileContent =
 	| { content: "text"; text: string }
 	| { content: "binary" | "truncated" | "inaccessible" };
 
+/** A SCIP index of one side's code. The engine uses it only when it's shown to match that side. */
+export interface SemanticIndex {
+	/** The name of its file, for the messages about it. */
+	name: string;
+	/** The ID of the commit it was made from, or `null` when nothing says so. */
+	commit: string | null;
+	/** Its bytes, or `truncated` when it's known to be over 128 MiB. */
+	content: Uint8Array | "truncated";
+}
+
 export interface AnalysisRequest {
 	/** The commit ID of the base. */
 	base: string;
@@ -44,6 +63,8 @@ export interface AnalysisRequest {
 	changed: Array<AnalysisFile>;
 	/** Files a resolver needs. Those past a limit are left out, from the end. */
 	unchanged?: Array<AnalysisFile>;
+	/** They leave no file out. One that takes them over 128 MiB together is sent as truncated. */
+	indexes?: Array<SemanticIndex>;
 	/**
 	 * Gives a file's content. It's called for one file at a time, in the order sent, and not at all
 	 * once the request is full. Answer `truncated` for a file known to be over 10 MiB, since its
@@ -64,7 +85,13 @@ export interface PlannedRequest {
 	lines(): AsyncGenerator<string, void, undefined>;
 }
 
-type SentMessage = AnalyzeMessage | FileMessage | SourceMessage | EndMessage;
+type SentMessage =
+	| AnalyzeMessage
+	| IndexMessage
+	| ChunkMessage
+	| FileMessage
+	| SourceMessage
+	| EndMessage;
 
 const lineOf = (message: SentMessage): string => `${JSON.stringify(message)}\n`;
 
@@ -132,6 +159,33 @@ async function bodyOf(
 	}
 }
 
+/** The lines of every index, each read from its bytes when it's asked for. */
+function* indexLines(
+	requestId: string,
+	indexes: Array<SemanticIndex>,
+): Generator<string, void, undefined> {
+	let spare: number = limits.indexes;
+	for (const { name, commit, content } of indexes) {
+		const announced = { type: "index", requestId, name, commit } as const;
+		if (content === "truncated" || content.length > spare) {
+			yield lineOf({ ...announced, content: "truncated" });
+			continue;
+		}
+		spare -= content.length;
+		yield lineOf({ ...announced, content: "data" });
+		const bytes = Buffer.from(content.buffer, content.byteOffset, content.length);
+		let index = 0;
+		let end = 0;
+		do {
+			const start = end;
+			end = Math.min(start + limits.chunk, bytes.length);
+			const data = bytes.toString("base64", start, end);
+			yield lineOf({ type: "chunk", requestId, index, last: end === bytes.length, data });
+			index += 1;
+		} while (end < bytes.length);
+	}
+}
+
 const bytesOf = (lines: Array<string>): number =>
 	lines.reduce((bytes, line) => bytes + Buffer.byteLength(line), 0);
 
@@ -141,7 +195,7 @@ const bytesOf = (lines: Array<string>): number =>
  * @throws AnalyzerError `too-large` when the changed files alone are over a limit.
  */
 export function planRequest(requestId: string, request: AnalysisRequest): PlannedRequest {
-	const { base, head, changed, unchanged = [] } = request;
+	const { base, head, changed, unchanged = [], indexes = [] } = request;
 	const opening = lineOf({
 		type: "analyze",
 		requestId,
@@ -185,6 +239,7 @@ export function planRequest(requestId: string, request: AnalysisRequest): Planne
 		leftOut: changed.length + unchanged.length - files.length,
 		async *lines() {
 			yield opening;
+			yield* indexLines(requestId, indexes);
 			/** The bytes left for text, or nothing once a file's text didn't fit. */
 			let spare: number | undefined = limits.request - reserved;
 			for (const file of files) {

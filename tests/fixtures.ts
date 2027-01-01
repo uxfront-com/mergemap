@@ -58,7 +58,8 @@ const commitSources = /^source\/commit\/([^/]+)\/(.+)$/;
 /** Where the cases that a language adapter has to pass are. `tests/conformance.ts` reads them. */
 export const languagesFolder = "fixtures/languages";
 /** A file of one of those cases, by its path from there. */
-const languageCaseFile = /^[^/]+\/[^/]+\/(?:expected\.json|source\/(?:base|head)\/.+)$/;
+const languageCaseFile =
+	/^[^/]+\/[^/]+\/(?:expected\.json|source\/(?:(?:base|head)\/.+|index\/[^/]+\.json))$/;
 
 const url = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`<>)\]]+/gi;
 const emailAddress = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/;
@@ -110,7 +111,7 @@ function layout(allFiles: Array<string>) {
 		} else if (!languageCaseFile.test(file.slice(languagesFolder.length + 1))) {
 			problems.push({
 				file,
-				detail: `is in no case: a case is ${languagesFolder}/<language>/<case>/, with an ${expectedName}, a source/head/ and maybe a source/base/`,
+				detail: `is in no case: a case is ${languagesFolder}/<language>/<case>/, with an ${expectedName}, a source/head/ and maybe a source/base/ and a source/index/`,
 			});
 		}
 	}

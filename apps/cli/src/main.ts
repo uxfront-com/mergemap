@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import type { SemanticIndex } from "@mergemap/analyzer";
 import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@mergemap/contracts";
 import { openRepository, pullRequestsAt } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
@@ -14,6 +15,7 @@ import { openBrowser } from "./browser";
 import { dataFolder } from "./data-folder";
 import { aborted, INTERRUPTED, takeSignals } from "./ending";
 import { messageOf } from "./error";
+import { indexWarnings, readIndexFiles } from "./index-files";
 import { findKeychain } from "./keychain";
 import { localHost } from "./local-host";
 import { readCommand } from "./options";
@@ -115,10 +117,15 @@ async function makeSnapshot(
 	repository: GitRepository,
 	draft: SnapshotDraft,
 	{ reviewId, revisions, isPushed }: ChosenComparison,
+	indexes: Array<SemanticIndex>,
 	store: LocalStore,
 	signal: AbortSignal,
 ): Promise<Opening> {
-	const { messages, leftOut } = await analyzeDraft(repository, draft, revisions, signal);
+	const { messages, leftOut } = await analyzeDraft(repository, draft, revisions, indexes, signal);
+	const unusedIndexes = indexWarnings(messages);
+	for (const warning of unusedIndexes) {
+		say(warning);
+	}
 	if (leftOut > 0) {
 		say(
 			`The comparison is too large to analyze whole, so ${leftOut} unchanged files were left out.`,
@@ -140,7 +147,7 @@ async function makeSnapshot(
 		manifest,
 		behaviorChanges,
 		evidence,
-		notices: isPushed ? notices : [notPushed, ...notices],
+		notices: [...unusedIndexes, ...(isPushed ? [] : [notPushed]), ...notices],
 		citationProblems,
 	};
 	return withPatterns(repository, opening, signal);
@@ -236,6 +243,7 @@ async function serveUntilEnded(
 /** What a run settles before it opens the store. */
 interface Prepared {
 	repository: GitRepository;
+	indexes: Array<SemanticIndex>;
 	comparison: ChosenComparison;
 	draft: SnapshotDraft;
 	sharing: Sharing | NotSharing;
@@ -248,6 +256,7 @@ async function prepare(
 	signal: AbortSignal,
 	signInHere: () => Promise<number>,
 ): Promise<Prepared> {
+	const indexes = readIndexFiles(options.indexes);
 	const repository = await openRepository(".");
 	const described = await describeReview(repository, options);
 	const sharing = await shareReview(repository, described, options, {
@@ -281,7 +290,7 @@ async function prepare(
 	const times = startTimes(say);
 	const { repositoryId, revisions } = comparison;
 	const draft = await openDraft(repository, { repositoryId, revisions });
-	return { repository, comparison, draft, sharing, times };
+	return { repository, indexes, comparison, draft, sharing, times };
 }
 
 /** What a run shares, unless somebody else signed in while it asked. */
@@ -319,7 +328,7 @@ async function review(options: Options): Promise<number> {
 		await signingIn;
 		return INTERRUPTED;
 	}
-	const { repository, comparison, draft, times } = prepared;
+	const { repository, indexes, comparison, draft, times } = prepared;
 	const { reviewId, revisions } = comparison;
 	if (!draft.files.some(({ changed }) => changed)) {
 		const [base, head] = [revisions.base, revisions.head].map(shortCommit);
@@ -342,9 +351,11 @@ async function review(options: Options): Promise<number> {
 	const sharing = sharedAs(prepared.sharing, session);
 	try {
 		const made = await Promise.race([
-			makeSnapshot(repository, draft, comparison, store, signal).catch((error: unknown) => ({
-				error,
-			})),
+			makeSnapshot(repository, draft, comparison, indexes, store, signal).catch(
+				(error: unknown) => ({
+					error,
+				}),
+			),
 			aborted(signal),
 		]);
 		if (made === "ended" || signal.aborted) {

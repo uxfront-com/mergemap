@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "analyzer-message.schema.json",
 	"title": "AnalyzerMessage",
-	"description": "One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes).",
+	"description": "One line of the newline-delimited exchange between the runner and the engine. A line is at most 1 MiB (1048576 bytes), and all the lines of a request at most 512 MiB (536870912 bytes), without those of its indexes.",
 	"oneOf": [
 		{
 			"title": "AnalyzeMessage",
@@ -28,7 +28,67 @@
 					"$ref": "common.schema.json#/$defs/ObjectId"
 				}
 			},
-			"description": "Opens a request. Its files follow, then `end`."
+			"description": "Opens a request. Its indexes follow if it has any, then its files, then `end`."
+		},
+		{
+			"title": "IndexMessage",
+			"description": "A SCIP index of the code of one side. The engine uses it only when it's shown to match that side.",
+			"type": "object",
+			"required": ["type", "requestId", "name", "commit", "content"],
+			"properties": {
+				"type": {
+					"const": "index"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"name": {
+					"description": "The name of the index's file, without its folder.",
+					"$ref": "common.schema.json#/$defs/Text"
+				},
+				"commit": {
+					"description": "The commit the index was made from, or null when nothing says so.",
+					"oneOf": [
+						{
+							"$ref": "common.schema.json#/$defs/ObjectId"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
+				"content": {
+					"$ref": "#/$defs/IndexContent"
+				}
+			}
+		},
+		{
+			"title": "ChunkMessage",
+			"description": "One chunk of the `data` index announced just before it.",
+			"type": "object",
+			"required": ["type", "requestId", "index", "last", "data"],
+			"properties": {
+				"type": {
+					"const": "chunk"
+				},
+				"requestId": {
+					"$ref": "common.schema.json#/$defs/Id"
+				},
+				"index": {
+					"description": "The chunk's place in its index, from 0.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295,
+					"format": "uint32"
+				},
+				"last": {
+					"type": "boolean"
+				},
+				"data": {
+					"description": "At most 128 KiB (131072 bytes) of the index, as base64 with its padding. Empty for an empty index.",
+					"type": "string"
+				}
+			}
 		},
 		{
 			"title": "FileMessage",
@@ -240,7 +300,7 @@
 					"$ref": "common.schema.json#/$defs/Id"
 				},
 				"analyzers": {
-					"description": "The engine first, then each adapter it ran with.",
+					"description": "The engine first, then each adapter it ran with, then `scip` when it used an index.",
 					"type": "array",
 					"items": {
 						"$ref": "common.schema.json#/$defs/Producer"
@@ -266,6 +326,12 @@
 		}
 	],
 	"$defs": {
+		"IndexContent": {
+			"title": "IndexContent",
+			"description": "What the request carries of an index. Only `data` has `chunk` messages after it. An index that takes the request's indexes over 128 MiB (134217728 bytes) together is sent as `truncated`.",
+			"type": "string",
+			"enum": ["data", "truncated"]
+		},
 		"ByteSpan": {
 			"title": "ByteSpan",
 			"description": "A byte range in the original blob.",

@@ -12,6 +12,8 @@ import { openDraft } from "../packages/snapshot/src";
 import type { DraftFile } from "../packages/snapshot/src";
 import { temporaryStore } from "../packages/snapshot/src/test-support";
 import { gitBlobId } from "./fixtures/digest";
+import { encodeIndex } from "./scip";
+import type { CaseIndex } from "./scip";
 
 const root = join(import.meta.dirname, "..");
 const request = { requestId: "req_1" };
@@ -36,9 +38,26 @@ export async function askEngine(
 	{ base, head }: { base: string; head: string },
 	files: Array<Pick<DraftFile, "fileId" | "side" | "path" | "blob">>,
 	engine: Array<string>,
+	indexes: Array<CaseIndex> = [],
 ): Promise<Array<AnalyzerMessage>> {
 	const lines: Array<AnalyzerMessage> = [
 		{ type: "analyze", ...request, protocolVersion: PROTOCOL_VERSION, base, head },
+		...indexes.flatMap(({ name, commit, index }): Array<AnalyzerMessage> => [
+			{
+				type: "index",
+				...request,
+				name,
+				commit: commit === "base" ? base : commit === "head" ? head : commit,
+				content: "data",
+			},
+			{
+				type: "chunk",
+				...request,
+				index: 0,
+				last: true,
+				data: encodeIndex(index).toString("base64"),
+			},
+		]),
 	];
 	for (const { fileId, side, path, blob } of files) {
 		const file = { ...request, fileId, side };
@@ -78,7 +97,11 @@ export async function askEngine(
 export type Files = Record<string, string>;
 
 /** What the real engine answers about one revision of these files. Each file's ID is its path. */
-export function askAboutHead(files: Files, engine: Array<string>): Promise<Array<AnalyzerMessage>> {
+export function askAboutHead(
+	files: Files,
+	engine: Array<string>,
+	indexes?: Array<CaseIndex>,
+): Promise<Array<AnalyzerMessage>> {
 	const texts = new Map<string, string>();
 	const asked = Object.entries(files).map(([path, text]) => {
 		const blob = gitBlobId(Buffer.from(text));
@@ -86,14 +109,19 @@ export function askAboutHead(files: Files, engine: Array<string>): Promise<Array
 		return { fileId: path, side: "new" as const, path, blob };
 	});
 	const revisions = { base: "a".repeat(40), head: "b".repeat(40) };
-	return askEngine({ text: async (blob) => texts.get(blob) }, revisions, asked, engine);
+	return askEngine({ text: async (blob) => texts.get(blob) }, revisions, asked, engine, indexes);
 }
 
 /**
  * A snapshot of two commits of these files, from Git through the real engine to the store. A test
  * that takes one calls `useHome` first, so Git never reads the real configuration.
  */
-export async function snapshotOf(before: Files, after: Files, engine = shipped) {
+export async function snapshotOf(
+	before: Files,
+	after: Files,
+	engine = shipped,
+	indexes?: Array<CaseIndex>,
+) {
 	const repository = createRepository();
 	const base = repository.commit(before);
 	const head = repository.commit(after, base);
@@ -103,7 +131,7 @@ export async function snapshotOf(before: Files, after: Files, engine = shipped) 
 		revisions: { targetTip: base, base, head, method: "merge-base" },
 	});
 	const { snapshots } = await temporaryStore();
-	const messages = await askEngine(opened, { base, head }, draft.files, engine);
+	const messages = await askEngine(opened, { base, head }, draft.files, engine, indexes);
 	const { manifest } = await draft.finish(messages, snapshots);
 	expect(await snapshots.manifest(manifest.snapshotId)).toEqual(manifest);
 	return { repository, manifest, files: draft.files };

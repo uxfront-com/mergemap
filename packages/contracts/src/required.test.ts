@@ -390,6 +390,18 @@ const otherCases: Array<{
 	},
 	{
 		record: "analyzer-message",
+		of: "index message",
+		document: { type: "index", ...request, name: "index.scip", commit, content: "data" },
+		paths: ["type", "requestId", "name", "commit", "content"],
+	},
+	{
+		record: "analyzer-message",
+		of: "chunk message",
+		document: { type: "chunk", ...request, index: 0, last: true, data: "" },
+		paths: ["type", "requestId", "index", "last", "data"],
+	},
+	{
+		record: "analyzer-message",
 		of: "file message",
 		document: {
 			type: "file",
@@ -542,5 +554,16 @@ test("a review mark and its events take a batch ID, and need none", () => {
 
 test("a diagnostic message needs no file, span or producer", () => {
 	const document = { type: "diagnostic", ...request, severity: "info", message: "It ran." };
+	expect(validate("analyzer-message", document).ok).toBe(true);
+});
+
+test("an index message takes an index that no commit is known for", () => {
+	const document = {
+		type: "index",
+		...request,
+		name: "index.scip",
+		commit: null,
+		content: "truncated",
+	};
 	expect(validate("analyzer-message", document).ok).toBe(true);
 });
