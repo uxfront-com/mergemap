@@ -560,6 +560,11 @@ impl<'a> Side<'a> {
             .all(|link| match &link.target {
                 Target::File(id) | Target::Candidate(id) => self.has_lost_handler(file, id),
                 Target::Unanswered(name) => {
+                    let named = self.specifications.iter().map(|it| it.specification);
+                    let mut operations = named.flat_map(|it| &it.operations);
+                    if self.unread.is_empty() && !operations.any(|it| it.has_name(name)) {
+                        return true;
+                    }
                     let operations = there.specifications.iter().filter(|it| !it.is_borrowed);
                     operations
                         .flat_map(|it| &it.specification.operations)
@@ -595,7 +600,8 @@ impl<'a> Side<'a> {
         })
     }
 
-    /// Whether a file's link to an operation with no handler is known to be gone.
+    /// Whether a file's link to an operation with no handler is known to be gone, where the operation
+    /// may still be there.
     fn has_lost_operation(
         &self,
         file: usize,
@@ -603,13 +609,6 @@ impl<'a> Side<'a> {
         there: &Self,
         operation: &Operation,
     ) -> bool {
-        let named = self.specifications.iter().map(|it| it.specification);
-        let is_named = named
-            .flat_map(|it| &it.operations)
-            .any(|it| it.method == operation.method && it.template == operation.template);
-        if self.unread.is_empty() && !is_named {
-            return true;
-        }
         let client = &self.clients[file];
         if !self.files[file].is_read() || client.has_others {
             return false;
@@ -677,7 +676,13 @@ impl<'a> Side<'a> {
                     counts.uses_library = has_others;
                     return Some(partial(counts.sentences()));
                 }
-                reason_of(file.reading?)
+                match file.reading? {
+                    // Its name or the other side says what it is.
+                    Reading::Broken if self.unread.contains(file.id) => {
+                        reason_of(&Reading::NotValid)
+                    }
+                    reading => reason_of(reading),
+                }
             })
             .collect()
     }

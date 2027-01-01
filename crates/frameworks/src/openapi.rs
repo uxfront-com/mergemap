@@ -18,6 +18,10 @@ const MOST_EVENTS: usize = 2_000_000;
 /// The most servers of one list. Each operation takes its path on each of them.
 const MOST_SERVERS: usize = 16;
 
+/// How many bytes the addresses of all its operations can have. Each operation has its path on every
+/// server, so a short text can give very many.
+const MOST_ADDRESS_BYTES: usize = 8 * 1024 * 1024;
+
 const EXTENSIONS: [&str; 3] = [".json", ".yaml", ".yml"];
 /// The key that says what the document is, and the one of the versions before 3.
 const KEY: &str = "openapi";
@@ -170,9 +174,22 @@ impl<'t> Reader<'t> {
             return Ok(());
         }
         let (first, _) = self.next()?;
-        if !matches!(first, Event::MappingStart(..)) {
-            return Ok(());
+        if matches!(first, Event::MappingStart(..)) {
+            self.root()?;
+        } else {
+            self.skip_rest_of(&first)?;
         }
+        // The rest has to be there too, and a second document isn't of the same API.
+        loop {
+            match self.next()?.0 {
+                Event::StreamEnd => return Ok(()),
+                Event::DocumentStart(_) => return Err(Unreadable),
+                _ => {}
+            }
+        }
+    }
+
+    fn root(&mut self) -> Step<()> {
         while let Some((key, _)) = self.key()? {
             match key.as_str() {
                 KEY | OLD_KEY => {
@@ -193,14 +210,7 @@ impl<'t> Reader<'t> {
                 }
             }
         }
-        // The rest has to be there too, and a second document isn't of the same API.
-        loop {
-            match self.next()?.0 {
-                Event::StreamEnd => return Ok(()),
-                Event::DocumentStart(_) => return Err(Unreadable),
-                _ => {}
-            }
-        }
+        Ok(())
     }
 
     /// The next key of a map, or nothing at its end. A key that is no text is an empty one.
@@ -342,6 +352,7 @@ impl<'t> Reader<'t> {
         let mut is_whole = self.is_whole;
         let mut hosts = HashSet::new();
         let mut operations = Vec::new();
+        let mut address_bytes = 0;
         let default = [Some("/".to_owned())];
         let places = self.items.iter().flat_map(|it| &it.operations);
         let mut spans = spans_of(text, places.map(|it| it.place)).into_iter();
@@ -354,6 +365,12 @@ impl<'t> Reader<'t> {
                     .or(item.servers.as_ref())
                     .or(self.servers.as_ref());
                 let servers = servers.map_or(&default[..], |it| it);
+                let written = servers.iter().flatten().map(String::len).sum::<usize>();
+                address_bytes += written + servers.len() * item.template.len();
+                if address_bytes > MOST_ADDRESS_BYTES {
+                    is_whole = false;
+                    break;
+                }
                 let addresses: Vec<_> = servers
                     .iter()
                     .map(|server| {
@@ -595,5 +612,25 @@ paths:
         let specification = read(&text);
         assert!(!specification.is_whole);
         assert_eq!(specification.operations[0].addresses.len(), MOST_SERVERS);
+    }
+
+    #[test]
+    fn longer_addresses_than_an_api_has_are_a_part_that_was_not_read() {
+        let methods = METHODS.map(|it| format!("{it}: {{}}")).join(", ");
+        let paths: String = (0..200)
+            .map(|at| format!("  /{at}{}: {{{methods}}}\n", "/a".repeat(400)))
+            .collect();
+        let servers = "{url: /a},".repeat(MOST_SERVERS);
+        let long = format!("{{url: 'https://{}.example.com'}}", "a".repeat(200_000));
+        for (servers, paths) in [
+            (servers.as_str(), paths.as_str()),
+            (&long, &paths.replace("/a", "")),
+        ] {
+            let text = format!("openapi: 3.1.0\nservers: [{servers}]\npaths:\n{paths}");
+            let specification = read(&text);
+            assert!(!specification.is_whole);
+            let count = specification.operations.len();
+            assert!((1..200 * METHODS.len()).contains(&count), "{count}");
+        }
     }
 }

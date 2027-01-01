@@ -1,5 +1,7 @@
 //! What the detector links and what it says, over files that the real adapters read.
 
+use std::time::{Duration, Instant};
+
 use mergemap_frameworks::{File, Found, Reading, Target, TooMany, can_be_specification, detect};
 use mergemap_language_core::{
     Capability, CapabilityName, Extraction, Id, LanguageAnalyzer, SourceFile,
@@ -398,6 +400,20 @@ fn a_call_or_a_route_with_no_link_says_why() {
 }
 
 #[test]
+fn a_specification_that_cannot_be_read_says_so() {
+    let broken = Some("<<<<<<< ours\nopenapi: 3.1.0\n: }");
+    let reason = "unavailable: It isn't a valid API specification.";
+    let seen = look(&[("openapi.yaml", broken), ("settings.yaml", broken)]);
+    // Nothing says that the second one is a specification.
+    let expected = [("openapi.yaml".to_owned(), reason.to_owned())];
+    assert_eq!(seen.framework, expected);
+
+    // Here the other side does.
+    let [_, new] = compare(&[("api.yaml", SPECIFICATION.1)], &[("api.yaml", broken)]);
+    assert_eq!(new.reason("api.yaml"), reason);
+}
+
+#[test]
 fn a_fetch_of_the_files_own_is_not_read() {
     for text in [
         "import { fetch } from './client';\nfetch('/jobs/1/cancel', { method: 'POST' });\n",
@@ -589,6 +605,34 @@ fn a_link_with_no_handler_is_gone_with_its_operation_or_its_call() {
         assert_eq!(old.links, [UNANSWERED]);
         assert_eq!(new.complete, [("web.ts".to_owned(), is_gone)], "{what}");
     }
+}
+
+/// A call can match one of many operations of one name, each on a host of its own. Looking through the
+/// other side again for each of them took minutes.
+#[test]
+fn many_operations_of_one_name_are_looked_for_once() {
+    const COUNT: usize = 30_000;
+    let on_hosts: String = (0..COUNT)
+        .map(|at| {
+            format!("  /same:\n    get: {{servers: [{{url: 'https://h{at}.example.com'}}]}}\n")
+        })
+        .collect();
+    let others: String = (0..2 * COUNT)
+        .map(|at| format!("  /other{at}:\n    get: {{}}\n"))
+        .collect();
+    let [on_hosts, others] = [on_hosts, others].map(|it| format!("openapi: 3.1.0\npaths:\n{it}"));
+    let client = ("web.ts", Some("fetch('https://h7.example.com/same');\n"));
+    let started = Instant::now();
+    let [old, new] = compare(
+        &[client, ("openapi.yaml", Some(&on_hosts))],
+        &[client, ("openapi.yaml", Some(&others))],
+    );
+    assert_eq!(
+        old.links,
+        ["web.ts:fetch =/> GET /same, by openapi.yaml:get"]
+    );
+    assert_eq!(new.complete, [("web.ts".to_owned(), true)]);
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
