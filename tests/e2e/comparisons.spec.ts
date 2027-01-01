@@ -33,16 +33,18 @@ const counted = (file: FileChange, added: number, removed: number): FileChange =
 	changedLines: { added, removed },
 });
 
+/** A manifest whose changed file has its counts. */
+const withCounts = (manifest: SnapshotManifest, added: number, removed: number) => ({
+	...manifest,
+	files: manifest.files.map((file) =>
+		file.fileId === files.changed ? counted(file, added, removed) : file,
+	),
+});
+
 /** The made-up review before its push, and its manifest after it. */
 async function reviewed(): Promise<{ made: Made; after: SnapshotManifest }> {
 	const made = await madeUpReview();
 	const after = await pushedOn(made);
-	const withCounts = (manifest: SnapshotManifest, added: number, removed: number) => ({
-		...manifest,
-		files: manifest.files.map((file) =>
-			file.fileId === files.changed ? counted(file, added, removed) : file,
-		),
-	});
 	made.manifest = withCounts(made.manifest, 2, 1);
 	return { made, after: withCounts(after, 3, 2) };
 }

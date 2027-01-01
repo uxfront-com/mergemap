@@ -113,12 +113,18 @@ const followed = computed(() =>
 	font-size: var(--ui--typography--small);
 }
 
+/* With no links, what's said goes beside the name and the strip is one line. */
+#open-comparison + .comparison-notes {
+	grid-column: 3;
+}
+
 @media (max-width: 56rem) {
 	.comparison-strip {
 		grid-template-columns: auto minmax(0, 1fr);
 	}
 
-	.comparison-links {
+	.comparison-links,
+	#open-comparison + .comparison-notes {
 		grid-column: 2;
 	}
 }

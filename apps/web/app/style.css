@@ -296,6 +296,11 @@ dialog {
 		block-size: 100dvh;
 		min-block-size: 42rem;
 	}
+
+	/* The strip's own two lines, so they take no room from the lists. */
+	.app.is-fixed:has(.comparison-strip) {
+		min-block-size: 48rem;
+	}
 }
 
 /*
