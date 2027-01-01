@@ -140,6 +140,7 @@ export type GroupMarking =
 	| { isPossible: true; /** What may be missing from the group. */ note?: string }
 	| { isPossible: false; reason: string };
 
+const no = (reason: string): GroupMarking => ({ isPossible: false, reason });
 const uncheckedNote =
 	"This review's files weren't compared with GitHub's list, so the group may lack some.";
 
@@ -152,7 +153,6 @@ export function canMarkGroups(
 	pattern: Pattern,
 	{ marksGroups }: { marksGroups: boolean },
 ): GroupMarking {
-	const no = (reason: string): GroupMarking => ({ isPossible: false, reason });
 	if (isReadOnly(review)) {
 		return no("This group can't be marked here, since this comparison is read-only.");
 	}

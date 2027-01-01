@@ -154,10 +154,12 @@ async function onHosted(
 	return {
 		...service,
 		/** Holds every action back from now on. Calling what it gives lets them through. */
-		hold(): () => void {
-			const { promise, resolve } = Promise.withResolvers<void>();
-			held = promise;
-			return resolve;
+		hold() {
+			const gate = new EventTarget();
+			held = new Promise((resolve) => {
+				gate.addEventListener("open", () => resolve());
+			});
+			return () => gate.dispatchEvent(new Event("open"));
 		},
 	};
 }
@@ -377,12 +379,16 @@ async function oneShorter(comparisonId: string): Promise<Pattern> {
 	};
 	return { ...now, manifestDigest: await manifestDigest(now, manifest.files) };
 }
-const later = { ...manifest.comparison, id: "cmp_later", head: "d".repeat(40) };
+const sameComparison: SnapshotManifest = { ...manifest, snapshotId: "snap_later" };
+const pushed: SnapshotManifest = {
+	...sameComparison,
+	comparison: { ...manifest.comparison, id: "cmp_later", head: "d".repeat(40) },
+};
 const notMarked =
 	"This group changed before Mergemap had your marks, so none of its files were marked.";
 for (const [what, now] of [
-	["a new comparison", { ...manifest, snapshotId: "snap_later", comparison: later }],
-	["a new snapshot", { ...manifest, snapshotId: "snap_later" }],
+	["a new comparison", pushed],
+	["a new snapshot", sameComparison],
 	["a new digest on the same snapshot", undefined],
 ] as const) {
 	test(`group: C7 a shared group that changed, by ${what}, marks nothing and leads to the current one`, async ({
@@ -393,14 +399,11 @@ for (const [what, now] of [
 		await open(page, index);
 		// Whatever the bar says from here on, also for a moment.
 		await page.evaluate(() => {
-			const said: Array<string> = [];
-			Object.assign(window, { said });
+			const { dataset } = document.documentElement;
 			const bar = document.querySelector(".review-status");
-			new MutationObserver(() => said.push(bar?.textContent ?? "")).observe(bar ?? document, {
-				childList: true,
-				characterData: true,
-				subtree: true,
-			});
+			new MutationObserver(() => {
+				dataset.said = `${dataset.said ?? ""}|${bar?.textContent}`;
+			}).observe(bar ?? document, { childList: true, characterData: true, subtree: true });
 		});
 		const letThrough = service.hold();
 		const current = await oneShorter(now?.comparison.id ?? manifest.comparison.id);
@@ -420,8 +423,9 @@ for (const [what, now] of [
 		await expect(groupView(page)).toContainText(notMarked);
 		await expect(alert.getByRole("button")).toHaveText(["Open the group as it is now"]);
 		await expectProgress(page, 1);
-		const said = await page.evaluate(() => (window as unknown as { said: Array<string> }).said);
-		expect(said.join()).not.toContain("marked as reviewed");
+		const said = await page.evaluate(() => document.documentElement.dataset.said);
+		expect(said).toContain("Sending 33 marks");
+		expect(said).not.toContain("marked as reviewed");
 		expect(await markedIn(service)).not.toContain("file_page_002");
 
 		await button(alert, "Open the group as it is now").click();
@@ -460,7 +464,7 @@ test("group: C7 a local group that changed marks nothing, and opens as it is now
 	// A later comparison without it opens the list.
 	await button(page, "Undo 32 marks").click();
 	await button(page, "Review as a group: 32 files").click();
-	command.host.move("rev_1", { ...manifest, snapshotId: "snap_later", comparison: later });
+	command.host.move("rev_1", pushed);
 	await button(page, "Mark 32 files as reviewed").click();
 	await button(page, "Open the group as it is now").click();
 	await expect(navigator(page)).toContainText("No change repeats across files in this review.");

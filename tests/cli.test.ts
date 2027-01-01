@@ -605,6 +605,16 @@ test(
 	},
 );
 
+const fileIn = ({ manifest }: ReviewAnswer, path: string) => {
+	const file = manifest.files.find(({ newPath }) => newPath === path);
+	return { fileId: file?.fileId ?? "", contextDigest: file?.patchDigest ?? "" };
+};
+const groupOf = ({ patterns: [group] }: ReviewAnswer) => ({
+	kind: "mark-group" as const,
+	patternId: group?.id ?? "",
+	manifestDigest: group?.manifestDigest ?? "",
+});
+
 test(
 	"group: C7 once a file of a group changes, the old group marks nothing, and the new one lacks it",
 	{ timeout: TIME_LIMIT },
@@ -615,20 +625,13 @@ test(
 			const body = { operationId: `op_${Math.random()}`, snapshotId: manifest.snapshotId, action };
 			return session.call(`/api/v1/reviews/${session.reviewId}/events`, "POST", body);
 		};
-		const fileIn = ({ manifest }: ReviewAnswer, path: string) => {
-			const file = manifest.files.find(({ newPath }) => newPath === path);
-			return { fileId: file?.fileId ?? "", contextDigest: file?.patchDigest ?? "" };
-		};
-		const groupOf = ({ patterns: [group] }: ReviewAnswer) => ({
-			kind: "mark-group" as const,
-			patternId: group?.id ?? "",
-			manifestDigest: group?.manifestDigest ?? "",
-		});
 		const first = start(repository, args);
 		const before = await enter(await first.link());
 		const shown = await reviewOf(before);
 		expect(shown.manifest.patternSearch).toBe("complete");
-		expect(shown.patterns).toMatchObject([{ matches: Array(4).fill({ occurrences: 1 }) }]);
+		expect(shown.patterns).toMatchObject([
+			{ matches: [1, 1, 1, 1].map((occurrences) => ({ occurrences })) },
+		]);
 		await markIn(before, { kind: "mark-file", ...fileIn(shown, "src/a.ts") });
 		await first.ended("SIGINT");
 

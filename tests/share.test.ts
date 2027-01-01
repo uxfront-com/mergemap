@@ -593,6 +593,9 @@ test(
 	},
 );
 
+const activeIn = (marks: ReviewAnswer["marks"]) =>
+	marks.filter(({ history }) => history.at(-1)?.kind === "marked").length;
+
 test(
 	"group: C13 a group confirmed and undone on either side reads the same on both",
 	{ timeout: TIME_LIMIT },
@@ -608,8 +611,6 @@ test(
 		await page.mark();
 		await page.syncNow();
 
-		const activeIn = (marks: ReviewAnswer["marks"]) =>
-			marks.filter(({ history }) => history.at(-1)?.kind === "marked").length;
 		const counts = async () => [
 			activeIn((await page.read()).marks),
 			activeIn((await hosted.shown()).marks),

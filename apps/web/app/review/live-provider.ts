@@ -56,6 +56,12 @@ type Subject = "session" | "event" | `draft ${string}`;
 
 const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
 
+/** The marks with those that an action wrote, in place of the ones the files had. */
+function withWritten(marks: Array<ReviewMark>, written: Array<ReviewMark>): Array<ReviewMark> {
+	const files = new Set(written.map(({ fileId }) => fileId));
+	return [...marks.filter(({ fileId }) => !files.has(fileId)), ...written];
+}
+
 /**
  * Serves the review a run of the `mergemap` command opened, and saves the reviewer's work through
  * it. Nothing is saved on an earlier comparison.
@@ -214,11 +220,6 @@ export function liveReviews(
 		return answer;
 	}
 
-	/** The marks with those that an action wrote, in place of the ones the files had. */
-	function withWritten(marks: Array<ReviewMark>, written: Array<ReviewMark>): Array<ReviewMark> {
-		const files = new Set(written.map(({ fileId }) => fileId));
-		return [...marks.filter(({ fileId }) => !files.has(fileId)), ...written];
-	}
 	async function changeMark(review: Review, action: ReviewAction & { fileId: string }) {
 		const { marks } = await save(review, ["event"], async () => {
 			const answer = await send(review, `file ${action.fileId}`, () => action);

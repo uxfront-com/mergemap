@@ -34,7 +34,7 @@ export function previewGroup(pattern: Pattern, marked: ReadonlySet<string>): Gro
 }
 
 /** How many files a group has, and in how many places its edit is in them. */
-export function totalsOf({ matches }: Pattern): { files: number; occurrences: number } {
+export function totalsOf({ matches }: Pattern) {
 	return {
 		files: new Set(matches.map(({ fileId }) => fileId)).size,
 		occurrences: matches.reduce((sum, { occurrences }) => sum + occurrences, 0),
@@ -54,6 +54,11 @@ export function representativeOf(
 /** What a group's files are found in. A file goes by another ID in each comparison. */
 type InReview = Pick<Review, "manifest" | "patterns" | "withheld">;
 
+const pathsOf = ({ matches }: Pattern, files: Array<FileChange>): Array<string> => {
+	const matched = new Set(matches.map(({ fileId }) => fileId));
+	return files.flatMap((file) => (matched.has(file.fileId) ? [pathOf(file)] : []));
+};
+
 /**
  * The group of a review that an older one became: the one of the same rule that shares the most
  * paths with it. Nothing when none shares any, or when a path of the older one was withheld.
@@ -66,18 +71,12 @@ export function groupNow(
 	if (old.matches.some(({ fileId }) => before.withheld?.has(fileId))) {
 		return undefined;
 	}
-	const pathsOf = ({ matches }: Pattern, files: Array<FileChange>): Array<string> => {
-		const matched = new Set(matches.map(({ fileId }) => fileId));
-		return files.filter(({ fileId }) => matched.has(fileId)).map(pathOf);
-	};
 	const paths = new Set(pathsOf(old, before.manifest.files));
 	const [closest] = patterns
-		.filter(({ ruleId }) => ruleId === old.ruleId)
-		.map((pattern) => ({
-			pattern,
-			shared: pathsOf(pattern, manifest.files).filter((path) => paths.has(path)).length,
-		}))
-		.filter(({ shared }) => shared > 0)
+		.flatMap((pattern) => {
+			const shared = pathsOf(pattern, manifest.files).filter((path) => paths.has(path)).length;
+			return pattern.ruleId === old.ruleId && shared > 0 ? [{ pattern, shared }] : [];
+		})
 		.sort((a, b) => b.shared - a.shared);
 	return closest?.pattern;
 }

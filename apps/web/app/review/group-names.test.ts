@@ -73,8 +73,10 @@ test("group: C15 two edits that read the same have their place in the list", () 
 	expect(new Set(spaced).size).toBe(2);
 });
 
+/** An edit whose name has this many characters. */
+const whole = (length: number) => replace("🙂".repeat(length - 19), "b");
+
 test("group: C15 a name that fits shows whole, and is cut by whole characters otherwise", () => {
-	const whole = (length: number) => replace("🙂".repeat(length - 19), "b");
 	expect(namesOf(whole(60))).toEqual([`Replace “${"🙂".repeat(41)}” with “b”`]);
 	const [cut = ""] = namesOf(whole(61));
 	expect([...cut]).toHaveLength(60);

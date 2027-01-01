@@ -817,7 +817,9 @@ test.each([
 	await vi.waitFor(() =>
 		expect(service.received.some(({ path }) => path === "/api/v1/me")).toBe(true),
 	);
-	await new Promise((resolve) => setTimeout(resolve, 20));
+	await new Promise((resolve) => {
+		setTimeout(resolve, 20);
+	});
 	expect(work.marksGroups).toBe(isTaken);
 });
 

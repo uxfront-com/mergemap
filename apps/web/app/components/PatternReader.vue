@@ -14,7 +14,7 @@ import { useSyncStore } from "../stores/sync";
 import GroupFailure from "./GroupFailure.vue";
 
 /** One group in the reader: its edit, and one file's change that stands for all of them. */
-const { pattern, file, patch, marked } = defineProps<{
+const { pattern, name, file, patch, marked } = defineProps<{
 	pattern: Pattern;
 	name: string;
 	/** The file that stands for the group. Nothing when no file of it has a whole diff. */
@@ -36,6 +36,11 @@ const sync = useSyncStore();
 const MAX_HUNKS = 3;
 const MAX_HUNK_LINES = 40;
 
+/** The whole edit, where the group's name doesn't hold all of it already. */
+const edit = computed(() => {
+	const whole = pattern.transformation && editText(pattern.transformation);
+	return whole === name ? undefined : whole;
+});
 const reviewed = computed(() => previewGroup(pattern, marked).reviewed.length);
 const ready = computed(() => (patch.status === "ready" ? patch.patch : undefined));
 const message = computed(() => ready.value && patchMessage(ready.value));
@@ -70,8 +75,10 @@ const placeOf = ({ side, number }: FileLine): string =>
 			:item="item"
 			@reopen="emit('reopen', item.id)"
 		/>
-		<p v-if="pattern.transformation" class="group-edit">{{ editText(pattern.transformation) }}</p>
-		<p v-else>The edit's text stays on the machine that made this review.</p>
+		<p v-if="edit" class="group-edit">{{ edit }}</p>
+		<p v-else-if="!pattern.transformation">
+			The edit's text stays on the machine that made this review.
+		</p>
 		<p>{{ totalsText(totalsOf(pattern)) }}, {{ reviewed }} reviewed</p>
 
 		<p v-if="file === undefined">No file of this group has a complete diff to show here.</p>
@@ -138,6 +145,11 @@ const placeOf = ({ side, number }: FileLine): string =>
 	gap: var(--ui--spacing--md);
 	padding: var(--ui--spacing--lg);
 	overflow-wrap: anywhere;
+}
+
+.group-reader > h3,
+.group-reader > h4 {
+	margin: 0;
 }
 
 .group-edit {

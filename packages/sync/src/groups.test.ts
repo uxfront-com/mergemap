@@ -31,7 +31,7 @@ import type { StandIn } from "./test-support";
 // near-matches.
 
 const recorded = join(import.meta.dirname, "../../../fixtures/scale/patterns");
-const read = (path: string): unknown => JSON.parse(readFileSync(join(recorded, path), "utf8"));
+const read = (path: string) => JSON.parse(readFileSync(join(recorded, path), "utf8"));
 const manifest = readSnapshotManifest(read("snapshot-manifest.json"));
 const patterns = readdirSync(join(recorded, "pattern")).map((file): Pattern => {
 	const result = validate("pattern", read(`pattern/${file}`));
@@ -66,7 +66,10 @@ const markGroup = ({ id: patternId, manifestDigest: digest }: Pattern): ReviewAc
 const undoGroup = (batchId: string): ReviewAction => ({ kind: "undo-group", batchId });
 
 /** A service on the recorded pull request, and a store of this machine. */
-async function setUp({ marksGroups = true as unknown, policy = "full-analysis" } = {}) {
+async function setUp({
+	marksGroups = true,
+	policy = "full-analysis",
+}: { marksGroups?: unknown; policy?: string } = {}) {
 	const hosted = await standIn({ policy, readPull: () => manifest.comparison });
 	hosted.marksGroups = marksGroups;
 	return { hosted, store: await temporaryStore() };
@@ -100,10 +103,7 @@ const readEvents = async (hosted: StandIn, groups = patterns, after = 0): Promis
 	});
 };
 const activeIn = (marks: Array<ReviewMark>): Array<string> =>
-	marks
-		.filter(isActive)
-		.map(({ fileId }) => fileId)
-		.sort();
+	marks.flatMap((mark) => (isActive(mark) ? [mark.fileId] : [])).sort();
 /** The files marked here once what the service has came back, as the command takes it in. */
 async function markedHere(hosted: StandIn, store: LocalStore, groups = patterns) {
 	const { id: comparisonId } = manifest.comparison;
@@ -307,9 +307,9 @@ test.each([undefined, false, "true"])(
 	},
 );
 
+const isQuestion = ({ path }: { path: string }) => path === "/api/v1/me";
 test("group: C12 a service with no such question doesn't take them, and one that fails is asked again", async () => {
 	const { hosted, store } = await setUp();
-	const isQuestion = ({ path }: { path: string }) => path === "/api/v1/me";
 	await act(store, manifest, markGroup(guides), markFile("file_page_012"));
 	hosted.before = (request) => (isQuestion(request) ? answer(404) : undefined);
 	expect(await sync(hosted, store)).toEqual([`op_1 ${notTaken}`, "op_2 synced"]);

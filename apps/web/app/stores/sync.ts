@@ -13,6 +13,11 @@ export interface Standing {
 	item?: SyncItem;
 }
 
+/** Whether an action made a batch of marks, or takes it off. */
+const isOfBatch = (batchId: string) => (action: ReviewAction, id: string) =>
+	(action.kind === "mark-group" && id === batchId) ||
+	(action.kind === "undo-group" && action.batchId === batchId);
+
 /** Which of the reviewer's work the service has. Nothing has a state where nothing is sent. */
 export const useSyncStore = defineStore("sync", () => {
 	const { sync, account } = useReviewProvider();
@@ -49,11 +54,6 @@ export const useSyncStore = defineStore("sync", () => {
 				canDiscard && about.kind === "action" && about.action.kind === "mark-group",
 		),
 	);
-
-	/** Whether an action made a batch of marks, or takes it off. */
-	const isOfBatch = (batchId: string) => (action: ReviewAction, id: string) =>
-		(action.kind === "mark-group" && id === batchId) ||
-		(action.kind === "undo-group" && action.batchId === batchId);
 
 	/** Where the mark of a file stands, which is where its group does when that made it or undid it. */
 	function ofMark(fileId: string, isMarked: boolean): Standing | undefined {
