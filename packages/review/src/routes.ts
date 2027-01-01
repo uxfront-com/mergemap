@@ -199,7 +199,7 @@ function linksOf(edges: Array<RouteEdge>, files: Map<string, RouteFile>): LinkMa
 	const links = edges.flatMap((edge): Array<Link> => {
 		const from = files.get(edge.sourceFileId);
 		const to = edge.target.kind === "file" ? files.get(edge.target.fileId) : undefined;
-		return from === undefined || to === undefined || from === to ? [] : [{ edge, from, to }];
+		return from === undefined || to === undefined ? [] : [{ edge, from, to }];
 	});
 	// The first link between two files is the one a route follows: one that the head has, then by ID.
 	links.sort(
@@ -300,10 +300,7 @@ function withTests(stops: Array<Stop>, { tests }: LinkMap): Array<Stop> {
 		const counting = neighbours.filter(isCounting);
 		const placed: Array<Stop> = neighbours.filter(({ file }) => stopOf.get(file.fileId) === index);
 		const [first] = counting;
-		if (
-			first !== undefined &&
-			counting.every(({ file }) => !file.isChanged && !stopOf.has(file.fileId))
-		) {
+		if (first !== undefined && counting.every(({ file }) => !stopOf.has(file.fileId))) {
 			stopOf.set(first.file.fileId, index);
 			placed.push({ ...first, note: unchangedNote(stop.file, counting.length - 1) });
 		}
@@ -332,8 +329,7 @@ function anchorOf({ file, link }: Stop, comparisonId: string): Anchor {
 	const [first] = lines.sort(
 		(a, b) =>
 			Number(b.target.side === "new") - Number(a.target.side === "new") ||
-			a.target.startLine - b.target.startLine ||
-			a.target.endLine - b.target.endLine,
+			a.target.startLine - b.target.startLine,
 	);
 	return (
 		first?.anchor ?? {
@@ -386,7 +382,7 @@ function unknownFrom(
 	counting: ReadonlySet<string>,
 ): Array<Link> {
 	const maybeTests = (unknown.tests.get(file.fileId) ?? []).filter(
-		(test) => !test.file.isRemoved && !counting.has(test.file.fileId),
+		(test) => !counting.has(test.file.fileId),
 	);
 	// A route takes one unchanged test at a stop, and only where no test counts.
 	const isTested = (tests.get(file.fileId) ?? []).some(isCounting);

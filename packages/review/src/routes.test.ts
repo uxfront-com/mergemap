@@ -361,6 +361,17 @@ test("C6 an unknown link to a test is a gap, once for the unchanged tests of a s
 	expect(gapsOf(route, "no-check-found")).toHaveLength(1);
 });
 
+test("C6 an unknown link to a removed test is a gap", () => {
+	// Its import is still there, and the head can't say where it leads.
+	const input = made({
+		changed: ["a", "b", removed("a.test")],
+		edges: [link("a", "b"), link("a", "a.test", unknown)],
+	});
+	expect(gapsOf(onlyRoute(input), "unknown-link").map(({ text }) => text)).toEqual([
+		"The analysis couldn't tell whether src/a.ts still imports src/a.test.ts.",
+	]);
+});
+
 test("C6 a stop that wasn't analyzed whole is a gap with its reason, and a test isn't", () => {
 	const route = onlyRoute(
 		made({
@@ -424,7 +435,9 @@ test("C6 an unknown link into any file of the first circle is a gap, and one fro
 			link("b", "a"),
 			link("b", "c"),
 			link("x", "b", unknown),
+			link("x", "b", { id: "edge_again", ...unknown }),
 			link("x", "c", unknown),
+			link("b", "a", { id: "edge_inside", kind: "calls", ...unknown }),
 			link("c.test", "c"),
 			link("c.test", "a", unknown),
 		],
@@ -451,7 +464,7 @@ test("C6 a changed file off the route that wasn't analyzed whole is one gap of t
 	expect(reasonsOf(onlyRoute(input))[0]).toBe(firstReason);
 	const onlyTest = {
 		...input,
-		manifest: { ...input.manifest, coverage: [coverageOf("d.test")] },
+		manifest: { ...input.manifest, coverage: [coverageOf("d.test"), coverageOf("a", available)] },
 	};
 	expect(gapsOf(onlyRoute(onlyTest), "not-analyzed")).toEqual([]);
 });
