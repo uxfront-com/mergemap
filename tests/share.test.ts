@@ -406,6 +406,7 @@ test(
 				{ ...snapshot, state: "pending" },
 				{ kind: "event", id: "op_mark", state: "pending" },
 			],
+			latest: { snapshotId: manifest.snapshotId, isCurrent: true },
 		});
 		open?.();
 		await until(async () =>
@@ -418,7 +419,13 @@ test(
 
 		const local = runSilent({ MERGEMAP_SERVICE: "" });
 		const alone = await openPage(local);
-		expect(await alone.sync()).toEqual({ isSharing: false, signInNeeded: false, items: [] });
+		const { snapshotId } = (await alone.read()).manifest;
+		expect(await alone.sync()).toEqual({
+			isSharing: false,
+			signInNeeded: false,
+			items: [],
+			latest: { snapshotId, isCurrent: true },
+		});
 		await local.ended("SIGINT");
 	},
 );
@@ -554,7 +561,13 @@ test(
 	async () => {
 		const command = runSilent({ MERGEMAP_SERVICE: "" });
 		const page = await openPage(command);
-		expect(await page.syncNow()).toEqual({ isSharing: false, signInNeeded: false, items: [] });
+		const { snapshotId } = (await page.read()).manifest;
+		expect(await page.syncNow()).toEqual({
+			isSharing: false,
+			signInNeeded: false,
+			items: [],
+			latest: { snapshotId, isCurrent: true },
+		});
 		expect(service.requests).toEqual([]);
 		const unsigned = await fetch(`${new URL(await command.link()).origin}/api/local/sync`, {
 			method: "POST",

@@ -1,30 +1,40 @@
 import { requestsTo } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
-import type { Item } from "@mergemap/sync";
+import type { Item, Reason } from "@mergemap/sync";
 
 import type { Milestone, Notes } from "./provider";
 
 /** What a run of the `mergemap` command opened. */
 export interface Launch {
 	reviewId: string;
+	/** The snapshot that the notices and the problems are about. */
+	snapshotId: string;
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
 	/** Each citation of a behavior description that has no link, in a sentence with its reason. */
 	citationProblems: Array<string>;
 }
 
-/** Where the review that this run opened stands with the service. */
+/** Why an item isn't synced. The last one is an action that only a later run of the command sends. */
+export type LocalReason = Reason | "for-latest-run";
+
+/** Where the review that this run opened stands, with the service and on this machine. */
 export interface LocalSync {
 	/** Whether this checkout shares its reviews. When it doesn't, the page shows no state. */
 	isSharing: boolean;
 	signInNeeded: boolean;
 	/** The snapshot, and every action still in the pending log. Any other action is synced. */
-	items: Array<Pick<Item, "kind" | "id" | "state" | "reason">>;
+	items: Array<Pick<Item, "kind" | "id" | "state"> & { reason?: LocalReason }>;
 	/**
 	 * The sequence of the last event that came back from the service and changed the work. Another one
 	 * than before means that the work has to be read again.
 	 */
 	takenIn?: number;
+	/**
+	 * The snapshot that the run serves as the latest, and whether the review is at it. It isn't when
+	 * another run moved the review on to one that this run can't read.
+	 */
+	latest: { snapshotId: string; isCurrent: boolean };
 }
 
 /** An unsent comment at its place. */

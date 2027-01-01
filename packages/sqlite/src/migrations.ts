@@ -86,7 +86,8 @@ export const logMigrations = [
 
 /**
  * The tables of `index.sqlite`: the cached snapshots, and the patches of each. Then each
- * snapshot's behavior changes, and its evidence.
+ * snapshot's behavior changes, and its evidence. Then its groups of files with the same edit, with how
+ * the search for them ended. A snapshot from before that has none, and doesn't say.
  */
 export const indexMigrations = [
 	`CREATE TABLE snapshots (
@@ -104,4 +105,5 @@ export const indexMigrations = [
 	) STRICT;`,
 	"ALTER TABLE snapshots ADD COLUMN behavior TEXT NOT NULL DEFAULT '[]';",
 	"ALTER TABLE snapshots ADD COLUMN evidence TEXT NOT NULL DEFAULT '[]';",
+	"ALTER TABLE snapshots ADD COLUMN groups TEXT;",
 ];

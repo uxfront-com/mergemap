@@ -1,6 +1,5 @@
 import { anchorProblem } from "@mergemap/api";
 import { validate } from "@mergemap/contracts";
-import type { SnapshotManifest } from "@mergemap/contracts";
 import type { CommentDraft, LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -8,6 +7,7 @@ import { bodyLimit } from "hono/body-limit";
 
 import { notFound, refuse } from "./answers";
 import { LOCAL } from "./local-host";
+import type { LocalHost } from "./local-host";
 import type { LocalSync } from "./sync-loop";
 import type { Milestone } from "./times";
 
@@ -17,7 +17,10 @@ const MAX_BODY_BYTES = 256 * 1024;
 /** What the routes tell of a run, and whom they tell what the page did. */
 export interface LocalRun {
 	reviewId: string;
-	manifest: SnapshotManifest;
+	/** The snapshot the run opened, which the notices and the problems below are about. */
+	snapshotId: string;
+	/** What the review is at now, which another run can have moved on. */
+	latest: LocalHost["latest"];
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
 	/** Why a citation of a description gives no link, a sentence for each. */
@@ -68,7 +71,8 @@ const invalid = (c: Context, message: string): Response =>
 /** The routes only the command has, to mount at `/api/local`. What they hold never leaves here. */
 export function localRoutes({
 	reviewId,
-	manifest,
+	snapshotId,
+	latest,
 	notices,
 	citationProblems,
 	drafts,
@@ -76,7 +80,16 @@ export function localRoutes({
 	sync,
 	syncNow,
 }: LocalRun): Hono {
-	const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
+	/** Where the drafts of a comparison are. */
+	const scopeOn = (comparisonId: string) => ({ reviewId, reviewerId: LOCAL, comparisonId });
+	/** What the page is told of the sharing, and of whether the review moved on. */
+	async function standing() {
+		const { comparison, isCurrent } = await latest();
+		return {
+			...(await sync()),
+			latest: { snapshotId: comparison.manifest.snapshotId, isCurrent },
+		};
+	}
 	const app = new Hono();
 	app.use(
 		bodyLimit({
@@ -85,15 +98,19 @@ export function localRoutes({
 				refuse(c, 413, { code: "invalid_request", message: "The request is too large." }),
 		}),
 	);
-	app.get("/launch", (c) => c.json({ reviewId, notices, citationProblems }));
-	app.get("/sync", async (c) => c.json(await sync()));
+	app.get("/launch", (c) => c.json({ reviewId, snapshotId, notices, citationProblems }));
+	app.get("/sync", async (c) => c.json(await standing()));
 	app.post("/sync", async (c) => {
 		await syncNow();
-		return c.json(await sync());
+		return c.json(await standing());
 	});
-	app.get("/reviews/:reviewId/drafts", async (c) =>
-		c.req.param("reviewId") === reviewId ? c.json(await drafts.list(scope)) : notFound(c),
-	);
+	app.get("/reviews/:reviewId/drafts", async (c) => {
+		if (c.req.param("reviewId") !== reviewId) {
+			return notFound(c);
+		}
+		const { manifest } = (await latest()).comparison;
+		return c.json(await drafts.list(scopeOn(manifest.comparison.id)));
+	});
 	app.put("/reviews/:reviewId/drafts", async (c) => {
 		if (c.req.param("reviewId") !== reviewId) {
 			return notFound(c);
@@ -102,11 +119,19 @@ export function localRoutes({
 		if (draft === undefined) {
 			return invalid(c, "The body has to be a draft, as application/json.");
 		}
+		const { manifest } = (await latest()).comparison;
+		const hasMovedOn = manifest.snapshotId !== snapshotId;
+		if (hasMovedOn && draft.anchor.comparisonId !== manifest.comparison.id) {
+			return refuse(c, 409, {
+				code: "conflict",
+				message: "The review has moved on from that comparison.",
+			});
+		}
 		const problem = anchorProblem(draft.anchor, manifest);
 		if (problem !== undefined) {
 			return invalid(c, problem);
 		}
-		await drafts.keep(scope, draft);
+		await drafts.keep(scopeOn(manifest.comparison.id), draft);
 		return c.body(null, 204);
 	});
 	app.post("/milestones", async (c) => {

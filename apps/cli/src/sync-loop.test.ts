@@ -589,3 +589,109 @@ test("back: C23 an event on another comparison waits for the run that opens it",
 	await loop.syncNow();
 	expect(await logOf(on)).toEqual(before);
 });
+
+/** Moves the review on, as a later run on it does, and gives what is done on its snapshot. */
+async function moveOn({ store, manifest }: Awaited<ReturnType<typeof loopOn>>) {
+	const later: SnapshotManifest = {
+		...manifest,
+		snapshotId: "snap_later",
+		comparison: { ...manifest.comparison, id: "cmp_later", head: "f".repeat(40) },
+	};
+	await store.reviews.setSnapshotId(LOCAL_REVIEW, later.snapshotId, later.comparison);
+	return (...actions: Array<ReviewAction>) => act(store, later, ...actions);
+}
+
+test("follow: C25 an older run sends nothing done on a later comparison, and says who will", async () => {
+	const on = await loopOn();
+	const { hosted, loop, lines, problems, manifest, store } = on;
+	await store.reviews.setSnapshotId(LOCAL_REVIEW, manifest.snapshotId, manifest.comparison);
+	await loop.syncNow();
+	const workLater = await moveOn(on);
+	hosted.requests.length = 0;
+	lines.length = 0;
+
+	await workLater(markOn(manifest));
+	loop.changed();
+	// The page asks for a sync of its own too, and again.
+	await loop.syncNow();
+	await loop.syncNow();
+
+	expect(hosted.requests).toEqual([]);
+	expect(await loop.state()).toEqual({
+		isSharing: true,
+		signInNeeded: false,
+		items: [
+			{ kind: "snapshot", id: manifest.snapshotId, state: "synced" },
+			{ kind: "event", id: "op_1", state: "pending", reason: "for-latest-run" },
+		],
+	});
+	// It isn't the service that keeps it waiting, so nothing says so and nothing is tried again.
+	expect([lines, problems, vi.getTimerCount()]).toEqual([[], [], 0]);
+	expect((await store.pending.list()).actions).toHaveLength(1);
+	await loop.stop();
+	expect(lines).toEqual(["1 action waits on this machine for the next run."]);
+});
+
+test("follow: C25 an older run still sends what was done on its own comparison", async () => {
+	const on = await loopOn();
+	const { hosted, loop, act: work, manifest } = on;
+	await work(markOn(manifest));
+	const workLater = await moveOn(on);
+	await workLater(decide("On the later one."));
+
+	await loop.syncNow();
+
+	expect((await hosted.events()).map(({ operationId }) => operationId)).toEqual(["op_1"]);
+	expect(hosted.requests.some(({ body }) => body.includes("snap_later"))).toBe(false);
+	expect((await loop.state()).items).toMatchObject([
+		{ state: "synced" },
+		{ id: "op_2", state: "pending", reason: "for-latest-run" },
+	]);
+});
+
+test("follow: C25 work on a newer analysis of the same commits waits for the latest run too", async () => {
+	const on = await loopOn();
+	const { hosted, loop, store, manifest } = on;
+	await loop.syncNow();
+	const again = { ...manifest, snapshotId: "snap_again" };
+	await store.reviews.setSnapshotId(LOCAL_REVIEW, again.snapshotId, again.comparison);
+	await act(store, again, decide("On the newer one."));
+	hosted.requests.length = 0;
+
+	await loop.syncNow();
+
+	expect(hosted.requests).toEqual([]);
+	expect((await loop.state()).items[1]).toMatchObject({ reason: "for-latest-run" });
+});
+
+test("follow: C25 work on a later comparison still waits once a third run moved the review on", async () => {
+	const on = await loopOn();
+	const { hosted, loop, store, manifest } = on;
+	await loop.syncNow();
+	const workLater = await moveOn(on);
+	await workLater(decide("On the second one."));
+	const third = { ...manifest.comparison, id: "cmp_third" };
+	await store.reviews.setSnapshotId(LOCAL_REVIEW, "snap_third", third);
+	hosted.requests.length = 0;
+
+	await loop.syncNow();
+
+	expect(hosted.requests).toEqual([]);
+	expect((await loop.state()).items[1]).toMatchObject({ reason: "for-latest-run" });
+});
+
+test("follow: C25 a review that comes back to this run's comparison is sent by it again", async () => {
+	const on = await loopOn();
+	const { hosted, loop, store, manifest, act: work } = on;
+	await loop.syncNow();
+	await moveOn(on);
+	await store.reviews.setSnapshotId(LOCAL_REVIEW, manifest.snapshotId, manifest.comparison);
+	await work(decide("Back here."));
+	hosted.requests.length = 0;
+
+	await loop.syncNow();
+
+	expect(await hosted.events()).toHaveLength(1);
+	expect(hosted.requests.some(isRead)).toBe(true);
+	expect((await loop.state()).items).toHaveLength(1);
+});

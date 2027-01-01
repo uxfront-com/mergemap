@@ -165,6 +165,8 @@ export interface ReviewSync {
 	readonly signInNeeded: Readonly<Ref<boolean>>;
 	/** Whether the review has gone on to a newer snapshot than the open one. */
 	readonly isBehind?: Readonly<Ref<boolean>>;
+	/** Whether that one can be opened from here. Unset when it always can. */
+	readonly opensNewest?: Readonly<Ref<boolean>>;
 	/** Unsent comments on other revisions, which no editor of the open one shows. */
 	readonly oldDrafts?: Readonly<Ref<Array<{ id: string; spot: Spot; body: string }>>>;
 	/** Sends a failed action again, under the rules of now. Unset when no item can be. */

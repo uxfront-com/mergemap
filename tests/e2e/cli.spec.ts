@@ -534,6 +534,50 @@ test("comparisons: C3 a group of the latest comparison isn't denied once it's th
 	await expect(navigator.locator("[data-pattern]")).toHaveCount(1);
 });
 
+test("follow: C24 a page of an older run says that the review moved on, and goes on with the later comparison", async ({
+	page,
+	context,
+}) => {
+	const repository = checkout(threeFiles("oldClock"), () => threeFiles("newClock"));
+	const older = start(repository);
+	const own = await open(page, await older.link());
+	const head = commit(repository, { ...threeFiles("lastClock"), "src/added.ts": "added();\n" });
+	repository.git("push", "--quiet", "origin", "feature");
+	const link = await start(repository).link();
+	const movedOn = page.getByRole("alert").filter({ hasText: "This review has moved on" });
+	await expect(movedOn).toHaveCount(0);
+
+	// The page still reads what it shows, and a mark on it is refused.
+	await page.locator(".navigator").getByRole("button", { name: "Tree", exact: true }).click();
+	await page.locator(".navigator [data-file]").last().click();
+	await expect(line(page, "newClock").first()).toBeVisible();
+	await button(page, "Reviewed").click();
+	await expect(movedOn).toHaveText(
+		"This review has moved on since this page opened, so what you do here isn't saved. Open it as it is now.",
+	);
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "false");
+
+	await movedOn.getByRole("link", { name: "Open it as it is now" }).click();
+	const strip = page.getByRole("region", { name: "Open comparison" });
+	await expect(strip.locator("#open-comparison")).toHaveText(
+		`Latest comparison from ${own.comparison.base.slice(0, 7)} to ${head.slice(0, 7)}`,
+	);
+	await expect(page.getByRole("alert")).toHaveCount(0);
+	await button(page, "Patterns").click();
+	await expect(page.locator(".navigator [data-pattern]")).toHaveCount(1);
+	await page.locator(".navigator").getByRole("button", { name: "Tree", exact: true }).click();
+	await page.locator(".navigator [data-file]").last().click();
+	await expect(line(page, "lastClock").first()).toBeVisible();
+	await button(page, "Reviewed").click();
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+	const marked = new URL(page.url()).searchParams.get("file");
+
+	const later = await context.newPage();
+	await open(later, link);
+	await at(later, "review-changes", `?file=${marked}`);
+	await expect(button(later, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+});
+
 test("C15: the six tabs break no rule of the policy, which runs no script but the app's", async ({
 	page,
 }) => {

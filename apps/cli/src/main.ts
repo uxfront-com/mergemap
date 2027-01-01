@@ -7,7 +7,7 @@ import { openRepository, pullRequestsAt } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { openDraft } from "@mergemap/snapshot";
 import type { SnapshotDraft } from "@mergemap/snapshot";
-import type { LocalStore } from "@mergemap/sqlite";
+import type { LocalStore, SavedGroups } from "@mergemap/sqlite";
 
 import { analyzeDraft } from "./analysis";
 import { readAppFiles } from "./app-files";
@@ -20,7 +20,7 @@ import { findKeychain } from "./keychain";
 import { localHost } from "./local-host";
 import { readCommand } from "./options";
 import type { Options } from "./options";
-import { patternsIn } from "./patterns";
+import { patternsIn, searchNotices } from "./patterns";
 import { chooseComparison, describeReview, shortCommit } from "./revisions";
 import type { ChosenComparison } from "./revisions";
 import { serve } from "./server";
@@ -98,21 +98,23 @@ const leftOutNotice = (count: number): string =>
 		count === 1 ? "link" : "links"
 	} between unchanged files that ${count === 1 ? "isn't" : "aren't"} in the review.`;
 
-/** The snapshot with the edits that repeat in it, which aren't saved, so each run looks for them. */
-async function withPatterns(
-	repository: GitRepository,
-	found: Omit<Opening, "patterns">,
-	signal: AbortSignal,
-): Promise<Opening> {
-	const { patterns, notice } = await patternsIn(repository, found.manifest, signal, complain);
+/** The snapshot with its groups, and with what the reviewer has to know when there are none. */
+function withGroups(
+	opening: Omit<Opening, "patterns">,
+	{ search, patterns = [] }: Partial<SavedGroups> = {},
+): Opening {
+	const notice = search && searchNotices[search];
 	if (notice === undefined) {
-		return { ...found, patterns };
+		return { ...opening, patterns };
 	}
 	say(notice);
-	return { ...found, patterns, notices: [...found.notices, notice] };
+	return { ...opening, patterns, notices: [...opening.notices, notice] };
 }
 
-/** Analyzes the draft, saves it and makes it the review's current snapshot. */
+/**
+ * Analyzes the draft, saves it with its groups, and makes it the review's current snapshot. That
+ * comes last, since the page of another run on the review goes on to it at once.
+ */
 async function makeSnapshot(
 	repository: GitRepository,
 	draft: SnapshotDraft,
@@ -131,7 +133,14 @@ async function makeSnapshot(
 			`The comparison is too large to analyze whole, so ${leftOut} unchanged files were left out.`,
 		);
 	}
-	const { leftOutLinks, ...found } = await draft.finish(messages, store.snapshots);
+	let groups: SavedGroups | undefined;
+	const { leftOutLinks, ...found } = await draft.finish(messages, {
+		async save(made, patches, changes, records) {
+			groups = await patternsIn(repository, made, signal, complain);
+			signal.throwIfAborted();
+			await store.snapshots.save(made, patches, changes, records, groups);
+		},
+	});
 	const { manifest, behaviorChanges, evidence, citationProblems } = found;
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId, manifest.comparison);
 	for (const problem of citationProblems) {
@@ -150,14 +159,17 @@ async function makeSnapshot(
 		notices: [...unusedIndexes, ...(isPushed ? [] : [notPushed]), ...notices],
 		citationProblems,
 	};
-	return withPatterns(repository, opening, signal);
+	return withGroups(opening, groups);
 }
 
 /** The review's snapshot from an earlier run, or nothing when there's none this version can read. */
 async function earlierSnapshot(
 	reviewId: string,
 	store: LocalStore,
-): Promise<Omit<Opening, "patterns" | "notices" | "citationProblems"> | undefined> {
+): Promise<
+	| (Omit<Opening, "patterns" | "notices" | "citationProblems"> & { groups?: SavedGroups })
+	| undefined
+> {
 	const snapshotId = await store.reviews.snapshotId(reviewId);
 	if (snapshotId === undefined) {
 		return undefined;
@@ -166,7 +178,10 @@ async function earlierSnapshot(
 		const manifest = await store.snapshots.manifest(snapshotId);
 		const behaviorChanges = await store.snapshots.behaviorChanges(snapshotId);
 		const evidence = await store.snapshots.evidence(snapshotId);
-		return manifest && behaviorChanges && evidence && { manifest, behaviorChanges, evidence };
+		const groups = await store.snapshots.groups(snapshotId);
+		return (
+			manifest && behaviorChanges && evidence && { manifest, behaviorChanges, evidence, groups }
+		);
 	} catch (error) {
 		complain(error);
 		return undefined;
@@ -207,17 +222,19 @@ async function serveUntilEnded(
 					},
 				)
 			: undefined;
+	const host = localHost(
+		store,
+		repository,
+		{ reviewId, title, manifest, behaviorChanges, evidence, patterns },
+		complain,
+		loop?.changed,
+	);
 	const server = await serve({
-		host: localHost(
-			store,
-			repository,
-			{ reviewId, title, manifest, behaviorChanges, evidence, patterns },
-			complain,
-			loop?.changed,
-		),
+		host,
 		run: {
 			reviewId,
-			manifest,
+			snapshotId: manifest.snapshotId,
+			latest: host.latest,
 			notices,
 			citationProblems,
 			drafts: store.drafts,
@@ -377,16 +394,19 @@ async function review(options: Options): Promise<number> {
 			if (saved === undefined) {
 				return 1;
 			}
+			// A snapshot from before its groups were saved has to be searched.
+			const { groups = await patternsIn(repository, saved.manifest, signal, complain), ...rest } =
+				saved;
+			if (signal.aborted) {
+				say("The analysis was stopped.");
+				return INTERRUPTED;
+			}
 			const { comparison: compared } = saved.manifest;
 			const [base, head] = [compared.base, compared.head].map(shortCommit);
 			const earlier = `This is the earlier review, from ${base} to ${head}.`;
 			say(earlier);
 			const notices = [messageOf(made.error), earlier];
-			opening = await withPatterns(repository, { ...saved, notices, citationProblems: [] }, signal);
-			if (signal.aborted) {
-				say("The analysis was stopped.");
-				return INTERRUPTED;
-			}
+			opening = withGroups({ ...rest, notices, citationProblems: [] }, groups);
 		} else {
 			opening = made;
 			say(`Analysis: ${times.elapsed()}`);

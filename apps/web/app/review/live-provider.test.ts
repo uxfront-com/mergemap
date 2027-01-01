@@ -19,8 +19,7 @@ import { NotFoundError, NotSavedError, NoTextError, OtherRevisionError } from ".
 import type { ReviewProvider } from "./provider";
 
 const stopped = "Mergemap has stopped, so this wasn't saved. Run mergemap again.";
-const movedText =
-	"This review has moved on since this page opened, so this wasn't saved. Open it from the latest mergemap run.";
+const movedText = "This wasn't saved, since the review has moved on.";
 const noSession = "This page has no session. Run mergemap again and open its link.";
 const digest = `sha256:${"5".repeat(64)}`;
 const line = { side: "new", number: 2 } as const;
@@ -311,9 +310,10 @@ test("C7: once the review has moved on, nothing more is saved from this page", a
 	await expect(work.mark(review, files.changed, digest)).rejects.toThrow(movedText);
 	expect(provider.problem.value).toBe(movedText);
 	expect((await work.read(review)).marks).toEqual([]);
-	// A draft can still be saved, which doesn't make the page current.
-	await work.keepDraft(review, await provider.anchor(review, files.changed, line), "Why 3?");
-	expect(provider.problem.value).toBe(movedText);
+	// A draft goes to the review's current comparison too, so this one isn't saved either.
+	const place = await provider.anchor(review, files.changed, line);
+	await expect(work.keepDraft(review, place, "Why 3?")).rejects.toThrow(movedText);
+	expect(command.drafts()).toEqual([]);
 	// What was open can still be read.
 	expect(await provider.patch(review, files.changed)).toEqual(made.patches[0]);
 });
@@ -898,6 +898,9 @@ test("C5 C6 an earlier comparison shows its own work, files and diffs, and has n
 	await work.addComment(review, await provider.anchor(review, files.changed), "Why 3?");
 	await work.keepDraft(review, await provider.anchor(review, files.changed, line), "Half a th");
 	command.host.move("rev_1", await pushedOn(await madeUpReview()));
+	const now = await provider.open("rev_1");
+	expect((await work.read(now)).notes.drafts).toEqual([]);
+	await work.keepDraft(now, await provider.anchor(now, files.changed, line), "Another");
 
 	const earlier = await provider.open("rev_1", "cmp_1");
 	expect(earlier.history).toMatchObject({
@@ -927,7 +930,7 @@ test("C5 C6 an earlier comparison shows its own work, files and diffs, and has n
 
 	const latest = await provider.open("rev_1");
 	expect(latest.manifest.comparison.id).toBe("cmp_2");
-	expect((await work.read(latest)).notes.drafts).toHaveLength(1);
+	expect((await work.read(latest)).notes.drafts).toMatchObject([{ body: "Another" }]);
 });
 
 test("C3 a comparison that isn't there or was lost leads to the review as it is now", async () => {
@@ -1281,4 +1284,128 @@ test("back: C21 what came back to the latest comparison changes nothing of an ea
 	who.comeBack();
 	await aMoment();
 	expect((await provider.work.read(earlier)).notes.decision).toBeUndefined();
+});
+
+/** What the page says of a review that moved on. */
+const behind = ({ sync }: ReviewProvider) => [sync?.isBehind?.value, sync?.opensNewest?.value];
+
+test("follow: C24 a page says that the review moved on after a refused write, and goes on once it's opened again", async () => {
+	const made = await madeUpReview();
+	const command = await madeUpCommand(made);
+	command.setSync(() => ({ isSharing: false, signInNeeded: false, items: [] }));
+	const { provider, review, work } = await pageOn(command);
+	await aMoment();
+	expect(behind(provider)).toEqual([false, true]);
+	command.host.move("rev_1", await pushedOn(made));
+
+	await expect(work.mark(review, files.changed, digest)).rejects.toThrow(movedText);
+	expect(behind(provider)).toEqual([true, true]);
+	await aMoment();
+	expect(behind(provider)).toEqual([true, true]);
+
+	const now = await provider.open("rev_1");
+	expect(now.manifest.comparison.id).toBe("cmp_2");
+	expect(behind(provider)).toEqual([false, true]);
+	expect(provider.problem.value).toBeUndefined();
+	await work.mark(now, files.changed, digest);
+	await aMoment();
+	expect(behind(provider)).toEqual([false, true]);
+	expect((await saved(command)).at(-1)).toMatchObject({ comparisonId: "cmp_2" });
+});
+
+test("follow: C24 a page that someone comes back to says that the review moved on, shared or not", async () => {
+	for (const isSharing of [true, false]) {
+		const who = someone();
+		const made = await madeUpReview();
+		const command = await madeUpCommand(made);
+		command.setSync(() => ({ isSharing, signInNeeded: false, items: [] }));
+		const provider = liveReviews(command.fetchAs("user_1"), who.page);
+		await provider.open("rev_1");
+		await aMoment();
+		command.host.move("rev_1", await pushedOn(made));
+		expect(behind(provider)).toEqual([false, true]);
+
+		who.comeBack();
+		await vi.waitFor(() => expect(behind(provider)).toEqual([true, true]));
+		// An earlier comparison is read-only already, and leads to the latest itself.
+		await provider.open("rev_1", "cmp_1");
+		await aMoment();
+		expect(behind(provider)).toEqual([false, true]);
+	}
+});
+
+test("follow: C25 a page whose run can't read the later comparison says that nothing opens it from here", async () => {
+	const command = await madeUpCommand();
+	const latest = { snapshotId: "snap_1", isCurrent: false };
+	command.setSync(() => ({ ...shares, items: [], latest }));
+	const { provider } = await pageOn(command);
+	await vi.waitFor(() => expect(behind(provider)).toEqual([true, false]));
+});
+
+test("follow: C25 work that the latest run sends is pending, and says so", async () => {
+	const command = await madeUpCommand();
+	command.setSync((ids) => ({
+		...shares,
+		items: ids.map((id) => ({ kind: "event", id, state: "pending", reason: "for-latest-run" })),
+	}));
+	const { provider, review, work } = await pageOn(command);
+	await work.mark(review, files.changed, digest);
+	await vi.waitFor(() =>
+		expect(provider.sync?.items.value).toMatchObject([
+			{ state: "pending", reason: "The latest mergemap run sends this.", isElsewhere: false },
+		]),
+	);
+});
+
+test("follow: a command without a sync still gets a page that says the review moved on", async () => {
+	const made = await madeUpReview();
+	const command = await madeUpCommand(made);
+	const { provider, review, work } = await pageOn(command);
+	await aMoment();
+	command.host.move("rev_1", await pushedOn(made));
+	await expect(work.mark(review, files.changed, digest)).rejects.toThrow(movedText);
+	await aMoment();
+	expect(behind(provider)).toEqual([true, true]);
+});
+
+test("follow: a write that's refused for another reason doesn't say that the review moved on", async () => {
+	const command = await madeUpCommand();
+	command.setSync(() => ({ ...shares, items: [] }));
+	const forward = command.fetchAs("user_1");
+	const provider = liveReviews(async (url, init) =>
+		init?.method === "POST" && url.endsWith("/events")
+			? Response.json({ code: "conflict", message: "That ID is taken." }, { status: 409 })
+			: forward(url, init),
+	);
+	const review = await provider.open("rev_1");
+	await expect(provider.work.mark(review, files.changed, digest)).rejects.toThrow(NotSavedError);
+	await vi.waitFor(() => expect(behind(provider)).toEqual([false, true]));
+});
+
+test("follow: the notices of a run show on the snapshot they're about, and on no other", async () => {
+	const made = await madeUpReview();
+	const command = await madeUpCommand(made);
+	command.launch.citationProblems = ["A citation has no link."];
+	const { provider } = await pageOn(command);
+	const said = () => [provider.notices.value.length, provider.citationProblems?.value.length];
+	await vi.waitFor(() => expect(said()).toEqual([1, 1]));
+	command.host.move("rev_1", await pushedOn(made));
+	await provider.open("rev_1");
+	expect(said()).toEqual([0, 0]);
+	await provider.open("rev_1", "cmp_1");
+	expect(said()).toEqual([1, 1]);
+});
+
+test("follow: a draft of another comparison than the open one never shows", async () => {
+	const command = await madeUpCommand();
+	const { provider, review, work } = await pageOn(command);
+	const anchor = await provider.anchor(review, files.changed);
+	const forward = command.fetchAs("user_1");
+	// The review moves on after the page read it, and before it reads the drafts.
+	const drafts = [{ anchor: { ...anchor, comparisonId: "cmp_2" }, body: "Of the later one." }];
+	const late = liveReviews(async (url, init) =>
+		url.endsWith("/drafts") ? Response.json(drafts) : forward(url, init),
+	);
+	expect((await late.work.read(await late.open("rev_1"))).notes.drafts).toEqual([]);
+	expect((await work.read(review)).notes.drafts).toEqual([]);
 });

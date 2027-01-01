@@ -3,17 +3,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { reviewRoutes } from "@mergemap/api";
-import type { ReviewHost } from "@mergemap/api";
-import { groupHostCases, historyHostCases, hostCases } from "@mergemap/api/host-cases";
-import { blobs, files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
+import type { ReviewAnswer, ReviewHost } from "@mergemap/api";
+import {
+	groupHostCases,
+	historyHostCases,
+	hostCases,
+	madeUpGroups,
+} from "@mergemap/api/host-cases";
+import { blobs, files, madeUpReview, movedOn, pushedOn } from "@mergemap/api/made-up-review";
 import type { MadeUpReview } from "@mergemap/api/made-up-review";
-import type { BehaviorChange, FileChange, Pattern, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	BehaviorChange,
+	FileChange,
+	Pattern,
+	ReviewAction,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 import type { ListedFile } from "@mergemap/git";
 import { patchDigest } from "@mergemap/review";
 import { openStore } from "@mergemap/sqlite";
-import type { LocalStore } from "@mergemap/sqlite";
+import type { LocalStore, SavedGroups } from "@mergemap/sqlite";
 import { Hono } from "hono";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
 import { LOCAL, localHost } from "./local-host";
 
@@ -44,9 +55,10 @@ async function save(
 	store: LocalStore,
 	{ reviewId, patches, evidence }: MadeUpReview,
 	manifest: SnapshotManifest,
+	groups?: SavedGroups,
 ): Promise<void> {
 	const texts = patches.map((patch) => ({ fileId: patch.fileId, text: JSON.stringify(patch) }));
-	await store.snapshots.save(manifest, texts, [], evidence);
+	await store.snapshots.save(manifest, texts, [], evidence, groups);
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId, manifest.comparison);
 }
 
@@ -148,6 +160,9 @@ async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 		host,
 		reviewId,
 		reviewer: { id: LOCAL, headers: {} },
+		/** Moves the review on, with no run of its own. */
+		save: (manifest: SnapshotManifest, groups?: SavedGroups) =>
+			save(store, review, manifest, groups),
 		/** What another run does once the head has moved. */
 		async move(manifest: SnapshotManifest) {
 			manifests.set(manifest.comparison.head, manifest);
@@ -169,31 +184,126 @@ hostCases(setup);
 historyHostCases(setup);
 groupHostCases(setup);
 
-test("C12: a page of an older run gets a conflict, whichever snapshot it names", async () => {
+/** The pages of two runs on one review, which the later one moved on to a comparison with a group. */
+async function twoRuns() {
 	const review = await madeUpReview();
-	const { first, store, move } = await setup(review);
+	const { first, store, save: saveAt } = await setup(review);
+	const later = await pushedOn(review);
+	const { group } = await madeUpGroups({ ...review, manifest: later });
 	const older = new Hono().route("/api/v1", reviewRoutes(first));
-	const send = (operationId: string, snapshotId: string) =>
+	const send = (operationId: string, snapshotId: string, action: ReviewAction = approve) =>
 		older.request("/api/v1/reviews/rev_1/events", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({
-				operationId,
-				snapshotId,
-				action: { kind: "decide", decision: "approve", body: "" },
-			}),
+			body: JSON.stringify({ operationId, snapshotId, action }),
 		});
-	expect((await send("op_1", "snap_1")).status).toBe(201);
-	await move(movedOn(review));
+	return {
+		store,
+		first,
+		send,
+		own: review.manifest,
+		later,
+		group,
+		/** Moves the review on, as the later run does. */
+		moveOn: () => saveAt(later, { search: "complete", patterns: [group] }),
+		async shown(query = "") {
+			const answer = await older.request(`/api/v1/reviews/rev_1${query}`);
+			const shown: ReviewAnswer = await answer.json();
+			return shown;
+		},
+		patchOf: (snapshotId: string) =>
+			older.request(`/api/v1/snapshots/${snapshotId}/files/${files.changed}/patch?review=rev_1`),
+	};
+}
+const approve: ReviewAction = { kind: "decide", decision: "approve", body: "" };
+const markOn = (snapshot: SnapshotManifest): ReviewAction => ({
+	kind: "mark-file",
+	fileId: files.changed,
+	contextDigest: snapshot.files[0]?.patchDigest ?? "",
+});
 
-	for (const snapshotId of ["snap_1", "snap_2"]) {
-		const response = await send("op_2", snapshotId);
+test("follow: C24 once the review moves on, an older run gives the later comparison, with its groups, and writes on it", async () => {
+	const { first, store, send, own, later, group, moveOn, shown } = await twoRuns();
+	expect((await send("op_1", own.snapshotId)).status).toBe(201);
+	expect(await first.latest()).toMatchObject({ comparison: { manifest: own }, isCurrent: true });
+	await moveOn();
+
+	const latest = await shown();
+	expect(latest).toMatchObject({ manifest: later, patterns: [group], marks: [] });
+	expect(latest.decision).toBeUndefined();
+	expect(latest.history?.comparisons.map(({ comparisonId }) => comparisonId)).toEqual([
+		own.comparison.id,
+		later.comparison.id,
+	]);
+	const old = await send("op_2", own.snapshotId);
+	expect(old.status).toBe(409);
+	expect(await old.json()).toMatchObject({ code: "conflict" });
+	expect((await send("op_3", later.snapshotId, markOn(later))).status).toBe(201);
+	expect((await shown()).marks).toMatchObject([{ fileId: files.changed }]);
+	const { id: patternId, manifestDigest } = group;
+	const marking = await send("op_4", later.snapshotId, {
+		kind: "mark-group",
+		patternId,
+		manifestDigest,
+	});
+	expect(marking.status).toBe(201);
+	const saved = (await store.pending.list()).actions;
+	expect(saved).toMatchObject([
+		{ event: { snapshotId: own.snapshotId } },
+		{ event: { snapshotId: later.snapshotId, comparisonId: later.comparison.id } },
+		{ event: { action: { kind: "mark-group" } } },
+	]);
+	// What it wrote before still answers a repeat.
+	expect((await send("op_1", own.snapshotId)).status).toBe(200);
+});
+
+test("follow: C24 a page that opened before the review moved on still reads the files it shows", async () => {
+	const { first, store, own, later, moveOn, shown, patchOf } = await twoRuns();
+	await moveOn();
+
+	expect((await patchOf(own.snapshotId)).status).toBe(200);
+	expect((await patchOf(later.snapshotId)).status).toBe(200);
+	expect((await patchOf("snap_other")).status).toBe(404);
+	const earlier = await shown(`?comparison=${own.comparison.id}`);
+	expect(earlier).toMatchObject({ manifest: own, patterns: [] });
+	const viewer = { id: LOCAL } as const;
+	const asked = { comparisonId: later.comparison.id };
+	expect(await first.snapshot(viewer, "rev_1", own.snapshotId, asked)).toBeUndefined();
+
+	// The groups of the later one are saved, and it lists none once it's the earlier one.
+	await store.reviews.setSnapshotId("rev_1", own.snapshotId, own.comparison);
+	expect(await shown(`?comparison=${later.comparison.id}`)).toMatchObject({
+		manifest: later,
+		patterns: [],
+	});
+});
+
+test("follow: C25 an older run that can't read the later snapshot serves its own, and refuses a write", async () => {
+	const { first, store, send, own, later, moveOn, shown } = await twoRuns();
+	await moveOn();
+	await store.snapshots.clear();
+
+	expect(await first.latest()).toMatchObject({ comparison: { manifest: own }, isCurrent: false });
+	const latest = await shown();
+	expect(latest.manifest).toEqual(own);
+	expect(latest.history?.comparisons).toMatchObject([{ comparisonId: own.comparison.id }]);
+	for (const { snapshotId } of [own, later]) {
+		const response = await send("op_1", snapshotId);
 		expect(response.status).toBe(409);
 		expect(await response.json()).toMatchObject({ code: "conflict" });
 	}
-	// What it wrote before still answers a repeat.
-	expect((await send("op_1", "snap_1")).status).toBe(200);
-	expect((await store.pending.list()).actions).toHaveLength(1);
+	expect((await store.pending.list()).actions).toEqual([]);
+});
+
+test("follow: C24 a review that moves on while something is written refuses it", async () => {
+	const { first, store, own, later, moveOn } = await twoRuns();
+	const transaction = store.reviews.transaction;
+	vi.spyOn(store.reviews, "transaction").mockImplementationOnce(async (reviewId, work) => {
+		await moveOn();
+		return transaction(reviewId, work);
+	});
+	const named = await first.transaction({ id: LOCAL }, "rev_1", async (held) => held.snapshotId);
+	expect([own.snapshotId, later.snapshotId]).not.toContain(named);
 });
 
 test("C17 the command knows no pull request, and says that it can't read the checks", async () => {
