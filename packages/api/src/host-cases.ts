@@ -1311,10 +1311,14 @@ export function historyHostCases<V extends { id: string }>(
 		const { caller, pushed, move, lose } = await opened();
 		await move(pushed);
 		const { manifest } = await caller.reviewAt(since);
+		const back = `${earlier}&since=cmp_2`;
+		const reversed = (await caller.reviewAt(back)).manifest;
 		await lose("snap_1");
 
 		const after = await caller.reviewAt(since);
 		expect(after.manifest).toEqual(manifest);
+		// Neither end needs what was saved, also when the lost one is the newer.
+		expect((await caller.reviewAt(back)).manifest).toEqual(reversed);
 		expect(after.history?.comparisons[0]).toMatchObject({ kind: "unreadable" });
 		const [, changed] = manifest.files.map(({ fileId }) => fileId);
 		const at = { snapshotId: manifest.snapshotId, line: "&since=cmp_1" };

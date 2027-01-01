@@ -243,7 +243,10 @@ test("C2 the changes since a comparison need only Git, once the saved snapshots 
 	const again = await Promise.all(asked.map(open));
 
 	expect(again.map((shown) => shown?.manifest)).toEqual(listed.map((shown) => shown?.manifest));
-	expect(again.map((shown) => shown?.manifest.files.length)).toEqual([2, 2]);
+	expect(again.map((shown) => shown?.manifest.comparison)).toMatchObject([
+		{ base: first, head: third },
+		{ base: first, head: second },
+	]);
 	expect(again[0]?.history([], "local").comparisons).toMatchObject([
 		{ kind: "unreadable", head: first },
 		{ kind: "unreadable", head: second },
