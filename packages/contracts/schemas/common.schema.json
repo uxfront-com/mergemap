@@ -249,6 +249,38 @@
 					}
 				},
 				{
+					"title": "MarkGroupAction",
+					"description": "Marks every file of a pattern's group that the reviewer hasn't marked. The event's operation ID is the ID of the batch.",
+					"type": "object",
+					"required": ["kind", "patternId", "manifestDigest"],
+					"properties": {
+						"kind": {
+							"const": "mark-group"
+						},
+						"patternId": {
+							"$ref": "common.schema.json#/$defs/Id"
+						},
+						"manifestDigest": {
+							"description": "The pattern's `manifestDigest` as the reviewer was shown it. Another one is refused.",
+							"$ref": "common.schema.json#/$defs/Digest"
+						}
+					}
+				},
+				{
+					"title": "UndoGroupAction",
+					"description": "Takes off the marks that a batch made and that are still its own.",
+					"type": "object",
+					"required": ["kind", "batchId"],
+					"properties": {
+						"kind": {
+							"const": "undo-group"
+						},
+						"batchId": {
+							"$ref": "common.schema.json#/$defs/Id"
+						}
+					}
+				},
+				{
 					"title": "AddCommentAction",
 					"type": "object",
 					"required": ["kind", "commentId", "anchor", "body"],
