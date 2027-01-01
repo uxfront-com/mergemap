@@ -327,8 +327,13 @@ watch(
 						</template>
 					</p>
 					<p v-if="sync.isBehind" role="alert">
-						This review has moved on since this page opened, so what you do here isn't sent.
-						<RouterLink :to="newest">Open it as it is now</RouterLink>.
+						This review has moved on since this page opened, so what you do here isn't
+						{{ sync.signsIn ? "sent" : "saved" }}.
+						<template v-if="sync.opensNewest">
+							<!-- A plain link loads the page again, since this comparison is open already. -->
+							<a :href="router.resolve(newest).href">Open it as it is now</a>.
+						</template>
+						<template v-else>Open this review from the latest mergemap run.</template>
 					</p>
 					<p v-for="message in alerts" :key="message" role="alert">{{ message }}</p>
 					<p v-if="filesCheck?.as === 'note'">{{ filesCheck.text }}</p>

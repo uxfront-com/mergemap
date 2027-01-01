@@ -546,6 +546,55 @@ test(
 	},
 );
 
+test(
+	"group: C17 a search for repeated edits that ends with no answer leaves the review open, and says so",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { repository, args } = repeatedEdit();
+		const folder = copyOfCommand();
+		writeFileSync(join(folder, "patterns-worker.mjs"), "");
+		const command = start(repository, args, { folder });
+		const session = await enter(await command.link());
+		const notice = "Repeated edits couldn't be looked for.";
+		expect(command.output()).toContain("Something went wrong in Mergemap.");
+		expect(command.output()).toContain(notice);
+		expect(await noticesOf(session)).toContain(notice);
+		const { patterns, manifest } = await reviewOf(session);
+		expect(patterns).toEqual([]);
+		expect(manifest.files).toHaveLength(4);
+	},
+);
+
+test(
+	"follow: C24 an older run has the later comparison only once its groups are there, and never one that was stopped",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { repository, args } = repeatedEdit();
+		const older = await enter(await start(repository, args).link());
+		const own = await reviewOf(older);
+		for (const name of ["a", "b", "c", "d"]) {
+			write(repository.folder, `src/${name}.ts`, "use(lastClock);\n");
+		}
+		const head = commitAll(repository);
+
+		const folder = copyOfCommand();
+		const begun = neverEndSearch(folder);
+		const stopped = start(repository, args, { folder });
+		while (!existsSync(begun)) {
+			await sleep(20);
+		}
+		expect((await reviewOf(older)).manifest).toEqual(own.manifest);
+		expect((await stopped.ended("SIGINT")).code).toBe(130);
+		expect((await reviewOf(older)).manifest).toEqual(own.manifest);
+
+		const later = await enter(await start(repository, args).link());
+		const now = await reviewOf(older);
+		expect(now.manifest.comparison.head).toBe(head);
+		expect(now.patterns).toHaveLength(1);
+		expect(now).toEqual(await reviewOf(later));
+	},
+);
+
 test.each(["a new review", "an earlier review"])(
 	"Ctrl+C ends a search for repeated edits at once, on %s",
 	{ timeout: TIME_LIMIT },
@@ -556,6 +605,11 @@ test.each(["a new review", "an earlier review"])(
 			const first = start(repository, args);
 			await first.link();
 			await first.ended("SIGINT");
+			// Saved by a version that kept no groups, so they have to be looked for.
+			const [index = ""] = globSync("**/index.sqlite", { cwd: data });
+			const database = new DatabaseSync(join(data, index));
+			database.exec("UPDATE snapshots SET groups = NULL");
+			database.close();
 			write(repository.folder, "src/a.ts", "use(newClock);\n\n");
 			commitAll(repository);
 			folder = withEngine(stopsHalfway).folder;

@@ -50,6 +50,7 @@ export const useSyncStore = defineStore("sync", () => {
 		/** Whether this page can start the sign-in. */
 		signsIn: account !== undefined,
 		isBehind: computed(() => sync?.isBehind?.value === true),
+		opensNewest: computed(() => sync?.opensNewest?.value !== false),
 		ofComment: (id: string) =>
 			standingOf(true, (action) => "commentId" in action && action.commentId === id),
 		ofMark: (fileId: string, isMarked: boolean) =>

@@ -4,7 +4,7 @@ import type { Context } from "hono";
 /** Answers an error as the contract's `api-error` record. */
 export const refuse = (
 	c: Context,
-	status: 400 | 401 | 404 | 413 | 500,
+	status: 400 | 401 | 404 | 409 | 413 | 500,
 	error: ApiError,
 ): Response => c.json(error, status);
 

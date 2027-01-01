@@ -28,12 +28,21 @@ export async function madeUpCommand(given?: MemoryReview) {
 	const received: Array<Received> = [];
 	const launch: Launch = {
 		reviewId: review.reviewId,
+		snapshotId: review.manifest.snapshotId,
 		notices: ["This head isn't on any remote-tracking branch, so it isn't pushed."],
 		citationProblems: [],
 	};
 	let drafts: Array<Draft> = [];
 	/** What the sync says. Nothing for a command that has none, which answers a 404. */
-	let syncing: ((operationIds: Array<string>) => LocalSync) | undefined;
+	let syncing:
+		| ((operationIds: Array<string>) => Omit<LocalSync, "latest"> & Partial<LocalSync>)
+		| undefined;
+
+	/** The comparison the review is at, whose drafts are the ones that show. */
+	async function latestOf(user: MemoryUser["id"]) {
+		const { manifest, events } = (await host.review({ id: user }, review.reviewId)) ?? {};
+		return { snapshotId: manifest?.snapshotId ?? "", id: manifest?.comparison.id, events };
+	}
 
 	async function local(
 		user: MemoryUser["id"],
@@ -47,16 +56,25 @@ export async function madeUpCommand(given?: MemoryReview) {
 			case "GET /sync":
 			case "POST /sync":
 				if (syncing !== undefined) {
-					const { events = [] } = (await host.review({ id: user }, review.reviewId)) ?? {};
-					return Response.json(syncing(events.map(({ operationId }) => operationId)));
+					const { snapshotId, events = [] } = await latestOf(user);
+					const standing: LocalSync = {
+						latest: { snapshotId, isCurrent: true },
+						...syncing(events.map(({ operationId }) => operationId)),
+					};
+					return Response.json(standing);
 				}
 				break;
 			case "POST /milestones":
 				return new Response(null, { status: 204 });
-			case `GET /reviews/${review.reviewId}/drafts`:
-				return Response.json(drafts);
+			case `GET /reviews/${review.reviewId}/drafts`: {
+				const { id } = await latestOf(user);
+				return Response.json(drafts.filter(({ anchor }) => anchor.comparisonId === id));
+			}
 			case `PUT /reviews/${review.reviewId}/drafts`: {
 				const draft: Draft = JSON.parse(body);
+				if (draft.anchor.comparisonId !== (await latestOf(user)).id) {
+					return refusal(409, { code: "conflict", message: "The review has moved on." });
+				}
 				({ drafts } = withDraft({ comments: [], drafts }, draft.anchor, draft.body));
 				return new Response(null, { status: 204 });
 			}

@@ -1,10 +1,14 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { madeUpReview } from "@mergemap/api/made-up-review";
 import type { FileChange, SnapshotManifest } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
+import { temporaryFolder } from "@mergemap/git/test-support";
 import { findPatterns } from "@mergemap/review";
 import { expect, test, vi } from "vitest";
 
-import { patternsIn } from "./patterns";
+import { patternsIn, searchIn, searchNotices } from "./patterns";
 import type { Searcher } from "./patterns";
 
 /** A comparison whose files all have one edit, and a repository with their texts. */
@@ -49,35 +53,39 @@ const searchLate: Searcher = async (_, signal) => {
 test("the files with the same edit are one group, read many at a time", async () => {
 	const { manifest, repository, asked } = await repeated(150);
 
-	const { patterns, notice } = await patternsIn(
-		repository,
-		manifest,
-		running,
-		unexpected,
-		searchHere,
-	);
+	const found = await patternsIn(repository, manifest, running, unexpected, searchHere);
 
-	expect(patterns.map(({ ruleId, matches }) => [ruleId, matches.length])).toEqual([
+	expect(found?.patterns.map(({ ruleId, matches }) => [ruleId, matches.length])).toEqual([
 		["replace-text", 150],
 	]);
-	expect(notice).toBeUndefined();
 	expect(asked.map((blobs) => blobs.length)).toEqual([200, 100]);
 });
 
-test("a change with too much text has no group, says so, and isn't read to its end", async () => {
+test("group: C14 a search that finished says so, whether or not it found a group", async () => {
+	const some = await repeated(3);
+	const none = await repeated(1);
+
+	expect(
+		await patternsIn(some.repository, some.manifest, running, unexpected, searchHere),
+	).toMatchObject({ search: "complete", patterns: [{ ruleId: "replace-text" }] });
+	expect(await patternsIn(none.repository, none.manifest, running, unexpected, searchHere)).toEqual(
+		{ search: "complete", patterns: [] },
+	);
+	expect(searchNotices.complete).toBeUndefined();
+});
+
+test("group: C14 a change with too much text has no group, says so, and isn't read to its end", async () => {
 	const filler = "a line that stays\n".repeat(20_000);
 	const { manifest, repository, asked } = await repeated(300, filler);
 
 	const found = await patternsIn(repository, manifest, running, unexpected, searchHere);
 
-	expect(found).toEqual({
-		patterns: [],
-		notice: "This change is too large to look for repeated edits.",
-	});
+	expect(found).toEqual({ search: "too-large", patterns: [] });
+	expect(searchNotices["too-large"]).toBe("This change is too large to look for repeated edits.");
 	expect(asked).toHaveLength(1);
 });
 
-test("a repository that can't be read gives no group, says so, and is reported", async () => {
+test("group: C14 a repository that can't be read gives no group, says so, and is reported", async () => {
 	const { manifest } = await repeated(3);
 	const failure = new Error("The texts can't be read.");
 	const reported: Array<unknown> = [];
@@ -90,11 +98,12 @@ test("a repository that can't be read gives no group, says so, and is reported",
 	const report = (error: unknown) => reported.push(error);
 	const found = await patternsIn(repository, manifest, running, report, searchHere);
 
-	expect(found).toEqual({ patterns: [], notice: "Repeated edits couldn't be looked for." });
+	expect(found).toEqual({ search: "failed", patterns: [] });
+	expect(searchNotices.failed).toBe("Repeated edits couldn't be looked for.");
 	expect(reported).toEqual([failure]);
 });
 
-test("a search that takes more than 5 seconds gives no group, and says so", async () => {
+test("group: C14 a search that takes more than 5 seconds gives no group, and says so", async () => {
 	const { manifest, repository } = await repeated(3);
 	const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
 
@@ -102,13 +111,43 @@ test("a search that takes more than 5 seconds gives no group, and says so", asyn
 
 	expect(timeout).toHaveBeenCalledWith(5000);
 	timeout.mockRestore();
-	expect(found).toEqual({
-		patterns: [],
-		notice: "Looking for repeated edits took too long, so none are listed.",
-	});
+	expect(found).toEqual({ search: "out-of-time", patterns: [] });
+	expect(searchNotices["out-of-time"]).toBe(
+		"Looking for repeated edits took too long, so none are listed.",
+	);
 });
 
-test("a search that is stopped ends at once, with no group and nothing to say", async () => {
+test.each([
+	["ends with no answer", "", "ended with no answer"],
+	["ends itself", "process.exit(0);", "ended with no answer"],
+	["throws", 'throw new Error("It broke.");', "It broke."],
+])("group: C17 a search thread that %s fails the search, and is reported", async (_, code, why) => {
+	const { manifest, repository } = await repeated(3);
+	const file = join(temporaryFolder(), "search.mjs");
+	writeFileSync(file, code);
+	const reported: Array<unknown> = [];
+	const report = (error: unknown) => reported.push(error);
+
+	const found = await patternsIn(repository, manifest, running, report, searchIn(file));
+
+	expect(found).toEqual({ search: "failed", patterns: [] });
+	expect(reported).toEqual([expect.objectContaining({ message: expect.stringContaining(why) })]);
+});
+
+test("group: C17 a search thread that ends right after its answer still gives it", async () => {
+	const { manifest, repository } = await repeated(3);
+	const file = join(temporaryFolder(), "search.mjs");
+	writeFileSync(
+		file,
+		'import { parentPort } from "node:worker_threads";\nparentPort.postMessage([]);\nprocess.exit(0);\n',
+	);
+
+	const found = await patternsIn(repository, manifest, running, unexpected, searchIn(file));
+
+	expect(found).toEqual({ search: "complete", patterns: [] });
+});
+
+test("a search that is stopped ends at once, and gives nothing", async () => {
 	const { manifest, repository, asked } = await repeated(3);
 	const controller = new AbortController();
 	let isToldToEnd = false;
@@ -123,12 +162,12 @@ test("a search that is stopped ends at once, with no group and nothing to say", 
 			return searchLate(search, signal);
 		},
 	);
-	expect(await stopped).toEqual({ patterns: [] });
+	expect(await stopped).toBeUndefined();
 	expect(isToldToEnd).toBe(true);
 
 	// Stopped before it began, it reads nothing.
 	asked.length = 0;
 	const before = patternsIn(repository, manifest, controller.signal, unexpected, searchHere);
-	expect(await before).toEqual({ patterns: [] });
+	expect(await before).toBeUndefined();
 	expect(asked).toEqual([]);
 });

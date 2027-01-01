@@ -2,13 +2,14 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import type { Pattern, ReviewEvent } from "@mergemap/contracts";
 import { isReplacedDecision } from "@mergemap/review";
-import type { PendingLog, ReviewStore } from "@mergemap/sqlite";
+import type { PendingAction, PendingLog, ReviewStore } from "@mergemap/sqlite";
 import { isPinned, pendingItems, readBack, syncReview, SyncServiceError } from "@mergemap/sync";
 import type {
 	DataPolicy,
 	Item,
 	LocalReview,
 	Pinned,
+	Reason,
 	SentSnapshot,
 	SyncResult,
 	SyncService,
@@ -32,12 +33,15 @@ const LAST_WAIT_MS = 3000;
 /** The service has no such cursor, as after it lost events. */
 const HTTP_GONE = 410;
 
+/** Another run moved the review on, and this wasn't done on the snapshot of the one that asks. */
+const FOR_LATEST_RUN = "for-latest-run";
+
 /** What the local page is told of a run's sharing. */
 export interface LocalSync {
 	isSharing: boolean;
 	signInNeeded: boolean;
 	/** The snapshot, and every action still in the pending log. Any other action is synced. */
-	items: Array<Pick<Item, "kind" | "id" | "state" | "reason">>;
+	items: Array<Pick<Item, "kind" | "id" | "state"> & { reason?: Reason | typeof FOR_LATEST_RUN }>;
 	/**
 	 * The sequence here of the last event that came back and changed the reviewer's work. Another one
 	 * than before means that a page has to read the work again.
@@ -69,8 +73,8 @@ export interface SyncLoopOptions {
 	accountId: string;
 	review: LocalReview;
 	pending: PendingLog;
-	/** Where what the reviewer did on the service is kept. */
-	reviews: Pick<ReviewStore, "cursor" | "takeIn">;
+	/** Where what the reviewer did on the service is kept, and which snapshot the review is at. */
+	reviews: Pick<ReviewStore, "cursor" | "takeIn" | "snapshotId">;
 	/** The groups of the open review, for the marks of one that comes back. */
 	patterns: Array<Pattern>;
 	/** Every event of the review, in the order that counts, also the ones that left `pending`. */
@@ -83,7 +87,12 @@ export interface SyncLoopOptions {
 }
 
 /** What is shown of an item, which leaves out its long list of what is withheld. */
-const shown = ({ kind, id, state, reason }: Item): LocalSync["items"][number] => ({
+const shown = ({
+	kind,
+	id,
+	state,
+	reason,
+}: LocalSync["items"][number]): LocalSync["items"][number] => ({
 	kind,
 	id,
 	state,
@@ -98,6 +107,9 @@ const isRefused = ({ state, reason }: Item): boolean =>
  * Sends a review and what is done on it, then takes in what the reviewer did on the service, one sync
  * at a time. A sync that fails on the way is tried again, after the time the service asks for or an
  * ever longer one.
+ *
+ * It sends no snapshot but the one it was given, and once another run moved the review on,
+ * nothing done on another one, whose reviewer may have said no to sharing it.
  */
 export function syncLoop({
 	service,
@@ -133,13 +145,33 @@ export function syncLoop({
 	/** The next try, after a sync that failed on the way. */
 	let retry: NodeJS.Timeout | undefined;
 
+	/** The snapshot another run moved the review on to, or nothing while it's at this one. */
+	async function laterSnapshotId(): Promise<string | undefined> {
+		const current = await reviews.snapshotId(review.reviewId);
+		return current === snapshot.id ? undefined : current;
+	}
+	/** Once the review moved on, this sends only what was done on its own snapshot. */
+	const isForLatestRun = (later: string | undefined, action: PendingAction): boolean =>
+		later !== undefined && action.kind === "event" && action.event.snapshotId !== snapshot.id;
+
+	/** The pending log without what only the latest run may send. */
+	const sendable: PendingLog = {
+		acknowledge: (operation) => pending.acknowledge(operation),
+		async list() {
+			const { actions, unreadable } = await pending.list();
+			// Asked after the list, so nothing in it can be from after a move this doesn't know of.
+			const later = await laterSnapshotId();
+			return { actions: actions.filter((action) => !isForLatestRun(later, action)), unreadable };
+		},
+	};
+
 	/** A sync that never got to the service, as the result it stands for. */
 	const waiting = async (error: SyncServiceError): Promise<SyncResult> => ({
 		items: [
 			error.signInNeeded || error.isPassing
 				? snapshot
 				: { ...snapshot, state: "failed", reason: "no-access" },
-			...pendingItems(review.reviewId, await pending.list()),
+			...pendingItems(review.reviewId, await sendable.list()),
 		],
 		signInNeeded: error.signInNeeded,
 		...(error.retryAfter !== undefined && { retryAfter: error.retryAfter }),
@@ -160,7 +192,7 @@ export function syncLoop({
 			await announce(pinned);
 			isAnnounced = true;
 		}
-		return syncReview({ service, pinned, localPolicy, accountId, review, pending, sent });
+		return syncReview({ service, pinned, localPolicy, accountId, review, pending: sendable, sent });
 	}
 
 	/**
@@ -197,7 +229,7 @@ export function syncLoop({
 
 	/**
 	 * Reads from the service once everything that can be sent is there, or what came back would cover
-	 * newer work that still waits.
+	 * newer work that still waits. Once the review moved on, the latest run reads.
 	 *
 	 * @returns Why it couldn't be read.
 	 */
@@ -206,7 +238,12 @@ export function syncLoop({
 		signInNeeded,
 	}: SyncResult): Promise<SyncServiceError | undefined> {
 		const isThere = items[0]?.state === "synced" && !items.some(({ state }) => state === "pending");
-		if (pinned === undefined || signInNeeded || !isThere) {
+		if (
+			pinned === undefined ||
+			signInNeeded ||
+			!isThere ||
+			(await laterSnapshotId()) !== undefined
+		) {
 			return undefined;
 		}
 		try {
@@ -332,11 +369,21 @@ export function syncLoop({
 	}
 
 	/** Where each item stands now: what the log holds, with what the last sync learned of it. */
-	async function itemsNow(): Promise<Array<Item>> {
+	async function itemsNow(): Promise<LocalSync["items"]> {
 		const learned = new Map(last.items.map((item) => [item.id, item]));
+		const entries = await pending.list();
+		const later = await laterSnapshotId();
+		const forLatestRun = new Set(
+			entries.actions
+				.filter((action) => isForLatestRun(later, action))
+				.map(({ operationId }) => operationId),
+		);
 		return [
 			last.items[0] ?? snapshot,
-			...pendingItems(review.reviewId, await pending.list()).map((item) => {
+			...pendingItems(review.reviewId, entries).map((item) => {
+				if (forLatestRun.has(item.id)) {
+					return { ...item, reason: FOR_LATEST_RUN } as const;
+				}
 				const known = learned.get(item.id);
 				return known === undefined || known.state === "synced" ? item : known;
 			}),

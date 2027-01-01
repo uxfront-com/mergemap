@@ -1,11 +1,11 @@
 import type { EventsAnswer } from "@mergemap/api";
 import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
 import { isReplacedDecision } from "@mergemap/review";
-import type { Reason } from "@mergemap/sync";
 import { computed, ref, shallowRef } from "vue";
 
 import { isRefusedAs } from "./answered";
-import type { LocalSync } from "./local-routes";
+import type { LocalReason, LocalSync } from "./local-routes";
+import { isReadOnly } from "./opened";
 import type { Review, ReviewSync, SyncItem } from "./provider";
 
 /** How long the page waits before it asks again about what the command still sends. */
@@ -18,7 +18,7 @@ const secret = (what: string): string =>
 const unusable = "Mergemap can't send it as it was saved. Run mergemap again.";
 
 /** What the page says about each reason of the command's sync. */
-const reasonTexts: Record<Reason, string> = {
+const reasonTexts: Record<LocalReason, string> = {
 	"not-on-pull-request":
 		"The base and the head of this review aren't the pull request's. Push your commits, then run mergemap again.",
 	"removed-before-sync": "The comment was removed before it was sent, so it stays on this machine.",
@@ -45,6 +45,7 @@ const reasonTexts: Record<Reason, string> = {
 	refused: "Mergemap refused it.",
 	"marks-only": "These marks were saved in a way that can't be sent.",
 	unreadable: "It can't be read on this machine anymore.",
+	"for-latest-run": "The latest mergemap run sends this.",
 };
 
 /** How to get a text shared that was held back, by what the reviewer did with it. */
@@ -56,7 +57,11 @@ const howToShare: Partial<Record<ReviewAction["kind"], string>> = {
 };
 
 /** Why an item isn't synced, and what to do about it when its text was held back. */
-function reasonText(reason: Reason, action: ReviewAction | undefined, isReplaced: boolean): string {
+function reasonText(
+	reason: LocalReason,
+	action: ReviewAction | undefined,
+	isReplaced: boolean,
+): string {
 	const advice =
 		reason.startsWith("holds-") && action && !isReplaced ? howToShare[action.kind] : undefined;
 	return [reasonTexts[reason], advice].filter(Boolean).join(" ");
@@ -88,7 +93,11 @@ interface Asks {
  * page asks: as it opens, when someone comes back to it, and every so often while it's visible.
  */
 export function localSync(asks: Asks, page: Watched) {
-	const open = shallowRef<{ reviewId: string; snapshotId: string }>();
+	const open = shallowRef<{ reviewId: string; snapshotId: string; isReadOnly: boolean }>();
+	/** What the run serves as the latest, as the command said since the review was opened. */
+	const latest = shallowRef<LocalSync["latest"]>();
+	/** Whether the command refused a write as out of date, and hasn't said since where the review is. */
+	const isRefused = ref(false);
 	/** What the command said last. Nothing while it shares nothing. */
 	const standing = shallowRef<LocalSync>();
 	/** What each operation did, so that an item can say so. */
@@ -175,6 +184,8 @@ export function localSync(asks: Asks, page: Watched) {
 		await follow(answer.takenIn);
 		if (at === happened) {
 			standing.value = answer.isSharing ? answer : undefined;
+			latest.value = answer.latest;
+			isRefused.value = false;
 		}
 		return at === happened;
 	}
@@ -279,14 +290,35 @@ export function localSync(asks: Asks, page: Watched) {
 			}),
 		),
 		signInNeeded: computed(() => standing.value?.signInNeeded === true),
+		isBehind: computed(() => {
+			if (open.value === undefined || open.value.isReadOnly) {
+				return false;
+			}
+			const hasMoved =
+				latest.value !== undefined &&
+				(!latest.value.isCurrent || latest.value.snapshotId !== open.value.snapshotId);
+			return isRefused.value || hasMoved;
+		}),
+		opensNewest: computed(() => latest.value?.isCurrent !== false),
 	};
 
 	return {
 		sync,
-		opened({ id, manifest }: Pick<Review, "id" | "manifest">): void {
-			open.value = { reviewId: id, snapshotId: manifest.snapshotId };
+		opened(review: Pick<Review, "id" | "manifest" | "history">): void {
+			open.value = {
+				reviewId: review.id,
+				snapshotId: review.manifest.snapshotId,
+				isReadOnly: isReadOnly(review),
+			};
+			latest.value = undefined;
+			isRefused.value = false;
 			takenIn = undefined;
 			askAndSync();
+		},
+		/** The command refused a write, since the review isn't at the open snapshot any more. */
+		refused(): void {
+			isRefused.value = true;
+			void ask();
 		},
 		/** Takes in what the command just saved, which no answer from before can call synced. */
 		saved(event: ReviewEvent): void {

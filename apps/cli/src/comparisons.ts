@@ -32,11 +32,24 @@ export interface ShownComparison extends OpenComparison {
 	history(events: Array<ReviewEvent>, viewerId: string): ComparisonHistory;
 }
 
+/** What a run serves as the review's latest comparison. */
+export interface LatestComparison {
+	comparison: OpenComparison;
+	/**
+	 * Whether the review is at it. It isn't when another run moved the review on to a snapshot that
+	 * this one can't read. This run's own is then the latest it has, and nothing is written on it.
+	 */
+	isCurrent: boolean;
+}
+
 /** What the comparisons are read from. */
 export interface ComparisonSources {
 	store: {
-		reviews: Pick<LocalStore["reviews"], "comparisons">;
-		snapshots: Pick<LocalStore["snapshots"], "manifest" | "patch" | "behaviorChanges" | "evidence">;
+		reviews: Pick<LocalStore["reviews"], "comparisons" | "snapshotId">;
+		snapshots: Pick<
+			LocalStore["snapshots"],
+			"manifest" | "patch" | "behaviorChanges" | "evidence" | "groups"
+		>;
 	};
 	repository: Pick<GitRepository, "changes" | "filesAt" | "texts" | "committedAt">;
 	/** Takes the error behind a comparison that can't be read. */
@@ -92,13 +105,13 @@ function onceEach<T>() {
 	};
 }
 
-/** A comparison from before this run. */
+/** A comparison from before the latest. */
 interface Earlier {
 	snapshotId: string;
 	known: KnownComparison;
 }
 
-/** A comparison the review had, the run's own included, and how to open it. */
+/** A comparison the review had, the latest included, and how to open it. */
 interface Had {
 	known: KnownComparison;
 	open(): Promise<OpenComparison>;
@@ -108,8 +121,9 @@ interface Had {
 const headOf = async ({ known, open }: Had): Promise<string> =>
 	known.head ?? (await open()).manifest.comparison.head;
 
-/** Whether a saved record can never be read by this version. Any other error is a failure. */
+/** Whether a saved snapshot is gone, or this version can't read it. Any other error is a failure. */
 const isUnreadable = (error: unknown): boolean =>
+	error instanceof UnreadableComparisonError ||
 	error instanceof IncompatibleSchemaVersionError ||
 	(error instanceof StoreError && error.code === "invalid-record");
 
@@ -118,80 +132,125 @@ const isLost = (error: unknown): boolean =>
 	error instanceof SnapshotError ||
 	(error instanceof GitError && (error.code === "failed" || error.code === "unsupported-path"));
 
+const readable = ({ manifest }: OpenComparison): KnownComparison => {
+	const { id: comparisonId, base, head } = manifest.comparison;
+	return { kind: "readable", comparisonId, base, head };
+};
+
 /**
- * The comparisons of the review a run opened: the ones it had before, as they were saved, and the
- * changes since one of them. The run's own is the latest, also once another run moved the review on.
+ * The comparisons of the review a run opened: the ones it had, as they were saved, and the changes
+ * since one of them. The latest is the one the review is at now, which another run can move on.
+ *
+ * @param own The comparison this run opened.
  */
 export function reviewComparisons(
 	{ store, repository, report }: ComparisonSources,
-	{ reviewId, latest }: { reviewId: string; latest: OpenComparison },
+	{ reviewId, own }: { reviewId: string; own: OpenComparison },
 ) {
-	const own = latest.manifest.comparison;
+	const { snapshotId: ownId, comparison } = own.manifest;
 	const readOnce = onceEach<OpenComparison>();
 	const makeOnce = onceEach<OpenComparison>();
-	const listOnce = onceEach<Array<Earlier>>();
+	const knowOnce = onceEach<KnownComparison>();
+	/** The snapshots whose problem was reported, since the latest is asked for again and again. */
+	const reported = new Set<string>();
 
 	/** What is known of a saved comparison. Only its manifest says all of an old log's. */
-	async function earlierFrom({ snapshotId, comparison }: SavedComparison): Promise<Earlier> {
-		let manifest: SnapshotManifest | undefined;
+	async function earlierFrom({ snapshotId, comparison: saved }: SavedComparison): Promise<Earlier> {
+		if (snapshotId === ownId) {
+			return { snapshotId, known: readable(own) };
+		}
 		try {
-			manifest = await store.snapshots.manifest(snapshotId);
+			const known = await knowOnce(snapshotId, async () => {
+				const manifest = await store.snapshots.manifest(snapshotId);
+				if (manifest === undefined) {
+					throw new UnreadableComparisonError(`The snapshot ${snapshotId} isn't here.`);
+				}
+				const { id: comparisonId, base, head } = manifest.comparison;
+				return { kind: "readable", comparisonId, base, head };
+			});
+			return { snapshotId, known };
 		} catch (error) {
 			// Not swallowed: it's listed as unreadable, and whoever opens it hears why.
 			if (!isUnreadable(error)) {
 				throw error;
 			}
-		}
-		if (manifest === undefined) {
-			const { id: comparisonId, base, head } = comparison ?? {};
+			const { id: comparisonId, base, head } = saved ?? {};
 			return { snapshotId, known: { kind: "unreadable", comparisonId, base, head } };
 		}
-		const { id: comparisonId, base, head } = manifest.comparison;
-		return { snapshotId, known: { kind: "readable", comparisonId, base, head } };
 	}
 
-	/** The comparisons before the run's own, oldest first. */
-	const listEarlier = () =>
-		listOnce("", async () => {
-			const saved = await Promise.all((await store.reviews.comparisons(reviewId)).map(earlierFrom));
-			const end = saved.map(({ known }) => known.comparisonId).lastIndexOf(own.id);
-			const before = end === -1 ? saved : saved.slice(0, end);
-			// An old log can name one twice, since it didn't say which comparison a snapshot was of.
-			const isNamedLater = (id: string, index: number) =>
-				id === own.id || before.slice(index + 1).some(({ known }) => known.comparisonId === id);
-			return before.filter(
-				({ known: { comparisonId } }, index) =>
-					comparisonId === undefined || !isNamedLater(comparisonId, index),
-			);
-		});
+	/** The comparisons before the latest, oldest first. */
+	async function listEarlier(latestId: string): Promise<Array<Earlier>> {
+		const saved = await Promise.all((await store.reviews.comparisons(reviewId)).map(earlierFrom));
+		const end = saved.map(({ known }) => known.comparisonId).lastIndexOf(latestId);
+		const before = end === -1 ? saved : saved.slice(0, end);
+		// An old log can name one twice, since it didn't say which comparison a snapshot was of.
+		const isNamedLater = (id: string, index: number) =>
+			id === latestId || before.slice(index + 1).some(({ known }) => known.comparisonId === id);
+		return before.filter(
+			({ known: { comparisonId } }, index) =>
+				comparisonId === undefined || !isNamedLater(comparisonId, index),
+		);
+	}
 
 	/** @throws UnreadableComparisonError, or the contract's own for another major version. */
-	const read = ({ snapshotId }: Earlier) =>
-		readOnce(snapshotId, async () => {
-			const { snapshots } = store;
+	const read = async (snapshotId: string): Promise<OpenComparison> =>
+		snapshotId === ownId
+			? own
+			: readOnce(snapshotId, async () => {
+					const { snapshots } = store;
+					try {
+						const manifest = await snapshots.manifest(snapshotId);
+						const behaviorChanges = await snapshots.behaviorChanges(snapshotId);
+						const evidence = await snapshots.evidence(snapshotId);
+						const groups = await snapshots.groups(snapshotId);
+						if (manifest !== undefined && behaviorChanges !== undefined && evidence !== undefined) {
+							const patch = (fileId: string) => snapshots.patch(snapshotId, fileId);
+							const patterns = groups?.patterns ?? [];
+							return { manifest, behaviorChanges, evidence, patterns, patch };
+						}
+					} catch (error) {
+						if (error instanceof IncompatibleSchemaVersionError || !isUnreadable(error)) {
+							throw error;
+						}
+						if (!reported.has(snapshotId)) {
+							reported.add(snapshotId);
+							report(error);
+						}
+					}
+					throw new UnreadableComparisonError(`The snapshot ${snapshotId} can't be read.`);
+				});
+
+	/** An earlier comparison, without its groups, since none can be marked there. */
+	const readEarlier = async (snapshotId: string): Promise<OpenComparison> => ({
+		...(await read(snapshotId)),
+		patterns: [],
+	});
+
+	async function latest(): Promise<LatestComparison> {
+		const snapshotId = await store.reviews.snapshotId(reviewId);
+		if (snapshotId !== undefined) {
 			try {
-				const manifest = await snapshots.manifest(snapshotId);
-				const behaviorChanges = await snapshots.behaviorChanges(snapshotId);
-				const evidence = await snapshots.evidence(snapshotId);
-				if (manifest !== undefined && behaviorChanges !== undefined && evidence !== undefined) {
-					const patch = (fileId: string) => snapshots.patch(snapshotId, fileId);
-					// The groups aren't saved, and none can be marked here.
-					return { manifest, behaviorChanges, evidence, patterns: [], patch };
-				}
+				return { comparison: await read(snapshotId), isCurrent: true };
 			} catch (error) {
-				if (error instanceof IncompatibleSchemaVersionError || !isUnreadable(error)) {
+				// Not swallowed: the page is told that this run can't go on to it.
+				if (!isUnreadable(error)) {
 					throw error;
 				}
-				report(error);
 			}
-			throw new UnreadableComparisonError(`The snapshot ${snapshotId} can't be read.`);
-		});
+		}
+		return { comparison: own, isCurrent: false };
+	}
 
 	/** @throws UnreadableComparisonError when Git doesn't have both heads any more. */
 	const changesBetween = (base: string, head: string) =>
 		makeOnce(`${base} ${head}`, async () => {
 			try {
-				return await changesSince(repository, { repositoryId: own.repositoryId, base, head });
+				return await changesSince(repository, {
+					repositoryId: comparison.repositoryId,
+					base,
+					head,
+				});
 			} catch (error) {
 				if (!isLost(error)) {
 					throw error;
@@ -204,19 +263,23 @@ export function reviewComparisons(
 		});
 
 	/**
-	 * Opens what is asked for, or the run's own comparison. Nothing for a comparison the review never
+	 * Opens what is asked for, or the latest comparison. Nothing for a comparison the review never
 	 * had.
 	 *
 	 * The changes since a comparison need only the two heads, so they outlive the saved snapshots.
 	 *
 	 * @throws UnreadableComparisonError for one it had, and that can't be read any more.
 	 */
-	return async function open(asked: AskedComparison = {}): Promise<ShownComparison | undefined> {
-		const { comparisonId = own.id, since } = asked;
-		const { id, base, head } = own;
+	async function open(asked: AskedComparison = {}): Promise<ShownComparison | undefined> {
+		const { comparison: last } = await latest();
+		const lastId = last.manifest.comparison.id;
+		const { comparisonId = lastId, since } = asked;
 		const had: Array<Had> = [
-			...(await listEarlier()).map((one) => ({ known: one.known, open: () => read(one) })),
-			{ known: { kind: "readable", comparisonId: id, base, head }, open: async () => latest },
+			...(await listEarlier(lastId)).map(({ known, snapshotId }) => ({
+				known,
+				open: () => readEarlier(snapshotId),
+			})),
+			{ known: readable(last), open: async () => last },
 		];
 		const find = (wanted: string) => had.find(({ known }) => known.comparisonId === wanted);
 		const after = find(comparisonId);
@@ -229,7 +292,7 @@ export function reviewComparisons(
 				? await after.open()
 				: await changesBetween(await headOf(before), await headOf(after));
 		const comparisons = had.map(({ known }) => known);
-		const known = new Set(comparisons.map((comparison) => comparison.comparisonId));
+		const known = new Set(comparisons.map((one) => one.comparisonId));
 		return {
 			...shown,
 			history: (events, viewerId) => ({
@@ -240,8 +303,20 @@ export function reviewComparisons(
 					viewerId,
 				),
 				opened: { comparisonId, since },
-				...(shown !== latest && { inLatest: filesInLatest(shown.manifest, latest.manifest) }),
+				...(shown !== last && { inLatest: filesInLatest(shown.manifest, last.manifest) }),
 			}),
 		};
-	};
+	}
+
+	/**
+	 * A snapshot the review had, as a page goes on reading it that opened before the review moved on.
+	 * Such a page names no comparison. Nothing for a snapshot that the review never had.
+	 */
+	async function snapshot(snapshotId: string): Promise<OpenComparison | undefined> {
+		const had = await store.reviews.comparisons(reviewId);
+		const isHad = snapshotId === ownId || had.some((saved) => saved.snapshotId === snapshotId);
+		return isHad ? read(snapshotId) : undefined;
+	}
+
+	return { open, latest, snapshot };
 }

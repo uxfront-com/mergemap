@@ -1,8 +1,20 @@
 import { readSnapshotManifest } from "@mergemap/contracts";
-import type { BehaviorChange, Evidence, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@mergemap/contracts";
 
 import type { DatabaseFile } from "./database";
+import { StoreError } from "./error";
 import { readDocument, readRecord } from "./record";
+
+const patternSearches = ["complete", "too-large", "out-of-time", "failed"] as const;
+
+/** How the search for the edits that repeat in a snapshot ended. Only a complete one finds any. */
+export type PatternSearch = (typeof patternSearches)[number];
+
+/** The groups of files with the same edit, and how the search for them ended. */
+export interface SavedGroups {
+	search: PatternSearch;
+	patterns: Array<Pattern>;
+}
 
 /** The cached snapshots of one workspace. */
 export interface SnapshotStore {
@@ -12,12 +24,14 @@ export interface SnapshotStore {
 	 * @param patches The text of each file that has one. It is read while the snapshot is written.
 	 * @param behaviorChanges What its descriptions say in each revision. None when it's left out.
 	 * @param evidence The records its manifest names. None when it's left out.
+	 * @param groups The edits that repeat in it. Left out, the snapshot doesn't say.
 	 */
 	save(
 		manifest: SnapshotManifest,
 		patches: Iterable<{ fileId: string; text: string }>,
 		behaviorChanges?: Array<BehaviorChange>,
 		evidence?: Array<Evidence>,
+		groups?: SavedGroups,
 	): Promise<void>;
 	/** A snapshot's manifest, without its patches, or nothing when it isn't cached. */
 	manifest(snapshotId: string): Promise<SnapshotManifest | undefined>;
@@ -29,6 +43,8 @@ export interface SnapshotStore {
 	behaviorChanges(snapshotId: string): Promise<Array<BehaviorChange> | undefined>;
 	/** The evidence saved with a snapshot, in its order, or nothing when it isn't cached. */
 	evidence(snapshotId: string): Promise<Array<Evidence> | undefined>;
+	/** The groups saved with a snapshot, or nothing when it isn't cached or doesn't say. */
+	groups(snapshotId: string): Promise<SavedGroups | undefined>;
 	/** Removes every snapshot and patch, and their text from the disk. */
 	clear(): Promise<void>;
 }
@@ -46,7 +62,7 @@ export function snapshotStore(file: DatabaseFile): SnapshotStore {
 		);
 	};
 	return {
-		async save(manifest, patches, behaviorChanges = [], evidence = []) {
+		async save(manifest, patches, behaviorChanges = [], evidence = [], groups) {
 			const { snapshotId, comparison } = manifest;
 			readRecord(`The snapshot ${snapshotId}`, () => readSnapshotManifest(manifest));
 			for (const change of behaviorChanges) {
@@ -57,12 +73,15 @@ export function snapshotStore(file: DatabaseFile): SnapshotStore {
 			for (const record of evidence) {
 				readRecord(`The evidence ${record.id}`, () => readDocument("evidence", record));
 			}
+			for (const pattern of groups?.patterns ?? []) {
+				readRecord(`The group ${pattern.id}`, () => readDocument("pattern", pattern));
+			}
 			await file.transaction((database) => {
 				database.prepare("DELETE FROM patches WHERE snapshot_id = ?").run(snapshotId);
 				database.prepare("DELETE FROM snapshots WHERE snapshot_id = ?").run(snapshotId);
 				database
 					.prepare(
-						"INSERT INTO snapshots (snapshot_id, comparison_id, manifest, behavior, evidence) VALUES (?, ?, ?, ?, ?)",
+						"INSERT INTO snapshots (snapshot_id, comparison_id, manifest, behavior, evidence, groups) VALUES (?, ?, ?, ?, ?, ?)",
 					)
 					.run(
 						snapshotId,
@@ -70,6 +89,7 @@ export function snapshotStore(file: DatabaseFile): SnapshotStore {
 						JSON.stringify(manifest),
 						JSON.stringify(behaviorChanges),
 						JSON.stringify(evidence),
+						groups === undefined ? null : JSON.stringify(groups),
 					);
 				const insert = database.prepare(
 					"INSERT INTO patches (snapshot_id, file_id, text) VALUES (?, ?, ?)",
@@ -117,6 +137,28 @@ export function snapshotStore(file: DatabaseFile): SnapshotStore {
 					return saved.map((record) => readDocument("evidence", record));
 				})
 			);
+		},
+		async groups(snapshotId) {
+			const row = await file.run((database) =>
+				database.prepare("SELECT groups FROM snapshots WHERE snapshot_id = ?").get(snapshotId),
+			);
+			if (row === undefined || row.groups === null) {
+				return undefined;
+			}
+			const name = `The groups of ${snapshotId} in ${file.path}`;
+			return readRecord(name, () => {
+				const saved: Partial<Record<keyof SavedGroups, unknown>> | null = JSON.parse(
+					String(row.groups),
+				);
+				const search = patternSearches.find((known) => known === saved?.search);
+				if (search === undefined || !Array.isArray(saved?.patterns)) {
+					throw new StoreError("invalid-record", `${name} can't be used.`);
+				}
+				return {
+					search,
+					patterns: saved.patterns.map((pattern) => readDocument("pattern", pattern)),
+				};
+			});
 		},
 		async clear() {
 			await file.transaction((database) => {

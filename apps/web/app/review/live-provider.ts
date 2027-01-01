@@ -7,6 +7,7 @@ import { missing } from "./address";
 import { askedReview, isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
 import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
+import type { Launch } from "./local-routes";
 import { localSync } from "./local-sync";
 import type { Watched } from "./local-sync";
 import {
@@ -22,6 +23,8 @@ import { isReadOnly } from "./opened";
 import { NotFoundError, NotSavedError } from "./provider";
 import type { Milestone, Notes, Place, Review, ReviewProvider, SavedWork } from "./provider";
 
+/** The page says beside it where the review is now. */
+const movedText = "This wasn't saved, since the review has moved on.";
 const noSession = "This page has no session. Run mergemap again and open its link.";
 
 /** The server gave no answer, or none that ends. */
@@ -35,7 +38,7 @@ function unsavedText(error: unknown): string | undefined {
 		return "Mergemap has stopped, so this wasn't saved. Run mergemap again.";
 	}
 	if (isRefusedAs(error, "conflict")) {
-		return "This review has moved on since this page opened, so this wasn't saved. Open it from the latest mergemap run.";
+		return movedText;
 	}
 	if (isRefusedAs(error, "unauthenticated")) {
 		return noSession;
@@ -68,13 +71,16 @@ export function liveReviews(
 	/** Why each thing that isn't saved wasn't, with the last failure last. */
 	const failures = shallowRef<ReadonlyMap<Subject, string>>(new Map());
 	const problem = computed(() => [...failures.value.values()].at(-1));
-	const notices = ref<Array<string>>([]);
-	const citationProblems = shallowRef<Array<string>>([]);
+	const launched = shallowRef<Launch>();
 	const start = ref<{ reviewId: string; label: string }>();
 	/** The work on each snapshot that was opened, as the server last said it is. */
 	const held = new Map<string, SavedWork>();
 	/** The review that shows, which is the one to read again. */
-	let showing: Review | undefined;
+	const showing = shallowRef<Review>();
+	/** What the run says of the snapshot it opened, while that one shows. */
+	const said = computed(() =>
+		launched.value?.snapshotId === showing.value?.manifest.snapshotId ? launched.value : undefined,
+	);
 	/** The last request about each thing, until it's answered with a success. */
 	const unanswered = new Map<string, ReviewEventRequest>();
 	/** One write after another, so a draft typed first never lands last. */
@@ -84,6 +90,9 @@ export function liveReviews(
 	const settle = (...saved: Array<Subject>): void => {
 		failures.value = new Map([...failures.value].filter(([subject]) => !saved.includes(subject)));
 	};
+	/** What a review that moved on refused, which says nothing of the one that's opened next. */
+	const movedOn = (): Array<Subject> =>
+		[...failures.value].flatMap(([subject, text]) => (text === movedText ? [subject] : []));
 	const fail = (subject: Subject, text: string): void => {
 		settle(subject);
 		failures.value = new Map([...failures.value, [subject, text]]);
@@ -111,7 +120,7 @@ export function liveReviews(
 	 * latest for an earlier one, changes nothing.
 	 */
 	async function readAgain(): Promise<void> {
-		const review = showing;
+		const review = showing.value;
 		if (review === undefined) {
 			return;
 		}
@@ -161,6 +170,9 @@ export function liveReviews(
 				settle("session", ...subjects);
 				return part;
 			} catch (error) {
+				if (isRefusedAs(error, "conflict")) {
+					syncing.refused();
+				}
 				const text = unsavedText(error);
 				if (text === undefined) {
 					throw error;
@@ -226,8 +238,7 @@ export function liveReviews(
 
 	answerTo(local.launch()).then(
 		(launch) => {
-			notices.value = launch.notices;
-			citationProblems.value = launch.citationProblems;
+			launched.value = launch;
 			start.value = { reviewId: launch.reviewId, label: "the one this run of mergemap opened" };
 		},
 		(error) => {
@@ -242,8 +253,8 @@ export function liveReviews(
 
 	return {
 		problem,
-		notices,
-		citationProblems,
+		notices: computed(() => said.value?.notices ?? []),
+		citationProblems: computed(() => said.value?.citationProblems ?? []),
 		start,
 		savedWhere: "on this machine",
 		marksGroups: false,
@@ -258,11 +269,15 @@ export function liveReviews(
 					since,
 				});
 				// The drafts are the latest comparison's, and no other has a place for one.
-				const drafts = isReadOnly(answer) ? [] : await answerTo(local.drafts(reviewId));
+				const kept = isReadOnly(answer) ? [] : await answerTo(local.drafts(reviewId));
+				// The review can have moved on between the two answers.
+				const { id: openedId } = answer.manifest.comparison;
+				const drafts = kept.filter(({ anchor }) => anchor.comparisonId === openedId);
 				held.set(answer.manifest.snapshotId, workIn(answer, drafts));
 				const review = reviewIn(answer);
 				if (call === asked) {
-					showing = review;
+					showing.value = review;
+					settle(...movedOn());
 					syncing.opened(answer);
 				}
 				return review;

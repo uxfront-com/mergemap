@@ -13,12 +13,13 @@ import { GitError, openRepository } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { createRepository, lines, temporaryFolder, useHome } from "@mergemap/git/test-support";
 import { openDraft } from "@mergemap/snapshot";
-import { openStore } from "@mergemap/sqlite";
+import { openStore, StoreError } from "@mergemap/sqlite";
 import type { LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
 import { expect, onTestFinished, test } from "vitest";
 
 import { reviewComparisons } from "./comparisons";
+import type { ShownComparison } from "./comparisons";
 import { localHost } from "./local-host";
 
 const reviewId = "rev_1";
@@ -54,12 +55,12 @@ async function reviewIn(folder: string) {
 		const from = { ...repository, ...sources };
 		const opened = { reviewId, title: "", manifest, behaviorChanges, evidence, patterns: [] };
 		const patch = (fileId: string) => store.snapshots.patch(manifest.snapshotId, fileId);
-		const open = reviewComparisons(
+		const { open, latest, snapshot } = reviewComparisons(
 			{ store: { ...store, ...saved }, repository: from, report },
-			{ reviewId, latest: { manifest, behaviorChanges, evidence, patterns: [], patch } },
+			{ reviewId, own: { manifest, behaviorChanges, evidence, patterns: [], patch } },
 		);
 		const host = localHost(store, from, opened, report);
-		return { manifest, id: manifest.comparison.id, open, host };
+		return { manifest, id: manifest.comparison.id, open, latest, snapshot, host };
 	}
 	return { store, reported, run };
 }
@@ -277,21 +278,102 @@ const decidedOn = (comparisonId: string, sequence: number): ReviewEvent => ({
 	at: "2026-01-05T10:00:00Z",
 });
 
-test("a run keeps its own comparison as the latest once another run moved the review on", async () => {
+/** The IDs of the comparisons that an opened one says the review had. */
+const idsIn = (shown: ShownComparison | undefined) =>
+	shown?.history([], "local").comparisons.map(({ comparisonId }) => comparisonId);
+
+test("follow: C24 a run has the review's comparison as the latest once another run moved the review on", async () => {
 	const { base, first, second, third, run } = await pushedTwice();
 	const before = await run(base, first);
 	const own = await run(base, second);
+	expect(idsIn(await own.open())).toEqual([before.id, own.id]);
 	const next = await run(base, third);
 
 	const shown = await own.open();
 	const history = shown?.history([decidedOn(before.id, 1), decidedOn(next.id, 2)], "local");
 
-	expect(shown?.manifest).toEqual(own.manifest);
-	expect(history?.comparisons.map(({ comparisonId }) => comparisonId)).toEqual([before.id, own.id]);
-	// The review it was last decided on is one that this run can't open.
-	expect(history?.reviewedId).toBe(before.id);
-	expect(await own.open({ comparisonId: next.id })).toBeUndefined();
-	expect(await own.open({ since: next.id })).toBeUndefined();
+	expect(await own.latest()).toMatchObject({
+		comparison: { manifest: next.manifest },
+		isCurrent: true,
+	});
+	expect(shown?.manifest).toEqual(next.manifest);
+	expect(idsIn(shown)).toEqual([before.id, own.id, next.id]);
+	expect(history?.reviewedId).toBe(next.id);
+	expect(history?.inLatest).toBeUndefined();
+	const earlier = await own.open({ comparisonId: own.id });
+	expect(earlier?.manifest).toEqual(own.manifest);
+	expect(earlier?.history([], "local").inLatest).toBeDefined();
+	expect((await own.open({ since: own.id }))?.manifest.comparison).toMatchObject({
+		base: second,
+		head: third,
+	});
+});
+
+test("follow: C24 a run that the review comes back to has its own as the latest again, after the other", async () => {
+	const { base, first, second, run } = await pushedTwice();
+	const own = await run(base, first);
+	const next = await run(base, second);
+	expect(idsIn(await own.open())).toEqual([own.id, next.id]);
+
+	await run(base, first);
+
+	expect((await own.open())?.manifest).toEqual(own.manifest);
+	expect(idsIn(await own.open())).toEqual([next.id, own.id]);
+	expect(idsIn(await next.open())).toEqual([next.id, own.id]);
+});
+
+test("follow: C25 a run that can't read the later comparison keeps its own, and reports it once", async () => {
+	const { base, first, second, third, store, reported, run } = await pushedTwice();
+	const answers: Array<() => Promise<undefined>> = [
+		async () => undefined,
+		async () => {
+			throw new IncompatibleSchemaVersionError("99.0.0");
+		},
+		async () => {
+			throw new StoreError("invalid-record", "It can't be used.");
+		},
+		async () => {
+			throw new StoreError("invalid-record", "It can't be used.");
+		},
+	];
+	const before = await run(base, first);
+	let later: string | undefined;
+	const snapshots = {
+		...store.snapshots,
+		manifest: async (snapshotId: string) =>
+			snapshotId === later ? answers[0]?.() : store.snapshots.manifest(snapshotId),
+	};
+	const own = await run(base, second, {}, { snapshots });
+	later = (await run(base, third)).manifest.snapshotId;
+
+	while (answers.length > 0) {
+		expect(await own.latest()).toMatchObject({
+			comparison: { manifest: own.manifest },
+			isCurrent: false,
+		});
+		expect(idsIn(await own.open())).toEqual([before.id, own.id]);
+		answers.shift();
+	}
+	expect(reported).toHaveLength(1);
+
+	// It goes on once that one can be read.
+	later = undefined;
+	expect((await own.latest()).isCurrent).toBe(true);
+});
+
+test("follow: a store that fails isn't taken for a comparison that can't be read", async () => {
+	const { base, first, second, store, run } = await pushedTwice();
+	const failure = new Error("The disk is gone.");
+	const snapshots = {
+		...store.snapshots,
+		manifest: async () => {
+			throw failure;
+		},
+	};
+	const own = await run(base, first, {}, { snapshots });
+	await run(base, second);
+
+	await expect(own.latest()).rejects.toBe(failure);
 });
 
 test("a comparison saved by another major version is listed, and opening it names the version", async () => {

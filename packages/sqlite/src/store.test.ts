@@ -14,7 +14,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout } from "node:timers/promises";
 
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
-import type { BehaviorChange, Evidence, ReviewMark } from "@mergemap/contracts";
+import type { BehaviorChange, Evidence, Pattern, ReviewMark } from "@mergemap/contracts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import type { PendingAction } from "./log";
@@ -202,7 +202,7 @@ test("a snapshot saved before there was evidence has none, and keeps the rest", 
 	const added = indexMigrations.findIndex((sql) => sql.includes("COLUMN evidence"));
 	change(
 		"index.sqlite",
-		`ALTER TABLE snapshots DROP COLUMN evidence; PRAGMA user_version = ${added}`,
+		`ALTER TABLE snapshots DROP COLUMN groups; ALTER TABLE snapshots DROP COLUMN evidence; PRAGMA user_version = ${added}`,
 	);
 
 	const { snapshots } = await open();
@@ -224,6 +224,79 @@ test("evidence that the contract refuses is neither saved nor read", async () =>
 	for (const text of [JSON.stringify([bad]), "{"]) {
 		change("index.sqlite", `UPDATE snapshots SET evidence = '${text.replaceAll("'", "''")}'`);
 		await expect(snapshots.evidence("snap_1")).rejects.toMatchObject({ code: "invalid-record" });
+	}
+});
+
+const groupOf = (id: string): Pattern => ({
+	id,
+	ruleId: "replace-text",
+	ruleVersion: "1.0.0",
+	comparisonId: scope.comparisonId,
+	manifestDigest: `sha256:${"a".repeat(64)}`,
+	candidates: ["file_scheduler", "file_queue"],
+	matches: [{ fileId: "file_scheduler", occurrences: 2 }],
+	exceptions: [{ fileId: "file_queue", reason: "It also changes other lines." }],
+	transformation: { kind: "replace-text", from: "old", to: SECRET },
+});
+
+test("follow: reopens a snapshot's groups with how their search ended, and clearing removes them", async () => {
+	const first = await open();
+	const complete = {
+		search: "complete" as const,
+		patterns: [groupOf("group_2"), groupOf("group_1")],
+	};
+	const failed = { search: "failed" as const, patterns: [] };
+	await first.snapshots.save(manifestOf("snap_1"), patches, [], [], complete);
+	await first.snapshots.save(manifestOf("snap_2"), [], [], [], failed);
+	await first.snapshots.save(manifestOf("snap_3"), []);
+	await first.close();
+
+	const { snapshots } = await open();
+	expect(await snapshots.groups("snap_1")).toEqual(complete);
+	expect(await snapshots.groups("snap_2")).toEqual(failed);
+	expect(await snapshots.groups("snap_3")).toBeUndefined();
+	expect(await snapshots.groups("snap_4")).toBeUndefined();
+	await snapshots.save(manifestOf("snap_1"), patches, [], [], failed);
+	expect(await snapshots.groups("snap_1")).toEqual(failed);
+	await snapshots.save(manifestOf("snap_1"), patches, [], [], complete);
+	expect(holdsSecret()).toBe(true);
+	await snapshots.clear();
+	expect(await snapshots.groups("snap_1")).toBeUndefined();
+	expect(holdsSecret()).toBe(false);
+});
+
+test("follow: a snapshot saved before its groups were doesn't say, and keeps the rest", async () => {
+	const written = await open();
+	await written.snapshots.save(manifestOf("snap_1"), patches, [], [evidenceOf("ev_1")]);
+	await written.close();
+	const added = indexMigrations.findIndex((sql) => sql.includes("COLUMN groups"));
+	change(
+		"index.sqlite",
+		`ALTER TABLE snapshots DROP COLUMN groups; PRAGMA user_version = ${added}`,
+	);
+
+	const { snapshots } = await open();
+	expect(await snapshots.groups("snap_1")).toBeUndefined();
+	expect(await snapshots.evidence("snap_1")).toEqual([evidenceOf("ev_1")]);
+});
+
+test("follow: a group that the contract refuses is neither saved nor read", async () => {
+	const { snapshots } = await open();
+	const groups = { search: "complete" as const, patterns: [groupOf("group_1")] };
+	const bad = { ...groups, patterns: [{ ...groupOf("group_1"), ruleId: "" }] };
+	await expect(snapshots.save(manifestOf("snap_1"), patches, [], [], bad)).rejects.toMatchObject({
+		code: "invalid-record",
+	});
+	expect(await snapshots.manifest("snap_1")).toBeUndefined();
+
+	await snapshots.save(manifestOf("snap_1"), patches, [], [], groups);
+	const unknown = { ...groups, search: "halfway" };
+	const texts = [bad, unknown, { search: "complete" }, null, []].map((saved) =>
+		JSON.stringify(saved),
+	);
+	for (const text of [...texts, "{"]) {
+		change("index.sqlite", `UPDATE snapshots SET groups = '${text.replaceAll("'", "''")}'`);
+		await expect(snapshots.groups("snap_1")).rejects.toMatchObject({ code: "invalid-record" });
 	}
 });
 

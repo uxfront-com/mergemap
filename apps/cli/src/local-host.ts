@@ -6,6 +6,7 @@ import { lastSequenceOf } from "@mergemap/review";
 import type { LocalStore } from "@mergemap/sqlite";
 
 import { reviewComparisons } from "./comparisons";
+import type { LatestComparison } from "./comparisons";
 
 /**
  * The one person who calls the host: whoever the store's folder belongs to. While nobody is signed
@@ -23,6 +24,11 @@ export interface OpenedReview {
 	patterns: Array<Pattern>;
 }
 
+/** The review API's host, and what it serves as the review's latest comparison. */
+export interface LocalHost extends ReviewHost<{ id: typeof LOCAL }> {
+	latest(): Promise<LatestComparison>;
+}
+
 /** An ID no request can name, since the contract refuses an empty one. */
 const NO_SNAPSHOT = "";
 
@@ -34,7 +40,7 @@ const blobsIn = ({ files, unchangedFiles }: SnapshotManifest): Set<string> =>
 
 /**
  * The review API's host over this machine's store and repository. It has only the review one run
- * opened, at the snapshot the run opened, and the comparisons that review had before. Whoever
+ * opened, at the snapshot the review is at now, and the comparisons that review had before. Whoever
  * serves it checks the session first, so every caller is `local`.
  *
  * @param report Takes an unexpected error.
@@ -46,13 +52,13 @@ export function localHost(
 	{ reviewId, title, manifest, behaviorChanges, evidence, patterns }: OpenedReview,
 	report: (error: unknown) => void,
 	onEvent: () => void = () => {},
-): ReviewHost<{ id: typeof LOCAL }> {
+): LocalHost {
 	const { snapshotId } = manifest;
-	const open = reviewComparisons(
+	const { open, latest, snapshot } = reviewComparisons(
 		{ store, repository, report },
 		{
 			reviewId,
-			latest: {
+			own: {
 				manifest,
 				behaviorChanges,
 				evidence,
@@ -63,6 +69,7 @@ export function localHost(
 	);
 	return {
 		report,
+		latest,
 		viewer: async () => ({ id: LOCAL }),
 		async review(viewer, id, asked) {
 			const shown = id === reviewId ? await open(asked) : undefined;
@@ -100,7 +107,11 @@ export function localHost(
 			};
 		},
 		async snapshot(_viewer, id, askedId, asked) {
-			const shown = id === reviewId ? await open(asked) : undefined;
+			if (id !== reviewId) {
+				return undefined;
+			}
+			const isNamed = asked?.comparisonId !== undefined || asked?.since !== undefined;
+			const shown = await (isNamed ? open(asked) : snapshot(askedId));
 			if (shown?.manifest.snapshotId !== askedId) {
 				return undefined;
 			}
@@ -123,13 +134,15 @@ export function localHost(
 			if (id !== reviewId) {
 				return undefined;
 			}
+			// Before the transaction, so reading the snapshot keeps no other run waiting.
+			const { manifest: current, patterns: groups } = (await latest()).comparison;
 			let isAppended = false;
 			const result = await store.reviews.transaction(reviewId, (held) =>
 				work({
-					// Once another run has moved the review on, nothing can be written from this one.
-					snapshotId: held.snapshotId === snapshotId ? snapshotId : NO_SNAPSHOT,
-					manifest,
-					patterns,
+					// The review can be at a snapshot this run can't read, or have moved on just now.
+					snapshotId: held.snapshotId === current.snapshotId ? current.snapshotId : NO_SNAPSHOT,
+					manifest: current,
+					patterns: groups,
 					marks: held.marks,
 					events: held.events,
 					eventOf: (operationId) => held.eventOf({ actorId: viewer.id, operationId }),

@@ -14,8 +14,9 @@ const guess =
 	"The systems and subsystems are a guess from the folders, since this revision has no usable codespace.json. It isn't valid JSON.";
 const notice = "This head isn't on any remote-tracking branch, so it isn't pushed.";
 const stopped = "Mergemap has stopped, so this wasn't saved. Run mergemap again.";
-const moved =
-	"This review has moved on since this page opened, so this wasn't saved. Open it from the latest mergemap run.";
+const moved = "This wasn't saved, since the review has moved on.";
+const movedOnText =
+	"This review has moved on since this page opened, so what you do here isn't saved. Open it as it is now.";
 const noSession = "This page has no session. Run mergemap again and open its link.";
 
 /** The made-up review as a run with no adapter saves it: owned by its folders, and not analyzed. */
@@ -244,10 +245,31 @@ test("C14: a write that fails keeps what was typed, says why and shows nothing a
 	command.host.move("rev_1", movedOn(review));
 	await button(page, "Reviewed").click();
 	await expect(alert(page, moved)).toBeVisible();
+	await expect(alert(page, movedOnText)).toBeVisible();
 	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "false");
 	state.hasSession = false;
 	await button(page, "Reviewed").click();
 	await expect(alert(page, noSession)).toBeVisible();
+});
+
+test("follow: C25 a run that can't read the later comparison sends the reader to the latest run", async ({
+	page,
+}) => {
+	const { command } = await serve(page);
+	command.setSync(() => ({
+		isSharing: false,
+		signInNeeded: false,
+		items: [],
+		latest: { snapshotId: "snap_1", isCurrent: false },
+	}));
+	await page.goto(changes);
+	await expect(
+		alert(
+			page,
+			"This review has moved on since this page opened, so what you do here isn't saved. Open this review from the latest mergemap run.",
+		),
+	).toBeVisible();
+	await expect(page.getByRole("link", { name: "Open it as it is now" })).toHaveCount(0);
 });
 
 test("C14: a place that couldn't be asked for is asked for again by the next write", async ({
