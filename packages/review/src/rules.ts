@@ -128,7 +128,7 @@ type MadeRule = PatternRule & { transformation: PatternTransformation; needle: s
  * Each kind's version. What a kind matches, or how it counts, is its behavior: a change to that
  * raises the version here, and adds a line to the list in `rules.test.ts`.
  */
-const versions: Record<PatternTransformation["kind"], string> = {
+export const ruleVersions: Record<PatternTransformation["kind"], string> = {
 	"replace-text": "1",
 	"insert-lines": "1",
 };
@@ -176,7 +176,7 @@ export function ruleFor(
 	const { kind } = transformation;
 	return {
 		id: kind,
-		version: versions[kind],
+		version: ruleVersions[kind],
 		transformation,
 		accepts,
 		...editsOf(transformation),

@@ -13,6 +13,7 @@ import {
 	isActive,
 	memoryMarkStore,
 	resolveAnchor,
+	resolveAnchors,
 	splitLines,
 	traceOrder,
 	undoBatch,
@@ -404,4 +405,40 @@ test("T44: an undo takes back its own batch only, after the marks were stored an
 	expect(active()).toHaveLength(34);
 	expect((await undo("pages", store)).removed).toHaveLength(33);
 	expect(active()).toEqual([scope]);
+});
+
+test("carry: C10 on the #46420 equivalent, no anchor on a deleted or moved line goes to another line", async () => {
+	const provider = await openFixture("scale/anchors");
+	const { evidence, behaviorChanges } = provider.review;
+	const anchored = new Set(
+		[...evidence, ...behaviorChanges].flatMap(({ anchors }) => anchors.map(({ fileId }) => fileId)),
+	);
+	expect(anchored.size).toBe(2);
+	const files = await filesOf(provider);
+	let tried = 0;
+	for (const fileId of anchored) {
+		const lines = await headLines(provider, fileId);
+		for (const [index, line] of lines.entries()) {
+			const anchor = await anchorAt(provider, fileOf(files, fileId), index + 1);
+			const without = lines.toSpliced(index, 1);
+			// As far away as it can go, so no other line stands where it was.
+			const end = index < lines.length / 2 ? without.length : 0;
+			for (const [edited, place] of [
+				[without, undefined],
+				[without.toSpliced(end, 0, line), end + 1],
+			] as const) {
+				const blob = { id: "d".repeat(40), lines: edited };
+				for (const resolved of [
+					await resolveAnchor(anchor, blob),
+					...(await resolveAnchors([anchor], lines, blob)),
+				]) {
+					if (resolved.state === "current") {
+						expect(lineOf(resolved), `${fileId}:${index + 1}`).toBe(place);
+					}
+				}
+			}
+			tried += 1;
+		}
+	}
+	expect(tried).toBe(185);
 });

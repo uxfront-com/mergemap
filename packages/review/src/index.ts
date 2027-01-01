@@ -1,9 +1,20 @@
-export { anchorAt, blobsOf, checkAnchor, resolveAnchor } from "./anchors";
+export { anchorAt, blobsOf, checkAnchor, resolveAnchor, resolveAnchors } from "./anchors";
 export type { AnchorResult, FileLine } from "./anchors";
 export { behaviorAround, behaviorEntitiesOf, behaviorOf } from "./behavior";
+export { carryMarks } from "./carry";
+export type { CarriedContent, ReopenedFile, ReopenReason, Reviewed } from "./carry";
+export { reopenedFindings } from "./checks";
+export type { ReopenedFinding } from "./checks";
 export { compareRevisions, ReviewInputError } from "./comparison";
 export type { Inventory } from "./comparison";
-export { behaviorDigest, contextDigest, manifestDigest, patchDigest, splitLines } from "./digest";
+export {
+	behaviorDigest,
+	contextDigest,
+	manifestDigest,
+	patchDigest,
+	ruleDigest,
+	splitLines,
+} from "./digest";
 export { linesIn, MAX_LINES } from "./lines";
 export type { FileLines, LineRange } from "./lines";
 export { applyBatch, isActive, isComplete, markFile, undoBatch, unmarkFile } from "./marks";
@@ -28,7 +39,7 @@ export type { KnownEvent, MarkedContent } from "./replay";
 export { isReplacedDecision, reviewedComparison } from "./reviewed";
 export { routesOf } from "./routes";
 export type { RouteEdge, RouteGap, Routes, RoutesInput } from "./routes";
-export { findPatterns } from "./rules";
+export { findPatterns, ruleVersions } from "./rules";
 export { filesInLatest } from "./same-files";
 export { readStandIn, standIns } from "./stand-ins";
 export type { StandIn } from "./stand-ins";

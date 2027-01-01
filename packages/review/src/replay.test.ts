@@ -353,3 +353,56 @@ test("back: C22 an event without a place comes right after the last one known wh
 	expect(lastSequenceOf(ordered)).toBe(6);
 	expect([inServiceOrder([]), lastSequenceOf([])]).toEqual([[], 0]);
 });
+
+/** What the reviewer did on another comparison of the review. */
+const elsewhere = (operationId: string, action: ReviewAction): ReviewEvent => ({
+	...eventOf(operationId, action),
+	comparisonId: "cmp_0",
+});
+/** A mark here whose entries came from other comparisons, or were made here. */
+const carried = (name: string, ...history: Array<["marked" | "unmarked", string]>): ReviewMark => ({
+	...scope,
+	fileId: `file_${name}`,
+	patchDigest: digestOf("3"),
+	contextDigest: digestOf("1"),
+	operationId: history.filter(([kind]) => kind === "marked").at(-1)?.[1] ?? "",
+	history: history.map(([kind, operationId]) => ({
+		kind,
+		operationId,
+		actorId: scope.reviewerId,
+		at: eventOf(operationId, unmark()).at,
+	})),
+});
+
+test("carry: C5 a replay after a return keeps an unmark from another comparison, in its place", async () => {
+	const returned = [carried("a", ["marked", "op_1"], ["unmarked", "op_22"])];
+	const events = [eventOf("op_1", mark("1")), elsewhere("op_22", unmark())];
+	expect(await replayMarks(scope, events, returned, content)).toEqual(returned);
+
+	// What was done here since comes after it.
+	const later = [...events, eventOf("op_333", mark("2"))];
+	const [made] = await replayMarks(scope, later, returned, content);
+	expect(made?.history.map(({ operationId }) => operationId)).toEqual(["op_1", "op_22", "op_333"]);
+	expect(made && isActive(made)).toBe(true);
+});
+
+test("carry: C5 a replay doesn't mark an unmarked file again with the group marked over it", async () => {
+	const events = [
+		elsewhere("op_1", mark("1")),
+		eventOf("op_22", markGroup),
+		eventOf("op_333", unmark()),
+	];
+	const store = memoryMarkStore([carried("a", ["marked", "op_1"])]);
+	for (const event of events.slice(1)) {
+		await apply(event, store);
+	}
+	const marks = store.marks(scope);
+	expect(marks.map((it) => it.history.map(({ operationId }) => operationId))).toEqual([
+		["op_1", "op_333"],
+		["op_22"],
+	]);
+
+	const made = await replayMarks(scope, events, marks, content);
+	expect(made).toEqual(marks);
+	expect(made.map(isActive)).toEqual([false, true]);
+});

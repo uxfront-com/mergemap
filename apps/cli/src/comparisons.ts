@@ -124,7 +124,7 @@ const headOf = async ({ known, open }: Had): Promise<string> =>
 	known.head ?? (await open()).manifest.comparison.head;
 
 /** Whether a saved snapshot is gone, or this version can't read it. Any other error is a failure. */
-const isUnreadable = (error: unknown): boolean =>
+export const isUnreadable = (error: unknown): boolean =>
 	error instanceof UnreadableComparisonError ||
 	error instanceof IncompatibleSchemaVersionError ||
 	(error instanceof StoreError && error.code === "invalid-record");

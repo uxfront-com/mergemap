@@ -4,6 +4,8 @@ export type { Operation, PendingAction, PendingEvent, PendingLog, PendingMarks }
 export type {
 	CommentDraft,
 	DraftStore,
+	LeftReview,
+	MarkCarrier,
 	ReadEvents,
 	ReviewLog,
 	ReviewStore,

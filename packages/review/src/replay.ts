@@ -1,6 +1,12 @@
-import type { FileChange, Pattern, ReviewEvent, ReviewMark } from "@mergemap/contracts";
+import type {
+	FileChange,
+	Pattern,
+	ReviewEvent,
+	ReviewMark,
+	ReviewMarkEvent,
+} from "@mergemap/contracts";
 
-import { applyBatch, markFile, undoBatch, unmarkFile } from "./marks";
+import { applyBatch, isActive, markFile, markOf, undoBatch, unmarkFile, withEvent } from "./marks";
 import { memoryMarkStore } from "./memory";
 import type { MarkScope, MarkStore } from "./ports";
 
@@ -95,13 +101,39 @@ async function replayBatch(
 	await applyBatch(batch, { pattern, files: whole }, store);
 }
 
+/** An entry that a mark here has, with the mark as it was before the replay. */
+interface CarriedEntry {
+	mark: ReviewMark;
+	entry: ReviewMarkEvent;
+}
+
+/** Puts back what one operation on another comparison left in marks here, as `carryMarks` wrote it. */
+function replayCarried(
+	carried: Array<CarriedEntry>,
+	scope: MarkScope,
+	store: MarkStore,
+): Promise<void> {
+	return store.transaction(scope, async (marks) => {
+		const existing = new Map((await marks.list()).map((mark) => [mark.fileId, mark]));
+		await marks.put(
+			carried.flatMap(({ mark, entry }) => {
+				const made = existing.get(mark.fileId);
+				if (entry.kind === "marked") {
+					return [markOf(mark, made?.history ?? [], entry)];
+				}
+				return made !== undefined && isActive(made) ? [withEvent(made, entry)] : [];
+			}),
+		);
+	});
+}
+
 /**
- * Makes one reviewer's marks on a comparison again from their events. What no event tells of, in a
- * mark from an old log, stays as it is, and so does a mark on a file that the comparison doesn't
- * list.
+ * Makes one reviewer's marks on a comparison again from their events. What was carried to a mark
+ * from another comparison counts at the place of its own event. What no event tells of, in a mark
+ * from an old log, stays as it is, and so does a mark on a file that the comparison doesn't list.
  *
- * @param events The events in the order that counts. Those of anyone else and of another comparison
- * are left out.
+ * @param events The events in the order that counts, those of every comparison of the review. Those
+ * of anyone else are left out.
  * @param marks The marks as they are.
  */
 export async function replayMarks(
@@ -111,15 +143,25 @@ export async function replayMarks(
 	content: MarkedContent,
 ): Promise<Array<ReviewMark>> {
 	const { reviewId, reviewerId, comparisonId } = scope;
-	const own = events.filter(
-		(event) => event.actorId === reviewerId && event.comparisonId === comparisonId,
-	);
+	const own = events.filter((event) => event.actorId === reviewerId);
 	const told = new Set(own.map(({ operationId }) => operationId));
 	const files = new Map(content.files.map((file) => [file.fileId, file]));
 	const store = memoryMarkStore(
 		marks.flatMap((mark) => (files.has(mark.fileId) ? (withoutEvents(mark, told) ?? []) : [])),
 	);
-	for (const { action, actorId, operationId, at } of own) {
+	const carried = new Map<string, Array<CarriedEntry>>();
+	for (const mark of marks) {
+		for (const entry of files.has(mark.fileId) ? mark.history : []) {
+			const ofOperation = carried.get(entry.operationId) ?? [];
+			ofOperation.push({ mark, entry });
+			carried.set(entry.operationId, ofOperation);
+		}
+	}
+	for (const { action, actorId, operationId, at, comparisonId: madeOn } of own) {
+		if (madeOn !== comparisonId) {
+			await replayCarried(carried.get(operationId) ?? [], scope, store);
+			continue;
+		}
 		const by = { reviewId, reviewerId, actorId, operationId, at };
 		switch (action.kind) {
 			case "mark-file": {
