@@ -1,11 +1,12 @@
 import type { Pattern, PullRequest, ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
+import { manifestDigest as digestOfGroup } from "@mergemap/review";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
 import type { HeldReview, ProviderCheck, ReviewHost } from "./host";
-import { groupHostCases, hostCases, sharedHostCases } from "./host-cases";
+import { groupHostCases, hostCases, madeUpGroups, sharedHostCases } from "./host-cases";
 import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { headersOf, memoryHost } from "./memory-host";
@@ -76,6 +77,72 @@ describe("C18 a review under the host's own ID, behind what a program puts in fr
 					.route("/api/v1", reviewRoutes(served)),
 		};
 	});
+});
+
+describe("a review on a host that reads its groups only to mark one", () => {
+	groupHostCases(async (review) => {
+		const opened = await setup(review);
+		const { host } = opened;
+		const reading: ReviewHost<MemoryUser> = {
+			...host,
+			transaction: async (viewer, reviewId, work, request) => {
+				if (request === undefined) {
+					throw new Error("The host wasn't told what is asked.");
+				}
+				return host.transaction(viewer, reviewId, ({ patterns, ...held }) =>
+					work(request.action.kind === "mark-group" ? { ...held, patterns } : held),
+				);
+			},
+		};
+		return { ...opened, host: reading };
+	});
+});
+
+test("each group of the cases has its own digest", async () => {
+	const review = await madeUpReview();
+	const groups = Object.values(await madeUpGroups(review));
+
+	expect(groups).toHaveLength(2);
+	for (const group of groups) {
+		const candidates = review.manifest.files.filter(({ fileId }) =>
+			group.candidates.includes(fileId),
+		);
+		expect(candidates).toHaveLength(group.candidates.length);
+		expect(group.manifestDigest).toBe(await digestOfGroup(group, candidates));
+	}
+});
+
+test("a host is given the request that its transaction is for, and nothing for a bad body", async () => {
+	const { host } = await setup(await madeUpReview(), ["user_1"]);
+	const transaction = vi.spyOn(host, "transaction");
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const request: ReviewEventRequest = {
+		operationId: "op_1",
+		snapshotId: "snap_1",
+		action: {
+			kind: "mark-file",
+			fileId: files.changed,
+			contextDigest: `sha256:${"5".repeat(64)}`,
+		},
+	};
+	const valid = JSON.stringify(request);
+	for (const [user, body, type, status, given] of [
+		[reviewer, valid, "application/json", 201, request],
+		[reviewer, "{", "application/json", 400, undefined],
+		[reviewer, "{}", "application/json", 400, undefined],
+		[reviewer, valid, "text/plain", 400, undefined],
+		[other, valid, "application/json", 404, request],
+		[other, "{", "application/json", 404, undefined],
+	] as const) {
+		const response = await app.request("/api/v1/reviews/rev_1/events", {
+			method: "POST",
+			headers: { "content-type": type, ...user.headers },
+			body,
+		});
+		expect(response.status).toBe(status);
+		expect(transaction.mock.lastCall?.[3]).toEqual(given);
+	}
+	expect(transaction).toHaveBeenCalledTimes(6);
 });
 
 test("C9: a request with no session is refused on every route, before its body is read", async () => {

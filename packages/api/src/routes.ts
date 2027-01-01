@@ -9,7 +9,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 import { applyEvent } from "./events";
 import type { Outcome } from "./events";
-import type { ProviderCheck, ReviewHost } from "./host";
+import type { ProviderCheck, ReviewHost, ReviewTransaction } from "./host";
 
 /** The largest body of a request. A comment is the longest thing a reviewer sends. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -185,19 +185,19 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 				answerError(c, 413, { code: "invalid_request", message: "The request is too large." }),
 		}),
 		async (c) => {
-			const text = await c.req.text();
+			const request = requestIn(await c.req.text(), c.req.header("content-type"));
 			const viewer = c.get("viewer");
 			const reviewId = c.req.param("reviewId");
 			const session = { reviewId, actorId: viewer.id, at: new Date().toISOString() };
 			// The host decides on access first, so a bad body never tells that a review is there.
-			const outcome = await host.transaction(viewer, reviewId, async (held): Promise<Outcome> => {
-				const request = requestIn(text, c.req.header("content-type"));
+			const work = async (held: ReviewTransaction): Promise<Outcome> => {
 				if (request === undefined) {
 					const message = "The body has to be a review event request, as application/json.";
 					return { ok: false, code: "invalid_request", message };
 				}
 				return applyEvent(request, session, held);
-			});
+			};
+			const outcome = await host.transaction(viewer, reviewId, work, request);
 			if (outcome === undefined) {
 				return notFound(c);
 			}
