@@ -6,6 +6,7 @@ import type {
 	AnalyzerMessage,
 	Capabilities,
 	DependencyEdge,
+	FileSpan,
 	SnapshotManifest,
 } from "@mergemap/contracts";
 import { openRepository } from "@mergemap/git";
@@ -629,6 +630,137 @@ test("a link that an index borrows from an adapter's reference is new or gone on
 	const cut = { ...whole, syntax: because("partial", "Part of it.") };
 	expect(await read(...before, coverageOf(files.a, cut))).toEqual(unknownNow);
 	expect(await read(...after, coverageOf(old.a, cut))).toEqual(unknownBefore);
+});
+
+const says = (linksComplete: boolean, ...message: Parameters<typeof indexed>) => ({
+	...indexed(...message),
+	linksComplete,
+});
+
+test("a producer that says whether its links are complete is taken at its word", async () => {
+	const { draft, old, new: files } = await oneChange();
+	const sides = [
+		[old.a, old.b],
+		[files.a, files.b],
+	] as const;
+	// The reference stays on both sides, so a rule for names would never be sure.
+	const rest = [
+		...sides.map(([source]) => mentions(source)),
+		...sides.map(([source]) => coverageOf(source, whole)),
+		complete(),
+	];
+	const read = async (base: Array<object>, head: Array<object>) =>
+		asRead(await finished(draft, [...base, ...head, ...rest] as Array<AnalyzerMessage>));
+	const [linked, without] = [[[0, 5]] as Array<[number, number]>, undefined];
+	const base = (isComplete: boolean, calls = linked) => says(isComplete, old.a, old.b, calls);
+	const head = (isComplete: boolean, calls = linked) => says(isComplete, files.a, files.b, calls);
+	const noBase = (isComplete: boolean) => says(isComplete, old.a, old.b, without);
+	const noHead = (isComplete: boolean) => says(isComplete, files.a, files.b, without);
+
+	expect(await read([base(true)], [noHead(true)])).toEqual(["file -/resolved old"]);
+	expect(await read([base(true)], [noHead(false)])).toEqual(["file resolved/unresolved old"]);
+	expect(await read([noBase(true)], [head(true)])).toEqual(["file -/resolved new"]);
+	expect(await read([noBase(false)], [head(true)])).toEqual(["file unresolved/resolved new"]);
+	// One line of several that isn't sure is enough.
+	expect(await read([base(true)], [noHead(true), noHead(false)])).toEqual([
+		"file resolved/unresolved old",
+	]);
+	// What both sides have is never in doubt.
+	expect(await read([base(false)], [head(false)])).toEqual(["file -/resolved old,new"]);
+	// A guess at the same file goes, and the link stays.
+	const guess = imports(old.a, old.b, [[0, 5]], {
+		...candidate,
+		producer: { id: "index", version: "1.0.0" },
+		id: "guess",
+	});
+	const guessed = { ...guess, producer: { id: "index", version: "1.0.0" }, linksComplete: true };
+	expect(await read([base(true), guessed], [head(true)])).toEqual([
+		"file -/candidate old",
+		"file -/resolved old,new",
+	]);
+});
+
+/** A link from `a` to `b` through `api`, in a comparison that changes one file of the three. */
+async function through(changed: "a" | "b" | "api" | "other") {
+	const repository = createRepository();
+	const before = {
+		"a.toy": "use b\n",
+		"api.toy": "one\ntwo\n",
+		"b.toy": "b\nb\n",
+		"other.toy": "",
+	};
+	const path = `${changed}.toy` as keyof typeof before;
+	const base = repository.commit(before);
+	const head = repository.commit({ ...before, [path]: `${before[path]}more\n` }, base);
+	const draft = await draftOf(repository, base, head);
+	const linked = (side: DraftFile["side"], via?: Array<FileSpan>) => {
+		const at = (file: string) => fileAt(draft, side, file);
+		const message = imports(at("a.toy"), at("b.toy"), [[0, 5]]);
+		if (message.type !== "facts") {
+			throw new Error("It isn't a facts message.");
+		}
+		const places = via ?? [
+			{ fileId: at("api.toy").fileId, span: { start: 4, end: 7 } },
+			{ fileId: at("b.toy").fileId, span: { start: 2, end: 3 } },
+			{ fileId: at("b.toy").fileId, span: { start: 0, end: 1 } },
+		];
+		return { ...message, edges: message.edges.map((edge) => ({ ...edge, via: places })) };
+	};
+	return { draft, linked };
+}
+
+test("an edge has an anchor in each file it goes through, after those in its source", async () => {
+	for (const changed of ["a", "b", "api"] as const) {
+		const { draft, linked } = await through(changed);
+		const { edges, unchangedFiles } = await finished(
+			draft,
+			answerTo(draft, linked("old"), linked("new")),
+		);
+		const pathOf = new Map(draft.files.map(({ fileId, path }) => [fileId, path]));
+		const placed = edges.flatMap(({ anchors }) =>
+			anchors.map(({ fileId, blob, target }) => {
+				const line = target.kind === "lines" ? `${target.side} ${target.startLine}` : "";
+				const file = draft.files.find(
+					(it) => it.fileId === fileId && target.kind === "lines" && it.side === target.side,
+				);
+				expect(blob).toBe(file?.blob);
+				return `${pathOf.get(fileId)} ${line}`;
+			}),
+		);
+		expect(placed).toEqual([
+			"a.toy old 1",
+			"a.toy new 1",
+			"api.toy old 2",
+			"b.toy old 1",
+			"b.toy old 2",
+			"api.toy new 2",
+			"b.toy new 1",
+			"b.toy new 2",
+		]);
+		// Each one that an anchor names is in the review, the specification included.
+		expect(unchangedFiles.map(({ path }) => path)).toEqual(
+			["a.toy", "api.toy", "b.toy"].filter((path) => path !== `${changed}.toy`),
+		);
+	}
+	const { draft, linked } = await through("other");
+	const { edges } = await finished(draft, answerTo(draft, linked("old"), linked("new")));
+	expect(edges).toEqual([]);
+});
+
+test("an edge through a file or a place that its side doesn't have saves nothing", async () => {
+	const { draft, linked } = await through("a");
+	const { snapshots } = await temporaryStore();
+	const { fileId } = fileAt(draft, "new", "api.toy");
+	for (const place of [
+		{ fileId: "file_unknown", span: { start: 0, end: 1 } },
+		{ fileId, span: { start: 0, end: 99 } },
+	]) {
+		const messages = answerTo(draft, linked("new", [place]));
+		await expect(draft.finish(messages, snapshots)).rejects.toMatchObject({
+			name: "SnapshotError",
+			code: "invalid-evidence",
+		});
+	}
 });
 
 /** One changed file, and unchanged ones: `b`, and `count` more that hold the same line. */

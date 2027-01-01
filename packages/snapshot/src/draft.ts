@@ -225,13 +225,13 @@ export async function openDraft(
 				answer,
 			);
 
-			// An anchor's file is the source of its edge, so the two ends are all an edge refers to.
+			// An edge also has anchors in each file it goes through, like an API specification.
 			const referred = new Set([
 				...edges.flatMap(({ sourceFileId, target }) =>
 					target.kind === "file" ? [sourceFileId, target.fileId] : [sourceFileId],
 				),
 				...cited.changes.flatMap(({ entity }) => (entity.kind === "file" ? [entity.id] : [])),
-				...[...cited.changes, ...cited.evidence].flatMap(({ anchors }) =>
+				...[...edges, ...cited.changes, ...cited.evidence].flatMap(({ anchors }) =>
 					anchors.map(({ fileId }) => fileId),
 				),
 			]);
