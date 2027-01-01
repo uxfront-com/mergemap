@@ -1,0 +1,76 @@
+{
+	"about": "An import leads to a module in a folder with no `__init__.py`, and to no file for the folder itself.",
+	"files": {
+		"plugins/mail.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"plugins/web/http.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "plugins.mail",
+					"line": 1,
+					"text": "plugins.mail",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "plugins/mail.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "plugins.web.http",
+					"line": 2,
+					"text": "http",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "plugins/web/http.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "plugins.mail",
+					"line": 3,
+					"text": "mail",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "plugins/mail.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "plugins",
+					"line": 4,
+					"text": "plugins",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference in Python files."
+		}
+	}
+}

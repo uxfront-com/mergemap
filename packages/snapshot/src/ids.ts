@@ -6,7 +6,7 @@ import type { BehaviorEntity, Comparison, Producer } from "@mergemap/contracts";
  * Goes up when the rules for owners, renames or assembly give another result for the same input,
  * so an old snapshot and a new one never share an ID.
  */
-const RULES_VERSION = 4;
+const RULES_VERSION = 5;
 
 /** 128 bits, which no two inputs share by chance. */
 const ID_DIGITS = 32;

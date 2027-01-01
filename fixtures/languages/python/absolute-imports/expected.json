@@ -1,0 +1,96 @@
+{
+	"about": "An absolute import starts at the top of its project, in its `src/` or in a folder its settings name. The same names in a folder that is none of these are never meant.",
+	"files": {
+		"pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"shop/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"shop/cart.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"src/money/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"src/money/rates.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"lib/helpers/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"lib/helpers/dates.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"old/shop/cart.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"old/money/rates.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"old/helpers/dates.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"tests/test_cart.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "shop.cart",
+					"line": 1,
+					"text": "shop.cart",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "shop/cart.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "money.rates.euro",
+					"line": 2,
+					"text": "euro",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "src/money/rates.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "helpers.dates",
+					"line": 3,
+					"text": "dates",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "lib/helpers/dates.py"
+						}
+					]
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

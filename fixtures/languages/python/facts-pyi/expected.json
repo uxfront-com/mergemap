@@ -1,0 +1,61 @@
+{
+	"about": "A stub declares what has no body and no value, after a character of several bytes.",
+	"files": {
+		"money.pyi": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "symbol",
+					"line": 3,
+					"text": "symbol: str"
+				},
+				{
+					"kind": "class",
+					"name": "Money",
+					"line": 5,
+					"text": "class Money:\n    amount: int\n    @overload\n    def add(self, other: int) -> Money: ...\n    @overload\n    def add(self, other: str) -> Money: ..."
+				},
+				{
+					"kind": "value",
+					"name": "amount",
+					"line": 6,
+					"text": "amount: int"
+				},
+				{
+					"kind": "function",
+					"name": "add",
+					"line": 8,
+					"text": "def add(self, other: int) -> Money: ..."
+				},
+				{
+					"kind": "function",
+					"name": "add",
+					"line": 10,
+					"text": "def add(self, other: str) -> Money: ..."
+				},
+				{
+					"kind": "function",
+					"name": "send",
+					"line": 12,
+					"text": "async def send(money: Money) -> None: ..."
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "typing.overload",
+					"line": 2,
+					"text": "overload"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

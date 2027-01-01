@@ -721,6 +721,13 @@ const ownReasons = [
 	"1 file couldn't be read.",
 	"2 files could only be read in part, so there may be more imports.",
 	"2 unresolved references. 1 file couldn't be read, so there may be more imports.",
+	"1 unresolved reference in Python files.",
+	"12 unresolved references in Python files.",
+	"1 import in Python files is only known at run time.",
+	"3 imports in Python files are only known at run time.",
+	"1 Python file couldn't be read.",
+	"2 Python files could only be read in part, so there may be more imports.",
+	"2 unresolved references. 2 unresolved references in Python files.",
 	"Base: This file is binary. Head: This file is too large to read.",
 	"Base: 1 unresolved reference. Part of this file couldn't be read, so it may import more.",
 	"Head: This file is binary.",
@@ -751,6 +758,7 @@ test.each([
 	"Base: ",
 	"total unresolved references.",
 	"12345678901 unresolved references.",
+	"1 unresolved reference in refund files.",
 	'The adapter "return total" failed on this file.',
 ])("the reason %j stays on the machine", async (reason) => {
 	for (const policy of ["metadata-only", "full-analysis"] as const) {
@@ -761,7 +769,15 @@ test.each([
 });
 
 test("a reason of 1 MiB is read in under a second", () => {
-	for (const part of ["This file is binary. ", "1 ", "1", "Base: ", "12 files couldn't be read"]) {
+	for (const part of [
+		"This file is binary. ",
+		// Two adapters write this one.
+		"The parser couldn't read part of this file. ",
+		"1 ",
+		"1",
+		"Base: ",
+		"12 files couldn't be read",
+	]) {
 		const start = performance.now();
 		expect(isOwnReason(`${part.repeat((1024 * 1024) / part.length)}!`)).toBe(false);
 		expect(performance.now() - start).toBeLessThan(1000);

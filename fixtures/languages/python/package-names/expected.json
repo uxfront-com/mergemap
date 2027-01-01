@@ -1,0 +1,203 @@
+{
+	"about": "A name taken from a package is what its own file binds, or else a submodule. An import of the submodule itself binds nothing else.",
+	"files": {
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "a.one",
+					"line": 1,
+					"text": "one",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/one.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.two",
+					"line": 1,
+					"text": "two",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/two.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.made",
+					"line": 2,
+					"text": "made",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/__init__.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.hidden",
+					"line": 3,
+					"text": "hidden",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/__init__.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.shared",
+					"line": 4,
+					"text": "shared",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/__init__.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.own",
+					"line": 5,
+					"text": "own",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/own.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.full",
+					"line": 5,
+					"text": "full",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/full.py"
+						}
+					]
+				}
+			]
+		},
+		"a/__init__.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "made",
+					"line": 4,
+					"text": "made = 1"
+				},
+				{
+					"kind": "value",
+					"name": "hidden",
+					"line": 5,
+					"text": "hidden = 2"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": ".core.*",
+					"line": 1,
+					"text": "*",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/core.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": ".own",
+					"line": 2,
+					"text": "own",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/own.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "a.full",
+					"line": 3,
+					"text": "full",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "a/full.py"
+						}
+					]
+				}
+			]
+		},
+		"a/core.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "shared",
+					"line": 1,
+					"text": "shared = 1"
+				}
+			]
+		},
+		"a/one.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"a/two.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"a/hidden.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"a/shared.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"a/own.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"a/full.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

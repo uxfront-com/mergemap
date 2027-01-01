@@ -1,0 +1,29 @@
+{
+	"about": "The source is renamed to a kind of file that no adapter reads, so nobody can say its import is gone.",
+	"files": {
+		"a.txt": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file."
+		},
+		"b.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"change": [
+		{
+			"from": "a.txt",
+			"kind": "imports",
+			"to": "b.py",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

@@ -1,0 +1,58 @@
+{
+	"about": "One of two imports is gone from a file that is read whole, so that dependency alone is removed.",
+	"files": {
+		"a.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "p.c",
+					"line": 1,
+					"text": "c",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "p/c.py"
+						}
+					]
+				}
+			]
+		},
+		"p/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"p/b.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"p/c.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"change": [
+		{
+			"from": "a.py",
+			"kind": "imports",
+			"to": "p/b.py",
+			"status": "resolved",
+			"sides": ["old"]
+		},
+		{
+			"from": "a.py",
+			"kind": "imports",
+			"to": "p/c.py",
+			"status": "resolved",
+			"sides": ["old", "new"]
+		}
+	]
+}

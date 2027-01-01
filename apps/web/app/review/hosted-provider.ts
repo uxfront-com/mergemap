@@ -657,7 +657,7 @@ export function hostedReviews({
 			opened.queue.start();
 			return opened.review;
 		},
-		patch: (review, fileId) => readOf(review, reads.patch(review, fileId)),
+		patch: (review, fileId, signal) => readOf(review, reads.patch(review, fileId, signal)),
 		anchor: (review, fileId, line) => readOf(review, reads.anchor(review, fileId, line)),
 		lines: (review, fileId, range) => readOf(review, reads.lines(review, fileId, range)),
 		work: {

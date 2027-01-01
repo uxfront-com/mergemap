@@ -1,0 +1,55 @@
+{
+	"about": "An import leads to the module and not to the stub beside it, and to a stub that is alone.",
+	"files": {
+		"rates.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"rates.pyi": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"fast.pyi": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "rates",
+					"line": 1,
+					"text": "rates",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "rates.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "fast",
+					"line": 2,
+					"text": "fast",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "fast.pyi"
+						}
+					]
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

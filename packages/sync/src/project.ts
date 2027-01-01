@@ -29,7 +29,7 @@ import type { TextKind, TextProblem } from "./text";
 // So a field that isn't named below stays, one that a later contract adds included.
 
 /** Goes up when a rule changes what is sent, so the same snapshot is sent again. */
-export const PROJECTION_VERSION = 4;
+export const PROJECTION_VERSION = 5;
 
 /** The most bytes that the service takes in one file beside a snapshot. */
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;

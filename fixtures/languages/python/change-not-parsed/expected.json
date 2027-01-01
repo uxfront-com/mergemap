@@ -1,0 +1,29 @@
+{
+	"about": "The source can't be parsed any more, so nobody can say its import is gone.",
+	"files": {
+		"a.py": {
+			"syntax": "unavailable: The adapter \"python\" failed on this file.",
+			"semantics": "unavailable: The adapter \"python\" failed on this file."
+		},
+		"b.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "partial: 1 Python file couldn't be read.",
+			"semantics": "partial: 1 Python file couldn't be read, so there may be more imports."
+		}
+	},
+	"change": [
+		{
+			"from": "a.py",
+			"kind": "imports",
+			"to": "b.py",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

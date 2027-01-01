@@ -1,0 +1,2 @@
+import cut
+whole = True
