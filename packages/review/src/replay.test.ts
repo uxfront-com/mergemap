@@ -406,3 +406,14 @@ test("carry: C5 a replay doesn't mark an unmarked file again with the group mark
 	expect(made).toEqual(marks);
 	expect(made.map(isActive)).toEqual([false, true]);
 });
+
+test("a replay adds no second unmark to a file that the service's order unmarked already", async () => {
+	const held = [carried("a", ["marked", "op_1"], ["unmarked", "op_333"])];
+	const events = [
+		eventOf("op_1", mark("1")),
+		eventOf("op_22", unmark()),
+		elsewhere("op_333", unmark()),
+	];
+	const [made] = await replayMarks(scope, events, held, content);
+	expect(made?.history.map(({ operationId }) => operationId)).toEqual(["op_1", "op_22"]);
+});

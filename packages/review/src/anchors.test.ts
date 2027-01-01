@@ -280,6 +280,10 @@ test("carry: C10 an anchor on a deleted line doesn't move to a copy that stood e
 		["outdated", oldBlob],
 	]);
 
+	// With both blocks gone, nothing is left to take for the line.
+	const gone = { id: newBlob, lines: splitLines("between\n") };
+	expect((await resolveAnchors(anchors.slice(0, 1), was, gone))[0]?.state).toBe("obsolete");
+
 	// On the blob they're on, each keeps its own lines.
 	expect(await resolveAnchors(anchors, was, { id: oldBlob, lines: was })).toEqual(anchors);
 });

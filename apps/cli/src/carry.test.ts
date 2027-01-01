@@ -173,3 +173,29 @@ test("a file that changes and changes back is open, unless the review returns to
 	expect(markedIn(await (await run(reverted)).shown())).toEqual([]);
 	expect(markedIn(await (await run(review.manifest)).shown())).toEqual([files.changed]);
 });
+
+test("a log that doesn't say which comparison it left still tells of marks that stay behind", async () => {
+	const { store, review, said, run } = await reviewed();
+	const reviews: LocalStore["reviews"] = {
+		...store.reviews,
+		setSnapshotId: (id, snapshotId, comparison, carrier) =>
+			store.reviews.setSnapshotId(
+				id,
+				snapshotId,
+				comparison,
+				carrier && {
+					...carrier,
+					carry: ({ comparisonId: _comparisonId, ...left }) => carrier.carry(left),
+				},
+			),
+	};
+	await (await run(review.manifest)).act(markOf(files.changed));
+	await store.snapshots.clear();
+	const again = await run(review.manifest, { reviews });
+	expect(markedIn(await again.shown())).toEqual([files.changed]);
+	expect(said).toEqual([]);
+
+	await store.snapshots.clear();
+	await run(movedOn(review), { reviews });
+	expect(said).toEqual([notCarried]);
+});

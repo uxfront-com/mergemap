@@ -477,3 +477,37 @@ test("a mark that the latest comparison has already is neither written nor reope
 	const held: Array<ReviewMark> = review.marks();
 	expect(held).toHaveLength(1);
 });
+
+test("an unmark that another comparison got while the review was past it counts too", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	await review.move(after);
+	expect(review.isMarked()).toBe(true);
+	// It came back from the service, for the run that still has the first comparison open.
+	const late: ReviewEvent = {
+		...(review.events[0] ?? expect.fail("Nothing was marked.")),
+		sequence: 2,
+		operationId: "op_late",
+		action: { kind: "unmark-file", fileId: "file_a" },
+	};
+	const about = {
+		marks: review.all(),
+		events: [...review.events, late],
+		latestFileId: ({ fileId }: { fileId: string }) => fileId,
+	};
+	const third = contentOf("cmp_3", [a, b]);
+	expect(await carryMarks(reviewer, after, third, about, ruleVersions)).toEqual({
+		marks: [],
+		reopened: [],
+	});
+});
+
+test("an unmark that found no mark still takes off an older one on the commit the review returns to", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	await review.move(contentOf("cmp_2", [edited, b]));
+	await review.unmark();
+	await review.move(before);
+	expect(review.isMarked()).toBe(false);
+	expect(await review.replayed()).toEqual(review.marks());
+});

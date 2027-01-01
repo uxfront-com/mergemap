@@ -48,15 +48,11 @@ export async function moveReview(
 				return [];
 			}
 			const previous = await contentOf(snapshots, leftId);
-			const previousId = savedId ?? previous?.manifest.comparison.id;
-			if (previousId === comparison.id) {
-				return [];
-			}
+			// A log that doesn't say which comparison was left can have marks on any but this one.
+			const isLeft = (id: string) =>
+				id === savedId || (savedId === undefined && id !== comparison.id);
 			isLeftBehind =
-				previous === undefined &&
-				marks.some(
-					(mark) => isActive(mark) && mark.comparisonId === (previousId ?? mark.comparisonId),
-				);
+				previous === undefined && marks.some((mark) => isActive(mark) && isLeft(mark.comparisonId));
 			const carried = await carryMarks(
 				{ reviewId, reviewerId: LOCAL },
 				previous,
