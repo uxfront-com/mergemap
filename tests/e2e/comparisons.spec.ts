@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { madeUpCommand } from "../../apps/web/app/review/live-support";
 import type { ProviderCheck, ReviewAnswer } from "../../packages/api/src";
@@ -255,6 +255,9 @@ test("comparisons: C3 the page says why there's no earlier comparison, review or
 	await page.goto(changes);
 	await expect(strip(page)).toContainText("This is the review's first comparison.");
 	await expect(strip(page).getByRole("link")).toHaveCount(0);
+	// With nothing to open it stays one line, since most reviews have one comparison.
+	const title = await named(page).boundingBox();
+	expect((await strip(page).boundingBox())?.height).toBeLessThan(2 * (title?.height ?? 0));
 
 	await push(command, made, after);
 	await page.goto("/reviews/rev_1");
@@ -463,6 +466,43 @@ test("comparisons: C5 a file's link opens it in the latest comparison, or the st
 	await expect(page).toHaveURL(/comparison=cmp_2&file=file_changed_later$/);
 	await expect(code(page)).toContainText("limit = 2");
 	await expect(button(page, "Reviewed")).toBeVisible();
+	await expect(link(page, inLatest)).toHaveCount(0);
+	await expect(strip(page)).not.toContainText("lists no file");
+
+	// Only the tab with the reader has an open file to go on with.
+	await page.goto(`/reviews/rev_1/overview?comparison=cmp_1&file=${files.changed}`);
+	await expect(strip(page)).toContainText("Work goes on the latest one.");
+	await expect(link(page, inLatest)).toHaveCount(0);
+});
+
+test("comparisons: C5 Back from an open decision to an earlier comparison leaves no way to decide", async ({
+	page,
+}) => {
+	await moved(page);
+	await page.goto(`${changes}?comparison=cmp_1`);
+	await link(page, toLatest).click();
+	await expectOpen(page, "Latest comparison", base, second);
+	await button(page, "Update decision").or(button(page, "Finish review")).click();
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.goBack();
+	await expectOpen(page, "Earlier comparison", base, first);
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("comparisons: C5 a comparison whose files are all marked still opens its first file", async ({
+	page,
+}) => {
+	const { made, after } = await reviewed();
+	const command = await madeUpCommand(made);
+	await serve(page, command);
+	for (const { fileId } of made.manifest.files) {
+		await act(command, "snap_1", mark(fileId));
+	}
+	await push(command, made, after);
+	await page.goto(`${changes}?comparison=cmp_1`);
+	await expect(page.locator(".review-bar")).toContainText("3 of 3 reviewed");
+	await button(page, "Open the first file").click();
+	await expect(code(page)).toBeVisible();
 });
 
 test("comparisons: C6 the provider check is the open comparison's, or there is none", async ({
@@ -638,6 +678,32 @@ test("comparisons: C8 each move works by keyboard alone, and says what it opened
 		await expect(main).toBeFocused();
 		await expect(main).toHaveAccessibleDescription(new RegExp(`^${title} from`));
 		await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+	}
+});
+
+/** Whether nothing covers this. */
+const isOnTop = (each: Locator) =>
+	each.evaluate((element) => {
+		const { left, top, bottom } = element.getBoundingClientRect();
+		return [top + 2, bottom - 2].every((y) =>
+			element.contains(document.elementFromPoint(left + 4, y)),
+		);
+	});
+
+test("comparisons: C8 on a phone the header never covers a link that takes the focus", async ({
+	page,
+}) => {
+	await page.setViewportSize(phone);
+	await moved(page);
+	await page.goto("/reviews/rev_1/overview?comparison=cmp_1");
+	const links = strip(page).getByRole("link");
+	await expect(links).toHaveCount(2);
+	for (const each of await links.all()) {
+		// Just under the header that stays on top, where the page has no reason of its own to scroll.
+		await each.evaluate((element) => scrollBy(0, element.getBoundingClientRect().top - 2));
+		await expect.poll(() => isOnTop(each)).toBe(false);
+		await each.focus();
+		await expect.poll(() => isOnTop(each)).toBe(true);
 	}
 });
 

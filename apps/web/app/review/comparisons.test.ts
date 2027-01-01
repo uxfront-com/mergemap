@@ -105,6 +105,9 @@ test("an earlier comparison leads to the one before it, to the changes and to th
 		toSince,
 	]);
 	expect(notesOf(at([had(1), had(2)], { opened }))).toEqual([readOnly, first]);
+	// Who has no review yet is told so on the latest, where a review can start.
+	const between = { opened: { comparisonId: "cmp_2" } };
+	expect(notesOf(at([had(1), had(2), had(3)], between))).toEqual([readOnly]);
 	// The one before is named and never skipped, so the one before that gets no link.
 	const gone = at([had(0), had(1, lost), had(2), had(3)], { opened: { comparisonId: "cmp_2" } });
 	expect(notesOf(gone)).toContain("The earlier comparison 1111111 can't be read any more.");
