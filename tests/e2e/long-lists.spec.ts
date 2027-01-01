@@ -181,6 +181,21 @@ async function openTree(page: Page): Promise<void> {
 	await settle(page);
 }
 
+/** Puts this many short lines in place of the open diff's. */
+const setLines = (page: Page, count: number): Promise<void> =>
+	page.evaluate((all) => {
+		const store: unknown = window
+			.useNuxtApp()
+			.vueApp.config.globalProperties.$pinia._s.get("patch");
+		const patches = store as { state: { status: "ready"; patch: FilePatch } };
+		const lines = Array.from({ length: all }, (_, index) => ({
+			kind: "added" as const,
+			text: `${index}\n`,
+		}));
+		const content = { kind: "hunks" as const, hunks: [{ oldStart: 1, newStart: 1, lines }] };
+		patches.state = { status: "ready", patch: { ...patches.state.patch, content } };
+	}, count);
+
 test.afterEach(({ page }) => page.unrouteAll({ behavior: "ignoreErrors" }));
 
 for (const [size, viewport] of widths) {
@@ -473,7 +488,50 @@ test("long: C7 a copy of the whole page has every line, and the words around the
 	const { text } = await copied(page);
 	expect(text).toContain([...oldLines, ...newLines].join("").trimEnd());
 	expect(text).toContain("Review changes");
-	expect(text.trimEnd()).toMatch(/Mark & next$/);
+	// A button's name isn't always in a copy, since a style can keep it from being selected.
+	expect(text.slice(text.lastIndexOf(newLines.at(-1)?.trimEnd() ?? ""))).toContain(
+		"0 of 20 reviewed",
+	);
+});
+
+/** Scrolls through the diff's first part, so many of its rows were measured. */
+async function visit(page: Page): Promise<void> {
+	for (let top = 0; top < 30_000; top += 600) {
+		await scrollTo(reader(page), top);
+	}
+	await scrollTo(reader(page), 0);
+}
+const heightOf = (page: Page): Promise<number> =>
+	code(page)
+		.locator("table.code")
+		.evaluate((table) => table.getBoundingClientRect().height);
+
+test("long: C10 another width leaves no height of the old one behind", async ({ page }) => {
+	const narrow = { width: 920, height: 720 };
+	await openDiff(page);
+	await visit(page);
+	await page.setViewportSize(narrow);
+	await settle(page);
+	const resized = await heightOf(page);
+	await page.reload();
+	await code(page).locator("tr[data-line]").first().waitFor();
+	await settle(page);
+	expect(Math.abs(resized / (await heightOf(page)) - 1)).toBeLessThan(0.02);
+});
+
+test("long: C10 another list leaves no height of the old one behind", async ({ page }) => {
+	const showShortLines = async () => {
+		await setLines(page, 2 * HALF);
+		await settle(page);
+		return heightOf(page);
+	};
+	await openDiff(page);
+	const fresh = await showShortLines();
+	await page.reload();
+	await code(page).locator("tr[data-line]").first().waitFor();
+	await settle(page);
+	await visit(page);
+	expect(Math.abs((await showShortLines()) - fresh)).toBeLessThan(100);
 });
 
 test("long: C8 an open editor keeps its text, its cursor and the focus", async ({ page }) => {
@@ -526,18 +584,7 @@ test("long: C11 a statement that's followed opens its line's page", async ({ pag
 const TOO_MANY = 500_000;
 test("long: C11 a diff too tall for a browser has pages from the start", async ({ page }) => {
 	await openDiff(page);
-	await page.evaluate((count) => {
-		const store: unknown = window
-			.useNuxtApp()
-			.vueApp.config.globalProperties.$pinia._s.get("patch");
-		const patches = store as { state: { status: "ready"; patch: FilePatch } };
-		const lines = Array.from({ length: count }, (_, index) => ({
-			kind: "added" as const,
-			text: `${index}\n`,
-		}));
-		const content = { kind: "hunks" as const, hunks: [{ oldStart: 1, newStart: 1, lines }] };
-		patches.state = { status: "ready", patch: { ...patches.state.patch, content } };
-	}, TOO_MANY);
+	await setLines(page, TOO_MANY);
 	await expect(code(page)).toContainText("Too long to show whole");
 	await expect(code(page)).toContainText("Lines 1 to 500 of 500,000");
 	await comment(page, "new-1").focus();
@@ -645,6 +692,8 @@ test("long: C17 the browser's shortcut finds text in lines that aren't drawn", a
 	expect(isTaken).toBe(false);
 	await find(page).fill("nowhere");
 	await expect(code(page)).toContainText("No line has this");
+	// The mark goes with the text that the line was found for.
+	await expect(code(page).locator("[data-found]")).toHaveCount(0);
 });
 
 test("whole: C4 the keyboard alone reaches and opens each of 340 files", async ({ page }) => {

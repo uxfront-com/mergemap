@@ -479,12 +479,11 @@ function step(event: KeyboardEvent, index: number): void {
 		void rows.reach(next, " .code-comment", (button) => button.focus());
 	}
 }
-/** The line that a search went to last. */
+/** The line that a search went to last, while it has the text that is searched for. */
 const foundIndex = ref<number>();
 function showFound(index: number): void {
 	const line = lines.value[index];
 	if (line !== undefined) {
-		foundIndex.value = index;
 		// Tab goes on from the line.
 		active.value = lineName(line.at);
 		void rows.reach(index, "[data-line]", (row) => row.scrollIntoView({ block: "center" }));
@@ -608,7 +607,12 @@ defineExpose({
 				</UiButton>
 			</div>
 			<div v-if="isLong" class="diff-long">
-				<FindInDiff :lines="lines" :first-in-view="rows.firstInView" @find="showFound" />
+				<FindInDiff
+					:lines="lines"
+					:first-in-view="rows.firstInView"
+					@find="showFound"
+					@mark="foundIndex = $event"
+				/>
 				<ListPages
 					name="the diff"
 					rows="Lines"

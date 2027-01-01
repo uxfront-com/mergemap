@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import { elementAt } from "./windowed-rows";
 
@@ -12,6 +12,8 @@ const { lines, firstInView } = defineProps<{
 const emit = defineEmits<{
 	/** Goes to a line. */
 	find: [index: number];
+	/** The line found last, while it still has the text. */
+	mark: [index: number | undefined];
 }>();
 
 const text = ref("");
@@ -26,6 +28,11 @@ const matches = computed(() => {
 const found = ref<number>();
 const place = computed(() =>
 	found.value === undefined ? 0 : matches.value.indexOf(found.value) + 1,
+);
+
+watch(
+	() => (place.value === 0 ? undefined : found.value),
+	(index) => emit("mark", index),
 );
 
 const status = computed(() => {
