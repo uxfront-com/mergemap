@@ -683,6 +683,69 @@ test("a decision made while the earlier ones are looked up still counts as the l
 	expect(sync.ofDecision(true)).toEqual({ state: "synced" });
 });
 
+test("the last of two decisions that were held back is never called synced", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	await first.work.decide(first.review, "comment", "password: hunter2");
+	await first.work.decide(first.review, "comment", "password: hunter3");
+	command.setSync((ids) => ({ ...shares, items: ids.map((id) => heldBack(id)) }));
+	const { sync } = await storesOn((await pageOn(command)).provider);
+	await vi.waitFor(() => expect(sync.items).toHaveLength(2));
+	expect(sync.ofDecision(true)).toMatchObject({
+		state: "restricted",
+		reason: expect.stringContaining("To share the decision"),
+	});
+});
+
+test("a decision that was held back after a synced one isn't called synced, nor after a mark", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	await first.work.decide(first.review, "comment", "Fine.");
+	await first.work.decide(first.review, "comment", "password: hunter2");
+	await first.work.mark(first.review, files.changed, digest);
+	command.setSync(([, held]) => ({ ...shares, items: [heldBack(held)] }));
+	const { sync } = await storesOn((await pageOn(command)).provider);
+	await vi.waitFor(() => expect(sync.items).toHaveLength(1));
+	expect(sync.ofDecision(true)).toMatchObject({ state: "restricted" });
+});
+
+test("a decision on another revision takes the place of none on this one", async () => {
+	const command = await madeUpCommand();
+	const first = await pageOn(command);
+	await first.work.decide(first.review, "comment", "password: hunter2");
+	command.setSync(([held]) => ({ ...shares, items: [heldBack(held)] }));
+	const { provider, work } = await pageOn(command);
+	command.host.move("rev_1", movedOn(await madeUpReview()));
+	await work.decide(await provider.open("rev_1"), "comment", "Looks good.");
+	command.host.move("rev_1", (await madeUpReview()).manifest);
+	const { sync } = await storesOn(provider);
+	await vi.waitFor(() => expect(sync.items).toMatchObject([{ isElsewhere: false }]));
+	expect(sync.ofDecision(true)).toMatchObject({
+		state: "restricted",
+		reason: expect.stringContaining("To share the decision"),
+	});
+});
+
+test("a comment that was held back stays restricted after a decision, and a mark has no advice", async () => {
+	const command = await madeUpCommand();
+	const { provider, review, work } = await pageOn(command);
+	const place = await provider.anchor(review, files.changed, line);
+	await work.addComment(review, place, "password: hunter2");
+	await work.mark(review, files.changed, digest);
+	await work.decide(review, "comment", "Looks good.");
+	command.setSync(([comment, mark = ""]) => ({
+		...shares,
+		items: [heldBack(comment), { kind: "event", id: mark, state: "failed", reason: "refused" }],
+	}));
+	const { sync } = await storesOn((await pageOn(command)).provider);
+	await vi.waitFor(() => expect(sync.items).toHaveLength(2));
+	expect(sync.items.map(({ isReplaced }) => isReplaced)).toEqual([undefined, undefined]);
+	expect(sync.items.map(({ reason }) => reason)).toEqual([
+		`${passwordText} To share the comment, remove it and write it again without that text. If it holds no secret, use other words.`,
+		"Mergemap refused it.",
+	]);
+});
+
 test("C21 a command that doesn't sync is asked once, and one that doesn't share shows none", async () => {
 	const older = await madeUpCommand();
 	const { provider, review } = await pageOn(older);

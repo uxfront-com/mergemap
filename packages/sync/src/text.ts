@@ -59,7 +59,7 @@ const gap = String.raw`[*"'\x60]{0,3}\s{1,10}[*"'\x60]{0,3}`;
  * is password" and a value, the second name is found too.
  */
 const valueAfter = (name: string, between: string): RegExp =>
-	new RegExp(String.raw`(?<![A-Za-z])${name}s?${between}(?=([^\s"'\x60]{6,200}))`, "gi");
+	new RegExp(String.raw`${name}s?${between}(?=([^\s"'\x60]{1,200}))`, "gi");
 
 /** The fewest characters of a value with a letter and a digit. */
 const SHORTEST_MIXED = 8;

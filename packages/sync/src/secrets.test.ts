@@ -94,6 +94,10 @@ const written: Array<[text: string, secret: string, kind: TextProblem]> = [
 	[`The password is password: ${word}`, word, "holds-a-password"],
 	[`PASSPHRASE: ${word.toUpperCase()}`, word.toUpperCase(), "holds-a-password"],
 	[`The token is "${word}"`, word, "holds-a-secret"],
+	[`accessToken ${value}`, value, "holds-a-secret"],
+	[`authtoken is ${word}`, word, "holds-a-secret"],
+	[`The token is (${value})`, value, "holds-a-secret"],
+	[`The token = ${word[0]?.toUpperCase()}${word.slice(1)}`, word.slice(1), "holds-a-secret"],
 	[`The token ${token("a1b2c3", "d4e5f6")} is old`, "a1b2c3", "holds-a-secret"],
 ];
 
@@ -125,6 +129,27 @@ test.each(written)(
 );
 
 test.each([
+	"password",
+	"passwd",
+	"passphrase",
+	"passcode",
+	"pwd",
+	"secret",
+	"token",
+	"tokens",
+	"credential",
+	"credentials",
+	...["api", "access", "private", "signing", "encryption", "secret"].map((name) => `${name} key`),
+	"api-key",
+	"api_key",
+	"apikey",
+])("the name %j is known before a value of letters only", (name) => {
+	for (const text of [`the ${name} is ${word}`, `${name}: ${word}`, `\`${name}\` = "${word}"`]) {
+		expect(reviewerTextProblem(text), text).toMatch(/^holds-a-(?:password|secret)$/);
+	}
+});
+
+test.each([
 	"The token expires after an hour",
 	"The password is required",
 	"The API key is missing",
@@ -136,6 +161,14 @@ test.each([
 	"The token sha256-hashed stays",
 	"API key: see the runbook",
 	"The secret key is rotated every 90 days",
+	"The token is case-insensitive",
+	"The token is 1767225600 in seconds",
+	"The token is v2beta1",
+	"The token is swordfish",
+	"The token is JavaScriptCore",
+	"The token src/auth2/session3/login is gone",
+	"The token v2alpha1bet is gone",
+	"The token refreshes2024 is gone",
 ])("the sentence %j is sent, in a comment and in a description", (text) => {
 	expect(reviewerTextProblem(text)).toBeUndefined();
 	expect(textProblem("behavior", text)).toBeUndefined();

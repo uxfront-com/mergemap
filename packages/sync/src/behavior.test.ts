@@ -280,6 +280,8 @@ const markdown = [
 	"- late refunds",
 	"## retry limits",
 	"paid once.",
+	"paid `once` only",
+	"paid **once**",
 	"only once (see above)",
 	"a refund is paid",
 	"https://example.com/runbook",
