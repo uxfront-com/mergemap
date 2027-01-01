@@ -5,7 +5,8 @@ import { faults, madeUpService } from "../../apps/web/app/review/hosted-support"
 import { madeUpCommand } from "../../apps/web/app/review/live-support";
 import type { Fetch } from "../../packages/api/src/client";
 import { files, madeUpReview, movedOn } from "../../packages/api/src/made-up-review";
-import type { ApiError } from "../../packages/contracts/src";
+import type { ApiError, FileChange } from "../../packages/contracts/src";
+import { filePatch } from "../../packages/review/src";
 import { fileIdsOf, projectSnapshot } from "../../packages/sync/src/project";
 
 // The built app as the hosted service serves it: the page names the hosted provider, and a made-up
@@ -217,6 +218,52 @@ test("citations: lines that can't be shown name their file and say why", async (
 	service.failing(undefined);
 	await cited.getByRole("button", { name: "Try again" }).click();
 	await expect(cited.locator("tr[aria-current]")).toContainText('export const name = "same";');
+});
+
+test("a deleted file says so, and a link to lines that are too much to read says why", async ({
+	context,
+	page,
+}) => {
+	const made = await madeUpReview();
+	const [changed] = made.manifest.files;
+	if (changed === undefined) {
+		throw new Error("The made-up review has no changed file.");
+	}
+	const own = { ...changed, evidenceIds: [], patch: "complete" as const };
+	const deleted: FileChange = {
+		...own,
+		fileId: "file_deleted",
+		oldPath: "src/gone.ts",
+		newPath: null,
+		newBlob: null,
+		newMode: null,
+		status: "removed",
+	};
+	const large: FileChange = {
+		...own,
+		fileId: "file_large",
+		oldPath: "src/large.ts",
+		newPath: "src/large.ts",
+		oldBlob: "7".repeat(40),
+		newBlob: "8".repeat(40),
+		patch: "truncated",
+	};
+	const manifest = { ...made.manifest, files: [...made.manifest.files, deleted, large] };
+	const sources = { text: (blob: string) => Promise.resolve(made.texts[blob]) };
+	const added = await Promise.all(
+		[deleted, large].map((file) => filePatch(file, manifest.comparison.id, sources)),
+	);
+	const review = { ...made, manifest, patches: [...made.patches, ...added] };
+	await serve(context, await madeUpService(review));
+
+	await page.goto("/reviews/rev_1/review-changes?view=tree&file=file_deleted");
+	await expect(code(page)).toContainText("This file was deleted.");
+	await expect(code(page).locator("tr.is-removed").first()).toBeVisible();
+	for (const line of ["new-2", "old-2"]) {
+		await page.goto(`/reviews/rev_1/review-changes?view=tree&file=file_large&line=${line}`);
+		await expect(code(page)).toContainText("Part of this diff is missing");
+		await expect(code(page)).toContainText("The text of src/large.ts isn't in this review.");
+	}
 });
 
 test("citations: a finding stays resolved", async ({ context, page }) => {

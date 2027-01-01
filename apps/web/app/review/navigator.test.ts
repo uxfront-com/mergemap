@@ -112,6 +112,17 @@ test("a closed group shows without what's inside it", () => {
 	]);
 });
 
+test("a row says its place among the rows with the same parent", () => {
+	const rows = treeRows(treeOf(review().manifest), () => false);
+	expect(rows.slice(0, 5).map(({ key, position, siblings }) => [key, position, siblings])).toEqual([
+		["system sys_a", 1, 4],
+		["subsystem sub_1", 1, 1],
+		["file file_a", 1, 1],
+		["system sys_b", 2, 4],
+		["subsystem sub_3", 1, 1],
+	]);
+});
+
 const kept = (filter: Partial<Filter>, marked: Array<string> = []) => {
 	const made = review();
 	const { files } = made.manifest;

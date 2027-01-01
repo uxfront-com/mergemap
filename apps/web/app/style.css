@@ -266,7 +266,8 @@ code {
  */
 :where(.commit-strip, main) :where(a, button, input, select, textarea, summary, form, [tabindex]) {
 	scroll-margin-block: calc(
-			var(--header-cover, 0px) + var(--diff-head, 0px) + var(--focus-room, 0.5rem)
+			var(--header-cover, 0px) + var(--diff-head, 0px) + var(--list-head, 0px) +
+				var(--focus-room, 0.5rem)
 		)
 		calc(var(--bar-cover, 0px) + var(--focus-room, 0.5rem));
 }

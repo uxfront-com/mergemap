@@ -1,4 +1,4 @@
-import { onBeforeUnmount, onMounted } from "vue";
+import { watchPostEffect } from "vue";
 import type { ShallowRef } from "vue";
 
 /** Keeps an element's height in a CSS variable of its parent, for what the element may cover. */
@@ -6,19 +6,19 @@ export function useMeasuredHeight(
 	element: Readonly<ShallowRef<HTMLElement | null>>,
 	variable: `--${string}`,
 ): void {
-	let observer: ResizeObserver | undefined;
-	onMounted(() => {
+	watchPostEffect((onCleanup) => {
 		const measured = element.value;
-		if (measured === null) {
+		const parent = measured?.parentElement;
+		if (!measured || !parent) {
 			return;
 		}
-		observer = new ResizeObserver(() => {
-			measured.parentElement?.style.setProperty(
-				variable,
-				`${measured.getBoundingClientRect().height}px`,
-			);
+		const observer = new ResizeObserver(() => {
+			parent.style.setProperty(variable, `${measured.getBoundingClientRect().height}px`);
 		});
 		observer.observe(measured, { box: "border-box" });
+		onCleanup(() => {
+			observer.disconnect();
+			parent.style.removeProperty(variable);
+		});
 	});
-	onBeforeUnmount(() => observer?.disconnect());
 }

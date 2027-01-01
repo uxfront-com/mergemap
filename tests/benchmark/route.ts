@@ -160,7 +160,7 @@ export const drawsAtRest = (page: Page, wait: number): Promise<number> =>
 	}, wait);
 
 /** The time that 95% of the frames took at most, in ms. */
-export function p95(frames: Array<Frame>): number {
-	const times = frames.map(({ time }) => time).sort((a, b) => a - b);
+export function p95(frames: Array<number>): number {
+	const times = [...frames].sort((a, b) => a - b);
 	return times[Math.ceil(times.length * 0.95) - 1] ?? Number.NaN;
 }

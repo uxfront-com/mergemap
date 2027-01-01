@@ -28,4 +28,5 @@ export const heavyBudgets = {
 	layout: 3300,
 	anchors: 92_000,
 	diff: 1500,
+	tree: 450,
 };

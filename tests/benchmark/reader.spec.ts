@@ -109,7 +109,10 @@ test("the route over the impact map", async ({ page, browser, channel, slowdown,
 
 	const most = (part: keyof Frame) => Math.max(...frames.map((frame) => frame[part]));
 	const stalls = frames.filter(({ time }) => time > STALL_LENGTH).length;
-	report("p95 frame time", p95(frames), budgets.p95FrameTime, { unit: " ms", digits: 1 });
+	report("p95 frame time", p95(frames.map(({ time }) => time)), budgets.p95FrameTime, {
+		unit: " ms",
+		digits: 1,
+	});
 	report(`stalls, frames longer than ${STALL_LENGTH} ms`, stalls, budgets.stalls);
 	report(
 		"peak memory of the page's JavaScript, without the canvas's pixels",
@@ -194,14 +197,17 @@ test("heavy: 100 anchors in a 10,000-line file", async () => {
 	report("100 anchors in 10,000 lines", time, heavyBudgets.anchors, { unit: " ms" });
 });
 
-test("heavy: a diff of 5,000 lines", async ({ page }) => {
-	await open(page);
+/** The sizes of the long lists. */
+const DIFF_LINES = 50_000;
+const TREE_FILES = 3250;
+/** Shows a diff of this many lines in place of the open one, and gives how long that took, in ms. */
+function showLongDiff(page: Page, count: number): Promise<number> {
 	const kinds: Array<PatchLine["kind"]> = ["context", "removed", "added"];
-	const lines = Array.from({ length: 5000 }, (_, index) => ({
+	const lines = Array.from({ length: count }, (_, index) => ({
 		kind: kinds[index % kinds.length] ?? "context",
 		text: `const value${index} = compute(${index});\n`,
 	}));
-	const time = await page.evaluate(async (given) => {
+	return page.evaluate(async (given) => {
 		const store: unknown = window
 			.useNuxtApp()
 			.vueApp.config.globalProperties.$pinia._s.get("patch");
@@ -224,11 +230,101 @@ test("heavy: a diff of 5,000 lines", async ({ page }) => {
 		}
 		return performance.now() - start;
 	}, lines);
-	await expect(
-		page.getByRole("region", { name: "Code diff" }).locator("tr[data-line]"),
-	).toHaveCount(lines.length);
-	report("diff of 5,000 lines", time, heavyBudgets.diff, { unit: " ms" });
+}
+/** Shows a review of 3,250 files in place of the open one. */
+async function showLongTree(page: Page): Promise<void> {
+	const large = reviewOf(...Array.from({ length: 10 }, () => Array.from({ length: 65 }, () => 5)));
+	await page.evaluate((review) => {
+		const store: unknown = window
+			.useNuxtApp()
+			.vueApp.config.globalProperties.$pinia._s.get("review");
+		const reviews = store as { state: { review: { manifest: SnapshotManifest } } };
+		const { state } = reviews;
+		const manifest = { ...state.review.manifest, ...review, snapshotId: "snap_large" };
+		reviews.state = { ...state, review: { ...state.review, manifest } };
+	}, large);
+	await expect(page.locator(".review-progress")).toContainText(`of ${TREE_FILES}`);
+}
+/** Opens Tree, and gives how long that took, in ms. */
+const openTree = (page: Page): Promise<number> =>
+	page.getByRole("button", { name: "Tree", exact: true }).evaluate(async (button) => {
+		const start = performance.now();
+		button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+		do {
+			for (let frame = 0; frame < 2; frame += 1) {
+				await new Promise((resolve) => {
+					requestAnimationFrame(resolve);
+				});
+			}
+		} while (document.querySelector("[role=treeitem]") === null);
+		return performance.now() - start;
+	});
+
+test("heavy: a diff of 50,000 lines", async ({ page }) => {
+	await open(page);
+	const time = await showLongDiff(page, DIFF_LINES);
+	const table = page.getByRole("region", { name: "Code diff" }).locator("table.code");
+	// Each line is a row, and so are the header and the finding on the file's recorded line.
+	await expect
+		.poll(async () => Number(await table.getAttribute("aria-rowcount")))
+		.toBeGreaterThan(DIFF_LINES);
+	report("diff of 50,000 lines", time, heavyBudgets.diff, { unit: " ms" });
 });
+
+test("heavy: Tree with 3,250 files", async ({ page }) => {
+	await open(page);
+	await showLongTree(page);
+	// The map's layout runs beside the page, and would be timed with it.
+	await expect(page.getByText("Drawing the map…")).toHaveCount(0, { timeout: 0 });
+	const time = await openTree(page);
+	const last = page.getByRole("treeitem").last();
+	await expect(last).toHaveAttribute("aria-setsize", /./);
+	report("Tree with 3,250 files", time, heavyBudgets.tree, { unit: " ms" });
+});
+
+/** How many steps take a list from its top to its bottom. */
+const SCROLL_STEPS = 600;
+
+for (const [name, show, scroller] of [
+	["a diff of 50,000 lines", (page: Page) => showLongDiff(page, DIFF_LINES), ".reader"],
+	[
+		"Tree with 3,250 files",
+		async (page: Page) => {
+			await showLongTree(page);
+			await openTree(page);
+		},
+		".navigator-list",
+	],
+] as const) {
+	test(`the route down ${name}`, async ({ page, slowdown, budgets }) => {
+		const devtools = await page.context().newCDPSession(page);
+		await open(page);
+		await show(page);
+		await expect(page.getByText("Drawing the map…")).toHaveCount(0, { timeout: 0 });
+		await devtools.send("Emulation.setCPUThrottlingRate", { rate: slowdown });
+		const times = await page.locator(scroller).evaluate(async (list, steps) => {
+			const by = list.scrollHeight / steps;
+			const taken: Array<number> = [];
+			list.scrollTop = 0;
+			await new Promise((resolve) => {
+				requestAnimationFrame(resolve);
+			});
+			for (let step = 0; step < steps; step += 1) {
+				const start = performance.now();
+				list.scrollTop += by;
+				await new Promise((resolve) => {
+					requestAnimationFrame(resolve);
+				});
+				taken.push(performance.now() - start);
+			}
+			return taken;
+		}, SCROLL_STEPS);
+		report("p95 frame time", p95(times), budgets.p95FrameTime, {
+			unit: " ms",
+			digits: 1,
+		});
+	});
+}
 
 declare global {
 	interface Window {
