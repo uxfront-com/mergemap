@@ -5,8 +5,15 @@ import { expect, test, vi } from "vitest";
 import { createApp } from "vue";
 
 import { batchesOf, incompleteFiles, previewGroup } from "../review/groups";
+import { NotSavedError } from "../review/provider";
 import type { Review, ReviewProvider } from "../review/provider";
-import { anchorAt, inMemory, madeUpReview, memoryStorage } from "../review/test-support";
+import {
+	anchorAt,
+	atComparison,
+	inMemory,
+	madeUpReview,
+	memoryStorage,
+} from "../review/test-support";
 import { usePatchStore } from "./patch";
 import { reviewProviderKey, useReviewStore } from "./review";
 import { isSamePlace, useWorkStore } from "./work";
@@ -224,4 +231,25 @@ test("a diff that answers after another file was opened is dropped, and one that
 	expect(patches.state.status).toBe("failed");
 	expect(logged).toHaveBeenCalledOnce();
 	logged.mockRestore();
+});
+
+const refuse = () => Promise.reject(new NotSavedError("This wasn't saved."));
+
+test("earlier: C11 text that wasn't saved stays off the same line of another comparison", async () => {
+	const { history: _, ...before } = madeUpReview("review", "cmp_1");
+	const provider = inMemory([before, atComparison("cmp_2")]);
+	const { reviews, work } = storesOn({
+		...provider,
+		work: { ...provider.work, keepDraft: refuse },
+	});
+	await reviews.open("review", "cmp_1");
+	expect(await work.keepDraft(anchorAt("file_a", 4), "About the old code.")).toBe(false);
+	expect(work.unsaved).toMatchObject([{ fileId: "file_a", body: "About the old code." }]);
+
+	await reviews.open("review", "cmp_2");
+	expect(work.unsaved).toEqual([]);
+	await work.keepDraft(anchorAt("file_a", 4), "About the new code.");
+	// It's still the other comparison's.
+	await reviews.open("review", "cmp_1");
+	expect(work.unsaved.map(({ body }) => body)).toEqual(["About the old code."]);
 });

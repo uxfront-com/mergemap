@@ -1,12 +1,26 @@
 import { IncompatibleSchemaVersionError, validate } from "@mergemap/contracts";
 import type { ApiError, ReviewEventRequest } from "@mergemap/contracts";
-import { anchorAt, blobsOf, filePatch, lastSequenceOf, linesIn, notesOf } from "@mergemap/review";
+import {
+	anchorAt,
+	blobsOf,
+	earlierWork,
+	filePatch,
+	lastSequenceOf,
+	linesIn,
+	notesOf,
+} from "@mergemap/review";
 import type { FileLine } from "@mergemap/review";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
-import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
+import type {
+	EarlierAnswer,
+	EventAnswer,
+	EventsAnswer,
+	LinesAnswer,
+	ReviewAnswer,
+} from "./answers";
 import { applyEvent } from "./events";
 import type { Outcome } from "./events";
 import { UnreadableComparisonError } from "./host";
@@ -189,6 +203,28 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			decision: own.decision,
 			resolvedFindings: own.resolvedFindings,
 			cursor: lastSequenceOf(events),
+		};
+		return c.json(answer);
+	});
+
+	app.get("/reviews/:reviewId/earlier", async (c) => {
+		const reviewId = c.req.param("reviewId");
+		const viewer = c.get("viewer");
+		const held = await host.earlier?.(viewer, reviewId);
+		if (held === undefined) {
+			return notFound(c);
+		}
+		const work = await earlierWork({ reviewId, reviewerId: viewer.id }, held);
+		const answer: EarlierAnswer = {
+			comparisonId: work.comparisonId,
+			reopened: work.reopened,
+			hasWithheld: work.hasWithheld,
+			unread: work.unread,
+			comments: work.comments,
+			findings: work.findings,
+			resolved: work.resolved,
+			rechecked: work.rechecked,
+			decision: work.decision,
 		};
 		return c.json(answer);
 	});

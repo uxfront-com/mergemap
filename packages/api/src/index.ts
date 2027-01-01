@@ -1,4 +1,10 @@
-export type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
+export type {
+	EarlierAnswer,
+	EventAnswer,
+	EventsAnswer,
+	LinesAnswer,
+	ReviewAnswer,
+} from "./answers";
 export { anchorProblem } from "./events";
 export { UnreadableComparisonError } from "./host";
 export type {

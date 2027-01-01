@@ -12,7 +12,7 @@ import type {
 } from "@mergemap/contracts";
 import { GitError } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
-import { filesInLatest, reviewedComparison } from "@mergemap/review";
+import { filesInLatest, followedFiles, reviewedComparison } from "@mergemap/review";
 import { openDraft, SnapshotError } from "@mergemap/snapshot";
 import { StoreError } from "@mergemap/sqlite";
 import type { LocalStore, SavedComparison } from "@mergemap/sqlite";
@@ -306,9 +306,46 @@ export function reviewComparisons(
 					viewerId,
 				),
 				opened: { comparisonId, since },
-				...(shown !== last && { inLatest: filesInLatest(shown.manifest, last.manifest) }),
+				...(shown !== last && {
+					inLatest: (since === undefined ? followedFiles : filesInLatest)(
+						shown.manifest,
+						last.manifest,
+					),
+				}),
 			}),
 		};
+	}
+
+	/**
+	 * The latest comparison, and each one before it, oldest first, with what was saved of it. One that
+	 * can't be read has no `content`. One from an old log that not even its ID is known of is left
+	 * out, since nothing that was done can be told to be on it.
+	 */
+	async function earlier(): Promise<{
+		latest: OpenComparison;
+		earlier: Array<{ comparisonId: string; head?: string; content?: OpenComparison }>;
+	}> {
+		const { comparison: last } = await latest();
+		const before = await Promise.all(
+			(await listEarlier(last.manifest.comparison.id)).map(
+				async ({ snapshotId, known: { comparisonId, head } }) => {
+					if (comparisonId === undefined) {
+						return [];
+					}
+					try {
+						// With its groups, which say by which rule a file was reviewed.
+						return [{ comparisonId, head, content: await read(snapshotId) }];
+					} catch (error) {
+						// Not swallowed: without its content, the answer says what isn't known.
+						if (!isUnreadable(error)) {
+							throw error;
+						}
+						return [{ comparisonId, head }];
+					}
+				},
+			),
+		);
+		return { latest: last, earlier: before.flat() };
 	}
 
 	/**
@@ -321,5 +358,5 @@ export function reviewComparisons(
 		return isHad ? read(snapshotId) : undefined;
 	}
 
-	return { open, latest, snapshot };
+	return { open, latest, earlier, snapshot };
 }

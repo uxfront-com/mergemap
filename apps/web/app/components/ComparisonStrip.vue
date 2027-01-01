@@ -1,14 +1,18 @@
 <script setup lang="ts">
-import { History } from "@lucide/vue";
-import { computed } from "vue";
+import { ChevronDown, History } from "@lucide/vue";
+import { UiButton } from "@mergemap/ui";
+import { computed, ref, useTemplateRef, watch } from "vue";
 import { RouterLink } from "vue-router";
 
 import { comparisonWords, inLatest } from "../review/comparisons";
+import { summaryText } from "../review/earlier";
 import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import type { SelectedFile } from "../review/selection";
 import { shortRevision } from "../review/words";
+import { useEarlierStore } from "../stores/earlier";
 import { useSelectionStore } from "../stores/selection";
+import EarlierPanel from "./EarlierPanel.vue";
 
 /** Names the open comparison on every tab, and leads to the others the review had. */
 const { review, file } = defineProps<{
@@ -16,7 +20,12 @@ const { review, file } = defineProps<{
 	/** The file the reader has open, to go on with in the latest comparison. */
 	file?: SelectedFile;
 }>();
+const emit = defineEmits<{
+	/** A link of the earlier work was followed, which closes the list that had the focus. */
+	followed: [];
+}>();
 const selection = useSelectionStore();
+const earlier = useEarlierStore();
 
 const words = computed(() => comparisonWords(review));
 const range = computed(() => {
@@ -37,17 +46,63 @@ const links = computed(
 const followed = computed(() =>
 	file !== undefined && isReadOnly(review) ? inLatest(review, file.fileId) : undefined,
 );
+
+/** What was done before the review moved on. Nothing on an earlier comparison, or with none of it. */
+const summary = computed(() => summaryText(earlier));
+const isOpen = ref(false);
+watch(
+	() => review,
+	() => (isOpen.value = false),
+);
+const strip = useTemplateRef("strip");
+/** Its button goes away while the answer is on its way, so the focus stays on the strip. */
+function tryAgain(): void {
+	strip.value?.focus();
+	void earlier.retry();
+}
+function follow(): void {
+	isOpen.value = false;
+	emit("followed");
+}
 </script>
 
 <template>
-	<section v-if="words" class="comparison-strip" aria-label="Open comparison">
+	<section
+		v-if="words"
+		ref="strip"
+		class="comparison-strip"
+		aria-label="Open comparison"
+		tabindex="-1"
+	>
 		<History :size="16" aria-hidden="true" />
 		<!-- The page names it again as the focus goes to what a link opened. -->
 		<p id="open-comparison">
 			<strong>{{ words.title }}</strong> from <code>{{ range[0] }}</code> to
 			<code>{{ range[1] }}</code>
 		</p>
-		<ul v-if="links.length > 0" class="comparison-links">
+		<ul
+			v-if="links.length > 0 || summary || earlier.isLoading || earlier.hasFailed"
+			class="comparison-links"
+		>
+			<li v-if="summary">
+				<button
+					type="button"
+					class="text-button earlier-toggle"
+					:aria-expanded="isOpen"
+					aria-controls="earlier-work"
+					@click="isOpen = !isOpen"
+				>
+					{{ summary }}
+					<ChevronDown :size="16" aria-hidden="true" />
+				</button>
+			</li>
+			<li v-else-if="earlier.isLoading" class="earlier-loading" role="status">
+				Looking for your earlier work…
+			</li>
+			<li v-else-if="earlier.hasFailed" class="earlier-failed" role="alert">
+				Your earlier work couldn't be read.
+				<UiButton label="Try again" variant="quiet" @click="tryAgain" />
+			</li>
 			<li v-for="{ label, to } in links" :key="label">
 				<RouterLink class="line-link" :to="to">{{ label }}</RouterLink>
 			</li>
@@ -69,6 +124,7 @@ const followed = computed(() =>
 				</RouterLink>
 			</template>
 		</div>
+		<EarlierPanel v-if="summary && isOpen" id="earlier-work" :review="review" @followed="follow" />
 	</section>
 </template>
 
@@ -94,6 +150,49 @@ const followed = computed(() =>
 	display: inline-flex;
 	align-items: center;
 	min-block-size: 1.5rem;
+}
+
+.comparison-links .earlier-toggle {
+	color: var(--ui--severity--warning);
+	font-size: inherit;
+	font-weight: 650;
+	overflow-wrap: anywhere;
+}
+
+.earlier-toggle > svg {
+	flex-shrink: 0;
+}
+
+.earlier-toggle[aria-expanded="true"] > svg {
+	transform: rotate(180deg);
+}
+
+.earlier-failed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 var(--ui--spacing--sm);
+}
+
+/* It keeps the room of the button at once, and shows only when the answer takes a while. */
+.earlier-loading {
+	display: flex;
+	align-items: center;
+	min-block-size: 1.75rem;
+	color: var(--ui--base--muted);
+	animation: earlier-loading 0s 400ms both;
+}
+
+@media (pointer: coarse) {
+	.earlier-loading {
+		min-block-size: 2.75rem;
+	}
+}
+
+@keyframes earlier-loading {
+	from {
+		visibility: hidden;
+	}
 }
 
 .comparison-strip strong {

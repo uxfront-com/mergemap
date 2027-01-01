@@ -1,13 +1,22 @@
 import { readSnapshotManifest } from "@mergemap/contracts";
 import type {
+	CheckRun,
+	Evidence,
 	FileChange,
 	Pattern,
 	ReviewEvent,
 	ReviewMark,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { filePatch, filesInLatest, patchDigest, reviewedComparison } from "@mergemap/review";
-import type { MarkScope, MarkStore } from "@mergemap/review";
+import {
+	blobsIn,
+	filePatch,
+	filesInLatest,
+	followedFiles,
+	patchDigest,
+	reviewedComparison,
+} from "@mergemap/review";
+import type { MarkScope, MarkStore, ReviewedContent } from "@mergemap/review";
 
 import { UnreadableComparisonError } from "./host";
 import type {
@@ -39,6 +48,11 @@ export interface MemoryReview extends Omit<MadeUpReview, "manifest"> {
 	newerHead?: string;
 	/** The groups of files with the same edit. None, by default. */
 	patterns?: Array<Pattern>;
+	/**
+	 * What a comparison has in place of the review's own evidence and of no checks, by its ID. Its
+	 * checks are `null` where nobody could read them.
+	 */
+	found?: Record<string, { evidence: Array<Evidence>; checks: Array<CheckRun> | null }>;
 	/** Who may see the review. Everyone, by default. */
 	viewerIds?: Array<MemoryUser["id"]>;
 }
@@ -51,6 +65,10 @@ const isIn = (scope: MarkScope, mark: ReviewMark): boolean =>
 /** The groups a review has on the comparison its manifest is of. */
 const patternsOn = ({ patterns = [] }: MemoryReview, { comparison }: SnapshotManifest) =>
 	patterns.filter(({ comparisonId }) => comparisonId === comparison.id);
+
+/** What was found on one comparison of a review. */
+const foundOn = ({ found, evidence }: MemoryReview, { comparison }: SnapshotManifest) =>
+	found?.[comparison.id] ?? { evidence, checks: [] };
 
 const eventsOn = (events: Array<ReviewEvent>, reviewId: string) =>
 	events.filter((event) => event.reviewId === reviewId);
@@ -228,7 +246,10 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				opened: { comparisonId: head.comparisonId, since },
 				...(!isLatest &&
 					latest !== undefined && {
-						inLatest: filesInLatest(manifest, latest.manifest),
+						inLatest: (before === undefined ? followedFiles : filesInLatest)(
+							manifest,
+							latest.manifest,
+						),
 					}),
 			},
 		};
@@ -266,20 +287,48 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 			const isSince = history.opened.since !== undefined;
 			const done = eventsOn(events, reviewId);
 			const scope = { reviewId, reviewerId: viewer.id, comparisonId: manifest.comparison.id };
+			const { evidence, checks } = foundOn(review, manifest);
 			return {
 				manifest,
 				history: { ...history, reviewedId: reviewedComparison(done, viewer.id) },
 				binding: review.binding,
 				newerHead: review.newerHead,
 				title: review.title,
-				checks: [],
+				checks,
 				commits: null,
-				evidence: isSince ? [] : review.evidence,
+				evidence: isSince ? [] : evidence,
 				behaviorChanges: [],
 				patterns: patternsOn(review, manifest),
 				paths: [],
 				marks: marks.filter((mark) => isIn(scope, mark)),
 				events: done,
+			};
+		},
+		async earlier(viewer, reviewId) {
+			const review = seenBy(viewer, reviewId);
+			if (review === undefined) {
+				return undefined;
+			}
+			const had = historyOf(review);
+			const contentOf = (manifest: SnapshotManifest): ReviewedContent => ({
+				manifest,
+				...foundOn(review, manifest),
+				behaviorChanges: [],
+				patterns: patternsOn(review, manifest),
+			});
+			return {
+				latest: contentOf(readSnapshotManifest(review.manifest)),
+				earlier: had.slice(0, -1).map(({ comparisonId, head, manifest, isLost }) => ({
+					comparisonId,
+					head,
+					...(!isLost && { content: contentOf(manifest) }),
+				})),
+				marks: marks.filter((mark) => mark.reviewId === reviewId && mark.reviewerId === viewer.id),
+				events: eventsOn(events, reviewId),
+				async text(comparisonId, blob) {
+					const of = had.find((known) => known.comparisonId === comparisonId);
+					return of && blobsIn(of.manifest).has(blob) ? review.texts[blob] : undefined;
+				},
 			};
 		},
 		async events(viewer, reviewId, after) {

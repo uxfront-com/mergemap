@@ -39,6 +39,8 @@ export interface LocalSync {
 
 /** An unsent comment at its place. */
 export type Draft = Notes["drafts"][number];
+/** One that the command kept, with its file's path while the comparison it's on can be read. */
+export type KeptDraft = Draft & { path?: string };
 
 const json = (method: "POST" | "PUT", body: Draft | { name: Milestone }): RequestInit => ({
 	method,
@@ -54,8 +56,8 @@ export function localRoutes(fetch: Fetch, base = "/api/local") {
 	const request = requestsTo(fetch, base);
 	return {
 		launch: async (): Promise<Launch> => (await request(["launch"])).json(),
-		/** The drafts on the review's open comparison, as a list. */
-		drafts: async (reviewId: string): Promise<Array<Draft>> =>
+		/** The drafts on every comparison the review had, as a list. */
+		drafts: async (reviewId: string): Promise<Array<KeptDraft>> =>
 			(await request(["reviews", reviewId, "drafts"])).json(),
 		/** Saves the draft of its place. One with an empty body is removed. */
 		async keepDraft(reviewId: string, draft: Draft): Promise<void> {

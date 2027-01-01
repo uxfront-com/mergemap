@@ -1,5 +1,6 @@
 import type { DependencyEdge, SnapshotManifest } from "@mergemap/contracts";
 import { readStandIn } from "@mergemap/review";
+import type { EarlierWork } from "@mergemap/review";
 
 /** The words for a path or a name, or the text itself when nothing was withheld. */
 function wordsOf(text: string): string {
@@ -28,6 +29,18 @@ function edgeWords(edge: DependencyEdge): DependencyEdge {
 const isWithheld = (path: string | null): boolean =>
 	path !== null && readStandIn(path)?.kind === "file";
 
+/** The files of a comparison, which each of them has a name in. */
+type Files = Pick<SnapshotManifest, "files" | "unchangedFiles">;
+
+const fileWords = ({ files, unchangedFiles }: Files): Files => ({
+	files: files.map((file) => ({
+		...file,
+		oldPath: pathWords(file.oldPath),
+		newPath: pathWords(file.newPath),
+	})),
+	unchangedFiles: unchangedFiles.map((file) => ({ ...file, path: wordsOf(file.path) })),
+});
+
 /** A manifest to show, and the files whose name was withheld from it, by their IDs. */
 interface Worded {
 	manifest: SnapshotManifest;
@@ -43,12 +56,7 @@ export function withWords(manifest: SnapshotManifest): Worded {
 	return {
 		manifest: {
 			...manifest,
-			files: files.map((file) => ({
-				...file,
-				oldPath: pathWords(file.oldPath),
-				newPath: pathWords(file.newPath),
-			})),
-			unchangedFiles: unchangedFiles.map((file) => ({ ...file, path: wordsOf(file.path) })),
+			...fileWords(manifest),
 			systems: systems.map((system) => ({ ...system, name: wordsOf(system.name) })),
 			subsystems: subsystems.map((subsystem) => ({ ...subsystem, name: wordsOf(subsystem.name) })),
 			edges: edges.map(edgeWords),
@@ -61,3 +69,13 @@ export function withWords(manifest: SnapshotManifest): Worded {
 		]),
 	};
 }
+
+/** Earlier work with the same words in the places that name a file of an earlier comparison. */
+export const earlierWithWords = (work: EarlierWork): EarlierWork => ({
+	...work,
+	comments: work.comments.map((comment) => ({
+		...comment,
+		...(comment.path !== undefined && { path: wordsOf(comment.path) }),
+	})),
+	findings: work.findings.map((finding) => ({ ...finding, files: fileWords(finding.files) })),
+});

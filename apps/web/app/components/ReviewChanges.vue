@@ -47,12 +47,14 @@ import RouteSteps from "./RouteSteps.vue";
 import RouteStop from "./RouteStop.vue";
 import SyncStatus from "./SyncStatus.vue";
 
-const { review, selected, decided } = defineProps<{
+const { review, selected, decided, decideAgain } = defineProps<{
 	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
 	review: Review;
 	selected: Selected;
 	/** The saved decision in words, with its revision. */
 	decided?: string;
+	/** The decision on an earlier commit, which has to be made again. */
+	decideAgain?: string;
 }>();
 const emit = defineEmits<{ finish: [] }>();
 const mapView = defineModel<MapView>("mapView");
@@ -167,6 +169,11 @@ async function showReader(): Promise<void> {
 	if (navigator.value?.offsetParent === null) {
 		reader.value?.focus({ preventScroll: true });
 	}
+}
+/** Goes to the reader from a link above it, and brings it into view on a page that scrolls. */
+async function land(): Promise<void> {
+	await showReader();
+	columns.value?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 async function open(change: Partial<Selection>): Promise<void> {
 	hasStepped.value = false;
@@ -387,6 +394,8 @@ const filesText = (count: number): string => `${count} ${count === 1 ? "file" : 
 
 const reviewed = computed(() => files.filter((changed) => work.marked.has(changed.fileId)).length);
 const isDone = computed(() => reviewed.value === files.length);
+
+defineExpose({ land });
 </script>
 
 <template>
@@ -524,8 +533,8 @@ const isDone = computed(() => reviewed.value === files.length);
 			</p>
 			<!-- On a narrow page the alert that says this can be scrolled away. Its reader heard it. -->
 			<p v-if="work.problem" class="review-problem" aria-hidden="true">{{ work.problem }}</p>
-			<div v-if="decided || decisionStanding" class="review-decision">
-				<p v-if="decided">{{ decided }}</p>
+			<div v-if="decided || decideAgain || decisionStanding" class="review-decision">
+				<p v-if="decided || decideAgain">{{ decided ?? decideAgain }}</p>
 				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
 			</div>
 			<template v-if="!readOnly">

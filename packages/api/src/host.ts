@@ -12,7 +12,7 @@ import type {
 	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import type { MarkStore, SourceProvider } from "@mergemap/review";
+import type { HeldEarlier, MarkStore, SourceProvider } from "@mergemap/review";
 import type { Context } from "hono";
 
 import type { EventsAnswer } from "./answers";
@@ -169,6 +169,13 @@ export interface ReviewHost<V extends { id: string }> {
 		snapshotId: string,
 		asked?: AskedComparison,
 	): Promise<HeldSnapshot | undefined>;
+	/**
+	 * What the review had before its latest comparison, and what was done there, for the routes to
+	 * work out. Its `text` gives a blob only when the manifest of that comparison names it. Nothing as
+	 * `review` gives nothing. A host without it answers the route as it does an unknown review, and a
+	 * page then says nothing of earlier work.
+	 */
+	earlier?(viewer: V, reviewId: string): Promise<HeldEarlier | undefined>;
 	/**
 	 * Runs `work` so that all of it lands or none does, with one writer at a time on a review.
 	 * Gives nothing, and runs nothing, for a review that `review` gives nothing for.

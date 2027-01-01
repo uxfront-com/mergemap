@@ -1,12 +1,19 @@
 import type { ReviewHost } from "@mergemap/api";
 import { validate } from "@mergemap/contracts";
-import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	BehaviorChange,
+	Evidence,
+	Pattern,
+	ReviewMark,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
-import { lastSequenceOf } from "@mergemap/review";
+import { blobsIn, lastSequenceOf } from "@mergemap/review";
+import type { ReviewedContent } from "@mergemap/review";
 import type { LocalStore } from "@mergemap/sqlite";
 
 import { reviewComparisons } from "./comparisons";
-import type { LatestComparison } from "./comparisons";
+import type { LatestComparison, OpenComparison } from "./comparisons";
 
 /**
  * The one person who calls the host: whoever the store's folder belongs to. While nobody is signed
@@ -27,16 +34,26 @@ export interface OpenedReview {
 /** The review API's host, and what it serves as the review's latest comparison. */
 export interface LocalHost extends ReviewHost<{ id: typeof LOCAL }> {
 	latest(): Promise<LatestComparison>;
+	/** Opens a comparison of the review, as `review` does. */
+	open: ReturnType<typeof reviewComparisons>["open"];
 }
 
 /** An ID no request can name, since the contract refuses an empty one. */
 const NO_SNAPSHOT = "";
 
-const blobsIn = ({ files, unchangedFiles }: SnapshotManifest): Set<string> =>
-	new Set([
-		...files.flatMap(({ oldBlob, newBlob }) => [oldBlob, newBlob].filter((blob) => blob !== null)),
-		...unchangedFiles.map(({ blob }) => blob),
-	]);
+/** A comparison as earlier work is compared by it. This machine reads no checks. */
+const reviewedOf = ({
+	manifest,
+	evidence,
+	behaviorChanges,
+	patterns,
+}: OpenComparison): ReviewedContent => ({
+	manifest,
+	evidence,
+	behaviorChanges,
+	patterns,
+	checks: null,
+});
 
 /**
  * The review API's host over this machine's store and repository. It has only the review one run
@@ -54,7 +71,7 @@ export function localHost(
 	onEvent: () => void = () => {},
 ): LocalHost {
 	const { snapshotId } = manifest;
-	const { open, latest, snapshot } = reviewComparisons(
+	const { open, latest, earlier, snapshot } = reviewComparisons(
 		{ store, repository, report },
 		{
 			reviewId,
@@ -70,6 +87,7 @@ export function localHost(
 	return {
 		report,
 		latest,
+		open,
 		viewer: async () => ({ id: LOCAL }),
 		async review(viewer, id, asked) {
 			const shown = id === reviewId ? await open(asked) : undefined;
@@ -94,6 +112,39 @@ export function localHost(
 				behaviorChanges: shown.behaviorChanges,
 				patterns: shown.patterns,
 				paths: [],
+			};
+		},
+		async earlier(viewer, id) {
+			if (id !== reviewId) {
+				return undefined;
+			}
+			const had = await earlier();
+			const shown = reviewedOf(had.latest);
+			const before = had.earlier.map(({ content, ...known }) => ({
+				...known,
+				...(content && { content: reviewedOf(content) }),
+			}));
+			const comparisonIds = [...before, { comparisonId: shown.manifest.comparison.id }];
+			const done = await store.reviews.transaction(reviewId, async (held) => {
+				const marks: Array<ReviewMark> = [];
+				for (const { comparisonId } of comparisonIds) {
+					const scope = { reviewId, reviewerId: viewer.id, comparisonId };
+					marks.push(...(await held.marks.transaction(scope, (own) => own.list())));
+				}
+				return { marks, events: held.events };
+			});
+			const named = new Map(
+				[shown, ...before.flatMap(({ content }) => content ?? [])].map(({ manifest: of }) => [
+					of.comparison.id,
+					blobsIn(of),
+				]),
+			);
+			return {
+				...done,
+				latest: shown,
+				earlier: before,
+				text: async (comparisonId, blob) =>
+					named.get(comparisonId)?.has(blob) ? repository.text(blob) : undefined,
 			};
 		},
 		async events(_viewer, id, after) {

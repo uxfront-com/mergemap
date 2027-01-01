@@ -1,13 +1,20 @@
 import { ReviewApiError, reviewClient } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
-import type { ReviewAction, ReviewEventRequest, ReviewMark } from "@mergemap/contracts";
+import type { Anchor, ReviewAction, ReviewEventRequest, ReviewMark } from "@mergemap/contracts";
 import { computed, ref, shallowRef } from "vue";
 
 import { missing } from "./address";
-import { askedReview, isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
+import {
+	askedEarlier,
+	askedReview,
+	isRefusedAs,
+	reviewIn,
+	snapshotReads,
+	workIn,
+} from "./answered";
 import { browserLock } from "./browser-store";
 import { localRoutes } from "./local-routes";
-import type { Launch } from "./local-routes";
+import type { KeptDraft, Launch } from "./local-routes";
 import { localSync } from "./local-sync";
 import type { Watched } from "./local-sync";
 import {
@@ -19,7 +26,7 @@ import {
 	withoutComment,
 	withResolved,
 } from "./notes";
-import { isReadOnly } from "./opened";
+import { isReadOnly, openedIn } from "./opened";
 import { NotFoundError, NotSavedError } from "./provider";
 import type { Milestone, Notes, Place, Review, ReviewProvider, SavedWork } from "./provider";
 
@@ -56,6 +63,10 @@ type Subject = "session" | "event" | `draft ${string}`;
 
 const draftAt = (place: Place): Subject => `draft ${spotKey(spotOf(place))}`;
 
+/** What a draft on an earlier comparison goes by on the page. */
+const oldDraftId = (anchor: Anchor): string =>
+	JSON.stringify([anchor.comparisonId, spotKey(spotOf(anchor))]);
+
 /** The marks with those that an action wrote, in place of the ones the files had. */
 function withWritten(marks: Array<ReviewMark>, written: Array<ReviewMark>): Array<ReviewMark> {
 	const files = new Set(written.map(({ fileId }) => fileId));
@@ -83,6 +94,8 @@ export function liveReviews(
 	const held = new Map<string, SavedWork>();
 	/** The review that shows, which is the one to read again. */
 	const showing = shallowRef<Review>();
+	/** The unsent comments on the comparisons before the latest. */
+	const oldDrafts = shallowRef<Array<KeptDraft>>([]);
 	/** What the run says of the snapshot it opened, while that one shows. */
 	const said = computed(() =>
 		launched.value?.snapshotId === showing.value?.manifest.snapshotId ? launched.value : undefined,
@@ -285,7 +298,37 @@ export function liveReviews(
 		savedWhere: "on this machine",
 		marksGroups: ref(true),
 		resolvesFindings: true,
-		sync: syncing.sync,
+		sync: {
+			...syncing.sync,
+			oldDrafts: computed(() =>
+				oldDrafts.value.map(({ anchor, path, body }) => ({
+					id: oldDraftId(anchor),
+					spot: spotOf(anchor),
+					path,
+					body,
+				})),
+			),
+			async discard(id) {
+				const draft = oldDrafts.value.find(({ anchor }) => oldDraftId(anchor) === id);
+				const review = showing.value;
+				if (draft === undefined || review === undefined) {
+					return;
+				}
+				const { anchor } = draft;
+				try {
+					await answerTo(local.keepDraft(review.id, { anchor, body: "" }));
+				} catch (error) {
+					const text = unsavedText(error);
+					if (text === undefined) {
+						throw error;
+					}
+					fail(`draft ${id}`, text);
+					return;
+				}
+				settle(`draft ${id}`);
+				oldDrafts.value = oldDrafts.value.filter((kept) => kept !== draft);
+			},
+		},
 		async open(reviewId, comparisonId, since) {
 			asked += 1;
 			const call = asked;
@@ -294,15 +337,18 @@ export function liveReviews(
 					comparisonId,
 					since,
 				});
-				// The drafts are the latest comparison's, and no other has a place for one.
-				const kept = isReadOnly(answer) ? [] : await answerTo(local.drafts(reviewId));
-				// The review can have moved on between the two answers.
-				const { id: openedId } = answer.manifest.comparison;
-				const drafts = kept.filter(({ anchor }) => anchor.comparisonId === openedId);
+				const kept = await answerTo(local.drafts(reviewId));
+				// Only the latest comparison has a place for a draft. The review can have moved on between
+				// the two answers, and the drafts of the one that's open then are still its own.
+				const latestId =
+					answer.history?.comparisons.at(-1)?.comparisonId ?? openedIn(answer).comparisonId;
+				const isOfLatest = ({ anchor }: KeptDraft) => anchor.comparisonId === latestId;
+				const drafts = isReadOnly(answer) ? [] : kept.filter(isOfLatest);
 				held.set(answer.manifest.snapshotId, workIn(answer, drafts));
 				const review = reviewIn(answer);
 				if (call === asked) {
 					showing.value = review;
+					oldDrafts.value = kept.filter((draft) => !isOfLatest(draft));
 					settle(...movedOn());
 					syncing.opened(answer);
 				}
@@ -313,6 +359,7 @@ export function liveReviews(
 					: error;
 			}
 		},
+		earlier: ({ id }) => askedEarlier(answerTo(client.earlier(id))),
 		...snapshotReads(client, answerTo),
 		reached(milestone) {
 			if (shown.has(milestone)) {

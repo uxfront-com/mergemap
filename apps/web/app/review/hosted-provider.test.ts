@@ -919,3 +919,16 @@ test("group: C13 a group marked in one tab shows in the other, and after a reloa
 	const next = await storesOn(browser.tab().provider);
 	expect(next.work.marked.size).toBe(2);
 });
+
+test("earlier: a service that doesn't say leaves the page as it was, and a failure is one", async () => {
+	const service = await madeUpService();
+	const { provider } = browserOn(service).tab();
+	const review = await provider.open("rev_1");
+	const answers = (answer: Fault) =>
+		service.failing(({ path }) => (path.endsWith("/earlier") ? answer : undefined));
+	expect(await provider.earlier?.(review)).toMatchObject({ comparisonId: "cmp_1", reopened: [] });
+	answers({ status: 404, error: { code: "not_found", message: "Nothing was found here." } });
+	expect(await provider.earlier?.(review)).toBeUndefined();
+	answers(faults.unavailable);
+	await expect(provider.earlier?.(review)).rejects.toThrow();
+});

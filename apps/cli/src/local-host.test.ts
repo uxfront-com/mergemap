@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { reviewRoutes } from "@mergemap/api";
 import type { ReviewAnswer, ReviewHost } from "@mergemap/api";
 import {
+	earlierHostCases,
 	groupHostCases,
 	historyHostCases,
 	hostCases,
@@ -151,6 +152,7 @@ async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 		review: (viewer, id, asked) => latest.review(viewer, id, asked),
 		events: (viewer, id, after) => latest.events(viewer, id, after),
 		snapshot: (viewer, id, snapshotId, asked) => latest.snapshot(viewer, id, snapshotId, asked),
+		earlier: async (viewer, id) => latest.earlier?.(viewer, id),
 		transaction: (viewer, id, work) => latest.transaction(viewer, id, work),
 		report: () => {},
 	};
@@ -182,6 +184,7 @@ async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 
 hostCases(setup);
 historyHostCases(setup);
+earlierHostCases(setup);
 groupHostCases(setup);
 
 /** The pages of two runs on one review, which the later one moved on to a comparison with a group. */

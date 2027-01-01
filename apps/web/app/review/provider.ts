@@ -13,7 +13,14 @@ import type {
 	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import type { BatchResult, FileLines, LineRange, MarkScope, RouteGap } from "@mergemap/review";
+import type {
+	BatchResult,
+	EarlierWork,
+	FileLines,
+	LineRange,
+	MarkScope,
+	RouteGap,
+} from "@mergemap/review";
 import type { Ref } from "vue";
 
 import type { FileLine } from "./address";
@@ -176,6 +183,15 @@ export interface SyncItem {
 	canDiscard: boolean;
 }
 
+/** An unsent comment on another revision than the open one. */
+export interface OldDraft {
+	id: string;
+	spot: Spot;
+	/** Its file's path there, when that's known. The open review may not have the file. */
+	path?: string;
+	body: string;
+}
+
 /** How the open review's work gets to the service. */
 export interface ReviewSync {
 	/** What isn't synced, oldest first. Nothing at all while this review isn't shared. */
@@ -187,7 +203,7 @@ export interface ReviewSync {
 	/** Whether that one can be opened from here. Unset when it always can. */
 	readonly opensNewest?: Readonly<Ref<boolean>>;
 	/** Unsent comments on other revisions, which no editor of the open one shows. */
-	readonly oldDrafts?: Readonly<Ref<Array<{ id: string; spot: Spot; body: string }>>>;
+	readonly oldDrafts?: Readonly<Ref<Array<OldDraft>>>;
 	/** Sends a failed action again, under the rules of now. Unset when no item can be. */
 	retry?(id: string): Promise<void>;
 	/** Deletes something that wasn't sent, with its text. Unset when no item can be. */
@@ -234,6 +250,13 @@ export interface ReviewProvider {
 	 * is a failure.
 	 */
 	open(reviewId: string, comparisonId?: string, since?: string): Promise<Review>;
+	/**
+	 * What the viewer did on the comparisons before the open review's latest one, as it is on that one.
+	 * Unset where nothing is known of it, and it gives nothing for a service that doesn't say.
+	 *
+	 * @throws SignInNeededError. Any other error is a failure.
+	 */
+	earlier?(review: Review): Promise<EarlierWork | undefined>;
 	/**
 	 * The diff of one changed file.
 	 *

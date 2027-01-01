@@ -1,5 +1,5 @@
 import type { ReviewEvent, ReviewMark } from "@mergemap/contracts";
-import type { FileLines, ReviewComment, ReviewDecision } from "@mergemap/review";
+import type { EarlierWork, FileLines, ReviewComment, ReviewDecision } from "@mergemap/review";
 
 import type { ReviewContent } from "./host";
 
@@ -18,6 +18,9 @@ export interface ReviewAnswer extends ReviewContent {
 	/** The highest sequence of the review's events, or 0. */
 	cursor: number;
 }
+
+/** What `GET /reviews/{id}/earlier` answers: the viewer's own work, as it is on the latest comparison. */
+export type EarlierAnswer = EarlierWork;
 
 /** What `GET /snapshots/{id}/files/{id}/lines` answers. */
 export type LinesAnswer = FileLines;

@@ -25,10 +25,12 @@ import { writeAddress } from "../../../review/address";
 import { commitPlace } from "../../../review/commit-place";
 import { isSinceOpen } from "../../../review/comparisons";
 import { guessedOwners } from "../../../review/coverage";
+import { decideAgainText } from "../../../review/earlier";
 import { noFilter } from "../../../review/navigator";
 import { isReadOnly } from "../../../review/opened";
 import { checkWords } from "../../../review/provider-check";
 import { counted, decisionWords, shortRevision } from "../../../review/words";
+import { useEarlierStore } from "../../../stores/earlier";
 import { useFindingsStore } from "../../../stores/findings";
 import { useReviewProvider, useReviewStore } from "../../../stores/review";
 import { useSelectionStore } from "../../../stores/selection";
@@ -43,6 +45,7 @@ const selection = useSelectionStore();
 const work = useWorkStore();
 const findings = useFindingsStore();
 const sync = useSyncStore();
+const earlier = useEarlierStore();
 const { account } = useReviewProvider();
 
 const review = computed(() =>
@@ -91,6 +94,9 @@ const decided = computed(() => {
 	const { decision } = work.notes;
 	return decision && `${decisionWords[decision.kind]} at ${shortRevision(decision.head)}`;
 });
+const decideAgain = computed(() =>
+	earlier.decision && review.value ? decideAgainText(earlier.decision, review.value) : undefined,
+);
 // Back can leave an open dialog for a comparison that takes no decision.
 watch(
 	() => review.value !== undefined && isReadOnly(review.value),
@@ -186,6 +192,16 @@ watch(
 	{ flush: "post" },
 );
 
+const changes = useTemplateRef("changes");
+/** Goes on to the file that a link of the earlier work opened, since its list has closed. */
+async function onFollowed(): Promise<void> {
+	await nextTick();
+	await changes.value?.land();
+	if (document.activeElement === document.body) {
+		main.value?.focus({ preventScroll: true });
+	}
+}
+
 /** An address with two comparisons doesn't say which revisions to show, so the page shows neither. */
 const ambiguous = computed(() =>
 	selection.problems.find(({ part }) => part === "comparison" || part === "since"),
@@ -270,7 +286,7 @@ watch(
 				<p v-if="revisions && !ambiguous">
 					From <code>{{ revisions[0] }}</code> to <code>{{ revisions[1] }}</code>
 				</p>
-				<UnsentWork v-if="isReady && review && sync.isTracked" :review="review" />
+				<UnsentWork v-if="isReady && review" :review="review" />
 				<AccountBar v-if="account" :account="account" />
 			</header>
 			<ReviewTabs v-if="isReady && review" :address="selection.address" :review="review" />
@@ -298,6 +314,7 @@ watch(
 			<ComparisonStrip
 				:review="review"
 				:file="tab === 'review-changes' ? selection.selected.file : undefined"
+				@followed="onFollowed"
 			/>
 			<main
 				ref="main"
@@ -350,12 +367,14 @@ watch(
 					</h2>
 					<ReviewChanges
 						v-if="tab === 'review-changes'"
+						ref="changes"
 						:key="review.manifest.snapshotId"
 						v-model:map-view="mapView"
 						v-model:filter="filter"
 						:review="review"
 						:selected="selection.selected"
 						:decided="decided"
+						:decide-again="decideAgain"
 						@finish="isDeciding = true"
 					/>
 					<OverviewTab
@@ -365,6 +384,7 @@ watch(
 						:review="review"
 						:selected="selection.selected"
 						:decided="decided"
+						:decide-again="decideAgain"
 						@finish="isDeciding = true"
 					/>
 					<p v-else-if="isOfLatest">

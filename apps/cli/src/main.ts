@@ -242,6 +242,7 @@ async function serveUntilEnded(
 			reviewId,
 			snapshotId: manifest.snapshotId,
 			latest: host.latest,
+			open: host.open,
 			notices,
 			citationProblems,
 			reviews: store.reviews,

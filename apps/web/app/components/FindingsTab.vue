@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { ArrowUpRight, CircleCheck, Flag } from "@lucide/vue";
+import type { Evidence } from "@mergemap/contracts";
 import { UiButton, UiField } from "@mergemap/ui";
 import { computed, nextTick, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
-import { reviewNames } from "../review/map-text";
+import { commitText, foundText, recheckedText, resolvedText } from "../review/earlier";
+import { fileNames, reviewNames } from "../review/map-text";
 import { isReadOnly } from "../review/opened";
 import { citedPlaces } from "../review/places";
 import type { Review } from "../review/provider";
 import { counted, kindWords, timeText } from "../review/words";
+import { useEarlierStore } from "../stores/earlier";
 import { useFindingsStore } from "../stores/findings";
 import { useSelectionStore } from "../stores/selection";
 import { useSyncStore } from "../stores/sync";
@@ -23,6 +26,7 @@ const { review, chosenId } = defineProps<{
 const filter = defineModel<FindingFilter>("filter", { required: true });
 
 const findings = useFindingsStore();
+const earlier = useEarlierStore();
 const selection = useSelectionStore();
 const sync = useSyncStore();
 
@@ -40,6 +44,12 @@ const statusOptions = [
 	...Object.entries(statusWords).map(([value, label]) => ({ value, label })),
 ];
 
+/** What was true of a finding before the review moved on, in sentences. */
+function beforeOf(id: string): Array<string> {
+	const on = earlier.resolvedOn(id);
+	const recheck = earlier.recheckOf(id);
+	return [...(on ? [resolvedText(on)] : []), ...(recheck ? [recheckedText(recheck)] : [])];
+}
 const items = computed(() =>
 	review.evidence.map((evidence) => {
 		const status = statusOf(evidence.id);
@@ -47,15 +57,40 @@ const items = computed(() =>
 			evidence,
 			status,
 			places: citedPlaces(evidence, names.value, review.full),
+			before: beforeOf(evidence.id),
 		};
 	}),
 );
-const shown = computed(() =>
-	items.value.filter(
-		({ evidence, status }) =>
-			["", evidence.kind].includes(filter.value.kind) && ["", status].includes(filter.value.status),
-	),
+/** The ones that this comparison doesn't have. Each is read where it was found. */
+const earlierItems = computed(() =>
+	earlier.findings.map((finding) => {
+		const { evidence, files, on, isResolved: wasResolved } = finding;
+		const recheck = earlier.recheckOf(evidence.id);
+		const status: FindingFilter["status"] = wasResolved && !recheck ? "resolved" : "open";
+		return {
+			evidence,
+			status,
+			places: citedPlaces(evidence, fileNames(files), files),
+			found: foundText(finding),
+			recheck: recheck && recheckedText(recheck),
+			link: {
+				label: `Open it on ${commitText(on)}`,
+				to: selection.linkTo("findings", {
+					comparisonId: on.comparisonId,
+					anchorId: evidence.id,
+				}),
+			},
+		};
+	}),
 );
+const isShown = ({ evidence, status }: { evidence: Evidence; status: FindingFilter["status"] }) =>
+	["", evidence.kind].includes(filter.value.kind) && ["", status].includes(filter.value.status);
+const shown = computed(() => items.value.filter(isShown));
+const shownEarlier = computed(() => earlierItems.value.filter(isShown));
+const totals = computed(() => ({
+	shown: shown.value.length + shownEarlier.value.length,
+	all: items.value.length + earlierItems.value.length,
+}));
 const chosen = computed(() => items.value.find(({ evidence }) => evidence.id === chosenId));
 const isResolved = computed(() => chosen.value?.status === "resolved");
 const standing = computed(() =>
@@ -81,8 +116,14 @@ async function choose(anchorId: string): Promise<void> {
 </script>
 
 <template>
-	<p v-if="review.evidence.length === 0">This review has no findings.</p>
-	<div v-else class="findings">
+	<p v-if="items.length === 0">
+		{{
+			earlierItems.length === 0
+				? "This review has no findings."
+				: "The latest comparison has no findings."
+		}}
+	</p>
+	<div v-if="totals.all > 0" class="findings">
 		<div class="findings-list">
 			<div class="findings-filter">
 				<UiField
@@ -102,13 +143,13 @@ async function choose(anchorId: string): Promise<void> {
 			</div>
 			<p class="findings-count" role="status">
 				{{
-					shown.length === 0
+					totals.shown === 0
 						? "No finding has this kind and status."
-						: `${shown.length} of ${counted(items.length, "finding")}`
+						: `${totals.shown} of ${counted(totals.all, "finding")}`
 				}}
 			</p>
 			<ul v-show="shown.length > 0" ref="list" class="rows" aria-label="Findings">
-				<li v-for="{ evidence, status, places } in shown" :key="evidence.id">
+				<li v-for="{ evidence, status, places, before } in shown" :key="evidence.id">
 					<button
 						type="button"
 						class="finding-row"
@@ -124,16 +165,41 @@ async function choose(anchorId: string): Promise<void> {
 						</span>
 						<span>{{ evidence.summary }}</span>
 						<small>{{ places.map(({ label }) => label).join("; ") }}</small>
+						<span v-for="text in before" :key="text" class="finding-before">{{ text }}</span>
 					</button>
 				</li>
 			</ul>
+			<section v-if="shownEarlier.length > 0" aria-labelledby="earlier-findings">
+				<h3 id="earlier-findings">From earlier commits</h3>
+				<ul class="rows">
+					<li
+						v-for="{ evidence, status, places, found, recheck, link } in shownEarlier"
+						:key="evidence.id"
+						class="earlier-finding"
+					>
+						<p class="finding-tags">
+							<span>{{ kindWords[evidence.kind] }}</span>
+							<span class="finding-status" :data-status="status">
+								<component :is="status === 'open' ? Flag : CircleCheck" :size="14" />
+								{{ statusWords[status || "open"] }}
+							</span>
+						</p>
+						<p>{{ evidence.summary }}</p>
+						<p class="row-meta">{{ places.map(({ label }) => label).join("; ") }}</p>
+						<p>{{ found }}</p>
+						<p v-if="recheck" class="finding-before">{{ recheck }}</p>
+						<RouterLink class="line-link" :to="link.to">{{ link.label }}</RouterLink>
+					</li>
+				</ul>
+			</section>
 		</div>
-		<section class="finding-detail" aria-label="Finding">
+		<section v-if="items.length > 0" class="finding-detail" aria-label="Finding">
 			<p v-if="chosen === undefined" class="findings-count">
 				Choose a finding to see its evidence.
 			</p>
 			<template v-else>
 				<h3 ref="heading" tabindex="-1">{{ chosen.evidence.summary }}</h3>
+				<p v-for="text in chosen.before" :key="text" class="finding-before">{{ text }}</p>
 				<dl class="facts">
 					<dt>Kind</dt>
 					<dd>{{ kindWords[chosen.evidence.kind] }}</dd>
@@ -240,6 +306,26 @@ async function choose(anchorId: string): Promise<void> {
 .finding-row > small {
 	color: var(--ui--base--muted);
 	font-size: var(--ui--typography--small);
+}
+
+.findings-list > section {
+	display: grid;
+	gap: var(--ui--spacing--sm);
+}
+
+.earlier-finding {
+	display: grid;
+	justify-items: start;
+	gap: var(--ui--spacing--xs);
+	padding: var(--ui--spacing--md);
+}
+
+.earlier-finding > .finding-tags {
+	justify-self: stretch;
+}
+
+.finding-before {
+	color: var(--ui--severity--warning);
 }
 
 .finding-tags {
