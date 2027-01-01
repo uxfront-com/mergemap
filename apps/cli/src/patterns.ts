@@ -39,10 +39,13 @@ export const searchIn =
 	(file: string): Searcher =>
 	async (search, signal) => {
 		const worker = new Worker(file, { workerData: search });
-		// Nothing else tells of a thread that ends by itself. An answer it gave before comes first.
+		// Nothing else tells of a thread that ends by itself. An answer it gave before can arrive in the
+		// same turn, and `once` takes a moment longer to give it, so the end waits for the next turn.
 		const ended = new Promise<never>((_, reject) => {
 			worker.once("exit", () =>
-				reject(new Error("The search for repeated edits ended with no answer.")),
+				setImmediate(() =>
+					reject(new Error("The search for repeated edits ended with no answer.")),
+				),
 			);
 		});
 		try {

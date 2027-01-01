@@ -98,7 +98,10 @@ const leftOutNotice = (count: number): string =>
 		count === 1 ? "link" : "links"
 	} between unchanged files that ${count === 1 ? "isn't" : "aren't"} in the review.`;
 
-/** The snapshot with its groups and how the search for them ended, and with what the reviewer has to know when there are none. */
+/**
+ * The snapshot with its groups and how the search for them ended, and with what the reviewer has to
+ * know when there are none.
+ */
 function withGroups(
 	found: Omit<Opening, "patterns">,
 	{ search, patterns = [] }: Partial<SavedGroups> = {},

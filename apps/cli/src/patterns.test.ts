@@ -147,6 +147,23 @@ test("group: C17 a search thread that ends right after its answer still gives it
 	expect(found).toEqual({ search: "complete", patterns: [] });
 });
 
+test("group: C17 an answer that arrives together with the end of its thread still counts", async () => {
+	const { manifest } = await repeated(3);
+	const file = join(temporaryFolder(), "search.mjs");
+	writeFileSync(
+		file,
+		'import { parentPort } from "node:worker_threads";\nparentPort.postMessage([]);\n',
+	);
+	const { comparison, files } = manifest;
+	const search = { comparison, files, texts: new Map<string, string>() };
+	for (let time = 0; time < 5; time += 1) {
+		const searched = searchIn(file)(search, running);
+		// A busy machine: the thread has answered and ended before this one looks.
+		Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+		expect(await searched).toEqual([]);
+	}
+});
+
 test("a search that is stopped ends at once, and gives nothing", async () => {
 	const { manifest, repository, asked } = await repeated(3);
 	const controller = new AbortController();
