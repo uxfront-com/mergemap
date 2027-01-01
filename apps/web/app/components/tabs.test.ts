@@ -1,4 +1,4 @@
-import type { CheckRun, Coverage, PullRequest } from "@mergemap/contracts";
+import type { CheckRun, Coverage, Pattern, PullRequest } from "@mergemap/contracts";
 import type { TerrainPoint } from "@mergemap/terrain";
 import { createPinia } from "pinia";
 import { expect, test, vi } from "vitest";
@@ -8,6 +8,8 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { renderToString } from "vue/server-renderer";
 
 import { activityOf } from "../review/activity";
+import { noFilter } from "../review/navigator";
+import type { Filter } from "../review/navigator";
 import type { Review } from "../review/provider";
 import type { Selected } from "../review/selection";
 import { inMemory, madeUpReview } from "../review/test-support";
@@ -16,6 +18,7 @@ import ActivityTab from "./ActivityTab.vue";
 import ChecksTab from "./ChecksTab.vue";
 import FindingsTab from "./FindingsTab.vue";
 import OverviewTab from "./OverviewTab.vue";
+import ReviewChanges from "./ReviewChanges.vue";
 import type { FindingFilter } from "./tabs";
 
 /** What Overview gives its map, which only a browser can draw. */
@@ -56,10 +59,10 @@ const noPullRequest =
 const unread = "Mergemap can't read this pull request's checks yet.";
 const noneRan = "No check has run on this review.";
 
-/** What Findings and Overview take besides the review. */
+/** What these tabs take besides the review. */
 interface Choice {
 	chosenId?: string;
-	filter?: FindingFilter;
+	filter?: FindingFilter | Filter;
 	selected?: Selected;
 }
 
@@ -153,4 +156,34 @@ test("C17 Overview says why a project root wasn't analyzed whole", async () => {
 
 	expect(html).toContain("The repository's own root");
 	expect(html).toContain(reason);
+});
+
+const pattern: Pattern = {
+	id: "pattern_1",
+	ruleId: "replace-text",
+	ruleVersion: "1",
+	comparisonId: "cmp_1",
+	manifestDigest: `sha256:${"6".repeat(64)}`,
+	transformation: { kind: "replace-text", from: "oldClock", to: "newClock" },
+	candidates: ["file_a", "file_shared"],
+	matches: ["file_a", "file_shared"].map((fileId) => ({ fileId, occurrences: 1 })),
+	exceptions: [],
+};
+const counts = { files: 9, added: 1, removed: 1 };
+
+test.each<[string, Partial<Review>, boolean]>([
+	["with every file", { providerCheck: { kind: "complete", ...counts } }, true],
+	[
+		"that lacks some files",
+		{ providerCheck: { kind: "incomplete", ...counts, missing: 6 } },
+		false,
+	],
+])("C11 whether Review changes marks a group at once on a review %s", async (_, about, isOn) => {
+	const html = await htmlOf(
+		ReviewChanges,
+		{ ...about, patterns: [pattern] },
+		{ selected: { scope: "system", view: "patterns", pattern }, filter: noFilter() },
+	);
+
+	expect(html.includes("Review as a group: 2 files")).toBe(isOn);
 });

@@ -264,7 +264,8 @@ code {
  * edges. It's a margin of each control and no padding of the page, which would make the page jump
  * for a control in one of the parts that stick.
  */
-:where(.commit-strip, main) :where(a, button, input, select, textarea, summary, form, [tabindex]) {
+:where(.commit-strip, .comparison-strip, main)
+	:where(a, button, input, select, textarea, summary, form, [tabindex]) {
 	scroll-margin-block: calc(
 			var(--header-cover, 0px) + var(--diff-head, 0px) + var(--list-head, 0px) +
 				var(--focus-room, 0.5rem)
@@ -294,6 +295,11 @@ dialog {
 	.app.is-fixed {
 		block-size: 100dvh;
 		min-block-size: 42rem;
+	}
+
+	/* The strip's own two lines, so they take no room from the lists. */
+	.app.is-fixed:has(.comparison-strip) {
+		min-block-size: 48rem;
 	}
 }
 

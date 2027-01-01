@@ -5,6 +5,7 @@ import { computed, nextTick, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
 import { reviewNames } from "../review/map-text";
+import { isReadOnly } from "../review/opened";
 import { citedPlaces } from "../review/places";
 import type { Review } from "../review/provider";
 import { counted, kindWords, timeText } from "../review/words";
@@ -177,7 +178,7 @@ async function choose(anchorId: string): Promise<void> {
 				<!-- One button for both, so the focus stays on it. -->
 				<div class="finding-actions">
 					<UiButton
-						v-if="findings.canResolve"
+						v-if="findings.canResolve && !isReadOnly(review)"
 						:label="isResolved ? 'Reopen finding' : 'Resolve finding'"
 						:variant="isResolved ? 'secondary' : 'primary'"
 						@click="findings.setResolved(chosen.evidence.id, !isResolved)"

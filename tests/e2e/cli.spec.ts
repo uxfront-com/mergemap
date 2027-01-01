@@ -389,6 +389,85 @@ test("C14: a reviewer's work is there in the next run, on another port and in an
 	await context.close();
 });
 
+/** What `git diff` lists between two commits, each with the paths that the page names it by. */
+const changedPaths = ({ git }: Checkout, from: string, to: string): Array<string> =>
+	git("diff", "--name-status", "-M", from, to)
+		.split("\n")
+		.map((row) => row.split("\t").at(-1) ?? "")
+		.sort();
+
+const twentyLines = (name: string) =>
+	Array.from({ length: 20 }, (_, index) => `${name} ${index}\n`).join("");
+
+test("comparisons: C1 C2 after a push, the page opens what changed since the review, and the one before", async ({
+	page,
+}) => {
+	const repository = checkout(
+		{
+			"src/a.ts": twentyLines("a"),
+			"src/old-name.ts": twentyLines("moved"),
+			"src/gone.ts": twentyLines("gone"),
+		},
+		() => ({ "src/a.ts": twentyLines("a").replace("a 3", "a three") }),
+	);
+	const command = start(repository);
+	await open(page, await command.link());
+	const strip = page.getByRole("region", { name: "Open comparison" });
+	const follow = (name: string) => strip.getByRole("link", { name, exact: true }).click();
+	const expectOpen = (title: string, from: string, to: string) =>
+		expect(strip.locator("#open-comparison")).toHaveText(
+			`${title} from ${from.slice(0, 7)} to ${to.slice(0, 7)}`,
+		);
+	await expectOpen("Latest comparison", repository.base, repository.head);
+	await expect(strip).toContainText("This is the review's first comparison.");
+	await button(page, "Finish review").click();
+	await page.getByRole("dialog").getByRole("textbox").fill("Good so far.");
+	await button(page, "Save decision").click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await command.ended("SIGINT");
+
+	repository.git("mv", "src/old-name.ts", "src/new-name.ts");
+	repository.git("rm", "--quiet", "src/gone.ts");
+	const head = commit(repository, {
+		"src/a.ts": twentyLines("a").replace("a 3", "a three").replace("a 9", "a nine"),
+		"src/added.ts": twentyLines("added"),
+		"logo.png": Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]),
+	});
+	repository.git("push", "--quiet", "origin", "feature");
+	await open(page, await start(repository).link());
+	await expectOpen("Latest comparison", repository.base, head);
+
+	const expectFiles = async (from: string, to: string) => {
+		await page.locator(".navigator").getByRole("button", { name: "Tree", exact: true }).click();
+		const expected = changedPaths(repository, from, to);
+		const rows = page.locator(".navigator [data-file]");
+		await expect(rows).toHaveCount(expected.length);
+		const paths: Array<string> = [];
+		for (const row of await rows.all()) {
+			await row.click();
+			await expect(row).toHaveAttribute("aria-current", "true");
+			paths.push((await code(page).locator(".diff-path").getAttribute("title")) ?? "");
+		}
+		expect(paths.sort()).toEqual(expected);
+	};
+	await follow("Changes since your review");
+	await expectOpen("Changes since your review", repository.head, head);
+	expect(changedPaths(repository, repository.head, head)).toHaveLength(5);
+	await expectFiles(repository.head, head);
+
+	await follow("Previous comparison");
+	await expectOpen("Earlier comparison", repository.base, repository.head);
+	await expectFiles(repository.base, repository.head);
+	await expect(line(page, "a three")).toBeVisible();
+	await expect(line(page, "a nine")).toHaveCount(0);
+	await expect(page.locator(".review-decision")).toContainText("Commented at");
+
+	await follow("Open this file in the latest comparison");
+	await expectOpen("Latest comparison", repository.base, head);
+	await expect(line(page, "a nine")).toBeVisible();
+	await expect(button(page, "Mark & next")).toBeVisible();
+});
+
 test("a repeated edit is a group that says what it is, and offers no button yet", async ({
 	page,
 }) => {
@@ -415,6 +494,44 @@ test("a repeated edit is a group that says what it is, and offers no button yet"
 		"This group can't be marked at once yet. Mark each file in its diff.",
 	);
 	await expect(page.getByRole("button", { name: /^(Review as a group|Undo)/ })).toHaveCount(0);
+});
+
+/** Three files with the same line, so an edit of it is a group. */
+const threeFiles = (clock: string): Files =>
+	Object.fromEntries(["a", "b", "c"].map((name) => [`src/${name}.ts`, `use(${clock});\n`]));
+
+test("comparisons: C3 a group of the latest comparison isn't denied once it's the earlier one", async ({
+	page,
+}) => {
+	const repository = checkout(threeFiles("oldClock"), () => threeFiles("newClock"));
+	const command = start(repository);
+	await open(page, await command.link());
+	const navigator = page.getByRole("navigation", { name: "Review navigator" });
+	const showPatterns = () => button(page, "Patterns").click();
+	await showPatterns();
+	await expect(navigator.locator("[data-pattern]")).toHaveCount(1);
+	await button(page, "Finish review").click();
+	await page.getByRole("dialog").getByRole("textbox").fill("Good so far.");
+	await button(page, "Save decision").click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await command.ended("SIGINT");
+
+	commit(repository, threeFiles("lastClock"));
+	repository.git("push", "--quiet", "origin", "feature");
+	await open(page, await start(repository).link());
+	const strip = page.getByRole("region", { name: "Open comparison" });
+	for (const name of ["Previous comparison", "Changes since your review"]) {
+		await strip.getByRole("link", { name, exact: true }).click();
+		await expect(strip).toContainText("This comparison is read-only.");
+		await showPatterns();
+		await expect(navigator).toContainText(
+			"Repeated changes aren't known in this comparison. Look for them in the latest one.",
+		);
+		await expect(navigator).not.toContainText("No change repeats");
+	}
+	await strip.getByRole("link", { name: "Latest comparison", exact: true }).click();
+	await showPatterns();
+	await expect(navigator.locator("[data-pattern]")).toHaveCount(1);
 });
 
 test("C15: the six tabs break no rule of the policy, which runs no script but the app's", async ({

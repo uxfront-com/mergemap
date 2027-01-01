@@ -5,6 +5,7 @@ import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, useId, useTemplateRef } from "vue";
 
 import type { Selection, View } from "../review/address";
+import { noneWords } from "../review/comparisons";
 import { activeBatches, incompleteFiles, previewGroup } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import {
@@ -16,6 +17,7 @@ import {
 	treeOf,
 } from "../review/navigator";
 import type { Filter } from "../review/navigator";
+import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import { pathOf } from "../review/selection";
 import type { Selected } from "../review/selection";
@@ -246,7 +248,7 @@ async function clearFilter(): Promise<void> {
 
 			<template v-else-if="selected.view === 'patterns'">
 				<div v-if="review.patterns.length === 0" class="navigator-empty">
-					<p>No change repeats across files in this review.</p>
+					<p>{{ noneWords(review).patterns }}</p>
 				</div>
 				<section
 					v-for="group in patterns"
@@ -287,7 +289,9 @@ async function clearFilter(): Promise<void> {
 							:label="`Review as a group: ${filesText(group.unreviewed.length)}`"
 							@click="emit('group', group.pattern)"
 						/>
-						<p v-else>This group can't be marked at once yet. Mark each file in its diff.</p>
+						<p v-else-if="!isReadOnly(review)">
+							This group can't be marked at once yet. Mark each file in its diff.
+						</p>
 						<UiButton
 							v-for="{ batchId, count } in marksGroups ? group.batches : []"
 							:key="batchId"

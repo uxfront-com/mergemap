@@ -14,6 +14,8 @@ const { isRemoved } = defineProps<{
 	message?: string;
 	/** Whether it was just removed, and can still come back. */
 	isRemoved: boolean;
+	/** Whether it can only be read, as on an earlier comparison. */
+	isReadOnly: boolean;
 	/** Where it stands with the service, when it's sent to one. */
 	standing?: Standing;
 }>();
@@ -43,7 +45,13 @@ watch(
 				<p v-if="message" class="note-message">{{ message }}</p>
 				<SyncStatus v-if="standing" :standing="standing" />
 			</div>
-			<UiButton key="remove" label="Remove" variant="quiet" @click="emit('remove')" />
+			<UiButton
+				v-if="!isReadOnly"
+				key="remove"
+				label="Remove"
+				variant="quiet"
+				@click="emit('remove')"
+			/>
 		</template>
 	</article>
 </template>

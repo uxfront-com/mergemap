@@ -4,9 +4,11 @@ import { computed, useId, useTemplateRef } from "vue";
 import { RouterLink } from "vue-router";
 
 import type { Selection } from "../review/address";
+import { noneWords } from "../review/comparisons";
 import { dependenciesNote, fileCoverage, unanalyzed } from "../review/coverage";
 import { filesIn, findingsOn, impactOf, sharedFiles } from "../review/impact";
 import type { Place } from "../review/impact";
+import { isReadOnly } from "../review/opened";
 import type { Review } from "../review/provider";
 import { findArea } from "../review/selection";
 import type { SelectedFile } from "../review/selection";
@@ -151,7 +153,7 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 					class="line-link"
 					:to="selection.linkTo('review-changes', { fileId: file.fileId })"
 				>
-					{{ isChanged ? "Review this file" : "Open this file" }}
+					{{ isChanged && !isReadOnly(review) ? "Review this file" : "Open this file" }}
 					<ArrowUpRight :size="14" aria-hidden="true" />
 				</RouterLink>
 			</header>
@@ -179,7 +181,9 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 		<template v-if="impact">
 			<div class="impact-section">
 				<h5 class="impact-heading">Behavior</h5>
-				<p v-if="impact.behavior.length === 0" class="impact-none">No description change</p>
+				<p v-if="impact.behavior.length === 0" class="impact-none">
+					{{ noneWords(review).behavior }}
+				</p>
 				<div v-for="document in impact.behavior" :key="`${document.kind} ${document.id}`">
 					<p v-if="document.id !== place?.id" class="impact-entity">
 						{{ document.name }}
@@ -192,7 +196,9 @@ const placeChange = ({ kind, id: placeId }: Place): Partial<Selection> =>
 			</div>
 			<div class="impact-section">
 				<h5 class="impact-heading">Findings</h5>
-				<p v-if="impact.findings.length === 0" class="impact-none">No findings</p>
+				<p v-if="impact.findings.length === 0" class="impact-none">
+					{{ noneWords(review).findings }}
+				</p>
 				<ul v-else class="impact-findings">
 					<li v-for="finding in impact.findings" :key="finding.id">
 						<p class="impact-kind">

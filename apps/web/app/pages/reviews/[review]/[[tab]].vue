@@ -11,6 +11,7 @@ import ChecksTab from "../../../components/ChecksTab.vue";
 import CitationProblems from "../../../components/CitationProblems.vue";
 import CommitsTab from "../../../components/CommitsTab.vue";
 import CommitStrip from "../../../components/CommitStrip.vue";
+import ComparisonStrip from "../../../components/ComparisonStrip.vue";
 import DecisionDialog from "../../../components/DecisionDialog.vue";
 import FindingsTab from "../../../components/FindingsTab.vue";
 import { useFoldingHeader } from "../../../components/folding-header";
@@ -22,8 +23,10 @@ import type { FindingFilter } from "../../../components/tabs";
 import UnsentWork from "../../../components/UnsentWork.vue";
 import { writeAddress } from "../../../review/address";
 import { commitPlace } from "../../../review/commit-place";
+import { isSinceOpen } from "../../../review/comparisons";
 import { guessedOwners } from "../../../review/coverage";
 import { noFilter } from "../../../review/navigator";
+import { isReadOnly } from "../../../review/opened";
 import { checkWords } from "../../../review/provider-check";
 import { counted, decisionWords, shortRevision } from "../../../review/words";
 import { useFindingsStore } from "../../../stores/findings";
@@ -88,6 +91,11 @@ const decided = computed(() => {
 	const { decision } = work.notes;
 	return decision && `${decisionWords[decision.kind]} at ${shortRevision(decision.head)}`;
 });
+// Back can leave an open dialog for a comparison that takes no decision.
+watch(
+	() => review.value !== undefined && isReadOnly(review.value),
+	() => (isDeciding.value = false),
+);
 const unreviewed = computed(
 	() => review.value?.manifest.files.filter(({ fileId }) => !work.marked.has(fileId)).length ?? 0,
 );
@@ -193,6 +201,14 @@ watch(
 	{ immediate: true },
 );
 
+/** Whether the open tab shows nothing of the changes since a comparison, which are open. */
+const isOfLatest = computed(
+	() =>
+		review.value !== undefined &&
+		isSinceOpen(review.value) &&
+		["findings", "checks", "activity"].includes(tab.value ?? ""),
+);
+
 /** The review with no comparison in its address, which is its newest one. */
 const newest = computed(() => {
 	const { reviewId, tab: open } = selection.address;
@@ -279,7 +295,16 @@ watch(
 		</main>
 		<template v-else-if="review && selection.selected && isReady">
 			<CommitStrip v-if="review.manifest !== review.full" :review="review" />
-			<main ref="main" tabindex="-1" :class="isReading ? 'reading' : 'page'">
+			<ComparisonStrip
+				:review="review"
+				:file="tab === 'review-changes' ? selection.selected.file : undefined"
+			/>
+			<main
+				ref="main"
+				tabindex="-1"
+				:aria-describedby="review.history && 'open-comparison'"
+				:class="isReading ? 'reading' : 'page'"
+			>
 				<div
 					v-if="
 						alerts.length > 0 ||
@@ -337,6 +362,10 @@ watch(
 						:decided="decided"
 						@finish="isDeciding = true"
 					/>
+					<p v-else-if="isOfLatest">
+						Findings, checks and activity belong to the latest comparison, and not to the changes
+						that are open here.
+					</p>
 					<FindingsTab
 						v-else-if="tab === 'findings'"
 						v-model:filter="findingFilter"
