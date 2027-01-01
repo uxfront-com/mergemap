@@ -111,10 +111,7 @@ async function contextReader(
 		was: FileChange,
 		now: FileChange,
 	): Promise<string | undefined> => {
-		const group = previous.patterns.find(
-			({ manifestDigest, matches }) =>
-				manifestDigest === contextDigest && matches.some(({ fileId }) => fileId === was.fileId),
-		);
+		const group = previous.patterns.find(({ manifestDigest }) => manifestDigest === contextDigest);
 		// A mark that was carried from a group has its rule's digest already.
 		const rule = group ? await ruleDigest(group.ruleId, group.ruleVersion) : contextDigest;
 		if (group !== undefined || current.has(rule)) {
@@ -192,11 +189,7 @@ export async function carryMarks(
 	const reopened: Array<ReopenedFile> = [];
 	for (const mark of own) {
 		const entry = mark.history.at(-1);
-		if (
-			mark.comparisonId !== previous.manifest.comparison.id ||
-			mark.comparisonId === comparisonId ||
-			entry?.kind !== "marked"
-		) {
+		if (mark.comparisonId !== previous.manifest.comparison.id || entry?.kind !== "marked") {
 			continue;
 		}
 		const { fileId } = mark;
@@ -221,7 +214,7 @@ export async function carryMarks(
 			reopened.push({ fileId, latestFileId, reason: "incomplete" });
 			continue;
 		}
-		if (was.patchDigest !== patchDigest || mark.patchDigest !== patchDigest) {
+		if (mark.patchDigest !== patchDigest) {
 			reopened.push({ fileId, latestFileId, reason: "patch" });
 			continue;
 		}

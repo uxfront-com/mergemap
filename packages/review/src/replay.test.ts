@@ -417,3 +417,10 @@ test("a replay adds no second unmark to a file that the service's order unmarked
 	const [made] = await replayMarks(scope, events, held, content);
 	expect(made?.history.map(({ operationId }) => operationId)).toEqual(["op_1", "op_22"]);
 });
+
+test("a carried mark on a file that isn't listed stays, once", async () => {
+	const held = [carried("gone", ["marked", "op_1"])];
+	expect(await replayMarks(scope, [elsewhere("op_1", mark("1", "gone"))], held, content)).toEqual(
+		held,
+	);
+});

@@ -513,3 +513,89 @@ test("an unmark that found no mark still takes off an older one on the commit th
 	expect(review.isMarked()).toBe(false);
 	expect(await review.replayed()).toEqual(review.marks());
 });
+
+test("carry: C2 another reviewer's unmark of the same file takes off no mark", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	const theirs: ReviewEvent = {
+		...(review.events[0] ?? expect.fail("Nothing was marked.")),
+		sequence: 2,
+		operationId: "op_theirs",
+		actorId: "user_2",
+		action: { kind: "unmark-file", fileId: "file_a" },
+	};
+	const about = { marks: review.all(), events: [...review.events, theirs], latestFileId };
+	expect((await carryMarks(reviewer, before, after, about, ruleVersions)).marks).toHaveLength(1);
+});
+
+test("carry: C5 an unmark and a mark that no event tells of leave the file open", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	await review.move(after);
+	await review.unmark();
+	const about = { marks: review.all(), events: [], latestFileId };
+	const { marks } = await carryMarks(reviewer, after, before, about, ruleVersions);
+	expect(marks.map(isActive)).toEqual([false]);
+});
+
+test("carry: C2 a mark made on another patch than the previous comparison lists doesn't carry", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	const marks = review.all().map((mark) => ({ ...mark, patchDigest: digestOf("7") }));
+	const about = { marks, events: review.events, latestFileId };
+	expect(await carryMarks(reviewer, before, after, about, ruleVersions)).toEqual({
+		marks: [],
+		reopened: [{ fileId: "file_a", latestFileId: "file_a", reason: "patch" }],
+	});
+});
+
+test("carry: C2 an unmark of the same file in another review takes off no mark", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	const elsewhere: ReviewEvent = {
+		...(review.events[0] ?? expect.fail("Nothing was marked.")),
+		sequence: 2,
+		operationId: "op_elsewhere",
+		reviewId: "rev_2",
+		action: { kind: "unmark-file", fileId: "file_a" },
+	};
+	const about = { marks: review.all(), events: [...review.events, elsewhere], latestFileId };
+	expect((await carryMarks(reviewer, before, after, about, ruleVersions)).marks).toHaveLength(1);
+});
+
+test("carry: C5 a mark that no event tells of comes before an unmark that one does", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	await review.move(after);
+	await review.unmark();
+	const about = { marks: review.all(), events: review.events.slice(1), latestFileId };
+	const { marks } = await carryMarks(reviewer, after, before, about, ruleVersions);
+	expect(marks.map(isActive)).toEqual([false]);
+});
+
+test("carry: C5 the last unmark is the last one done, in whatever order the marks come", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	await review.unmark();
+	await review.move(after);
+	await review.mark();
+	const third = contentOf("cmp_3", [a, b]);
+	await review.move(third);
+	await review.unmark();
+	for (const marks of [review.all(), review.all().reverse()]) {
+		const about = { marks, events: review.events, latestFileId };
+		const carried = await carryMarks(reviewer, third, after, about, ruleVersions);
+		expect(carried.marks.map(isActive)).toEqual([false]);
+	}
+});
+
+test("only the previous comparison's marks carry or reopen, and only those that are still on", async () => {
+	const review = reviewAt(before);
+	await review.mark();
+	await review.move(contentOf("cmp_2", [edited, b]));
+	expect(await review.move(contentOf("cmp_3", [a, b]))).toEqual({ marks: [], reopened: [] });
+
+	await review.mark("b");
+	await review.unmark("b");
+	expect(await review.move(contentOf("cmp_4", [a]))).toEqual({ marks: [], reopened: [] });
+});

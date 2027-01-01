@@ -248,7 +248,7 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 		const row = database
 			.prepare(
 				`SELECT snapshot_id, comparison_id FROM reviews
-				LEFT JOIN comparisons USING (review_id, snapshot_id) WHERE review_id = ?`,
+				JOIN comparisons USING (review_id, snapshot_id) WHERE review_id = ?`,
 			)
 			.get(reviewId);
 		if (row === undefined) {

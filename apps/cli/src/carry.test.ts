@@ -139,6 +139,13 @@ test("marks that stay behind are told of once, and only when there are some", as
 
 	await run(review.manifest);
 	await first.act(markOf(files.changed));
+	await first.act({ kind: "unmark-file", fileId: files.changed });
+	await store.snapshots.clear();
+	await run(movedOn(review));
+	expect(said).toEqual([]);
+
+	await run(review.manifest);
+	await first.act(markOf(files.changed));
 	await store.snapshots.clear();
 	expect((await (await run(movedOn(review))).shown()).marks).toEqual([]);
 	expect(said).toEqual([notCarried]);

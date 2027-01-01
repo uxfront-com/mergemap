@@ -587,6 +587,11 @@ test("carry: the marks land with the move, and nothing of them waits to be sent"
 	const history = mark.history.map((entry) => ({ ...entry, actorId: "user_2" }));
 	const theirs = { ...mark, reviewerId: "user_2", history };
 	await store.marks.transaction(other, (marks) => marks.put([theirs]));
+	const elsewhere = { ...scope, reviewId: "rev_2" };
+	const ofAnother = mark.history.map((entry) => ({ ...entry, operationId: "op_elsewhere" }));
+	await store.marks.transaction(elsewhere, (marks) =>
+		marks.put([{ ...mark, reviewId: "rev_2", history: ofAnother }]),
+	);
 	const pending = await store.pending.list();
 
 	carry.mockResolvedValue([carried]);
@@ -634,4 +639,18 @@ test("carry: a log that doesn't say the comparison of the snapshot leaves it out
 	const carrier = { reviewerId: actorId, carry };
 	await store.reviews.setSnapshotId(reviewId, "snap_2", comparisonOf("2"), carrier);
 	expect(carry).toHaveBeenCalledExactlyOnceWith({ snapshotId: "snap_1", marks: [], events: [] });
+});
+
+test("carry: the events come in the service's order, and not in the order they got here", async () => {
+	const carry = vi.fn<MarkCarrier["carry"]>(async () => []);
+	const carrier = { reviewerId: actorId, carry };
+	await store.reviews.setSnapshotId(reviewId, "snap_1", { ...comparisonOf("1"), id: comparisonId });
+	await markHere("op_here");
+	await takeIn([at(1, unmarkOf("op_1"))]);
+	await store.pending.acknowledge({ actorId, operationId: "op_here" });
+	await takeIn([at(2, markOf("op_here"))], { after: 1 });
+
+	await store.reviews.setSnapshotId(reviewId, "snap_2", comparisonOf("2"), carrier);
+	const given = carry.mock.calls[0]?.[0].events.map(({ operationId }) => operationId);
+	expect(given).toEqual(["op_1", "op_here"]);
 });

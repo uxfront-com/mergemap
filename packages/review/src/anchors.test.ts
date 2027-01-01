@@ -307,7 +307,7 @@ test("carry: C10 each place is hashed once for all of a file's anchors", async (
 
 test("resolveAnchors gives a whole file's anchor, and one that fits nowhere, as resolveAnchor does", async () => {
 	const file: Anchor = { ...(await anchorOn(before, 1, 1)), target: { kind: "file" } };
-	const anchors = [file, await anchorOn(before, 7, 8), await anchorOn(before, 3, 3)];
+	const anchors = [file, await anchorOn(before, 7, 8), await anchorOn(before, 5, 5)];
 	for (const lines of [
 		[],
 		splitLines(`added\n${numbered(12)}`),
