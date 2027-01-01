@@ -278,3 +278,20 @@ test("two names of one link have to be accounted for each", { timeout: buildTime
 		"a.ts > two/b.ts -/resolved new",
 	]);
 });
+
+test(
+	"mixed: an unchanged importer of a changed module isn't counted as changed",
+	{ timeout: buildTime },
+	async () => {
+		const files = {
+			"web/a.ts": 'import "./b";\n',
+			"web/b.ts": empty,
+			"handler.py": "import jobs\n",
+			"jobs.py": "limit = 1\n",
+		};
+		const found = await snapshotOf(files, { ...files, "jobs.py": "limit = 2\n" });
+		expect(found.manifest.files.map(({ newPath }) => newPath)).toEqual(["jobs.py"]);
+		expect(found.manifest.unchangedFiles.map(({ path }) => path)).toEqual(["handler.py"]);
+		expect(asRead(found)).toEqual(["handler.py > jobs.py -/resolved old,new"]);
+	},
+);
