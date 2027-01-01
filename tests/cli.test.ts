@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "../packages/api/src";
 import { validate } from "../packages/contracts/src";
+import type { ReviewAction } from "../packages/contracts/src";
 import {
 	clone,
 	createRepository,
@@ -436,6 +437,62 @@ test("C6: a full run runs nothing of the repository's", { timeout: TIME_LIMIT },
 	await command.ended("SIGINT");
 	expect(ran()).toEqual([]);
 });
+
+test(
+	"a repeated edit is a group, which is marked and undone across runs, on an earlier review too",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const names = ["a", "b", "c", "d"];
+		const repository = createRepository();
+		for (const name of names) {
+			write(repository.folder, `src/${name}.ts`, `use(oldClock);\nend("${name}");\n`);
+		}
+		const base = commitAll(repository);
+		for (const name of names) {
+			const more = name === "d" ? "more();\n" : "";
+			write(repository.folder, `src/${name}.ts`, `use(newClock);\n${more}end("${name}");\n`);
+		}
+		commitAll(repository);
+		const args = ["--target", base];
+		const first = start(repository, args);
+		const session = await enter(await first.link());
+		const { patterns, manifest } = await reviewOf(session);
+		expect(patterns).toMatchObject([
+			{
+				ruleId: "replace-text",
+				transformation: { kind: "replace-text", from: "use(oldClock);", to: "use(newClock);" },
+				matches: [{}, {}, {}],
+				exceptions: [{}],
+			},
+		]);
+		const act = async (
+			{ call, reviewId }: typeof session,
+			operationId: string,
+			action: ReviewAction,
+		) => {
+			const body = { operationId, snapshotId: manifest.snapshotId, action };
+			const { status, text } = await call(`/api/v1/reviews/${reviewId}/events`, "POST", body);
+			return { status, marked: JSON.parse(text).marks?.length };
+		};
+		const [{ id: patternId, manifestDigest } = { id: "", manifestDigest: "" }] = patterns;
+		const mark: ReviewAction = { kind: "mark-group", patternId, manifestDigest };
+		expect(await act(session, "op_1", mark)).toEqual({ status: 201, marked: 3 });
+		await first.ended("SIGINT");
+
+		// The analysis of the next commit fails, so the earlier review opens with its group.
+		write(repository.folder, "src/a.ts", "another();\n");
+		commitAll(repository);
+		const later = start(repository, args, { folder: withEngine(stopsHalfway).folder });
+		const again = await enter(await later.link());
+		const reopened = await reviewOf(again);
+		expect(reopened.patterns).toEqual(patterns);
+		expect(reopened.marks).toHaveLength(3);
+		const undo: ReviewAction = { kind: "undo-group", batchId: "op_1" };
+		expect(await act(again, "op_2", undo)).toEqual({ status: 201, marked: 3 });
+		const { marks } = await reviewOf(again);
+		expect(marks.map(({ history }) => history.at(-1)?.kind)).toEqual(Array(3).fill("unmarked"));
+	},
+);
 
 test.each([
 	["killed", hangs, /The engine ended on SIGKILL\./],

@@ -617,6 +617,24 @@ test("a mark that is outdated here, and one that isn't, are the same on the serv
 	});
 });
 
+test("the marks of a group aren't sent, since the snapshot has no groups", async () => {
+	const manifest = await exampleManifest();
+	const actions: Array<ReviewAction> = [
+		{
+			kind: "mark-group",
+			patternId: `${manifest.comparison.id}/replace-text/0123456789ab`,
+			manifestDigest: `sha256:${"6".repeat(64)}`,
+		},
+		{ kind: "undo-group", batchId: "op_1" },
+	];
+	expect(
+		await sentEvents(
+			manifest,
+			actions.map((action) => eventOf(manifest, action)),
+		),
+	).toEqual([{ failed: "group-not-sendable" }, { failed: "group-not-sendable" }]);
+});
+
 test("a stand-in is never an ID that is really there", async () => {
 	const local = await exampleManifest({
 		systemId: "withheld-system-2",

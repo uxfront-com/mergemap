@@ -18,6 +18,7 @@ import { findKeychain } from "./keychain";
 import { localHost } from "./local-host";
 import { readCommand } from "./options";
 import type { Options } from "./options";
+import { patternsIn } from "./patterns";
 import { chooseComparison, describeReview, shortCommit } from "./revisions";
 import type { ChosenComparison } from "./revisions";
 import { serve } from "./server";
@@ -178,18 +179,22 @@ async function serveUntilEnded(
 					report: complain,
 				})
 			: undefined;
+	const { patterns, notice } = await patternsIn(repository, manifest, complain);
+	if (notice !== undefined) {
+		say(notice);
+	}
 	const server = await serve({
 		host: localHost(
 			store,
 			repository,
-			{ reviewId, title, manifest, behaviorChanges, evidence },
+			{ reviewId, title, manifest, behaviorChanges, evidence, patterns },
 			complain,
 			loop?.changed,
 		),
 		run: {
 			reviewId,
 			manifest,
-			notices,
+			notices: notice === undefined ? notices : [...notices, notice],
 			citationProblems,
 			drafts: store.drafts,
 			reached: times.reached,

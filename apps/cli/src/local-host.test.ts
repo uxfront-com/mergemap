@@ -4,10 +4,10 @@ import { join } from "node:path";
 
 import { reviewRoutes } from "@mergemap/api";
 import type { ReviewHost } from "@mergemap/api";
-import { hostCases } from "@mergemap/api/host-cases";
+import { groupHostCases, hostCases } from "@mergemap/api/host-cases";
 import { blobs, files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
 import type { MadeUpReview } from "@mergemap/api/made-up-review";
-import type { BehaviorChange, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, Pattern, SnapshotManifest } from "@mergemap/contracts";
 import { openStore } from "@mergemap/sqlite";
 import type { LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
@@ -48,15 +48,15 @@ async function save(
 	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
 }
 
-async function setup(review: MadeUpReview) {
+async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 	const store = await temporaryStore();
 	const sources = { text: async (blob: string) => review.texts[blob] };
-	const { reviewId, title, evidence } = review;
+	const { reviewId, title, evidence, patterns = [] } = review;
 	const openAt = (manifest: SnapshotManifest) =>
 		localHost(
 			store,
 			sources,
-			{ reviewId, title, manifest, behaviorChanges: [], evidence },
+			{ reviewId, title, manifest, behaviorChanges: [], evidence, patterns },
 			() => {},
 		);
 	await save(store, review, review.manifest);
@@ -85,6 +85,7 @@ async function setup(review: MadeUpReview) {
 }
 
 hostCases(setup);
+groupHostCases(setup);
 
 test("C12: a page of an older run gets a conflict, whichever snapshot it names", async () => {
 	const review = await madeUpReview();
@@ -151,7 +152,7 @@ test("the review has the behavior changes and the findings of the snapshot the r
 	const host = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest, behaviorChanges: [change], evidence },
+		{ reviewId, title, manifest, behaviorChanges: [change], evidence, patterns: [] },
 		() => {},
 	);
 	const held = await host.review({ id: LOCAL }, reviewId);
@@ -170,7 +171,7 @@ test("C13: a saved patch that the contract refuses is answered like one that was
 	const opened = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest: later, behaviorChanges: [], evidence: [] },
+		{ reviewId, title, manifest: later, behaviorChanges: [], evidence: [], patterns: [] },
 		(error) => reports.push(error),
 	);
 	// The control: a good patch of the same file is given.
@@ -202,7 +203,7 @@ test("tells of each saved event once it's in the log, and of nothing else", asyn
 	const host = localHost(
 		store,
 		{ text: async () => undefined },
-		{ reviewId, title, manifest, behaviorChanges: [], evidence: [] },
+		{ reviewId, title, manifest, behaviorChanges: [], evidence: [], patterns: [] },
 		() => {},
 		() => void counts.push(count()),
 	);
