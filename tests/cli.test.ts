@@ -20,6 +20,7 @@ import {
 	writeProgram,
 } from "../packages/git/src/test-support";
 import type { TestRepository } from "../packages/git/src/test-support";
+import { behaviorDigest, isActive } from "../packages/review/src";
 import { ask, commandFolder, enter, follow, startCommand } from "./command";
 import type { RunningCommand } from "./command";
 
@@ -510,10 +511,9 @@ function neverEndSearch(folder: string): string {
 	return begun;
 }
 
-/** Four files with one edit, on a branch. */
-function repeatedEdit() {
+/** Files with one edit, four of them unless they're named, on a branch. */
+function repeatedEdit(names = ["a", "b", "c", "d"]) {
 	const repository = createRepository();
-	const names = ["a", "b", "c", "d"];
 	const saveAll = (clock: string) => {
 		for (const name of names) {
 			write(repository.folder, `src/${name}.ts`, `use(${clock});\n`);
@@ -605,6 +605,13 @@ test(
 	},
 );
 
+/** Does one thing on the comparison a run has as the latest. */
+async function act(session: Awaited<ReturnType<typeof enter>>, action: ReviewAction) {
+	const { manifest } = await reviewOf(session);
+	const body = { operationId: `op_${Math.random()}`, snapshotId: manifest.snapshotId, action };
+	return session.call(`/api/v1/reviews/${session.reviewId}/events`, "POST", body);
+}
+
 const fileIn = ({ manifest }: ReviewAnswer, path: string) => {
 	const file = manifest.files.find(({ newPath }) => newPath === path);
 	return { fileId: file?.fileId ?? "", contextDigest: file?.patchDigest ?? "" };
@@ -620,11 +627,6 @@ test(
 	{ timeout: TIME_LIMIT },
 	async () => {
 		const { repository, args } = repeatedEdit();
-		const markIn = async (session: Awaited<ReturnType<typeof enter>>, action: ReviewAction) => {
-			const { manifest } = await reviewOf(session);
-			const body = { operationId: `op_${Math.random()}`, snapshotId: manifest.snapshotId, action };
-			return session.call(`/api/v1/reviews/${session.reviewId}/events`, "POST", body);
-		};
 		const first = start(repository, args);
 		const before = await enter(await first.link());
 		const shown = await reviewOf(before);
@@ -632,7 +634,7 @@ test(
 		expect(shown.patterns).toMatchObject([
 			{ matches: [1, 1, 1, 1].map((occurrences) => ({ occurrences })) },
 		]);
-		await markIn(before, { kind: "mark-file", ...fileIn(shown, "src/a.ts") });
+		await act(before, { kind: "mark-file", ...fileIn(shown, "src/a.ts") });
 		await first.ended("SIGINT");
 
 		write(repository.folder, "src/b.ts", "use(newClock);\nmore();\n");
@@ -645,21 +647,93 @@ test(
 		expect(now.patterns[0]?.exceptions).toMatchObject([{ fileId: changed }]);
 		expect(now.patterns[0]?.matches.map(({ fileId }) => fileId)).not.toContain(changed);
 
-		await markIn(later, { kind: "mark-file", ...fileIn(now, "src/c.ts") });
+		await act(later, { kind: "mark-file", ...fileIn(now, "src/c.ts") });
 		const { marks } = await reviewOf(later);
 		expect(marks).toHaveLength(1);
-		const { status, text } = await markIn(later, groupOf(shown));
+		const { status, text } = await act(later, groupOf(shown));
 		expect([status, JSON.parse(text).code]).toEqual([400, "invalid_request"]);
 		const stale = { ...groupOf(now), manifestDigest: groupOf(shown).manifestDigest };
-		expect((await markIn(later, stale)).status).toBe(409);
+		expect((await act(later, stale)).status).toBe(409);
 		expect((await reviewOf(later)).marks).toEqual(marks);
 		const earlier = await later.call(
 			`/api/v1/reviews/${later.reviewId}?comparison=${shown.manifest.comparison.id}`,
 		);
 		expect(JSON.parse(earlier.text).marks).toHaveLength(1);
 
-		expect((await markIn(later, groupOf(now))).status).toBe(201);
+		expect((await act(later, groupOf(now))).status).toBe(201);
 		expect((await reviewOf(later)).marks).toHaveLength(3);
+	},
+);
+
+/** The paths of the files that are marked on the comparison a run opened. */
+async function markedIn(session: Awaited<ReturnType<typeof enter>>): Promise<Array<string>> {
+	const { marks, manifest } = await reviewOf(session);
+	const marked = new Set(marks.filter(isActive).map(({ fileId }) => fileId));
+	return manifest.files.flatMap(({ fileId, newPath }) =>
+		marked.has(fileId) ? [newPath ?? ""] : [],
+	);
+}
+
+test(
+	"carry: C1 a push that changes one marked file leaves the others marked, and that one open",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const repository = createRepository();
+		const names = ["a", "b", "c"];
+		for (const name of names) {
+			write(repository.folder, `src/${name}.ts`, `export const ${name} = 1;\n`);
+		}
+		const args = ["--target", commitAll(repository)];
+		for (const name of names) {
+			write(repository.folder, `src/${name}.ts`, `export const ${name}${name} = "${name}";\n`);
+		}
+		commitAll(repository);
+		const first = start(repository, args);
+		const before = await enter(await first.link());
+		const shown = await reviewOf(before);
+		const contextDigest = await behaviorDigest([]);
+		for (const { fileId } of shown.manifest.files) {
+			expect((await act(before, { kind: "mark-file", fileId, contextDigest })).status).toBe(201);
+		}
+		await first.ended("SIGINT");
+
+		write(repository.folder, "src/b.ts", "export const b = 2;\n");
+		commitAll(repository);
+		const later = await enter(await start(repository, args).link());
+
+		expect(await markedIn(later)).toEqual(["src/a.ts", "src/c.ts"]);
+		const earlier = await later.call(
+			`/api/v1/reviews/${later.reviewId}?comparison=${shown.manifest.comparison.id}`,
+		);
+		expect(JSON.parse(earlier.text).marks).toHaveLength(3);
+	},
+);
+
+test.each([4, 3])(
+	"carry: C3 a file that leaves a marked group of %i is open, and the others stay marked",
+	{ timeout: TIME_LIMIT },
+	async (size) => {
+		const { repository, args } = repeatedEdit(["a", "b", "c", "d"].slice(0, size));
+		const first = start(repository, args);
+		const before = await enter(await first.link());
+		expect((await act(before, groupOf(await reviewOf(before)))).status).toBe(201);
+		expect(await markedIn(before)).toHaveLength(size);
+		await first.ended("SIGINT");
+
+		// The second push is to a file in no group, so what was carried carries again.
+		const rest = ["src/a.ts", "src/c.ts", "src/d.ts"].slice(0, size - 1);
+		for (const [path, text] of [
+			["src/b.ts", "use(newClock);\nmore();\n"],
+			["other.ts", "other();\n"],
+		] as const) {
+			write(repository.folder, path, text);
+			commitAll(repository);
+			const command = start(repository, args);
+			const session = await enter(await command.link());
+			expect((await reviewOf(session)).patterns).toHaveLength(size === 4 ? 1 : 0);
+			expect(await markedIn(session)).toEqual(rest);
+			await command.ended("SIGINT");
+		}
 	},
 );
 

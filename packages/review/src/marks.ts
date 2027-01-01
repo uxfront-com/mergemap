@@ -46,7 +46,7 @@ const wasUnmarkedBy = (mark: ReviewMark, operationId: string): boolean =>
 	mark.history.some((event) => event.kind === "unmarked" && event.operationId === operationId);
 
 /** The mark with one more event at the end of its history. */
-const withEvent = (mark: ReviewMark, event: ReviewMarkEvent): ReviewMark => ({
+export const withEvent = (mark: ReviewMark, event: ReviewMarkEvent): ReviewMark => ({
 	...mark,
 	history: [...mark.history, event],
 });
@@ -65,7 +65,7 @@ function eventOf(
 }
 
 /** The one place a mark record is built: the mark a file has once `event` marks it. */
-function markOf(
+export function markOf(
 	about: Omit<ReviewMark, "operationId" | "batchId" | "history">,
 	earlier: Array<ReviewMarkEvent>,
 	event: ReviewMarkEvent,

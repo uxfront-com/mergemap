@@ -104,6 +104,13 @@ export function manifestDigest(
 }
 
 /**
+ * The digest of a rule at one version. It is the `contextDigest` of a mark that was made with a group
+ * and carried to a later comparison, where the group is another one or gone.
+ */
+export const ruleDigest = (ruleId: string, ruleVersion: string): Promise<string> =>
+	sha256(JSON.stringify([ruleId, ruleVersion]));
+
+/**
  * The digest of one file's change: its paths, modes and blob IDs. The IDs fix the exact content,
  * so no diff algorithm or Git setting plays a part, and a binary or a missing blob has one too.
  * It says which change this is, and not whether its text can be read.

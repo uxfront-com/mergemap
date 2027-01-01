@@ -51,6 +51,10 @@ function readMarks(name: string, text: unknown): Array<ReviewMark> {
 export const readEvent = (name: string, text: unknown): ReviewEvent =>
 	readRecord(name, () => readDocument("review-event", JSON.parse(String(text))));
 
+/** A mark as it was saved, checked. */
+export const readMark = (name: string, text: unknown): ReviewMark =>
+	readRecord(name, () => readDocument("review-mark", JSON.parse(String(text))));
+
 /** A mark, and the operation that wrote it. */
 interface WrittenMark extends Operation {
 	mark: ReviewMark;
@@ -167,11 +171,7 @@ export const marksWithin = (database: Database, path: string): MarkStore => ({
 						WHERE review_id = ? AND reviewer_id = ? AND comparison_id = ? ORDER BY position`,
 					)
 					.all(reviewId, reviewerId, comparisonId)
-					.map((row) =>
-						readRecord(`The mark on ${row.file_id} in ${path}`, () =>
-							readDocument("review-mark", JSON.parse(String(row.record))),
-						),
-					);
+					.map((row) => readMark(`The mark on ${row.file_id} in ${path}`, row.record));
 			},
 			async put(given) {
 				guard.check();

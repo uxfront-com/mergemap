@@ -3,9 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 
 import type { Anchor, ReviewAction, ReviewEvent } from "@mergemap/contracts";
 import { isActive } from "@mergemap/review";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
-import type { ReadEvents } from "./reviews";
+import type { MarkCarrier, ReadEvents } from "./reviews";
 import { openStore } from "./store";
 import type { LocalStore } from "./store";
 import {
@@ -561,4 +561,96 @@ test("back: C22 a log of the version before keeps its events, none with a place"
 	expect(await store.reviews.cursor(scope, SERVICE)).toBe(0);
 	await takeIn([at(1, unmarkOf("op_1")), at(2, markOf("op_here"))]);
 	expect(await idsOf()).toEqual(["op_1", "op_here"]);
+});
+
+/** Marks a file on the comparison of `scope`, with its event, and gives the same mark on another. */
+async function markedOn(latestId: string) {
+	const mark = await store.reviews.transaction(reviewId, async (held) => {
+		const made = await addMark(held.marks, "op_1");
+		await held.append(markIt("op_1"));
+		return made;
+	});
+	return { mark, carried: { ...mark, comparisonId: latestId } };
+}
+const marksAt = (id: string) =>
+	store.marks.transaction({ ...scope, comparisonId: id }, (marks) => marks.list());
+
+test("carry: the marks land with the move, and nothing of them waits to be sent", async () => {
+	const [one, two] = [{ ...comparisonOf("1"), id: comparisonId }, comparisonOf("2")];
+	const carry = vi.fn<MarkCarrier["carry"]>(async () => []);
+	const carrier = { reviewerId: actorId, carry };
+	await store.reviews.setSnapshotId(reviewId, "snap_1", one, carrier);
+	expect(carry).not.toHaveBeenCalled();
+	const { mark, carried } = await markedOn(two.id);
+	await addMark(store.marks, "op_old");
+	const other = { ...scope, reviewerId: "user_2" };
+	const history = mark.history.map((entry) => ({ ...entry, actorId: "user_2" }));
+	const theirs = { ...mark, reviewerId: "user_2", history };
+	await store.marks.transaction(other, (marks) => marks.put([theirs]));
+	const elsewhere = { ...scope, reviewId: "rev_2" };
+	const ofAnother = mark.history.map((entry) => ({ ...entry, operationId: "op_elsewhere" }));
+	await store.marks.transaction(elsewhere, (marks) =>
+		marks.put([{ ...mark, reviewId: "rev_2", history: ofAnother }]),
+	);
+	const pending = await store.pending.list();
+
+	carry.mockResolvedValue([carried]);
+	await store.reviews.setSnapshotId(reviewId, "snap_2", two, carrier);
+
+	expect(carry).toHaveBeenCalledExactlyOnceWith({
+		snapshotId: "snap_1",
+		comparisonId,
+		marks: await marksAt(comparisonId),
+		events: await eventsOf(),
+	});
+	expect(carry.mock.calls[0]?.[0].marks).toHaveLength(2);
+	expect(await marksAt(two.id)).toEqual([carried]);
+	expect(await store.pending.list()).toEqual(pending);
+});
+
+test("carry: a move whose marks fail doesn't happen", async () => {
+	const [one, two] = [{ ...comparisonOf("1"), id: comparisonId }, comparisonOf("2")];
+	await store.reviews.setSnapshotId(reviewId, "snap_1", one);
+	const { mark, carried } = await markedOn(two.id);
+	const failure = new Error("It can't be read.");
+	const moveWith = (carry: MarkCarrier["carry"]) =>
+		store.reviews.setSnapshotId(reviewId, "snap_2", two, { reviewerId: actorId, carry });
+
+	const fail = async () => {
+		throw failure;
+	};
+	await expect(moveWith(fail)).rejects.toBe(failure);
+	// The second one is on another comparison than the one the review moves to.
+	await expect(moveWith(async () => [carried, mark])).rejects.toMatchObject({
+		code: "invalid-record",
+	});
+
+	expect(await store.reviews.snapshotId(reviewId)).toBe("snap_1");
+	expect(await store.reviews.comparisons(reviewId)).toHaveLength(1);
+	expect(await marksAt(two.id)).toEqual([]);
+});
+
+test("carry: a log that doesn't say the comparison of the snapshot leaves it out", async () => {
+	await store.reviews.setSnapshotId(reviewId, "snap_1", comparisonOf("1"));
+	const database = new DatabaseSync(pathOf("log.sqlite"));
+	database.exec("UPDATE comparisons SET comparison_id = NULL, base = NULL, head = NULL");
+	database.close();
+	const carry = vi.fn<MarkCarrier["carry"]>(async () => []);
+	const carrier = { reviewerId: actorId, carry };
+	await store.reviews.setSnapshotId(reviewId, "snap_2", comparisonOf("2"), carrier);
+	expect(carry).toHaveBeenCalledExactlyOnceWith({ snapshotId: "snap_1", marks: [], events: [] });
+});
+
+test("carry: the events come in the service's order, and not in the order they got here", async () => {
+	const carry = vi.fn<MarkCarrier["carry"]>(async () => []);
+	const carrier = { reviewerId: actorId, carry };
+	await store.reviews.setSnapshotId(reviewId, "snap_1", { ...comparisonOf("1"), id: comparisonId });
+	await markHere("op_here");
+	await takeIn([at(1, unmarkOf("op_1"))]);
+	await store.pending.acknowledge({ actorId, operationId: "op_here" });
+	await takeIn([at(2, markOf("op_here"))], { after: 1 });
+
+	await store.reviews.setSnapshotId(reviewId, "snap_2", comparisonOf("2"), carrier);
+	const given = carry.mock.calls[0]?.[0].events.map(({ operationId }) => operationId);
+	expect(given).toEqual(["op_1", "op_here"]);
 });

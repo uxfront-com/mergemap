@@ -12,6 +12,7 @@ import type { LocalStore, SavedGroups } from "@mergemap/sqlite";
 import { analyzeDraft } from "./analysis";
 import { readAppFiles } from "./app-files";
 import { openBrowser } from "./browser";
+import { moveReview } from "./carry";
 import { dataFolder } from "./data-folder";
 import { aborted, INTERRUPTED, takeSignals } from "./ending";
 import { messageOf } from "./error";
@@ -117,7 +118,8 @@ function withGroups(
 
 /**
  * Analyzes the draft, saves it with its groups, and makes it the review's current snapshot. That
- * comes last, since the page of another run on the review goes on to it at once.
+ * comes last, since the page of another run on the review goes on to it at once. The reviewer's marks
+ * go with it.
  */
 async function makeSnapshot(
 	repository: GitRepository,
@@ -146,7 +148,8 @@ async function makeSnapshot(
 		},
 	});
 	const { manifest, behaviorChanges, evidence, citationProblems } = found;
-	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId, manifest.comparison);
+	const patterns = groups?.patterns ?? [];
+	await moveReview(store, reviewId, { manifest, behaviorChanges, patterns }, say);
 	for (const problem of citationProblems) {
 		say(problem);
 	}
@@ -241,6 +244,7 @@ async function serveUntilEnded(
 			latest: host.latest,
 			notices,
 			citationProblems,
+			reviews: store.reviews,
 			drafts: store.drafts,
 			reached: times.reached,
 			sync: async () =>

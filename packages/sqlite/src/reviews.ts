@@ -1,12 +1,12 @@
 import { isDeepStrictEqual } from "node:util";
 
-import type { Anchor, Comparison, ReviewEvent } from "@mergemap/contracts";
+import type { Anchor, Comparison, ReviewEvent, ReviewMark } from "@mergemap/contracts";
 import { inServiceOrder, replayMarks } from "@mergemap/review";
 import type { KnownEvent, MarkedContent, MarkScope, MarkStore } from "@mergemap/review";
 
 import type { Database, DatabaseFile } from "./database";
 import { StoreError } from "./error";
-import { marksWithin, readEvent, transactionGuard, writeMarks } from "./log";
+import { marksWithin, readEvent, readMark, transactionGuard, writeMarks } from "./log";
 import type { Operation } from "./log";
 import { readDocument, readRecord } from "./record";
 
@@ -43,15 +43,42 @@ export interface ReadEvents {
 	cursor: number;
 }
 
+/** What a review leaves as it moves on to another snapshot. */
+export interface LeftReview {
+	/** The snapshot it was at, which the cache may no longer hold. */
+	snapshotId: string;
+	/** The comparison of that snapshot. Unset for one from an old log that didn't say it. */
+	comparisonId?: string;
+	/** The reviewer's marks on every comparison of the review. */
+	marks: Array<ReviewMark>;
+	/** Every reviewer's events on the review, in the order that counts. */
+	events: Array<ReviewEvent>;
+}
+
+/** What carries a reviewer's marks along as a review moves on. */
+export interface MarkCarrier {
+	reviewerId: string;
+	/**
+	 * Gives the marks to write on the latest comparison. It's called inside the transaction, so of the
+	 * store it may call `snapshots` and nothing else, or it waits for itself.
+	 */
+	carry(left: LeftReview): Promise<Array<ReviewMark>>;
+}
+
 /** What was done on each review, and which snapshot it is at. */
 export interface ReviewStore {
 	/** The ID of a review's current snapshot, which the cache may no longer hold. */
 	snapshotId(reviewId: string): Promise<string | undefined>;
-	/** Makes a snapshot the review's current one, and its comparison the review's latest. */
+	/**
+	 * Makes a snapshot the review's current one, and its comparison the review's latest. The marks that
+	 * `carrier` gives land together with the move, and none of them is added to `pending`. A review's
+	 * first snapshot has nothing to carry.
+	 */
 	setSnapshotId(
 		reviewId: string,
 		snapshotId: string,
 		comparison: Pick<Comparison, "id" | "base" | "head">,
+		carrier?: MarkCarrier,
 	): Promise<void>;
 	/** Each comparison a review had, once, from the oldest to the latest. */
 	comparisons(reviewId: string): Promise<Array<SavedComparison>>;
@@ -212,13 +239,49 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 				...(serviceSequence !== null && { serviceSequence: Number(serviceSequence) }),
 			}));
 	const snapshotQuery = "SELECT snapshot_id FROM reviews WHERE review_id = ?";
+	/** What a review is at, before it moves on, or nothing when it has no snapshot yet. */
+	const leftBy = (
+		database: Database,
+		reviewId: string,
+		reviewerId: string,
+	): LeftReview | undefined => {
+		const row = database
+			.prepare(
+				`SELECT snapshot_id, comparison_id FROM reviews
+				JOIN comparisons USING (review_id, snapshot_id) WHERE review_id = ?`,
+			)
+			.get(reviewId);
+		if (row === undefined) {
+			return undefined;
+		}
+		const marks = database
+			.prepare(
+				"SELECT file_id, record FROM marks WHERE review_id = ? AND reviewer_id = ? ORDER BY position",
+			)
+			.all(reviewId, reviewerId)
+			.map(({ file_id: fileId, record }) =>
+				readMark(`The mark on ${fileId} in ${file.path}`, record),
+			);
+		return {
+			snapshotId: String(row.snapshot_id),
+			...(row.comparison_id !== null && { comparisonId: String(row.comparison_id) }),
+			marks,
+			events: inServiceOrder(eventsIn(database, reviewId)),
+		};
+	};
 	return {
 		async snapshotId(reviewId) {
 			const row = await file.run((database) => database.prepare(snapshotQuery).get(reviewId));
 			return row && String(row.snapshot_id);
 		},
-		async setSnapshotId(reviewId, snapshotId, { id, base, head }) {
+		async setSnapshotId(reviewId, snapshotId, { id, base, head }, carrier) {
 			await file.transaction(async (database) => {
+				const left = carrier && leftBy(database, reviewId, carrier.reviewerId);
+				if (carrier !== undefined && left !== undefined) {
+					const { reviewerId } = carrier;
+					const marks = await carrier.carry(left);
+					writeMarks(database, { reviewId, reviewerId, comparisonId: id }, marks);
+				}
 				database
 					.prepare(
 						`INSERT INTO reviews (review_id, snapshot_id) VALUES (?, ?)

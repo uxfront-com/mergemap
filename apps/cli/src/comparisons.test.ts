@@ -475,3 +475,26 @@ test("the changes since a comparison claim no finding, and no description that c
 	expect(shown?.manifest.evidenceIds).toEqual([]);
 	expect(shown).toMatchObject({ evidence: [], behaviorChanges: [], patterns: [] });
 });
+
+test("carry: C13 a run's own comparison is readable among the earlier ones, with its snapshot gone", async () => {
+	const { base, first, second, store, reported, run } = await pushedTwice();
+	const gone = new Set<string>();
+	const snapshots = {
+		...store.snapshots,
+		manifest: async (snapshotId: string) =>
+			gone.has(snapshotId) ? undefined : store.snapshots.manifest(snapshotId),
+	};
+	const own = await run(base, first, {}, { snapshots });
+	gone.add(own.manifest.snapshotId);
+	const next = await run(base, second);
+
+	const shown = await own.open();
+
+	expect(shown?.manifest).toEqual(next.manifest);
+	expect(shown?.history([], "local").comparisons).toEqual([
+		{ kind: "readable", comparisonId: own.id, base, head: first },
+		{ kind: "readable", comparisonId: next.id, base, head: second },
+	]);
+	expect((await own.open({ comparisonId: own.id }))?.manifest).toBe(own.manifest);
+	expect(reported).toEqual([]);
+});

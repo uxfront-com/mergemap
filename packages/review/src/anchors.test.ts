@@ -1,8 +1,8 @@
 import { InvalidDocumentError, validate } from "@mergemap/contracts";
 import type { Anchor, SnapshotManifest } from "@mergemap/contracts";
-import { expect, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 
-import { anchorAt, checkAnchor, resolveAnchor } from "./anchors";
+import { anchorAt, checkAnchor, resolveAnchor, resolveAnchors } from "./anchors";
 import { contextDigest, splitLines } from "./digest";
 import { comparison, digestOf, fileChange, objectId, sourceProvider } from "./test-support";
 
@@ -260,4 +260,64 @@ test("C11: anchorAt says which part is missing: the file, the side or the line",
 	}
 	// A binary blob has no text, so it has no line either.
 	expect(await at("file_a", "new", 1, sourceProvider({}))).toEqual({ ok: false, missing: "line" });
+});
+
+test("carry: C10 an anchor on a deleted line doesn't move to a copy that stood elsewhere", async () => {
+	const block = numbered(7);
+	const was = splitLines(`${block}between\n${block}`);
+	const anchors = [
+		await anchorOn(was, 4, 4),
+		await anchorOn(was, 8, 8),
+		await anchorOn(was, 12, 12),
+	];
+	// The first block's line 4 is gone, so the digest stands in one place, the copy's.
+	const now = { id: newBlob, lines: was.filter((_, index) => index !== 3) };
+	const states = (await resolveAnchors(anchors, was, now)).map(({ state, blob }) => [state, blob]);
+	expect(states).toEqual([
+		["outdated", oldBlob],
+		["current", newBlob],
+		// Nor can anyone tell for the copy itself.
+		["outdated", oldBlob],
+	]);
+
+	// With both blocks gone, nothing is left to take for the line.
+	const gone = { id: newBlob, lines: splitLines("between\n") };
+	expect((await resolveAnchors(anchors.slice(0, 1), was, gone))[0]?.state).toBe("obsolete");
+
+	// On the blob they're on, each keeps its own lines.
+	expect(await resolveAnchors(anchors, was, { id: oldBlob, lines: was })).toEqual(anchors);
+});
+
+test("carry: C10 each place is hashed once for all of a file's anchors", async () => {
+	const was = splitLines(numbered(200));
+	const now = { id: newBlob, lines: ["added\n", ...was] };
+	const anchors = await Promise.all(
+		Array.from({ length: 100 }, (_, index) => anchorOn(was, index + 5, index + 5)),
+	);
+	const hash = vi.spyOn(crypto.subtle, "digest");
+	onTestFinished(() => hash.mockRestore());
+
+	const resolved = await resolveAnchors(anchors, was, now);
+
+	expect(hash).toHaveBeenCalledTimes(was.length + now.lines.length);
+	expect(resolved.map(({ target }) => target.kind === "lines" && target.startLine)).toEqual(
+		anchors.map((_, index) => index + 6),
+	);
+});
+
+test("resolveAnchors gives a whole file's anchor, and one that fits nowhere, as resolveAnchor does", async () => {
+	const file: Anchor = { ...(await anchorOn(before, 1, 1)), target: { kind: "file" } };
+	const anchors = [file, await anchorOn(before, 7, 8), await anchorOn(before, 5, 5)];
+	for (const lines of [
+		[],
+		splitLines(`added\n${numbered(12)}`),
+		splitLines(numbered(12, "other")),
+	]) {
+		const now = { id: newBlob, lines };
+		const alone = await Promise.all(anchors.map((anchor) => resolveAnchor(anchor, now)));
+		expect(await resolveAnchors(anchors, before, now)).toEqual(alone);
+	}
+	await expect(
+		resolveAnchors([{ ...file, blob: "" }], before, { id: newBlob, lines: [] }),
+	).rejects.toThrow(InvalidDocumentError);
 });

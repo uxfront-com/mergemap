@@ -4,7 +4,7 @@ import { pathOf } from "./comparison";
 import { readStandIn } from "./stand-ins";
 
 /** The path a file is listed under, unless its name was withheld. */
-function knownPathOf(file: FileChange): string | undefined {
+export function knownPathOf(file: FileChange): string | undefined {
 	const path = pathOf(file);
 	return readStandIn(path) === undefined ? path : undefined;
 }

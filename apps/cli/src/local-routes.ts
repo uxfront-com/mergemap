@@ -21,6 +21,7 @@ export interface LocalRun {
 	snapshotId: string;
 	/** What the review is at now, which another run can have moved on. */
 	latest: LocalHost["latest"];
+	reviews: Pick<LocalStore["reviews"], "comparisons">;
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
 	/** Why a citation of a description gives no link, a sentence for each. */
@@ -73,6 +74,7 @@ export function localRoutes({
 	reviewId,
 	snapshotId,
 	latest,
+	reviews,
 	notices,
 	citationProblems,
 	drafts,
@@ -120,8 +122,10 @@ export function localRoutes({
 			return invalid(c, "The body has to be a draft, as application/json.");
 		}
 		const { manifest } = (await latest()).comparison;
-		const hasMovedOn = manifest.snapshotId !== snapshotId;
-		if (hasMovedOn && draft.anchor.comparisonId !== manifest.comparison.id) {
+		const { comparisonId } = draft.anchor;
+		const had = await reviews.comparisons(reviewId);
+		const isHad = had.some(({ comparison }) => comparison?.id === comparisonId);
+		if (isHad && comparisonId !== manifest.comparison.id) {
 			return refuse(c, 409, {
 				code: "conflict",
 				message: "The review has moved on from that comparison.",
