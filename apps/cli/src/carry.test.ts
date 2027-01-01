@@ -240,3 +240,30 @@ test("late: C8 an unmark from there takes off its own file, and not a newer mark
 
 	expect(off.map((mark) => [mark.fileId, isActive(mark)])).toEqual([[files.lost, false]]);
 });
+
+test("late: C8 a mark that arrives after its unmark comes off", async () => {
+	const { manifest } = await madeUpReview();
+	const by = { actorId: LOCAL, at: "2026-01-05T10:00:00Z" };
+	const on = { ...by, reviewId, snapshotId: "snap_0" };
+	const comparisonId = manifest.comparison.id;
+	const mark: ReviewMark = {
+		reviewId,
+		reviewerId: LOCAL,
+		comparisonId,
+		fileId: files.changed,
+		patchDigest: `sha256:${"3".repeat(64)}`,
+		contextDigest,
+		operationId: "op_mark",
+		history: [{ ...by, kind: "marked", operationId: "op_mark" }],
+	};
+	const unmark: ReviewAction = { kind: "unmark-file", fileId: files.changed };
+	const events: Array<ReviewEvent> = [
+		{ ...on, sequence: 1, operationId: "op_mark", comparisonId, action: markOf(files.changed) },
+		{ ...on, sequence: 2, operationId: "op_unmark", comparisonId: "cmp_0", action: unmark },
+	];
+	const takeOff = takeOffOn(reviewId, { manifest, behaviorChanges: [], patterns: [] });
+
+	const off = await takeOff([], { marks: [mark], events });
+
+	expect(off.map(isActive)).toEqual([false]);
+});

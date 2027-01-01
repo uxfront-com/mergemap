@@ -84,7 +84,8 @@ export interface MarkCarrier {
 
 /**
  * Gives the marks, on any comparison, that unmarks from other comparisons take off, as they are then.
- * It's called inside the transaction, as `MarkCarrier.carry` is.
+ * It's called inside the transaction, as `MarkCarrier.carry` is, whenever an event is new here, since
+ * that can also be a mark that is older than an unmark the log has.
  *
  * @param added The unmarks that weren't here before, so each is newer than any mark without an event.
  */
@@ -470,8 +471,8 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 						return changed.length === 0;
 					},
 				);
-				const elsewhere = added.filter((event) => event.comparisonId !== scope.comparisonId);
-				if (takeOff !== undefined && elsewhere.length > 0) {
+				if (takeOff !== undefined && added.length > 0) {
+					const elsewhere = added.filter((event) => event.comparisonId !== scope.comparisonId);
 					const marks = marksOf(database, reviewId, scope.reviewerId);
 					for (const mark of await takeOff(elsewhere, { marks, events })) {
 						writeMarks(database, { ...scope, comparisonId: mark.comparisonId }, [mark]);

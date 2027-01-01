@@ -1106,6 +1106,39 @@ test("late: a mark made there on a return holds here after more work, over an ol
 	await expectBoth(await run(b), ["a"]);
 });
 
+test("late: a mark made there with no run here stays off once it was unmarked on the next commit", async () => {
+	const { a, run, actThere: there, markedThere, expectBoth } = await sharedReview();
+	await run(a);
+	await there("op_m1", "mark-file", "a");
+	await there("op_m2", "mark-file", "b");
+	const second = await run(await commitOf("b"));
+	await there("op_u1", "unmark-file", "a");
+	await second.sync();
+	await second.act(unmarkOf(second.file("b")));
+	await second.sync();
+	// Only now does this machine read what was marked on the first commit.
+	const back = await run(a);
+	expect([await back.marked(), await markedThere()]).toEqual([[], []]);
+	await expectBoth(back, []);
+});
+
+test("late: an undo leaves a file that was marked again after its group, on each commit", async () => {
+	const { a, hosted, run, expectBoth } = await sharedReview();
+	const c = await commitOf("c");
+	const first = await run(a);
+	const batchId = await first.act(markGroupOf(a));
+	await first.sync();
+	await run(c);
+	const again = await run(a);
+	await again.act(unmarkOf(again.file("b")));
+	await again.act(markOf(again.file("b")));
+	await again.sync();
+	await actThere(hosted, "op_undo", { kind: "undo-group", batchId });
+	await expectBoth(await run(await commitOf("b")), ["b"]);
+	await expectBoth(await run(c), ["b"]);
+	await expectBoth(await run(a), ["b"]);
+});
+
 test("late: a mark made on an earlier commit while a run is open comes back to that run", async () => {
 	const { a, run, push, markedThere, actThere: there } = await sharedReview();
 	const b = await commitOf("b");

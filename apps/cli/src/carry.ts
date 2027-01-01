@@ -98,10 +98,13 @@ export async function moveReview(
 }
 
 /**
- * Takes off what the reviewer unmarked on another comparison, as it comes back from the service. An
- * unmark of a file takes an older mark off the latest comparison, by the rules of `carryMarks`. An
- * undo takes off each mark that its group still holds, on every comparison, since no event says
- * which files those are.
+ * Takes off what the reviewer unmarked on another comparison, as it comes back from the service, also
+ * when the mark comes back after its unmark. An unmark of a file takes an older mark off the latest
+ * comparison, by the rules of `carryMarks`. An undo takes off each mark that its group still holds,
+ * on every comparison, since no event says which files those are. It leaves a file that the group no
+ * longer held where it was undone, like one that was marked again on its own.
+ *
+ * A mark with no event here has no place among the others, so only a new unmark takes it off.
  */
 export const takeOffOn =
 	(reviewId: string, latest: CarriedContent): TakeOff =>
@@ -114,12 +117,19 @@ export const takeOffOn =
 		const unmarkedIds = new Set(
 			added.flatMap(({ action }) => (action.kind === "unmark-file" ? [action.fileId] : [])),
 		);
+		const told = new Set(events.map(({ operationId }) => operationId));
 		const ofGroups = marks.flatMap((mark): Array<ReviewMark> => {
 			const undo = undone.get(mark.history.at(-1)?.operationId ?? "");
 			if (undo === undefined || !isActive(mark) || undo.action.kind !== "undo-group") {
 				return [];
 			}
 			const { operationId, actorId, at, action } = undo;
+			const markThere = marks.find(
+				({ comparisonId, fileId }) => comparisonId === undo.comparisonId && fileId === mark.fileId,
+			);
+			if (markThere !== undefined && markThere.history.at(-1)?.operationId !== action.batchId) {
+				return [];
+			}
 			const entry = {
 				kind: "unmarked",
 				operationId,
@@ -131,7 +141,7 @@ export const takeOffOn =
 		});
 		const left = marks.filter(
 			(mark) =>
-				unmarkedIds.has(mark.fileId) &&
+				(unmarkedIds.has(mark.fileId) || told.has(mark.history.at(-1)?.operationId ?? "")) &&
 				!ofGroups.some(
 					({ comparisonId, fileId }) =>
 						comparisonId === mark.comparisonId && fileId === mark.fileId,
