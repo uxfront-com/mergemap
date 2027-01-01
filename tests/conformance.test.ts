@@ -28,9 +28,9 @@ beforeEach(() => {
 
 test.each(cases)("%s", { timeout: buildTime }, async (name, engine) => {
 	const read = readCase(root, name);
-	const problems = problemsOf(read, await askAboutHead(read.head, engine));
+	const problems = problemsOf(read, await askAboutHead(read.head, engine, read.indexes));
 	if (read.base !== undefined) {
-		const { manifest } = await snapshotOf(read.base, read.head, engine);
+		const { manifest } = await snapshotOf(read.base, read.head, engine, read.indexes);
 		problems.push(...changeProblems(read, manifest));
 	}
 	expect(problems).toEqual([]);

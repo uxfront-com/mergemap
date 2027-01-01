@@ -117,9 +117,8 @@ function linksOf(old: Map<string, Sighting>, new_: Map<string, Sighting>): Array
 
 const placeOf = ({ start, end }: ByteSpan): string => `${start}:${end}`;
 const nameOf = ({ kind, name }: Reference): string => `${kind} ${name}`;
-/** What one adapter's facts of a file are found by. */
-const factsKey = (producerId: string, fileId: string): string =>
-	JSON.stringify([producerId, fileId]);
+/** What the facts of a file are found by, for one adapter or for one side. */
+const factsKey = (of: string, fileId: string): string => JSON.stringify([of, fileId]);
 
 /** Whether an adapter linked a file's references, at least in part. */
 const isLinked = (file: Capabilities | undefined): file is Capabilities =>
@@ -183,15 +182,81 @@ function headConfirms(
 }
 
 /**
+ * Whether the side without a borrowed link can say that the link isn't there, or nothing for a link
+ * that isn't borrowed.
+ *
+ * A link is borrowed when its place is a reference that only another producer reported, as an index
+ * gives a target to a call that an adapter found. The side may have the same reference and no index
+ * to link it, so a missing link there proves little.
+ */
+function borrowedConfirms(
+	facts: Array<FactsMessage>,
+	coverageOf: (side: Side, fileId: string) => Capabilities | undefined,
+	findFile: FindFile,
+	oneSided: Array<Sighting>,
+): (sighting: Sighting) => boolean | undefined {
+	const sources = new Set(oneSided.map(({ edge }) => edge.sourceFileId));
+	const factsOf = new Map<string, Array<FactsMessage>>();
+	for (const message of facts.filter(({ fileId }) => sources.has(fileId))) {
+		const key = factsKey(message.side, message.fileId);
+		const known = factsOf.get(key) ?? [];
+		factsOf.set(key, known);
+		known.push(message);
+	}
+
+	return ({ side, edge: { producer, sourceFileId }, spans }) => {
+		const places = new Set(spans.map(placeOf));
+		const here = factsOf.get(factsKey(side, sourceFileId)) ?? [];
+		const reportedBy = here.flatMap(({ producer: { id }, references }) =>
+			references.filter(({ span }) => places.has(placeOf(span))).map((it) => [id, it] as const),
+		);
+		if (reportedBy.length === 0 || reportedBy.some(([id]) => id === producer.id)) {
+			return undefined;
+		}
+
+		const otherSide = side === "old" ? "new" : "old";
+		if (findFile(otherSide, sourceFileId) === undefined) {
+			return true;
+		}
+		const coverage = coverageOf(otherSide, sourceFileId);
+		if (!isLinked(coverage) || coverage.syntax.status !== "available") {
+			return false;
+		}
+		const there = factsOf.get(factsKey(otherSide, sourceFileId)) ?? [];
+		const references = there.flatMap((message) => message.references);
+		const own = there.filter((message) => message.producer.id === producer.id);
+		if (own.length === 0) {
+			// A name proves nothing here: a renamed function keeps its link to the same file.
+			const kinds = new Set(reportedBy.map(([, { kind }]) => kind));
+			return !references.some(({ kind }) => kinds.has(kind));
+		}
+		const names = new Set(reportedBy.map(([, reference]) => nameOf(reference)));
+		const linked = new Set(
+			own.flatMap(({ edges }) => edges.flatMap((it) => it.spans.map(placeOf))),
+		);
+		return references
+			.filter((reference) => names.has(nameOf(reference)))
+			.every(({ span }) => linked.has(placeOf(span)));
+	};
+}
+
+/**
  * Both sides' edges as one list. Of an edge that only the base has, a link the head can't confirm
- * is `unresolved`, and one that never led to a file is gone unless the head can't say so.
+ * is `unresolved`, and one that never led to a file is gone unless the head can't say so. A borrowed
+ * link that the other side can't confirm is `unresolved` there, and is no known difference.
  */
 function joinSides(
 	links: Array<Link>,
 	headOf: (fileId: string) => Capabilities | undefined,
 	confirms: (sighting: Sighting) => boolean,
+	borrowed: (sighting: Sighting) => boolean | undefined,
 ): Array<Joined> {
 	return links.flatMap(({ old, new: head }): Array<Joined> => {
+		if (head !== undefined && old === undefined && borrowed(head) === false) {
+			return [
+				{ edge: { ...head.edge, oldStatus: "unresolved" }, sightings: [head], differs: false },
+			];
+		}
 		if (head !== undefined) {
 			const oldStatus = old?.edge.status ?? head.edge.status;
 			const differs = old === undefined || oldStatus !== head.edge.status;
@@ -202,8 +267,12 @@ function joinSides(
 			return [];
 		}
 		const { status } = old.edge;
-		const isConfirmed = confirms(old);
-		const only = { sightings: [old], differs: isLinked(headOf(old.edge.sourceFileId)) };
+		const isBorrowedConfirmed = borrowed(old);
+		const isConfirmed = isBorrowedConfirmed ?? confirms(old);
+		const only = {
+			sightings: [old],
+			differs: isBorrowedConfirmed !== false && isLinked(headOf(old.edge.sourceFileId)),
+		};
 		if (status === "unresolved") {
 			return isConfirmed ? [] : [{ edge: old.edge, ...only }];
 		}
@@ -277,20 +346,32 @@ export async function assembleEdges(
 	const baseOnly = links.flatMap(({ old, new: head }) =>
 		old !== undefined && head === undefined ? [old] : [],
 	);
-	const heads = new Map<string, Capabilities>();
+	const capabilities = {
+		old: new Map<string, Capabilities>(),
+		new: new Map<string, Capabilities>(),
+	};
 	for (const { side, coverage: record } of coverage) {
-		if (side === "new" && record.scope.kind === "file") {
-			heads.set(record.scope.fileId, record.capabilities);
+		if (record.scope.kind === "file") {
+			capabilities[side].set(record.scope.fileId, record.capabilities);
 		}
 	}
-	const headOf = (fileId: string) => heads.get(fileId);
+	const headOf = (fileId: string) => capabilities.new.get(fileId);
 	const confirms = headConfirms(facts, headOf, findFile, baseOnly);
+	const headOnly = links.flatMap(({ old, new: head }) =>
+		head !== undefined && old === undefined ? [head] : [],
+	);
+	const borrowed = borrowedConfirms(
+		facts,
+		(side, fileId) => capabilities[side].get(fileId),
+		findFile,
+		[...baseOnly, ...headOnly],
+	);
 
 	const isChanged = (fileId: string) =>
 		(findFile("new", fileId) ?? findFile("old", fileId))?.changed === true;
 	const touched: Array<Joined> = [];
 	const between: Array<Joined> = [];
-	for (const link of joinSides(links, headOf, confirms)) {
+	for (const link of joinSides(links, headOf, confirms, borrowed)) {
 		const { sourceFileId, target } = link.edge;
 		if (isChanged(sourceFileId) || (target.kind === "file" && isChanged(target.fileId))) {
 			touched.push(link);

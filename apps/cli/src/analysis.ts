@@ -1,5 +1,5 @@
 import { analyze } from "@mergemap/analyzer";
-import type { Analysis, FileContent } from "@mergemap/analyzer";
+import type { Analysis, FileContent, SemanticIndex } from "@mergemap/analyzer";
 import type { GitRepository, PinnedRevisions } from "@mergemap/git";
 import type { DraftFile, SnapshotDraft } from "@mergemap/snapshot";
 
@@ -46,7 +46,7 @@ export function contentReader(
 }
 
 /**
- * Runs the engine on a draft.
+ * Runs the engine on a draft, with any indexes of its code.
  *
  * @throws AnalyzerError when there is no complete answer.
  */
@@ -54,10 +54,11 @@ export function analyzeDraft(
 	repository: Pick<GitRepository, "texts">,
 	{ files }: Pick<SnapshotDraft, "files">,
 	{ base, head }: Pick<PinnedRevisions, "base" | "head">,
+	indexes: Array<SemanticIndex>,
 	signal: AbortSignal,
 ): Promise<Analysis> {
 	const changed = files.filter((file) => file.changed);
 	const unchanged = files.filter((file) => !file.changed);
 	const read = contentReader(repository, [...changed, ...unchanged]);
-	return analyze({ base, head, changed, unchanged, read, signal });
+	return analyze({ base, head, changed, unchanged, indexes, read, signal });
 }
