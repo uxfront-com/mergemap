@@ -1,1 +1,1 @@
-export const ping = () => fetch("https://status.example.com/ping");
+export const ping = () => fetch("https://example.com/ping");

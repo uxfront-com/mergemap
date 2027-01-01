@@ -10,4 +10,4 @@ paths:
         "204":
           description: The job was canceled.
 servers:
-  - url: https://api.example.com
+  - url: https://example.com/

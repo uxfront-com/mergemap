@@ -10,7 +10,7 @@
 					"kind": "function",
 					"name": "ping",
 					"line": 1,
-					"text": "ping = () => fetch(\"https://status.example.com/ping\")"
+					"text": "ping = () => fetch(\"https://example.com/ping\")"
 				}
 			],
 			"references": [
