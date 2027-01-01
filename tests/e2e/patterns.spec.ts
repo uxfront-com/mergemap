@@ -440,6 +440,44 @@ for (const [what, now] of [
 	});
 }
 
+test("group: C7 a shared group that isn't listed any more says so at the top of the list", async ({
+	page,
+}) => {
+	const review = await recorded();
+	const service = await onHosted(page, { review });
+	await open(page, index);
+	review.patterns?.splice(1, 1, await oneShorter(manifest.comparison.id));
+	await button(page, "Review as a group: 33 files").click();
+	await button(page, "Mark 33 files as reviewed").click();
+	const alert = navigator(page).getByRole("alert").filter({ hasText: notMarked });
+	await expect(alert).toHaveCount(1);
+	await page.reload();
+	await expect(rowOf(page, index)).toContainText("32 files");
+	await expect(alert).toHaveCount(1);
+	await expect(group(page, index).getByRole("alert")).toHaveCount(0);
+	await button(alert, "Open the group as it is now").click();
+	await expect(alert).toHaveCount(0);
+	await expect(navigator(page).locator("[data-pattern]")).toHaveCount(2);
+	expect(await markedIn(service)).toEqual([byHand]);
+});
+
+test("group: C7 pressing a button of a group twice does its work once", async ({ page }) => {
+	const service = await onHosted(page);
+	await open(page, index);
+	await button(page, "Review as a group: 33 files").click();
+	await button(page, "Mark 33 files as reviewed").evaluate((element: HTMLElement) => {
+		element.click();
+		element.click();
+	});
+	await expect(status(page)).toHaveText("33 files marked as reviewed.");
+	await button(page, "Undo 33 marks").evaluate((element: HTMLElement) => {
+		element.click();
+		element.click();
+	});
+	await expect(status(page)).toHaveText("The marks of 33 files were removed.");
+	expect(actionsIn(service).map(({ kind }) => kind)).toEqual(["mark-group", "undo-group"]);
+});
+
 test("group: C7 a local group that changed marks nothing, and opens as it is now", async ({
 	page,
 }) => {
