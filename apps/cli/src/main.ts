@@ -133,7 +133,7 @@ async function makeSnapshot(
 	}
 	const { leftOutLinks, ...found } = await draft.finish(messages, store.snapshots);
 	const { manifest, behaviorChanges, evidence, citationProblems } = found;
-	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
+	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId, manifest.comparison);
 	for (const problem of citationProblems) {
 		say(problem);
 	}
@@ -276,10 +276,11 @@ async function prepare(
 		report: complain,
 		signal,
 	});
-	const pinned = "revisions" in sharing ? sharing.revisions : undefined;
+	const shared = "service" in sharing ? sharing : undefined;
 	const comparison = await chooseComparison(repository, options, {
 		review: described,
-		pinned,
+		pinned: shared?.revisions,
+		targetBranch: shared?.pinned?.targetBranch,
 		signal,
 	});
 	if (!comparison.isPushed) {

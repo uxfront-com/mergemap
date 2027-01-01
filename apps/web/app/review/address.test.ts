@@ -139,3 +139,22 @@ test("a parameter given twice selects neither value", () => {
 		{ part: "comparison", message: "This address gives more than one comparison: “a” and “b”." },
 	]);
 });
+
+test("since: an address names an earlier comparison right after the open one, and reads it back", () => {
+	const selection = { ...everything, since: "cmp_0" };
+	const place = { reviewId: "review", tab: "review-changes", selection } as const;
+	const { query } = writeAddress(place);
+	expect(Object.keys(query).slice(0, 3)).toEqual(["comparison", "since", "area"]);
+	expect(query.since).toBe("cmp_0");
+	expect(readAddress("review", "review-changes", query)).toEqual({ address: place, problems: [] });
+	expect(written({ comparisonId: "cmp_1" })).toEqual({ comparison: "cmp_1" });
+});
+
+test("since: two of them are a problem that names both, and an empty one is none", () => {
+	const { address, problems } = readAddress("review", "overview", { since: ["cmp_1", "cmp_2"] });
+	expect(address.selection.since).toBeUndefined();
+	expect(problems).toEqual([
+		{ part: "since", message: "This address gives more than one since: “cmp_1” and “cmp_2”." },
+	]);
+	expect(selectionOf("overview", { since: "" }).since).toBeUndefined();
+});

@@ -4,6 +4,7 @@ import { ref } from "vue";
 
 import { browserLock, browserStore } from "./browser-store";
 import { browserWork } from "./browser-work";
+import { openedIn } from "./opened";
 import { NotFoundError, NoTextError } from "./provider";
 import type { Review, ReviewProvider } from "./provider";
 
@@ -120,6 +121,30 @@ export function madeUpReview(id = "review", comparisonId = "cmp_1"): Review {
 	};
 }
 
+/**
+ * The made-up review at one of the comparisons it had: `cmp_0`, `cmp_1` and the latest, `cmp_2`.
+ *
+ * @param since Makes it the changes since that one.
+ */
+export function atComparison(comparisonId: string, since?: string): Review {
+	const isLatest = comparisonId === "cmp_2" && since === undefined;
+	const review = madeUpReview("review", since === undefined ? comparisonId : "cmp_between");
+	const commits = { base: "2".repeat(40), head: "3".repeat(40) };
+	return {
+		...review,
+		opensCommits: false,
+		history: {
+			comparisons: ["cmp_0", "cmp_1", "cmp_2"].map((id) => ({
+				kind: "readable",
+				comparisonId: id,
+				...commits,
+			})),
+			opened: { comparisonId, since },
+			...(!isLatest && { inLatest: { file_a: "file_a" } }),
+		},
+	};
+}
+
 /** A browser's storage in memory, and the texts it holds. */
 export function memoryStorage() {
 	const texts = new Map<string, string>();
@@ -132,11 +157,12 @@ export function memoryStorage() {
 
 /** A provider with nothing behind it but the reviews it's given, and no text of their files. */
 export const inMemory = (reviews: Array<Review>, storage = memoryStorage()): ReviewProvider => ({
-	open: async (reviewId, comparisonId) => {
-		const review = reviews.find(
-			({ id, manifest }) =>
-				id === reviewId && [undefined, manifest.comparison.id].includes(comparisonId),
-		);
+	open: async (reviewId, comparisonId, since) => {
+		const review = reviews.find((held) => {
+			const opened = openedIn(held);
+			const isAsked = comparisonId === undefined || comparisonId === opened.comparisonId;
+			return held.id === reviewId && isAsked && since === opened.since;
+		});
 		if (review === undefined) {
 			throw new NotFoundError(`No ${reviewId} at ${comparisonId}.`);
 		}

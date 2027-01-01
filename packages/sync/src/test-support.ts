@@ -58,6 +58,8 @@ export interface PullRequest {
 	targetTip: string;
 	base: string;
 	head: string;
+	/** Anything, since it is text from outside. An older service gives none. */
+	targetBranch?: unknown;
 }
 
 export const examplePull: PullRequest = {
@@ -478,6 +480,7 @@ export async function standIn({
 			reviewId: HOSTED_REVIEW,
 			comparison,
 			policy: { version: "1", data: service.policy },
+			targetBranch: seen.targetBranch,
 		});
 	});
 	app.post("/api/v1/comparisons/:id/runs", async (c) => {

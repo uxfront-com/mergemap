@@ -55,6 +55,12 @@ const markIt = (operationId: string) =>
 		contextDigest: `sha256:${"5".repeat(64)}`,
 	});
 
+/** A comparison whose commits are told by one digit. */
+const comparisonOf = (digit: string, base = "b") => ({
+	id: `cmp_${digit}`,
+	base: base.repeat(40),
+	head: digit.repeat(40),
+});
 const append = (event: Omit<ReviewEvent, "sequence">) =>
 	store.reviews.transaction(event.reviewId, (held) => held.append(event));
 const eventsOf = (id = reviewId) => store.reviews.transaction(id, async ({ events }) => events);
@@ -73,8 +79,8 @@ test("C14: events, drafts and the current snapshot are there after the store ope
 	const second = await append(decide("op_2"));
 	await append({ ...decide("op_3"), reviewId: "rev_2" });
 	await store.drafts.keep(scope, { anchor: wholeFile, body: "Why?" });
-	await store.reviews.setSnapshotId(reviewId, "snap_1");
-	await store.reviews.setSnapshotId(reviewId, "snap_2");
+	await store.reviews.setSnapshotId(reviewId, "snap_1", comparisonOf("1"));
+	await store.reviews.setSnapshotId(reviewId, "snap_2", comparisonOf("2"));
 	await store.close();
 	store = await open();
 
@@ -93,7 +99,9 @@ test("C14: opens a store of the version before, and keeps its marks and unsent a
 	const [marks, pending] = [await marksIn(store.marks), await store.pending.list()];
 	await store.close();
 	const old = new DatabaseSync(pathOf("log.sqlite"));
-	old.exec("DROP TABLE events; DROP TABLE drafts; DROP TABLE reviews; PRAGMA user_version = 1");
+	old.exec(
+		"DROP TABLE events; DROP TABLE drafts; DROP TABLE reviews; DROP TABLE comparisons; PRAGMA user_version = 1",
+	);
 	old.close();
 
 	store = await open();
@@ -225,7 +233,7 @@ test("C14: a place has one draft, which a blank body removes", async () => {
 
 test("C14: clearing the snapshots leaves the reviews, and erase removes them and their text", async () => {
 	await store.snapshots.save(manifestOf("snap_1"), []);
-	await store.reviews.setSnapshotId(reviewId, "snap_1");
+	await store.reviews.setSnapshotId(reviewId, "snap_1", comparisonOf("1"));
 	const event = await append(decide("op_1", SECRET));
 	await store.drafts.keep(scope, { anchor: wholeFile, body: SECRET });
 
@@ -237,6 +245,7 @@ test("C14: clearing the snapshots leaves the reviews, and erase removes them and
 	await expect(store.erase()).rejects.toMatchObject({ code: "unsent-actions" });
 	await store.erase({ discardUnsent: true });
 	expect(await store.reviews.snapshotId(reviewId)).toBeUndefined();
+	expect(await store.reviews.comparisons(reviewId)).toEqual([]);
 	expect(await eventsOf()).toEqual([]);
 	expect(await store.drafts.list(scope)).toEqual([]);
 	const bytes = Object.values(filesIn(workspaceFolder(directory)));
@@ -249,4 +258,99 @@ test("C14: counts the drafts of every review", async () => {
 	await drafts.keep(scope, { anchor: wholeFile, body: "Why?" });
 	await drafts.keep({ ...scope, reviewId: "rev_2" }, { anchor: wholeFile, body: "How?" });
 	expect(await drafts.count()).toBe(2);
+});
+
+test("comparisons: C1 each one a review had is there once, in the order it became the latest", async () => {
+	const set = (snapshotId: string, comparison: ReturnType<typeof comparisonOf>, id = reviewId) =>
+		store.reviews.setSnapshotId(id, snapshotId, comparison);
+	const [one, two] = [comparisonOf("1"), comparisonOf("2")];
+	expect(await store.reviews.comparisons(reviewId)).toEqual([]);
+	await set("snap_1", one);
+	await set("snap_2", two);
+	await set("snap_other", one, "rev_2");
+	expect(await store.reviews.comparisons(reviewId)).toEqual([
+		{ snapshotId: "snap_1", comparison: one },
+		{ snapshotId: "snap_2", comparison: two },
+	]);
+
+	// Another analysis of the same comparison, which has another snapshot.
+	await set("snap_2b", two);
+	expect((await store.reviews.comparisons(reviewId)).map(({ snapshotId }) => snapshotId)).toEqual([
+		"snap_1",
+		"snap_2b",
+	]);
+
+	// The head goes back to where it was.
+	await set("snap_1", one);
+	await store.close();
+	store = await open();
+	expect(await store.reviews.comparisons(reviewId)).toEqual([
+		{ snapshotId: "snap_2b", comparison: two },
+		{ snapshotId: "snap_1", comparison: one },
+	]);
+	expect(await store.reviews.snapshotId(reviewId)).toBe("snap_1");
+	expect(await store.reviews.comparisons("rev_2")).toEqual([
+		{ snapshotId: "snap_other", comparison: one },
+	]);
+});
+
+test("comparisons: C1 two runs at once save both, and lose none", async () => {
+	const other = await open();
+	await Promise.all(
+		["1", "2", "3", "4", "5", "6"].map((digit, index) =>
+			(index % 2 === 0 ? store : other).reviews.setSnapshotId(
+				reviewId,
+				`snap_${digit}`,
+				comparisonOf(digit),
+			),
+		),
+	);
+	await other.close();
+	const had = await store.reviews.comparisons(reviewId);
+	expect(had).toHaveLength(6);
+	expect(had.at(-1)?.snapshotId).toBe(await store.reviews.snapshotId(reviewId));
+});
+
+/** A decision on a comparison that goes by a digit. */
+const decideOn = (operationId: string, digit: string, snapshotId = `snap_${digit}`) => ({
+	...decide(operationId),
+	snapshotId,
+	comparisonId: `cmp_${digit}`,
+});
+
+test("comparisons: C1 a log of the version before gets them from its events and its reviews", async () => {
+	await append(decideOn("op_1", "1"));
+	await append(decideOn("op_2", "2"));
+	await append(decideOn("op_3", "2", "snap_2b"));
+	await append(decideOn("op_4", "3"));
+	await append({ ...decideOn("op_5", "1"), reviewId: "rev_2" });
+	await append({ ...decideOn("op_6", "9"), reviewId: "rev_broken" });
+	await store.close();
+	const old = new DatabaseSync(pathOf("log.sqlite"));
+	old.exec(`DROP TABLE comparisons; PRAGMA user_version = 2;
+		INSERT INTO reviews VALUES ('${reviewId}', 'snap_1'), ('rev_2', 'snap_7'), ('rev_3', 'snap_8');
+		UPDATE events SET record = '{' WHERE review_id = 'rev_broken'`);
+	old.close();
+
+	store = await open();
+
+	const had = await store.reviews.comparisons(reviewId);
+	expect(had).toEqual([
+		{ snapshotId: "snap_2b", comparison: { id: "cmp_2" } },
+		{ snapshotId: "snap_3", comparison: { id: "cmp_3" } },
+		// The current one is the latest, though others were worked on since.
+		{ snapshotId: "snap_1", comparison: { id: "cmp_1" } },
+	]);
+	// Nobody worked on the current snapshot, so the log doesn't say which comparison it's of.
+	expect(await store.reviews.comparisons("rev_2")).toEqual([
+		{ snapshotId: "snap_1", comparison: { id: "cmp_1" } },
+		{ snapshotId: "snap_7" },
+	]);
+	expect(await store.reviews.comparisons("rev_3")).toEqual([{ snapshotId: "snap_8" }]);
+	expect(await store.reviews.comparisons("rev_broken")).toEqual([]);
+
+	await store.reviews.setSnapshotId("rev_3", "snap_8", comparisonOf("8"));
+	expect(await store.reviews.comparisons("rev_3")).toEqual([
+		{ snapshotId: "snap_8", comparison: comparisonOf("8") },
+	]);
 });

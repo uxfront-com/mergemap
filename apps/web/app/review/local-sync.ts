@@ -1,5 +1,6 @@
 import type { EventsAnswer } from "@mergemap/api";
 import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
+import { isReplacedDecision } from "@mergemap/review";
 import type { Reason } from "@mergemap/sync";
 import { computed, ref, shallowRef } from "vue";
 
@@ -161,16 +162,6 @@ export function localSync(asks: Asks, page: Watched) {
 	}
 	page.onWake(() => void ask());
 
-	/** Whether the reviewer decided again since, on the same snapshot. */
-	const isReplacedDecision = ({ action, snapshotId, sequence }: ReviewEvent): boolean =>
-		action.kind === "decide" &&
-		[...actions.value.values()].some(
-			(later) =>
-				later.action.kind === "decide" &&
-				later.snapshotId === snapshotId &&
-				later.sequence > sequence,
-		);
-
 	const sync: ReviewSync = {
 		items: computed(() =>
 			standing.value?.items.flatMap(({ kind, id, state, reason }): Array<SyncItem> => {
@@ -179,7 +170,7 @@ export function localSync(asks: Asks, page: Watched) {
 				}
 				const known = actions.value.get(id);
 				const snapshotId = kind === "snapshot" ? id : known?.snapshotId;
-				const isReplaced = known !== undefined && isReplacedDecision(known);
+				const isReplaced = known !== undefined && isReplacedDecision(known, actions.value.values());
 				return [
 					{
 						id,

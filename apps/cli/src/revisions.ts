@@ -121,6 +121,7 @@ export async function describeReview(
  * Settles which commits to compare, and prints them. It asks for the base when there are several.
  *
  * @param pinned The commits of a pull request as its provider has them, which are taken as they are.
+ * @param targetBranch The branch that pull request merges into, when the service named it.
  * @param signal Ends the question.
  * @throws GitError or CommandError when the comparison can't be settled.
  */
@@ -130,8 +131,14 @@ export async function chooseComparison(
 	{
 		review,
 		pinned,
+		targetBranch = "the pull request's target",
 		signal = new AbortController().signal,
-	}: { review?: DescribedReview; pinned?: PinnedRevisions; signal?: AbortSignal } = {},
+	}: {
+		review?: DescribedReview;
+		pinned?: PinnedRevisions;
+		targetBranch?: string;
+		signal?: AbortSignal;
+	} = {},
 ): Promise<ChosenComparison> {
 	const described = review ?? (await describeReview(repository, options));
 	const { target, targetRef, repositoryId, reviewId, title, isBranch } = described;
@@ -142,7 +149,9 @@ export async function chooseComparison(
 		provider: "the pull request's base",
 	};
 	const baseName = baseNames[revisions.method] ?? options.base ?? "chosen by number";
-	say(`Target  ${revisions.targetTip}  ${targetRef?.replace(branchPrefix, "") ?? target}`);
+	// The branch compared with here says nothing about where the pull request goes.
+	const targetName = pinned ? targetBranch : (targetRef?.replace(branchPrefix, "") ?? target);
+	say(`Target  ${revisions.targetTip}  ${targetName}`);
 	say(`Base    ${revisions.base}  ${baseName}`);
 	say(`Head    ${revisions.head}  ${isBranch ? title : options.head}`);
 	return {

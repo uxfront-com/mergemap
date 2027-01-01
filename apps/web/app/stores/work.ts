@@ -47,6 +47,9 @@ export const useWorkStore = defineStore("work", () => {
 	const notes = computed((): Notes => work.value?.notes ?? { comments: [], drafts: [] });
 	const marked = computed(() => new Set(marks.value.filter(isActive).map(({ fileId }) => fileId)));
 
+	/** Why work isn't being saved. A read-only comparison says so only once something is tried on it. */
+	const problem = computed(() => reviews.refusal ?? provider.problem.value);
+
 	/** How many times the work here changed, which tells an older read from a newer one. */
 	let changes = 0;
 	/** Keeps a part of the work, unless another review has opened since. */
@@ -103,6 +106,9 @@ export const useWorkStore = defineStore("work", () => {
 	): Promise<T> {
 		const on = opened();
 		const next = last.then(async () => {
+			if (!reviews.mayWrite(on)) {
+				throw new NotSavedError(reviews.refusal);
+			}
 			const result = await change(on);
 			keep(on, { marks: result.marks });
 			return result;
@@ -138,8 +144,11 @@ export const useWorkStore = defineStore("work", () => {
 	const undoGroup = async (batchId: string): Promise<number> =>
 		(await changeMarks((on) => provider.work.undoGroup(on, batchId))).removed;
 
-	function changeNotes(change: (on: Review) => Promise<Notes>): Promise<boolean> {
+	async function changeNotes(change: (on: Review) => Promise<Notes>): Promise<boolean> {
 		const on = opened();
+		if (!reviews.mayWrite(on)) {
+			return false;
+		}
 		return isSaved(change(on).then((notes) => keep(on, { notes })));
 	}
 	/**
@@ -194,10 +203,10 @@ export const useWorkStore = defineStore("work", () => {
 
 	return {
 		isRead: computed(() => work.value !== undefined),
-		saving: computed(() => provider.problem.value === undefined),
+		saving: computed(() => problem.value === undefined),
 		savedWhere: provider.savedWhere,
 		marksGroups: provider.marksGroups,
-		problem: provider.problem,
+		problem,
 		notices: provider.notices,
 		citationProblems: computed(() => provider.citationProblems?.value ?? []),
 		marks,
