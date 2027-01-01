@@ -331,7 +331,7 @@ test("comparisons: Plan of an earlier comparison lists its files, and asks for n
 	await page.goto(`${changes}?comparison=cmp_1&view=plan`);
 	await expectOpen(page, "Earlier comparison", base, first);
 	await expect(page.locator(".navigator")).toContainText(
-		"No path is known in this comparison, so all 3 files are listed here, by owner.",
+		"No route is known in this comparison, so all 3 files are listed here, by owner.",
 	);
 	expect(await listed(page)).toHaveLength(3);
 });

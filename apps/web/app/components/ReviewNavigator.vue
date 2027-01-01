@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { Pattern, ReviewMark, ReviewPath, ReviewPathStop } from "@mergemap/contracts";
-import { isOnOtherRevision } from "@mergemap/review";
+import type { Pattern, ReviewMark } from "@mergemap/contracts";
 import { UiButton } from "@mergemap/ui";
-import { computed, nextTick, useId, useTemplateRef } from "vue";
+import { computed, nextTick, useTemplateRef } from "vue";
 
 import type { Selection, View } from "../review/address";
 import { noneWords } from "../review/comparisons";
@@ -25,6 +24,7 @@ import type { Selected } from "../review/selection";
 import { editText, groupName } from "../review/words";
 import FileLabel from "./FileLabel.vue";
 import FileTree from "./FileTree.vue";
+import PlanRoutes from "./PlanRoutes.vue";
 import UncoveredFiles from "./UncoveredFiles.vue";
 
 const { review, selected, marks, marked, names } = defineProps<{
@@ -45,7 +45,6 @@ const emit = defineEmits<{
 }>();
 const filter = defineModel<Filter>("filter", { required: true });
 
-const id = useId();
 const views: Array<{ view: View; label: string }> = [
 	{ view: "plan", label: "Plan" },
 	{ view: "patterns", label: "Patterns" },
@@ -82,16 +81,12 @@ function describe(fileId: string) {
 	};
 }
 
-const paths = computed(() =>
-	review.paths
-		.map((path) => ({
-			path,
-			stops: path.stops.filter(({ fileId }) => isKept(fileId)),
-			done: doneOf(path.stops),
-		}))
-		.filter(({ stops }) => stops.length > 0 || !isFiltering(filter.value)),
+const routes = computed(() =>
+	review.paths.filter(
+		({ stops }) => !isFiltering(filter.value) || stops.some(({ fileId }) => isKept(fileId)),
+	),
 );
-/** The files no path has a step for, and the ones of them that a filter keeps. */
+/** The files no route has a step for, and the ones of them that a filter keeps. */
 const uncovered = computed(() => fallbackOf(review));
 const keptUncovered = computed(() =>
 	pruneTree(uncovered.value, (fileId) => kept.value.has(fileId)),
@@ -120,26 +115,6 @@ function doneOf(files: Array<{ fileId: string }>): string {
 const countOf = ({ fileIds }: TreeGroup): string => doneOf(fileIds.map((fileId) => ({ fileId })));
 const filesText = (count: number): string => `${count} ${count === 1 ? "file" : "files"}`;
 
-/** Opens a step at its line. One on another revision has none here, and the diff says so. */
-function openStop({ id: pathId }: ReviewPath, { fileId, anchor }: ReviewPathStop): void {
-	const file = changed.value.get(fileId);
-	if (file !== undefined && isOnOtherRevision(file, anchor)) {
-		emit("select", { fileId, pathId, line: undefined, anchorId: undefined });
-		return;
-	}
-	const { target } = anchor;
-	emit("select", {
-		fileId,
-		pathId,
-		...(target.kind === "lines" && { line: { side: target.side, number: target.startLine } }),
-	});
-}
-/** Whether a step is the open one. A file on several paths is open on the chosen one alone. */
-function isOpenStop({ id: pathId }: ReviewPath, { fileId }: ReviewPathStop): boolean {
-	const { file, path } = selected;
-	const isElsewhere = path?.id !== pathId && path?.stops.some((stop) => stop.fileId === fileId);
-	return fileId === file?.fileId && !isElsewhere;
-}
 /** A row and its point on the map open the same file at the same scope. */
 function openRow(row: Parameters<typeof mapSelection>[1]): void {
 	const opened = mapSelection(review.manifest, row, selected.file?.fileId);
@@ -152,7 +127,7 @@ const isEmpty = computed(
 	() =>
 		isFiltering(filter.value) &&
 		{
-			plan: [...paths.value, ...keptUncovered.value],
+			plan: [...routes.value, ...keptUncovered.value],
 			patterns: patterns.value,
 			tree: keptTree.value,
 		}[selected.view].length === 0,
@@ -212,33 +187,19 @@ async function clearFilter(): Promise<void> {
 			</div>
 
 			<template v-else-if="selected.view === 'plan'">
-				<section
-					v-for="{ path, stops, done } in paths"
-					:key="path.id"
-					class="nav-section"
-					:aria-labelledby="`${id}-${path.id}`"
-					:aria-current="selected.path?.id === path.id ? 'true' : undefined"
-				>
-					<h3 :id="`${id}-${path.id}`">
-						{{ path.question }}
-						<small>{{ done }}<span class="visually-hidden"> reviewed</span></small>
-					</h3>
-					<ol>
-						<li v-for="(stop, index) in stops" :key="index">
-							<button
-								type="button"
-								class="nav-row"
-								:data-file="stop.fileId"
-								:aria-current="isOpenStop(path, stop) ? 'step' : undefined"
-								@click="openStop(path, stop)"
-							>
-								<FileLabel v-bind="describe(stop.fileId)" :detail="stop.reason" />
-							</button>
-						</li>
-					</ol>
-				</section>
+				<PlanRoutes
+					v-if="review.paths.length > 0"
+					:review="review"
+					:routes="routes"
+					:selected="selected"
+					:marked="marked"
+					:is-searching="isFiltering(filter)"
+					:is-kept="isKept"
+					:describe="describe"
+					@select="emit('select', $event)"
+				/>
 				<div v-if="review.paths.length + uncovered.length === 0" class="navigator-empty">
-					<p>This review has no path.</p>
+					<p>This review has no route.</p>
 				</div>
 				<UncoveredFiles
 					v-if="keptUncovered.length > 0"

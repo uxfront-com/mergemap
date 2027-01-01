@@ -7,6 +7,7 @@ import { missing, missingAt } from "./address";
 import { isReadOnly, openedIn } from "./opened";
 import { NotFoundError, NoTextError, OtherRevisionError } from "./provider";
 import type { Notes, Review, ReviewProvider, SavedWork } from "./provider";
+import { withRoutes } from "./routes";
 import { withWords } from "./withheld";
 
 // What the review API answers, as the app's own records. Every provider over that API reads here.
@@ -61,11 +62,14 @@ export async function askedReview(
 	return answer;
 }
 
-/** The review of an answer, which has one comparison and no commit to open. */
+/**
+ * The review of an answer, which has one comparison and no commit to open. Its routes are worked out
+ * from the worded manifest, so none of them names what was withheld.
+ */
 export function reviewIn(answer: ReviewAnswer): Review {
 	const { id, viewerId } = answer;
 	const { manifest, withheld } = withWords(answer.manifest);
-	return {
+	return withRoutes({
 		id,
 		title: answer.title,
 		scope: { reviewId: id, reviewerId: viewerId, comparisonId: manifest.comparison.id },
@@ -82,7 +86,7 @@ export function reviewIn(answer: ReviewAnswer): Review {
 		behaviorChanges: answer.behaviorChanges,
 		patterns: answer.patterns,
 		paths: answer.paths,
-	};
+	});
 }
 
 /** The viewer's own work in an answer. */

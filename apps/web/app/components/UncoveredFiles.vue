@@ -6,7 +6,7 @@ import type { TreeGroup } from "../review/navigator";
 import type { FileRow, RowTarget } from "./FileTree.vue";
 import FileTree from "./FileTree.vue";
 
-/** The changed files that no path of Plan has a step for, under the owners that Tree gives them. */
+/** The changed files that no route of Plan has a step for, under the owners that Tree gives them. */
 const { groups, hasPaths, isReadOnly, countOf } = defineProps<{
 	/** Every group, whole. */
 	groups: Array<TreeGroup>;
@@ -32,12 +32,12 @@ const sentence = computed(() => {
 	const number = count.toLocaleString("en");
 	if (isReadOnly) {
 		return hasPaths
-			? `No path covers ${isOne ? "this file, so it's" : `these ${number} files, so they're`} listed here, by owner.`
-			: `No path is known in this comparison, so ${isOne ? "its one file is" : `all ${number} files are`} listed here, by owner.`;
+			? `No route covers ${isOne ? "this file, so it's" : `these ${number} files, so they're`} listed here, by owner.`
+			: `No route is known in this comparison, so ${isOne ? "its one file is" : `all ${number} files are`} listed here, by owner.`;
 	}
 	return hasPaths
-		? `No path covers ${isOne ? "this file, so review it" : `these ${number} files, so review them`} here, by owner.`
-		: `This review has no path, so review ${isOne ? "its one file" : `all ${number} files`} here, by owner.`;
+		? `No route covers ${isOne ? "this file, so review it" : `these ${number} files, so review them`} here, by owner.`
+		: `This review has no route, so review ${isOne ? "its one file" : `all ${number} files`} here, by owner.`;
 });
 
 /** A count is of the whole group, also while a filter hides some of its files, as a path's is. */
@@ -49,11 +49,11 @@ const wholeCountOf = ({ kind, id: groupId }: TreeGroup): string => {
 
 <template>
 	<section class="nav-section nav-uncovered" :aria-labelledby="id">
-		<h3 :id="id">Not on a path</h3>
+		<h3 :id="id">Not on a route</h3>
 		<p>{{ sentence }}</p>
 		<FileTree
-			label="Files not on a path"
-			pages-name="files not on a path"
+			label="Files not on a route"
+			pages-name="files not on a route"
 			:tree="shown"
 			:open-file-id="openFileId"
 			:scope="scope"

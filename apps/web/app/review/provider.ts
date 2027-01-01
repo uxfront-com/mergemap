@@ -13,7 +13,7 @@ import type {
 	ReviewPath,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import type { BatchResult, FileLines, LineRange, MarkScope } from "@mergemap/review";
+import type { BatchResult, FileLines, LineRange, MarkScope, RouteGap } from "@mergemap/review";
 import type { Ref } from "vue";
 
 import type { FileLine } from "./address";
@@ -52,6 +52,10 @@ export interface Review {
 	behaviorChanges: Array<BehaviorChange>;
 	patterns: Array<Pattern>;
 	paths: Array<ReviewPath>;
+	/** What each route can't say for sure, by the route's ID. */
+	gaps?: ReadonlyMap<string, Array<RouteGap>>;
+	/** The routes prepared for a recorded sample review, by their IDs. */
+	teaching?: ReadonlySet<string>;
 }
 
 /** What a reviewer wrote on one comparison: comments, comments not sent yet, and the decision. */

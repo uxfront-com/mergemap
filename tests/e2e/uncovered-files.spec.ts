@@ -170,7 +170,7 @@ test("uncovered: C3 C6 a review with no path says so once, and opens each file f
 
 test("uncovered: a review with no path and no changed file says only that", async ({ page }) => {
 	await openMadeUp(page, { files: [] });
-	await expect(navigator(page)).toContainText("This review has no path.");
+	await expect(navigator(page)).toContainText("This review has no route.");
 	await expect(fallback(page)).toHaveCount(0);
 });
 
