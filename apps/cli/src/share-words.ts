@@ -251,12 +251,27 @@ const verbs = {
 	pending: (count: number) => (count === 1 ? "waits" : "wait"),
 };
 
-/** How to get a text shared that was held back. It follows the reasons, once for all of them. */
-const howToShare =
-	"To share a comment that was held back, remove it in the review and write it again without that text. For a decision, update it. If the text holds no secret, use other words.";
+/** What the reviewer wrote that can be held back for its text. */
+export type HeldBack = "add-comment" | "decide";
 
-/** What isn't on the service, counted by state and reason. */
-export function problemLines(items: Array<Item>, wait: Wait): Array<string> {
+/** How to get a text shared that was held back. It follows the reasons, once for each kind. */
+const howToShare: Record<HeldBack, string> = {
+	"add-comment":
+		"To share a comment that was held back, remove it in the review and write it again without that text. If it holds no secret, use other words.",
+	decide:
+		"To share a decision that was held back, update it without that text. If it holds no secret, use other words.",
+};
+
+/**
+ * What isn't on the service, counted by state and reason.
+ *
+ * @param heldBack The kinds of what is held back for its text, and that its author can still fix.
+ */
+export function problemLines(
+	items: Array<Item>,
+	wait: Wait,
+	heldBack: ReadonlySet<HeldBack>,
+): Array<string> {
 	const counts = new Map<string, number>();
 	const lines: Array<string> = [];
 	for (const { kind, state, reason } of items) {
@@ -275,8 +290,10 @@ export function problemLines(items: Array<Item>, wait: Wait): Array<string> {
 		const [state, why]: [keyof typeof verbs, string] = JSON.parse(key);
 		lines.push(`${counted(count, "action")} ${verbs[state](count)}: ${why}.`);
 	}
-	if (items.some(({ reason }) => reason?.startsWith("holds-"))) {
-		lines.push(howToShare);
+	for (const kind of ["add-comment", "decide"] as const) {
+		if (heldBack.has(kind)) {
+			lines.push(howToShare[kind]);
+		}
 	}
 	return lines;
 }

@@ -53,6 +53,7 @@ async function loopOn({
 		accountId: "user_1",
 		review: { reviewId: LOCAL_REVIEW, manifest: example, behaviorChanges: [], evidence: [] },
 		pending: store.pending,
+		events: () => store.reviews.transaction(LOCAL_REVIEW, async ({ events }) => events),
 		say: (line) => void lines.push(line),
 		report: (error) => void problems.push(error),
 		announce: async () => void lines.push("ANNOUNCED"),
@@ -121,7 +122,7 @@ test("C11: a restricted, a failed and a pending item are named, each with its re
 			"1 action stays on this machine: the text looks like it holds a password.",
 			"1 action couldn't be sent: the service refused it. Update Mergemap, and run it again.",
 			"1 action waits: the service can't take it right now. Mergemap keeps trying.",
-			"To share a comment that was held back, remove it in the review and write it again without that text. For a decision, update it. If the text holds no secret, use other words.",
+			"To share a comment that was held back, remove it in the review and write it again without that text. If it holds no secret, use other words.",
 		].join("\n"),
 	]);
 	expect((await loop.state()).items.map(({ state, reason }) => [state, reason])).toEqual([
@@ -154,6 +155,51 @@ test("how to share a held back text is said once, and not of a comment that was 
 	expect(lines[3]).toBe(
 		"4 actions stay on this machine: you removed the comment before it was sent.",
 	);
+});
+
+const stays = (count: string) =>
+	`${count} on this machine: the text looks like it holds a password.`;
+const updateIt =
+	"To share a decision that was held back, update it without that text. If it holds no secret, use other words.";
+
+test("replaced decision: one that is still held back says to update it, and no word on comments", async () => {
+	const { loop, lines, act: work } = await loopOn();
+	await work(decide("password: hunter2"));
+	loop.start();
+	await until(() => expect(lines).toHaveLength(3));
+	expect(lines[2]).toBe([stays("1 action stays"), updateIt].join("\n"));
+});
+
+test("replaced decision: one that was corrected says nothing of an update, once it's sent or not", async () => {
+	const { hosted, loop, lines, act: work } = await loopOn();
+	await work(decide("password: hunter2"));
+	loop.start();
+	await until(() => expect(lines).toHaveLength(3));
+
+	await work(decide("The password is in the vault."));
+	loop.changed();
+	await until(() => expect(lines).toHaveLength(4));
+	expect(lines[3]).toBe(stays("1 action stays"));
+	expect(await hosted.events()).toHaveLength(1);
+
+	// Corrected with another secret, the last one is what there is to update.
+	await work(decide("password: hunter3"));
+	loop.changed();
+	await until(() => expect(lines).toHaveLength(5));
+	expect(lines[4]).toBe([stays("2 actions stay"), updateIt].join("\n"));
+});
+
+test("replaced decision: a comment that is held back beside one keeps its own advice", async () => {
+	const { loop, lines, manifest, act: work } = await loopOn();
+	await work(
+		commentOn(manifest, "password: hunter2"),
+		decide("password: hunter2"),
+		decide("Fine now."),
+	);
+	loop.start();
+	await until(() => expect(lines).toHaveLength(3));
+	expect(lines[2]).toContain("To share a comment that was held back");
+	expect(lines[2]).not.toContain("decision");
 });
 
 test("C11: a snapshot that the service refuses is never called shared, and isn't tried again", async () => {

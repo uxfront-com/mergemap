@@ -13,6 +13,7 @@ import {
 	commentOn,
 	connectTo,
 	decide,
+	examplePull,
 	LOCAL_REVIEW,
 	markOn,
 	pull,
@@ -145,6 +146,31 @@ test("C5 everything waits while the remote can't be reached", async () => {
 	expect(summaryOf(items)).toEqual([`${manifest.snapshotId} pending`, "op_1 pending"]);
 	expect(sentTo(hosted)).toEqual([]);
 	expect((await store.pending.list()).actions).toHaveLength(1);
+});
+
+test("the branch that a pull request merges into is read as text from outside", async () => {
+	const named = async (targetBranch: unknown) => {
+		const hosted = await standIn({ readPull: () => ({ ...examplePull, targetBranch }) });
+		return (await pinPullRequest(connectTo(hosted), pull)).targetBranch;
+	};
+	expect(await named("release/2.x")).toBe("release/2.x");
+	expect(await named("вітка/日本")).toBe("вітка/日本");
+	expect(await named("\u001b[2Jma\r\nin\u202e\u200b\u0000")).toBe("[2Jmain");
+	expect(await named("x".repeat(255))).toBe("x".repeat(255));
+	for (const unusable of [
+		undefined,
+		null,
+		"",
+		7,
+		["main"],
+		{ name: "main" },
+		"\u001b\u0007",
+		"main  (checked)",
+		"main\u2028Base",
+		"x".repeat(256),
+	]) {
+		expect(await named(unusable)).toBeUndefined();
+	}
 });
 
 test("C6 only the events of the pushed comparison are sent", async () => {

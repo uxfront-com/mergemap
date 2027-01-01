@@ -107,6 +107,7 @@ interface Answer {
 	manifest?: unknown;
 	behaviorChanges?: unknown;
 	evidence?: unknown;
+	targetBranch?: unknown;
 	code?: unknown;
 }
 
@@ -264,6 +265,24 @@ export interface Pinned {
 	comparison: Comparison;
 	/** The workspace's data policy as the service names it. Nothing from one that names none. */
 	policy: unknown;
+	/** The name of the branch it merges into, safe to print. Nothing from a service that names none. */
+	targetBranch?: string;
+}
+
+/** The longest branch name that is believed, in characters. A provider takes none as long. */
+const BRANCH_NAME_LIMIT = 255;
+
+/**
+ * A branch's name from the service, without the control and the invisible characters that could
+ * change how a terminal shows it. Nothing when what is left can't be a branch's name.
+ */
+function branchFrom(value: unknown): string | undefined {
+	if (typeof value !== "string" || value.length > BRANCH_NAME_LIMIT) {
+		return undefined;
+	}
+	const name = value.replaceAll(/[\p{Cc}\p{Cf}]/gu, "");
+	// Git allows no space in a name, which could pass for a column of the line it's printed on.
+	return name === "" || /\s/.test(name) ? undefined : name;
 }
 
 /**
@@ -280,7 +299,7 @@ export async function pinPullRequest(
 		pullNumber,
 	}: { projectId: string; projectRepositoryId: string; pullNumber: number },
 ): Promise<Pinned> {
-	const { id, reviewId, comparison, policy } = await service.post(
+	const { id, reviewId, comparison, policy, targetBranch } = await service.post(
 		["projects", projectId, "comparisons"],
 		{ projectRepositoryId, pullNumber },
 	);
@@ -293,6 +312,7 @@ export async function pinPullRequest(
 		reviewId: textOf(reviewId),
 		comparison: result.value,
 		policy: policy?.data,
+		targetBranch: branchFrom(targetBranch),
 	};
 }
 

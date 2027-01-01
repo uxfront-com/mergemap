@@ -596,7 +596,7 @@ async function announce(
 export async function shareOpened(
 	sharing: Sharing,
 	review: LocalReview,
-	{ pending, drafts }: Pick<LocalStore, "pending" | "drafts">,
+	{ pending, drafts, reviews }: Pick<LocalStore, "pending" | "drafts" | "reviews">,
 	tools: Pick<ShareTools, "directory" | "say" | "report">,
 ): Promise<SyncLoop> {
 	const { reviewId, manifest } = review;
@@ -633,6 +633,7 @@ export async function shareOpened(
 		accountId: session.accountId,
 		review,
 		pending,
+		events: () => reviews.transaction(reviewId, async (held) => held.events),
 		say: tools.say,
 		report: tools.report,
 		announce: (on) => announce(sharing, on, review, tools),
