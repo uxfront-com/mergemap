@@ -69,8 +69,9 @@ test("a group that can't be marked at once yet offers neither, and says why", as
 	expect(text).not.toContain("Undo");
 });
 
+const nameIn = (html: string) => /class="nav-group-name">([^<]*)</.exec(html)?.[1];
+
 test("a group goes by its edit, or by its rule when the review doesn't have the edit", async () => {
-	const nameIn = (html: string) => /class="nav-group-name">([^<]*)</.exec(html)?.[1];
 	const edit = "Replace “oldClock” with “newClock”";
 	const html = await groupHtml(true);
 	expect(nameIn(html)).toBe(edit);

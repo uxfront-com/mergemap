@@ -18,7 +18,7 @@ async function found(rows: Array<Row>, isReversed = false): Promise<Array<Patter
 		texts[newBlob] = newText;
 		return fileChange(String.fromCodePoint(97 + index), { oldBlob, newBlob, ...fields });
 	});
-	const given = isReversed ? files.toReversed() : files;
+	const given = isReversed ? [...files].reverse() : files;
 	const patterns = await findPatterns(comparison, given, sourceProvider(texts));
 	for (const pattern of patterns) {
 		expect(validate("pattern", pattern)).toEqual({ ok: true, value: pattern });
@@ -144,13 +144,14 @@ test("the nearest context tells two places of a word apart", async () => {
 	]);
 });
 
+/** A line whose `[old]` stays as it is, so `old` alone is no edit of it. The tenth has another context. */
+const callOf = (index: number, word: string) =>
+	index === 9 ? `<${word}> [old]\n` : `${index} run(call(${word})) ${index} [old]\n`;
+
 test("a context that nine edits of ten share is kept, and the tenth stays out", async () => {
-	// Each `[old]` stays as it is, so `old` alone is no edit of these files.
-	const lineOf = (index: number, word: string) =>
-		index === 9 ? `<${word}> [old]\n` : `${index} run(call(${word})) ${index} [old]\n`;
 	const rows = Array.from({ length: 10 }, (_, index): Row => [
-		lineOf(index, "old"),
-		lineOf(index, "new"),
+		callOf(index, "old"),
+		callOf(index, "new"),
 	]);
 	const [{ edit, matches } = {}] = await summary(rows);
 	expect(edit).toEqual(replace(" run(call(old)) ", " run(call(new)) "));
@@ -180,10 +181,11 @@ test("the group with the most matches comes first, whatever order the files come
 	expect(await found(rows, true)).toEqual(patterns);
 });
 
+const many = (word: string) =>
+	Array.from({ length: 250 }, (_, index) => `${word}${index};\n`).join("");
+
 test("the search ends once it has tried 200 edits", async () => {
 	// Each of these repeats in four files, and none of them is a file's whole change.
-	const many = (word: string) =>
-		Array.from({ length: 250 }, (_, index) => `${word}${index};\n`).join("");
 	const busy = letters
 		.slice(0, 4)
 		.map((name): Row => [`${many("old")}${name}1\n`, `${many("new")}${name}2\n`]);
