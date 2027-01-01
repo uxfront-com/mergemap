@@ -3,6 +3,7 @@ import type { BrowserContext, Page } from "@playwright/test";
 
 import { faults, madeUpService } from "../../apps/web/app/review/hosted-support";
 import { madeUpCommand } from "../../apps/web/app/review/live-support";
+import type { ProviderCheck } from "../../packages/api/src";
 import type { Fetch } from "../../packages/api/src/client";
 import { files, madeUpReview, movedOn } from "../../packages/api/src/made-up-review";
 import type { ApiError } from "../../packages/contracts/src";
@@ -872,4 +873,70 @@ test("C3 a decision that was only chosen outlasts one that another tab saves", a
 	await expect(dialog(page).getByRole("button", { name: "Update decision" })).toBeVisible();
 	await expect(choice).toBeChecked();
 	await expect(dialog(page).getByRole("textbox")).toHaveValue("");
+});
+
+/** Each tab, and its path in a review's address. */
+const tabs = ["overview", "review-changes", "findings", "checks", "commits", "activity"];
+const filesMessage = /This review isn't complete|weren't compared|The same files as GitHub/;
+
+/** Serves a review with what the service says of its files. */
+async function serveChecked(context: BrowserContext, providerCheck?: ProviderCheck) {
+	await serve(context, await madeUpService(undefined, { providerCheck }));
+}
+async function openTab(page: Page, tab: string): Promise<void> {
+	await page.goto(`/reviews/rev_1/${tab}`);
+	await expect(page.getByRole("heading", { level: 2 }).first()).toBeAttached();
+}
+
+test("C10 provider check: every tab warns of the paths that the review lacks", async ({
+	context,
+	page,
+}) => {
+	const totals = { files: 6, added: 4, removed: 2 };
+	await serveChecked(context, { kind: "incomplete", ...totals, missing: 3 });
+	for (const tab of tabs) {
+		await openTab(page, tab);
+		await expect(alert(page, filesMessage)).toHaveText(
+			"This review isn't complete. GitHub lists 3 changed paths that it lacks, so check the pull request on GitHub before you decide.",
+		);
+		await expect(page.getByText(filesMessage)).toHaveCount(1);
+	}
+});
+
+test("C10 provider check: every tab says why the files weren't compared, with no alarm", async ({
+	context,
+	page,
+}) => {
+	await serveChecked(context, { kind: "unchecked", reason: "too-large" });
+	for (const tab of tabs) {
+		await openTab(page, tab);
+		await expect(page.locator(".alerts").getByText(filesMessage)).toHaveText(
+			"This review's files weren't compared with GitHub's list, because GitHub lists only 3,000 files.",
+		);
+		await expect(page.getByText(filesMessage)).toHaveCount(1);
+		await expect(page.getByRole("alert")).toHaveCount(0);
+	}
+});
+
+test("C10 provider check: only Overview's counts say that the files are the same", async ({
+	context,
+	page,
+}) => {
+	await serveChecked(context, { kind: "complete", files: 340, added: 14_074, removed: 3247 });
+	for (const tab of tabs) {
+		await openTab(page, tab);
+		await expect(page.getByText(filesMessage)).toHaveCount(tab === "overview" ? 1 : 0);
+	}
+	await openTab(page, "overview");
+	await expect(page.locator(".overview-counts").getByText(filesMessage)).toHaveText(
+		"The same files as GitHub: 340 files, +14,074 −3,247",
+	);
+});
+
+test("C10 provider check: a review with none says nothing of it", async ({ context, page }) => {
+	await serveChecked(context);
+	for (const tab of tabs) {
+		await openTab(page, tab);
+		await expect(page.getByText(filesMessage)).toHaveCount(0);
+	}
 });

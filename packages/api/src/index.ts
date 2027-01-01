@@ -3,6 +3,7 @@ export { anchorProblem } from "./events";
 export type {
 	HeldReview,
 	HeldSnapshot,
+	ProviderCheck,
 	ReviewBinding,
 	ReviewContent,
 	ReviewHost,

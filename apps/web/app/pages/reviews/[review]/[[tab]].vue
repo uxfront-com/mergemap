@@ -24,6 +24,7 @@ import { writeAddress } from "../../../review/address";
 import { commitPlace } from "../../../review/commit-place";
 import { guessedOwners } from "../../../review/coverage";
 import { noFilter } from "../../../review/navigator";
+import { checkWords } from "../../../review/provider-check";
 import { counted, decisionWords, shortRevision } from "../../../review/words";
 import { useFindingsStore } from "../../../stores/findings";
 import { useReviewProvider, useReviewStore } from "../../../stores/review";
@@ -140,7 +141,13 @@ const ownersNote = computed(() =>
 		? guessedOwners(review.value.manifest)
 		: undefined,
 );
+/** How the files compare with GitHub's list, on every tab when they don't or nobody could tell. */
+const filesCheck = computed(() => {
+	const check = review.value?.providerCheck;
+	return check && checkWords(check);
+});
 const alerts = computed(() => [
+	...(filesCheck.value?.as === "alert" ? [filesCheck.value.text] : []),
 	...(work.problem === undefined ? [] : [work.problem]),
 	...work.notices,
 	...(sync.failed.length === 0
@@ -270,6 +277,7 @@ watch(
 				<div
 					v-if="
 						alerts.length > 0 ||
+						filesCheck?.as === 'note' ||
 						ownersNote ||
 						work.citationProblems.length > 0 ||
 						sync.signInNeeded ||
@@ -292,6 +300,7 @@ watch(
 						<RouterLink :to="newest">Open it as it is now</RouterLink>.
 					</p>
 					<p v-for="message in alerts" :key="message" role="alert">{{ message }}</p>
+					<p v-if="filesCheck?.as === 'note'">{{ filesCheck.text }}</p>
 					<p v-if="ownersNote">{{ ownersNote }}</p>
 					<CitationProblems
 						v-if="work.citationProblems.length > 0"

@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { describe, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
+import type { HeldReview, ProviderCheck, ReviewHost } from "./host";
 import { groupHostCases, hostCases, sharedHostCases } from "./host-cases";
 import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
@@ -35,6 +36,23 @@ sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["use
 describe("a review on a host that names its workspace", () => {
 	const binding = { workspaceId: "ws_1", projectId: "project_1", policy: "selective-source" };
 	hostCases((review) => setup({ ...review, binding }));
+});
+
+/** A host that says more of each review than one in memory knows. */
+const saying = (host: ReviewHost<MemoryUser>, about: Partial<HeldReview>) => ({
+	...host,
+	async review(viewer: MemoryUser, reviewId: string) {
+		const held = await host.review(viewer, reviewId);
+		return held && { ...held, ...about };
+	},
+});
+
+describe("a review on a host that compares its files with the provider's list", () => {
+	const providerCheck = { kind: "unchecked", reason: "unavailable" } as const;
+	hostCases(async (review) => {
+		const opened = await setup(review);
+		return { ...opened, host: saying(opened.host, { providerCheck }) };
+	});
 });
 
 describe("C18 a review under the host's own ID, behind what a program puts in front", () => {
@@ -224,6 +242,25 @@ test("C5: a review names the workspace, the project and the policy its host give
 	const named = { ...binding, workspaceName: "Not for a reader" };
 	expect((await answerOf({ ...review, binding: named })).binding).toEqual(binding);
 	expect(await answerOf(review)).not.toHaveProperty("binding");
+});
+
+test("C11 a review answers the provider check its host gives, and no more", async () => {
+	const totals = { files: 340, added: 14_074, removed: 3247 };
+	const checks: Array<ProviderCheck> = [
+		{ kind: "complete", ...totals },
+		{ kind: "incomplete", ...totals, missing: 3 },
+		{ kind: "unchecked", reason: "other-commits" },
+	];
+	const host = memoryHost([await madeUpReview()]);
+	const answerWith = async (about: Partial<HeldReview>): Promise<ReviewAnswer> => {
+		const app = new Hono().route("/api/v1", reviewRoutes(saying(host, about)));
+		return (await app.request("/api/v1/reviews/rev_1", { headers: reviewer.headers })).json();
+	};
+	for (const check of checks) {
+		const providerCheck = { ...check, paths: ["src/not-for-a-reader.ts"] };
+		expect((await answerWith({ providerCheck })).providerCheck).toEqual(check);
+	}
+	expect(await answerWith({})).not.toHaveProperty("providerCheck");
 });
 
 test("C18 a snapshot of one review isn't read through another, and an earlier one still is", async () => {

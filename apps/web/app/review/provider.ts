@@ -1,3 +1,4 @@
+import type { ProviderCheck } from "@mergemap/api";
 import type {
 	Anchor,
 	BehaviorChange,
@@ -38,6 +39,8 @@ export interface Review {
 	commits: Array<Commit> | null;
 	/** Whether each commit opens as a comparison of its own. */
 	opensCommits: boolean;
+	/** How the files compare with GitHub's own list, when the service has compared them or tried. */
+	providerCheck?: ProviderCheck;
 	/** The files whose name was withheld before the review was sent, by their IDs. */
 	withheld?: ReadonlySet<string>;
 	evidence: Array<Evidence>;

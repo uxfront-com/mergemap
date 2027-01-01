@@ -24,12 +24,20 @@ export interface ReviewBinding {
 	policy: string;
 }
 
+/** How a review's files compare with the provider's own list. The totals are the provider's. */
+export type ProviderCheck =
+	| { kind: "complete"; files: number; added: number; removed: number }
+	| { kind: "incomplete"; files: number; added: number; removed: number; missing: number }
+	| { kind: "unchecked"; reason: "other-commits" | "too-large" | "unavailable" };
+
 /** What a reader shows of a review, apart from what reviewers did on it. */
 export interface ReviewContent {
 	/** The review's current snapshot. */
 	manifest: SnapshotManifest;
 	/** Only on a service with workspaces. A review on the reviewer's own machine has none. */
 	binding?: ReviewBinding;
+	/** Only on a service that compares a pull request's files with the provider's list. */
+	providerCheck?: ProviderCheck;
 	title?: string;
 	pullRequest?: PullRequest;
 	/** Every check that ran, or `null` when nobody could read them, which isn't that none ran. */
