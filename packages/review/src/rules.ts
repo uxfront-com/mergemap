@@ -29,6 +29,11 @@ const MAX_PROPOSALS = 200;
 const SHARED_CONTEXT = 0.9;
 /** The longest line an edit is read from, in characters. A longer one was written by a tool. */
 const MAX_LINE = 2000;
+/**
+ * The most parts of a line above that can vary. Each part of a new line is compared with every one
+ * of them, and a reviewer can't read an edit with more.
+ */
+const MAX_VARYING = 20;
 
 const withoutBreak = (line: string): string => (line.endsWith("\n") ? line.slice(0, -1) : line);
 
@@ -437,6 +442,9 @@ function insertionOf(
 		const isFixed = isMost(count) && count >= all.length * share;
 		return isFixed ? { text } : { value: varying.push(at) - 1 };
 	});
+	if (varying.length > MAX_VARYING) {
+		return undefined;
+	}
 	const lines: Array<LineForm> = [];
 	for (const [index, runs] of newLines.entries()) {
 		const line: LineForm = [];

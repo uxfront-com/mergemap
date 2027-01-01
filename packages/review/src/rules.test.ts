@@ -269,6 +269,43 @@ test("a text that most of the lines above share doesn't keep the others out", as
 	expect(pattern?.matches).toEqual({ a: 1, b: 1, c: 1, d: 1, e: 1 });
 });
 
+const noted = (code: string): Row => [`err ${code}\n`, `err ${code}\nsee ${code}\n`];
+
+test("files of one edit aren't taken again by a wider edit that explains them too", async () => {
+	const rows = [...Array.from({ length: 4 }, () => noted("disk")), ...["1", "2", "3"].map(noted)];
+	const groups = (await summary(rows)).map(({ edit, matches, exceptions }) => ({
+		after: edit?.kind === "insert-lines" && edit.after,
+		matches: Object.keys(matches),
+		exceptions,
+	}));
+	expect(groups).toEqual([
+		{ after: [{ text: "err disk" }], matches: ["a", "b", "c", "d"], exceptions: {} },
+		{ after: [{ text: "err " }, { value: 0 }], matches: ["e", "f", "g"], exceptions: {} },
+	]);
+});
+
+/** A line of as many digits as it's given, which are others in each file. */
+const digitsOf = (count: number, file: number) =>
+	Array.from({ length: count }, (_, at) => (file * 7 + at * 3 + ((file * at) % 5)) % 10).join(",");
+
+/** Three files with a line of digits, and what is added under it. */
+const under = (count: number, added: string) =>
+	[0, 1, 2].map((file): Row => [
+		`${digitsOf(count, file)}\n`,
+		`${digitsOf(count, file)}\n${added}`,
+	]);
+
+test("lines under one where more than 20 parts vary are no edit, however many they are", async () => {
+	expect(await found(under(20, "new\n"))).toHaveLength(1);
+	expect(await found(under(40, "new\n"))).toEqual([]);
+
+	const wide = `${Array.from({ length: 900 }, (_, at) => at % 10).join(";")}\n`;
+	const start = performance.now();
+	expect(await found(under(900, wide.repeat(300)))).toEqual([]);
+	// It took more than 20 seconds when each part was compared with every other one.
+	expect(performance.now() - start).toBeLessThan(5000);
+});
+
 /** The edit found when a line goes in after this one in each file. */
 const editAfter = async (line: string) =>
 	(

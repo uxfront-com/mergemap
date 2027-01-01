@@ -171,6 +171,13 @@ async function serveUntilEnded(
 	times: Times,
 	signal: AbortSignal,
 ): Promise<void> {
+	const { patterns, notice } = await patternsIn(repository, manifest, signal, complain);
+	if (signal.aborted) {
+		return;
+	}
+	if (notice !== undefined) {
+		say(notice);
+	}
 	const loop =
 		"service" in sharing
 			? await shareOpened(sharing, { reviewId, manifest, behaviorChanges, evidence }, store, {
@@ -179,10 +186,6 @@ async function serveUntilEnded(
 					report: complain,
 				})
 			: undefined;
-	const { patterns, notice } = await patternsIn(repository, manifest, complain);
-	if (notice !== undefined) {
-		say(notice);
-	}
 	const server = await serve({
 		host: localHost(
 			store,

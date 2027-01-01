@@ -494,6 +494,52 @@ test(
 	},
 );
 
+/** Four files with one edit, on a branch whose search for it never ends. */
+function endlessSearch() {
+	const repository = createRepository();
+	const names = ["a", "b", "c", "d"];
+	const saveAll = (clock: string) => {
+		for (const name of names) {
+			write(repository.folder, `src/${name}.ts`, `use(${clock});\n`);
+		}
+		return commitAll(repository);
+	};
+	const base = saveAll("oldClock");
+	saveAll("newClock");
+	const folder = join(temporaryFolder(), "dist");
+	cpSync(commandFolder, folder, { recursive: true });
+	writeFileSync(join(folder, "patterns-worker.mjs"), "for (;;) {}\n");
+	return start(repository, ["--target", base], { folder });
+}
+
+test(
+	"a search for repeated edits that doesn't end is given up, and the review opens",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const command = endlessSearch();
+		const session = await enter(await command.link());
+		const notice = "Looking for repeated edits took too long, so none are listed.";
+		expect(command.output()).toContain(notice);
+		expect(await noticesOf(session)).toContain(notice);
+		const { patterns, manifest } = await reviewOf(session);
+		expect(patterns).toEqual([]);
+		expect(manifest.files).toHaveLength(4);
+	},
+);
+
+test("Ctrl+C ends a search for repeated edits at once", { timeout: TIME_LIMIT }, async () => {
+	const command = endlessSearch();
+	while (!command.output().includes("Analysis:")) {
+		await sleep(20);
+	}
+	await sleep(200);
+	const asked = performance.now();
+	const { code, output } = await command.ended("SIGINT");
+	expect(performance.now() - asked).toBeLessThan(2000);
+	expect(code).toBe(130);
+	expect(output).not.toContain("Open the review");
+});
+
 test.each([
 	["killed", hangs, /The engine ended on SIGKILL\./],
 	["cut off halfway", stopsHalfway, /engine/i],

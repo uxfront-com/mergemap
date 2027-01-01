@@ -3,7 +3,8 @@ import { join } from "node:path";
 
 import { build } from "vite";
 
-// Builds the command into one folder: the program as one file, the review app in `web/`, and the
+// Builds the command into one folder: the program as one file, the search for repeated edits that it
+// runs on a thread of its own as another, the review app in `web/`, and the
 // engine where `packages/analyzer` looks for it from a bundle, in `<Rust target>/`.
 
 const root = join(import.meta.dirname, "../../..");
@@ -13,20 +14,26 @@ const recorded = '<meta name="mergemap-provider" content="recorded">';
 const local = '<meta name="mergemap-provider" content="local">';
 
 rmSync(output, { recursive: true, force: true });
-await build({
-	configFile: false,
-	root: join(import.meta.dirname, ".."),
-	logLevel: "warn",
-	ssr: { noExternal: true },
-	build: {
-		ssr: "src/main.ts",
-		outDir: output,
-		target: "node24",
-		rolldownOptions: {
-			output: { entryFileNames: "main.mjs", codeSplitting: false, banner: "#!/usr/bin/env node" },
+for (const { name, banner } of [
+	{ name: "main", banner: "#!/usr/bin/env node" },
+	{ name: "patterns-worker" },
+]) {
+	await build({
+		configFile: false,
+		root: join(import.meta.dirname, ".."),
+		logLevel: "warn",
+		ssr: { noExternal: true },
+		build: {
+			ssr: `src/${name}.ts`,
+			outDir: output,
+			emptyOutDir: false,
+			target: "node24",
+			rolldownOptions: {
+				output: { entryFileNames: `${name}.mjs`, codeSplitting: false, banner },
+			},
 		},
-	},
-});
+	});
+}
 chmodSync(join(output, "main.mjs"), 0o755);
 
 cpSync(join(root, "packages/analyzer/dist"), output, { recursive: true });
