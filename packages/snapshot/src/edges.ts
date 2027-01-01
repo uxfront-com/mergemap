@@ -124,9 +124,29 @@ const factsKey = (of: string, fileId: string): string => JSON.stringify([of, fil
 const isLinked = (file: Capabilities | undefined): file is Capabilities =>
 	file !== undefined && file.semantics.status !== "unavailable";
 
+/** What one adapter says of a file on one side. */
+interface FileFacts {
+	references: Array<Reference>;
+	names: Set<string>;
+	/** The places of the references that lead to a file, and of those that lead nowhere. */
+	places: { resolved: Set<string>; unresolved: Set<string> };
+}
+
+const noFacts = (): FileFacts => ({
+	references: [],
+	names: new Set(),
+	places: { resolved: new Set(), unresolved: new Set() },
+});
+
 /**
  * Whether the head can say what became of an edge that only the base has. It can when the source
- * is gone from it, or when it was read whole and the import is gone or leads to a file.
+ * is gone from it, or when each name that led to the file is accounted for there: one that is left
+ * leads to a file, and one that is gone is gone from a file that was read whole and has no new gap,
+ * since an unresolved name that the base doesn't have may be the old import, rewritten.
+ *
+ * Three rewrites still read as removed, since the adapter reports no gap for them: to a name that
+ * looks like a package from outside, to an import that is only known at run time, and to a name that
+ * a Python package answers for with `__getattr__`.
  */
 function headConfirms(
 	facts: Array<FactsMessage>,
@@ -135,15 +155,22 @@ function headConfirms(
 	baseOnly: Array<Sighting>,
 ): (sighting: Sighting) => boolean {
 	const sources = new Set(baseOnly.map(({ edge }) => edge.sourceFileId));
-	const factsOf = {
-		old: new Map<string, Array<FactsMessage>>(),
-		new: new Map<string, Array<FactsMessage>>(),
-	};
+	const factsOf = { old: new Map<string, FileFacts>(), new: new Map<string, FileFacts>() };
 	for (const message of facts.filter(({ fileId }) => sources.has(fileId))) {
 		const key = factsKey(message.producer.id, message.fileId);
-		const known = factsOf[message.side].get(key) ?? [];
+		const known = factsOf[message.side].get(key) ?? noFacts();
 		factsOf[message.side].set(key, known);
-		known.push(message);
+		for (const reference of message.references) {
+			known.references.push(reference);
+			known.names.add(nameOf(reference));
+		}
+		for (const { edge, spans } of message.edges) {
+			if (edge.status !== "candidate") {
+				for (const span of spans) {
+					known.places[edge.status].add(placeOf(span));
+				}
+			}
+		}
 	}
 
 	return ({ edge, spans }) => {
@@ -156,28 +183,31 @@ function headConfirms(
 		}
 		const key = factsKey(edge.producer.id, edge.sourceFileId);
 		const places = new Set(spans.map(placeOf));
-		const names = new Set(
-			(factsOf.old.get(key) ?? []).flatMap(({ references }) =>
-				references.filter(({ span }) => places.has(placeOf(span))).map(nameOf),
-			),
-		);
-		const headFacts = factsOf.new.get(key) ?? [];
-		const left = headFacts.flatMap(({ references }) =>
-			references.filter((reference) => names.has(nameOf(reference))),
-		);
-		if (left.length === 0) {
-			// It may be in the part that wasn't read.
-			return head.syntax.status === "available";
-		}
+		const before = factsOf.old.get(key) ?? noFacts();
+		const after = factsOf.new.get(key) ?? noFacts();
+		const ledHere = before.references.filter(({ span }) => places.has(placeOf(span)));
+		const names = new Set(ledHere.map(nameOf));
+		const left = after.references.filter((reference) => names.has(nameOf(reference)));
+		// A name that is gone may be in the part that wasn't read.
+		const isWhole = head.syntax.status === "available";
 		if (edge.target.kind !== "file") {
-			return true;
+			return left.length > 0 || isWhole;
 		}
-		const linked = new Set(
-			headFacts.flatMap(({ edges }) =>
-				edges.filter((it) => it.edge.status === "resolved").flatMap((it) => it.spans.map(placeOf)),
-			),
+		const gone = ledHere.filter((reference) => !after.names.has(nameOf(reference)));
+		if ((left.length === 0 || gone.length > 0) && !isWhole) {
+			return false;
+		}
+		const goneKinds = new Set(gone.map(({ kind }) => kind));
+		const hasNewGap = after.references.some(
+			(reference) =>
+				goneKinds.has(reference.kind) &&
+				!before.names.has(nameOf(reference)) &&
+				after.places.unresolved.has(placeOf(reference.span)),
 		);
-		return left.every(({ span }) => linked.has(placeOf(span)));
+		if (hasNewGap) {
+			return false;
+		}
+		return left.every(({ span }) => after.places.resolved.has(placeOf(span)));
 	};
 }
 

@@ -1,0 +1,53 @@
+{
+	"about": "An import is gone from a file with a gap that was there before, so the dependency is removed all the same.",
+	"files": {
+		"app/a.py": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "app.lost",
+					"line": 1,
+					"text": "lost",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		},
+		"app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/b.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference in Python files."
+		}
+	},
+	"change": [
+		{
+			"from": "app/a.py",
+			"kind": "imports",
+			"to": "app/b.py",
+			"status": "resolved",
+			"sides": ["old"]
+		},
+		{
+			"from": "app/a.py",
+			"kind": "imports",
+			"reference": "app.lost",
+			"status": "unresolved",
+			"sides": ["old", "new"]
+		}
+	]
+}
