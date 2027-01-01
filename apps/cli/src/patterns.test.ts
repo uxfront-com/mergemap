@@ -111,6 +111,7 @@ test("a search that takes more than 5 seconds gives no group, and says so", asyn
 test("a search that is stopped ends at once, with no group and nothing to say", async () => {
 	const { manifest, repository, asked } = await repeated(3);
 	const controller = new AbortController();
+	let isToldToEnd = false;
 	const stopped = patternsIn(
 		repository,
 		manifest,
@@ -118,10 +119,12 @@ test("a search that is stopped ends at once, with no group and nothing to say", 
 		unexpected,
 		(search, signal) => {
 			controller.abort();
+			isToldToEnd = signal.aborted;
 			return searchLate(search, signal);
 		},
 	);
 	expect(await stopped).toEqual({ patterns: [] });
+	expect(isToldToEnd).toBe(true);
 
 	// Stopped before it began, it reads nothing.
 	asked.length = 0;
