@@ -1,5 +1,6 @@
 //! What the engine takes from a SCIP index and what it refuses, over an adapter for a made-up
-//! language: `name()` is a call, and `"./b.x"` an import that the adapter links to nothing.
+//! language: `name()` is a call, and `"./b.x"` an import that the adapter links to nothing. With a
+//! `?` after it, the adapter takes a guess at `b.x`.
 
 #[path = "../../parsers/scip/tests/encode/mod.rs"]
 mod encode;
@@ -77,11 +78,17 @@ impl LanguageAnalyzer for Made {
             let references = file.facts.map_or(&[][..], |facts| &facts.references);
             for (reference, it) in references.iter().enumerate() {
                 if it.kind == ReferenceKind::Import {
+                    let guessed = project.files.iter().find(|file| file.path == "b.x");
                     edges.push(ResolvedEdge {
                         source: file.id.clone(),
                         reference,
                         kind: DependencyEdgeKind::Imports,
-                        target: ResolvedTarget::Unresolved,
+                        target: match guessed {
+                            Some(b) if it.name.ends_with('?') => {
+                                ResolvedTarget::Candidate(b.id.clone())
+                            }
+                            _ => ResolvedTarget::Unresolved,
+                        },
                     });
                 }
             }
@@ -488,6 +495,69 @@ fn a_symbol_in_several_files_or_in_its_own_links_nothing() {
         let messages = answer(&[index("i.scip", Some(HEAD), &bytes)], on_both_sides());
         assert_eq!(links(&messages), [""; 0]);
     }
+}
+
+/// The links of `a.x` on the head, where it has this text and its document these occurrences.
+fn links_of(text: &str, occurrences: &[Vec<u8>]) -> Vec<String> {
+    let c = [
+        occurrence(&[0, 0, 0], DEFINES, "m . . . `c.x`/"),
+        occurrence(&[0, 0, 3], DEFINES, "m . . . `c.x`/sow()."),
+    ];
+    let bytes = [
+        document("a.x", UTF8, occurrences),
+        definer("b.x"),
+        document("c.x", UTF8, &c),
+    ]
+    .concat();
+    let files = [("a.x", text), ("b.x", B), ("c.x", B)].map(|(path, text)| file("new", path, text));
+    let messages = answer(&[index("i.scip", Some(HEAD), &bytes)], files.concat());
+    assert_eq!(warnings(&messages), [""; 0]);
+    links(&messages)
+}
+
+#[test]
+fn an_import_leads_to_the_file_it_names_and_not_to_where_a_name_is_declared() {
+    let declared = occurrence(&[0, 0, 3], USES, "m . . . `c.x`/sow().");
+    let named = occurrence(&[0, 4, 11], USES, FILE_B);
+    let found = links_of("sow+\"./b.x\";\n", &[declared, named]);
+    assert_eq!(found, ["new:a.x > new:b.x imports 0-11"]);
+}
+
+#[test]
+fn a_reference_that_leads_to_two_files_links_nothing() {
+    let both = ["m . . . `c.x`/sow().", SOW].map(|it| occurrence(&[0, 0, 3], USES, it));
+    assert_eq!(links_of("sow()\n", &both), [""; 0]);
+    assert_eq!(
+        links_of("sow()\n", &both[..1]),
+        ["new:a.x > new:c.x calls 0-3"]
+    );
+}
+
+#[test]
+fn a_link_stays_beside_an_adapters_guess_at_the_same_file() {
+    let found = links_of("\"./b.x\"?;\n", &[occurrence(&[0, 0, 7], USES, FILE_B)]);
+    assert_eq!(found, ["new:a.x > new:b.x imports 0-8"]);
+}
+
+#[test]
+fn a_file_with_a_link_too_long_for_a_line_counts_as_not_read() {
+    const CALLS: i32 = 40_000;
+    let calls: Vec<_> = (0..CALLS)
+        .map(|line| occurrence(&[line, 0, 3], USES, SOW))
+        .collect();
+    let bytes = [document("a.x", UTF8, &calls), definer("b.x")].concat();
+    let text = "sow()\n".repeat(calls.len());
+    let parts = [
+        index("i.scip", Some(HEAD), &bytes),
+        file("new", "a.x", &text),
+        file("new", "b.x", B),
+    ];
+    let limits = Limits {
+        chunk: text.len(),
+        ..Limits::default()
+    };
+    let messages = serve_with(limits, &parts.concat()).unwrap();
+    assert_eq!(read(&messages), ["new:b.x"]);
 }
 
 #[test]

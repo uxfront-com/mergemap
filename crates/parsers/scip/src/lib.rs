@@ -147,7 +147,7 @@ impl Index {
         self.text(self.documents[document.0 as usize].path())
     }
 
-    /// Where a symbol is defined, or nothing when the index doesn't define it.
+    /// Where a symbol is defined, or nothing for a local one and one that the index doesn't define.
     fn target_of(&self, symbol: &str) -> Option<Target> {
         let symbol = symbol.as_bytes();
         let of = |definition: &Definition| &self.bytes[usizes(&definition.symbol)];
@@ -216,9 +216,7 @@ impl Document<'_> {
                 if is_named && symbol::plain_name(symbol).is_some_and(|name| name != covered) {
                     return Err(Mismatch);
                 }
-            } else if !symbol::is_local(symbol)
-                && let Some(target) = index.target_of(symbol)
-            {
+            } else if let Some(target) = index.target_of(symbol) {
                 uses.push(Use { span, target });
             }
         }

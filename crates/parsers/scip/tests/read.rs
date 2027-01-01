@@ -406,3 +406,39 @@ fn the_real_indexes_name_no_ones_folder() {
         }
     }
 }
+
+#[test]
+fn a_definition_is_held_to_a_plain_name_alone() {
+    let defines = |symbol: &str, text: &str| {
+        let columns = i32::try_from(text.len()).unwrap();
+        let defined = [occurrence(&[0, 0, columns], DEFINES, symbol)];
+        let index = Index::read(document("a.x", UTF8, &defined)).unwrap();
+        uses(&index, "a.x", text).is_ok()
+    };
+    for held in [
+        "p/bed#",
+        "p/bed.",
+        "p/bed().",
+        "p/bed(+1).",
+        "p/Plot#bed.",
+        "p . . . bed.",
+    ] {
+        assert!(defines(held, "bed"), "{held}");
+        assert!(!defines(held, "row"), "{held}");
+    }
+    // The part of a name that is plain isn't the name.
+    for free in ["p/bed0:", "p/`a b`#", "p/é_bed.", "p/[T]", "p/().(it)"] {
+        assert!(defines(free, "row"), "{free}");
+    }
+}
+
+#[test]
+fn a_local_symbol_leads_nowhere() {
+    let occurrences = [
+        occurrence(&[0, 0, 3], DEFINES, "local 1"),
+        occurrence(&[0, 4, 7], USES, "local 1"),
+    ];
+    let index = index(UTF8, &occurrences);
+    let uses = uses(&index, "a.x", "sow sow").unwrap();
+    assert_eq!(uses.within(&(0..7)).count(), 0);
+}

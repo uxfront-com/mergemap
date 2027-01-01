@@ -17,8 +17,7 @@ pub(crate) fn plain_name(symbol: &str) -> Option<&str> {
             return Some(term);
         };
         // What tells two methods of one name apart is inside.
-        let (name, inside) = method.rsplit_once('(')?;
-        inside.chars().all(is_plain).then_some(name)
+        method.rsplit_once('(').map(|(name, _)| name)
     })?;
     let before = named.trim_end_matches(is_plain);
     let name = &named[before.len()..];

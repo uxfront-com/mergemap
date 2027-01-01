@@ -189,7 +189,8 @@ describe("the indexes", () => {
 		const { messages } = await messagesOf({ ...requestOf(1), indexes });
 		const types = messages.map(({ type }) => type);
 		const sent = messages.slice(1, types.indexOf("file"));
-		return sent.reduce<Array<{ content: string; name: string; chunks: Array<Buffer> }>>(
+		const lasts: Array<boolean> = [];
+		const found = sent.reduce<Array<{ content: string; name: string; chunks: Array<Buffer> }>>(
 			(found, message) => {
 				if (message.type === "index") {
 					return [...found, { ...message, chunks: [] }];
@@ -197,10 +198,16 @@ describe("the indexes", () => {
 				const chunks = found.at(-1)?.chunks ?? [];
 				expect(message).toMatchObject({ type: "chunk", index: chunks.length });
 				chunks.push(Buffer.from(message.data, "base64"));
+				lasts.push(message.last);
 				return found;
 			},
 			[],
 		);
+		// Each index says which chunk is its last one.
+		expect(lasts).toEqual(
+			found.flatMap(({ chunks }) => chunks.map((_, at) => at === chunks.length - 1)),
+		);
+		return found;
 	}
 
 	test("go before the files, in chunks that each fit", async () => {
