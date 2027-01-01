@@ -52,8 +52,9 @@ function withLocalIds(
 /**
  * Reads the review's events from the service, with the IDs this machine knows them by: the
  * account's own events are `local`, and everybody else's keep their ID. An event on another
- * comparison keeps its snapshot, file and finding IDs, and so does one on a group that isn't sent now. A mark gets the digest it would have here, or
- * reads as outdated when it isn't on what is sent now.
+ * comparison keeps its snapshot, file and finding IDs, and one on a group that isn't sent now keeps
+ * the group's. A mark gets the digest it would have here, or reads as outdated when it isn't on
+ * what is sent now.
  *
  * @param after The cursor to read on from, which starts at 0.
  * @throws SyncServiceError when the service can't be reached or refuses.
