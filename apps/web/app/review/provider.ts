@@ -139,6 +139,8 @@ export interface SyncItem {
 	reason?: string;
 	/** Whether it's on another revision than the open one, so no other place on the page shows it. */
 	isElsewhere: boolean;
+	/** Whether it's a decision that a later one on the same revision took the place of. */
+	isReplaced?: boolean;
 	canRetry: boolean;
 	canDiscard: boolean;
 }
