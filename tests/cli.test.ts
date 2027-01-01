@@ -494,8 +494,18 @@ test(
 	},
 );
 
-/** Four files with one edit, on a branch whose search for it never ends. */
-function endlessSearch() {
+/** Makes the command's search for repeated edits never end, and gives the file that says it began. */
+function neverEndSearch(folder: string): string {
+	const begun = join(folder, "begun");
+	writeFileSync(
+		join(folder, "patterns-worker.mjs"),
+		`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(begun)}, "");\nfor (;;) {}\n`,
+	);
+	return begun;
+}
+
+/** Four files with one edit, on a branch. */
+function repeatedEdit() {
 	const repository = createRepository();
 	const names = ["a", "b", "c", "d"];
 	const saveAll = (clock: string) => {
@@ -506,21 +516,23 @@ function endlessSearch() {
 	};
 	const base = saveAll("oldClock");
 	saveAll("newClock");
+	return { repository, args: ["--target", base] };
+}
+
+function copyOfCommand(): string {
 	const folder = join(temporaryFolder(), "dist");
 	cpSync(commandFolder, folder, { recursive: true });
-	const begun = join(folder, "begun");
-	writeFileSync(
-		join(folder, "patterns-worker.mjs"),
-		`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(begun)}, "");\nfor (;;) {}\n`,
-	);
-	return { command: start(repository, ["--target", base], { folder }), begun };
+	return folder;
 }
 
 test(
 	"a search for repeated edits that doesn't end is given up, and the review opens",
 	{ timeout: TIME_LIMIT },
 	async () => {
-		const { command } = endlessSearch();
+		const { repository, args } = repeatedEdit();
+		const folder = copyOfCommand();
+		neverEndSearch(folder);
+		const command = start(repository, args, { folder });
 		const session = await enter(await command.link());
 		const notice = "Looking for repeated edits took too long, so none are listed.";
 		expect(command.output()).toContain(notice);
@@ -534,18 +546,32 @@ test(
 	},
 );
 
-test("Ctrl+C ends a search for repeated edits at once", { timeout: TIME_LIMIT }, async () => {
-	const { command, begun } = endlessSearch();
-	while (!existsSync(begun)) {
-		await sleep(20);
-	}
-	const asked = performance.now();
-	const { code, output } = await command.ended("SIGINT");
-	expect(performance.now() - asked).toBeLessThan(2000);
-	expect(code).toBe(130);
-	expect(output).toContain("The analysis was stopped.");
-	expect(output).not.toContain("Open the review");
-});
+test.each(["a new review", "an earlier review"])(
+	"Ctrl+C ends a search for repeated edits at once, on %s",
+	{ timeout: TIME_LIMIT },
+	async (which) => {
+		const { repository, args } = repeatedEdit();
+		let folder = copyOfCommand();
+		if (which === "an earlier review") {
+			const first = start(repository, args);
+			await first.link();
+			await first.ended("SIGINT");
+			write(repository.folder, "src/a.ts", "use(newClock);\n\n");
+			commitAll(repository);
+			folder = withEngine(stopsHalfway).folder;
+		}
+		const begun = neverEndSearch(folder);
+		const command = start(repository, args, { folder });
+		while (!existsSync(begun)) {
+			await sleep(20);
+		}
+		const asked = performance.now();
+		const { code, output } = await command.ended("SIGINT");
+		expect(performance.now() - asked).toBeLessThan(2000);
+		expect(code).toBe(130);
+		expect(output.trimEnd()).toMatch(/The analysis was stopped\.$/);
+	},
+);
 
 test.each([
 	["killed", hangs, /The engine ended on SIGKILL\./],

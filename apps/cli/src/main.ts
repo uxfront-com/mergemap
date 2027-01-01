@@ -366,6 +366,7 @@ async function review(options: Options): Promise<number> {
 			const notices = [messageOf(made.error), earlier];
 			opening = await withPatterns(repository, { ...saved, notices, citationProblems: [] }, signal);
 			if (signal.aborted) {
+				say("The analysis was stopped.");
 				return INTERRUPTED;
 			}
 		} else {
