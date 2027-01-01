@@ -203,6 +203,16 @@ test("C4: Mark & next says it too", async ({ page }) => {
 	await expect(elsewhere(page)).toBeInViewport();
 });
 
+test("text at 200% fits the reader at 320 pixels", async ({ page }) => {
+	await page.setViewportSize({ width: 320, height: 640 });
+	await open(page, reader);
+	await page.addStyleTag({ content: "html { font-size: 200% }" });
+	await settle(page);
+	expect(
+		await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+	).toBeLessThanOrEqual(0);
+});
+
 /** Verdana, or what Linux has in its place, is about as wide as a text font gets. */
 const wideFont = 'body, button, input { font-family: Verdana, "DejaVu Sans" !important }';
 for (const [name, viewport, font] of [

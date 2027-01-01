@@ -15,6 +15,7 @@ import { linesAt, placeNotes } from "../review/placement";
 import { citedPlaces, linesOn, lineText } from "../review/places";
 import type { CitedPlace } from "../review/places";
 import type { Place, Review, ReviewProvider, Spot } from "../review/provider";
+import { rowAfterKey } from "../review/row-window";
 import type { Selected, SelectedFile } from "../review/selection";
 import type { PatchState } from "../stores/patch";
 import { useSyncStore } from "../stores/sync";
@@ -24,9 +25,12 @@ import CitedLines from "./CitedLines.vue";
 import CommentEditor from "./CommentEditor.vue";
 import CommentNote from "./CommentNote.vue";
 import EvidenceNote from "./EvidenceNote.vue";
+import FindInDiff from "./FindInDiff.vue";
+import { useLineSelection } from "./line-selection";
+import ListPages from "./ListPages.vue";
 import { useMeasuredHeight } from "./measured-height";
-import { stepTo } from "./step-focus";
 import SyncStatus from "./SyncStatus.vue";
+import { useWindowedRows } from "./windowed-rows";
 
 /** One file at a time, so the reader keys it by the file's ID. */
 const {
@@ -85,6 +89,22 @@ const hunks = computed(() =>
 	ready.value?.content.kind === "hunks" ? codeHunks(ready.value.content.hunks) : [],
 );
 const lines = computed(() => hunks.value.flatMap((hunk) => hunk.lines));
+/** Where each line is in the diff, by its name on each side. */
+const indexes = computed(
+	() => new Map(lines.value.flatMap(({ names: all }, index) => all.map((name) => [name, index]))),
+);
+/** How many unchanged lines come before a line, for the first line of each hunk. */
+const skipped = computed(() => {
+	const counts = new Map<number, number>();
+	let index = 0;
+	for (const hunk of hunks.value) {
+		if (hunk.skipped > 0) {
+			counts.set(index, hunk.skipped);
+		}
+		index += hunk.lines.length;
+	}
+	return counts;
+});
 const message = computed(() => ready.value && patchMessage(ready.value));
 const unanalyzedNote = computed(() => unanalyzed(review.manifest).get(file.fileId));
 
@@ -142,8 +162,20 @@ const notes = computed(() =>
 		? undefined
 		: placeNotes<Note>(ready.value, change.value, [...evidenceNotes.value, ...commentNotes.value]),
 );
-const notesBelow = ({ names: lineNames }: CodeLine): Array<Note> =>
-	lineNames.flatMap((name) => notes.value?.below.get(name) ?? []);
+/** The notes below each line that has some, by the line's index, in the lines' order. */
+const notesAt = computed(() => {
+	const { below } = notes.value ?? { below: new Map<string, Array<Note>>() };
+	const all = new Map<number, Array<Note>>();
+	const noted = [...below.keys()].flatMap((name) => indexes.value.get(name) ?? []);
+	for (const index of noted.sort((a, b) => a - b)) {
+		const names = lines.value[index]?.names ?? [];
+		all.set(
+			index,
+			names.flatMap((name) => below.get(name) ?? []),
+		);
+	}
+	return all;
+});
 
 /** The one open editor, by its line's name. */
 const wholeFile = "file";
@@ -176,6 +208,8 @@ const section = useTemplateRef("section");
 useMeasuredHeight(useTemplateRef("head"), "--diff-head");
 const opener = (name: string) =>
 	section.value?.querySelector<HTMLElement>(`[data-comment-on="${name}"]`);
+/** The line whose editor is open. */
+const editingIndex = computed(() => indexes.value.get(editing.value ?? wholeFile));
 
 /** Gives the open editor's place, which every draft of it is saved with. */
 let editingPlace: (() => Place) | undefined;
@@ -301,10 +335,10 @@ const citedLines = computed(() => {
 /** What the address selects, as lines of a revision that the review has. */
 const citedRange = computed((): LineRange | undefined => {
 	const { line } = selected;
-	if (change.value !== undefined || line === undefined) {
+	if (line === undefined || (change.value !== undefined && lines.value.length > 0)) {
 		return cited.value && linesOn(cited.value, review.manifest);
 	}
-	// The block itself says whether an unchanged file has the line.
+	// The block itself says whether a file that shows no lines has this one.
 	const place = followed.value?.target;
 	const isFollowed =
 		place?.kind === "lines" && place.side === line.side && place.startLine === line.number;
@@ -351,10 +385,116 @@ function isCited({ oldNumber, newNumber }: CodeLine): boolean {
 
 /** The one line in the Tab order. The arrow keys go to the others. */
 const active = ref<string>();
-const activeName = computed(() => {
-	const isHere = lines.value.some(({ at }) => lineName(at) === active.value);
-	const first = lines.value.find(({ kind }) => kind !== "context") ?? lines.value[0];
-	return isHere ? active.value : first && lineName(first.at);
+const activeIndex = computed(() => {
+	const { from, to } = rows.span.value;
+	const index = indexes.value.get(active.value ?? "");
+	if (index !== undefined && index >= from && index < to) {
+		return index;
+	}
+	const change = lines.value.slice(from, to).findIndex(({ kind }) => kind !== "context");
+	return from + Math.max(0, change);
+});
+
+const openEditor = computed(() => (editingIndex.value === undefined ? [] : [editingIndex.value]));
+const body = useTemplateRef("body");
+const selectionEnds = useLineSelection(body, () => lines.value);
+/** How many characters fit in a line, which tells how far a longer one wraps. */
+const columns = ref(80);
+function measureColumns(): void {
+	const cell = body.value?.querySelector(".code-text");
+	const pen = document.createElement("canvas").getContext("2d");
+	if (cell && pen) {
+		pen.font = getComputedStyle(cell).font;
+		const fit = cell.getBoundingClientRect().width / pen.measureText("0").width;
+		columns.value = Math.max(1, Math.floor(fit));
+	}
+}
+/** About how many lines the frame of a note takes, and an open editor. */
+const NOTE_LINES = 2;
+const EDITOR_LINES = 8;
+function linesOfNote(note: Note): number {
+	const { length } = note.kind === "evidence" ? note.evidence.summary : note.comment.body;
+	return NOTE_LINES + Math.ceil(length / columns.value);
+}
+const rows = useWindowedRows(body, {
+	rows: () => lines.value,
+	weightOf: (index) => {
+		const length = lines.value[index]?.text.length ?? 0;
+		const below = notesAt.value.get(index) ?? [];
+		return (
+			Math.max(1, Math.ceil(length / columns.value)) +
+			(skipped.value.has(index) ? 1 : 0) +
+			(editingIndex.value === index ? EDITOR_LINES : 0) +
+			below.reduce((sum, note) => sum + linesOfNote(note), 0)
+		);
+	},
+	kept: () => [activeIndex.value, ...selectionEnds.value, ...openEditor.value],
+	// A finding with no other place has nothing in it for Tab.
+	stops: () =>
+		[
+			activeIndex.value,
+			...openEditor.value,
+			...[...notesAt.value].flatMap(([index, all]) =>
+				all.some((note) => note.kind === "comment" || note.others.length > 0) ? [index] : [],
+			),
+		].sort((a, b) => a - b),
+	resized: measureColumns,
+});
+const { isLong, isTooTall, span } = rows;
+/** What's on the page, with the line of each item that isn't a gap. */
+const shown = computed(() =>
+	rows.items.value.map(({ index, gap }) => ({
+		index,
+		gap,
+		line: gap === undefined ? lines.value[index] : undefined,
+	})),
+);
+/** Each line's row in the whole table, which has its header, its notes and the skipped lines too. */
+const rowNumbers = computed(() => {
+	let next = 2;
+	return lines.value.map((_, index) => {
+		const number = next + (skipped.value.has(index) ? 1 : 0);
+		next =
+			number + 1 + (notesAt.value.get(index)?.length ?? 0) + (editingIndex.value === index ? 1 : 0);
+		return number;
+	});
+});
+const rowCount = computed(() => {
+	const last = lines.value.length - 1;
+	const below = (notesAt.value.get(last)?.length ?? 0) + (editingIndex.value === last ? 1 : 0);
+	return (rowNumbers.value[last] ?? 1) + below;
+});
+/** The digits of the highest line number, which keep the columns as wide for the lines not drawn. */
+const digits = computed(() => {
+	const highest = Math.max(
+		lines.value.findLast(({ oldNumber }) => oldNumber !== undefined)?.oldNumber ?? 0,
+		lines.value.findLast(({ newNumber }) => newNumber !== undefined)?.newNumber ?? 0,
+	);
+	return String(highest).length;
+});
+function step(event: KeyboardEvent, index: number): void {
+	const next = rowAfterKey(event, index, lines.value.length);
+	if (next !== undefined) {
+		event.preventDefault();
+		void rows.reach(next, " .code-comment", (button) => button.focus());
+	}
+}
+/** The line that a search went to last, while it has the text that is searched for. */
+const foundIndex = ref<number>();
+function showFound(index: number): void {
+	const line = lines.value[index];
+	if (line !== undefined) {
+		// Tab goes on from the line.
+		active.value = lineName(line.at);
+		void rows.reach(index, "[data-line]", (row) => row.scrollIntoView({ block: "center" }));
+	}
+}
+// Another page closes the editor of a line it doesn't have. What was typed is saved as a draft.
+watch(span, ({ from, to }) => {
+	const index = editingIndex.value;
+	if (index !== undefined && (index < from || index >= to)) {
+		editing.value = undefined;
+	}
 });
 
 /** Whether the next place shown takes the focus, since the reviewer went to it from here. */
@@ -372,6 +512,10 @@ async function reveal(): Promise<void> {
 		section.value?.focus({ preventScroll: true });
 		takesFocus = false;
 		return;
+	}
+	const citedIndex = lines.value.findIndex(isCited);
+	if (citedIndex !== -1) {
+		await rows.reach(citedIndex, "[data-line]", () => {});
 	}
 	const find = (selector: string) => section.value?.querySelector<HTMLElement>(selector);
 	const inBlock = find(".cited-lines tr[aria-current], .cited-lines .cited-reason");
@@ -462,6 +606,22 @@ defineExpose({
 					<template #icon><component :is="isMarked ? SquareCheck : Square" :size="16" /></template>
 				</UiButton>
 			</div>
+			<div v-if="isLong" class="diff-long">
+				<FindInDiff
+					:lines="lines"
+					:first-in-view="rows.firstInView"
+					@find="showFound"
+					@mark="foundIndex = $event"
+				/>
+				<ListPages
+					name="the diff"
+					rows="Lines"
+					:span="span"
+					:count="lines.length"
+					:is-too-tall="isTooTall"
+					@turn="rows.turnTo"
+				/>
+			</div>
 		</header>
 		<p v-if="unanalyzedNote" class="diff-message">{{ unanalyzedNote }}</p>
 
@@ -489,6 +649,7 @@ defineExpose({
 		</div>
 		<p v-else-if="patch.status === 'loading'" class="diff-message">Loading the diff…</p>
 		<template v-else>
+			<p v-if="change.status === 'removed'" class="diff-message">This file was deleted.</p>
 			<p v-if="message" class="diff-message">{{ message }}</p>
 			<dl v-if="change.oldPath !== null && change.newPath !== null" class="diff-moves">
 				<template v-if="change.oldPath !== change.newPath">
@@ -548,14 +709,20 @@ defineExpose({
 				:load="linesOf"
 				@shown="onBlockShown"
 			/>
-			<table v-if="lines.length > 0" class="code" @keydown="stepTo($event, '.code-comment')">
+			<table
+				v-if="lines.length > 0"
+				class="code"
+				:class="{ 'is-windowed': isLong }"
+				:style="isLong ? { '--digits': digits } : undefined"
+				:aria-rowcount="rowCount"
+			>
 				<caption class="visually-hidden">
 					Changed lines of
 					{{ file.path
 					}}. In the first column, the arrow keys go from line to line.
 				</caption>
 				<thead class="visually-hidden">
-					<tr>
+					<tr aria-rowindex="1">
 						<th scope="col">Comment</th>
 						<th scope="col">Old line</th>
 						<th scope="col">New line</th>
@@ -563,80 +730,111 @@ defineExpose({
 						<th scope="col">Code</th>
 					</tr>
 				</thead>
-				<tbody v-for="{ skipped, lines: hunkLines } in hunks" :key="hunkLines[0]?.names.join()">
-					<tr v-if="skipped > 0" class="code-skipped">
-						<td colspan="5">{{ skipped }} unchanged {{ skipped === 1 ? "line" : "lines" }}</td>
-					</tr>
-					<template v-for="line in hunkLines" :key="lineName(line.at)">
-						<tr
-							:class="`is-${line.kind}`"
-							:data-line="line.names.join(' ')"
-							:data-cited="isCited(line) ? '' : undefined"
-							:aria-current="isCited(line) ? 'true' : undefined"
-							tabindex="-1"
-						>
-							<td>
-								<button
-									type="button"
-									class="code-comment"
-									:data-comment-on="lineName(line.at)"
-									:tabindex="lineName(line.at) === activeName ? 0 : -1"
-									:aria-label="commentLabel(lineName(line.at), placeName(line.at))"
-									:aria-expanded="editing === lineName(line.at)"
-									@focus="active = lineName(line.at)"
-									@click="edit(lineName(line.at), line.at)"
-								>
-									<MessageSquareText
-										v-if="written.has(lineName(line.at))"
-										class="has-draft"
-										:size="14"
-										aria-hidden="true"
+				<tbody ref="body">
+					<template
+						v-for="{ index, gap, line } in shown"
+						:key="line === undefined ? `gap ${index}` : lineName(line.at)"
+					>
+						<tr v-if="line === undefined" :data-at="index" data-gap aria-hidden="true">
+							<td colspan="5" :style="{ blockSize: `${gap}px` }" />
+						</tr>
+						<template v-else>
+							<tr
+								v-if="skipped.has(index)"
+								class="code-skipped"
+								:data-at="index"
+								:aria-rowindex="(rowNumbers[index] ?? 0) - 1"
+							>
+								<td colspan="5">
+									{{ skipped.get(index) }} unchanged
+									{{ skipped.get(index) === 1 ? "line" : "lines" }}
+								</td>
+							</tr>
+							<tr
+								:class="`is-${line.kind}`"
+								:data-at="index"
+								:data-line="line.names.join(' ')"
+								:data-found="index === foundIndex ? '' : undefined"
+								:aria-rowindex="rowNumbers[index]"
+								:data-cited="isCited(line) ? '' : undefined"
+								:aria-current="isCited(line) ? 'true' : undefined"
+								tabindex="-1"
+							>
+								<td>
+									<button
+										type="button"
+										class="code-comment"
+										:data-comment-on="lineName(line.at)"
+										:tabindex="index === activeIndex ? 0 : -1"
+										:aria-label="commentLabel(lineName(line.at), placeName(line.at))"
+										:aria-expanded="editing === lineName(line.at)"
+										@focus="active = lineName(line.at)"
+										@click="edit(lineName(line.at), line.at)"
+										@keydown="step($event, index)"
+									>
+										<MessageSquareText
+											v-if="written.has(lineName(line.at))"
+											class="has-draft"
+											:size="14"
+											aria-hidden="true"
+										/>
+										<MessageSquarePlus v-else :size="14" aria-hidden="true" />
+									</button>
+								</td>
+								<td class="code-number">{{ line.oldNumber }}</td>
+								<td class="code-number">{{ line.newNumber }}</td>
+								<td class="code-sign">{{ line.sign }}</td>
+								<td class="code-text">
+									<code>{{ line.text }}</code>
+									<small v-if="line.ending">{{ line.ending }}</small>
+								</td>
+							</tr>
+							<tr
+								v-for="(note, below) in notesAt.get(index)"
+								:key="note.key"
+								class="code-note"
+								:data-at="index"
+								:aria-rowindex="(rowNumbers[index] ?? 0) + 1 + below"
+							>
+								<td colspan="5">
+									<EvidenceNote
+										v-if="note.kind === 'evidence'"
+										:evidence="note.evidence"
+										:others="note.others"
+										:is-selected="selected.anchor?.id === note.evidence.id"
+										@follow="emit('follow', $event)"
 									/>
-									<MessageSquarePlus v-else :size="14" aria-hidden="true" />
-								</button>
-							</td>
-							<td class="code-number">{{ line.oldNumber }}</td>
-							<td class="code-number">{{ line.newNumber }}</td>
-							<td class="code-sign">{{ line.sign }}</td>
-							<td class="code-text">
-								<code>{{ line.text }}</code>
-								<small v-if="line.ending">{{ line.ending }}</small>
-							</td>
-						</tr>
-						<tr v-for="note in notesBelow(line)" :key="note.key" class="code-note">
-							<td colspan="5">
-								<EvidenceNote
-									v-if="note.kind === 'evidence'"
-									:evidence="note.evidence"
-									:others="note.others"
-									:is-selected="selected.anchor?.id === note.evidence.id"
-									@follow="emit('follow', $event)"
-								/>
-								<CommentNote
-									v-else
-									:comment="note.comment"
-									:where="note.where"
-									:is-removed="isRemoved(note.comment)"
-									:standing="sync.ofComment(note.comment.id)"
-									@remove="remove(note.comment)"
-									@restore="emit('restore', note.comment)"
-								/>
-							</td>
-						</tr>
-						<tr v-if="editing === lineName(line.at)" class="code-note">
-							<td colspan="5">
-								<CommentEditor
-									:where="placeName(line.at)"
-									:draft="written.get(lineName(line.at)) ?? ''"
-									:saved="savedDrafts.get(lineName(line.at)) ?? ''"
-									:is-saved="isSaved"
-									:saved-where="savedWhere"
-									@input="draft"
-									@add="add"
-									@close="close"
-								/>
-							</td>
-						</tr>
+									<CommentNote
+										v-else
+										:comment="note.comment"
+										:where="note.where"
+										:is-removed="isRemoved(note.comment)"
+										:standing="sync.ofComment(note.comment.id)"
+										@remove="remove(note.comment)"
+										@restore="emit('restore', note.comment)"
+									/>
+								</td>
+							</tr>
+							<tr
+								v-if="editing === lineName(line.at)"
+								class="code-note"
+								:data-at="index"
+								:aria-rowindex="(rowNumbers[index] ?? 0) + 1 + (notesAt.get(index)?.length ?? 0)"
+							>
+								<td colspan="5">
+									<CommentEditor
+										:where="placeName(line.at)"
+										:draft="written.get(lineName(line.at)) ?? ''"
+										:saved="savedDrafts.get(lineName(line.at)) ?? ''"
+										:is-saved="isSaved"
+										:saved-where="savedWhere"
+										@input="draft"
+										@add="add"
+										@close="close"
+									/>
+								</td>
+							</tr>
+						</template>
 					</template>
 				</tbody>
 			</table>
@@ -673,9 +871,28 @@ defineExpose({
 
 .diff-tools {
 	display: flex;
-	flex: none;
+	flex-wrap: wrap;
+	justify-content: flex-end;
 	gap: var(--ui--spacing--sm);
 	margin-inline-start: auto;
+}
+
+/* It sticks with the diff's header, so a search or a page can go on from anywhere in the lines. */
+.diff-long {
+	display: flex;
+	flex: 1 0 100%;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--ui--spacing--xs) var(--ui--spacing--md);
+	min-inline-size: 0;
+	padding-block: var(--ui--spacing--xs);
+}
+
+/* Large text makes it too tall to stay. */
+@container reading (max-inline-size: 18rem) {
+	.diff-head:has(> .diff-long) {
+		position: static;
+	}
 }
 
 .diff-moves {
@@ -731,6 +948,16 @@ defineExpose({
 	user-select: none;
 }
 
+/* The rows' own code keeps the place, and two corrections would add up. */
+.code.is-windowed {
+	overflow-anchor: none;
+}
+
+/* A column takes its width from the rows it has, and would change it as others come. */
+.code.is-windowed .code-number {
+	inline-size: calc(var(--digits) * 1ch + 2 * var(--ui--spacing--xs));
+}
+
 .code .code-sign {
 	inline-size: 1.25rem;
 	text-align: center;
@@ -774,6 +1001,11 @@ defineExpose({
 
 .code tr[data-cited] {
 	box-shadow: inset 3px 0 0 var(--ui--severity--warning);
+}
+
+.code tr[data-found] {
+	outline: 2px solid var(--ui--focus--ring);
+	outline-offset: -2px;
 }
 
 .code-skipped > td {

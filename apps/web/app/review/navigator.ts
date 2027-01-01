@@ -44,8 +44,16 @@ export function ownershipOf({
 /** Every changed file once, under its system and its subsystem. A group with no file is left out. */
 export function treeOf(manifest: SnapshotManifest): Array<TreeGroup> {
 	const ownership = ownershipOf(manifest);
-	const filesOf = (isIn: (file: FileOwnership) => boolean) =>
-		ownership.filter(isIn).map(({ fileId }) => fileId);
+	/** The files of each subsystem that is their one owner, and of each group with no such owner. */
+	const filesOf = new Map<string, Array<string>>();
+	for (const { fileId, state, subsystemIds } of ownership) {
+		const groups = state === "single" ? subsystemIds.map((id) => `subsystem ${id}`) : [state];
+		for (const group of groups) {
+			const files = filesOf.get(group) ?? [];
+			files.push(fileId);
+			filesOf.set(group, files);
+		}
+	}
 	const systems = manifest.systems.map((system): TreeGroup => {
 		const groups = manifest.subsystems
 			.filter(({ systemId }) => systemId === system.id)
@@ -53,9 +61,7 @@ export function treeOf(manifest: SnapshotManifest): Array<TreeGroup> {
 				kind: "subsystem",
 				id,
 				name,
-				fileIds: filesOf(
-					({ state, subsystemIds }) => state === "single" && subsystemIds.includes(id),
-				),
+				fileIds: filesOf.get(`subsystem ${id}`) ?? [],
 				groups: [],
 			}));
 		return {
@@ -73,7 +79,7 @@ export function treeOf(manifest: SnapshotManifest): Array<TreeGroup> {
 		kind,
 		id: kind,
 		name,
-		fileIds: filesOf(({ state }) => state === kind),
+		fileIds: filesOf.get(kind) ?? [],
 		groups: [],
 	}));
 	return pruneTree([...systems, ...others], () => true);
@@ -93,9 +99,14 @@ export function pruneTree(
 }
 
 /** One row of Tree, in the order it shows. */
-export type TreeRow =
-	| { key: string; level: number; group: TreeGroup; isOpen: boolean }
-	| { key: string; level: number; fileId: string };
+export type TreeRow = {
+	key: string;
+	level: number;
+	/** Its place among the rows with the same parent, from 1. */
+	position: number;
+	/** How many rows have that parent. */
+	siblings: number;
+} & ({ group: TreeGroup; isOpen: boolean } | { fileId: string });
 
 /** The rows that show, without what's inside a closed group. */
 export function treeRows(
@@ -103,16 +114,23 @@ export function treeRows(
 	isClosed: (key: string) => boolean,
 	level = 1,
 ): Array<TreeRow> {
-	return tree.flatMap((group): Array<TreeRow> => {
+	return tree.flatMap((group, index): Array<TreeRow> => {
 		const key = `${group.kind} ${group.id}`;
-		const row = { key, level, group, isOpen: !isClosed(key) };
+		const place = { level, position: index + 1, siblings: tree.length };
+		const row = { key, ...place, group, isOpen: !isClosed(key) };
 		if (!row.isOpen) {
 			return [row];
 		}
 		const inside =
 			group.groups.length > 0
 				? treeRows(group.groups, isClosed, level + 1)
-				: group.fileIds.map((fileId) => ({ key: `file ${fileId}`, level: level + 1, fileId }));
+				: group.fileIds.map((fileId, at, { length }) => ({
+						key: `file ${fileId}`,
+						level: level + 1,
+						position: at + 1,
+						siblings: length,
+						fileId,
+					}));
 		return [row, ...inside];
 	});
 }

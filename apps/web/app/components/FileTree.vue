@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { ChevronDown, ChevronRight } from "@lucide/vue";
-import { computed, nextTick, onMounted, ref, useTemplateRef, watch } from "vue";
+import { computed, onMounted, ref, useTemplateRef, watch } from "vue";
 
 import type { Scope } from "../review/address";
 import { treeRows } from "../review/navigator";
 import type { TreeGroup, TreeRow } from "../review/navigator";
+import { rowAfterKey } from "../review/row-window";
 import FileLabel from "./FileLabel.vue";
-import { stepTo } from "./step-focus";
+import ListPages from "./ListPages.vue";
+import { useMeasuredHeight } from "./measured-height";
+import { useWindowedRows } from "./windowed-rows";
 
 const { tree, openFileId, scope, isSearching, describe } = defineProps<{
 	/** The groups that show, with only the files a filter keeps. */
@@ -43,10 +46,32 @@ function isCurrent(row: TreeRow): boolean {
 
 /** The one row in the Tab order. */
 const active = ref<string>();
-const activeKey = computed(() => {
-	const isHere = rows.value.some(({ key }) => key === active.value);
-	return isHere ? active.value : (rows.value.find(isCurrent) ?? rows.value[0])?.key;
+const activeIndex = computed(() => {
+	const { from, to } = span.value;
+	const wanted = [
+		rows.value.findIndex(({ key }) => key === active.value),
+		rows.value.findIndex(isCurrent),
+	];
+	return wanted.find((index) => index >= from && index < to) ?? from;
 });
+
+const list = useTemplateRef("list");
+const { items, span, count, isLong, isTooTall, reach, turnTo } = useWindowedRows(list, {
+	rows: () => rows.value,
+	weightOf: () => 1,
+	kept: () => [activeIndex.value],
+	stops: () => [activeIndex.value],
+});
+useMeasuredHeight(useTemplateRef("tools"), "--list-head");
+/** What's on the page, with the row of each item that isn't a gap. */
+const shown = computed(() =>
+	items.value.map(({ index, gap }) => ({
+		index,
+		gap,
+		row: gap === undefined ? rows.value[index] : undefined,
+	})),
+);
+const focus = (index: number) => reach(index, "", (row) => row.focus());
 
 function toggle(key: string): void {
 	if (!closed.value.delete(key)) {
@@ -68,10 +93,6 @@ function choose(row: TreeRow): void {
 	}
 }
 
-const list = useTemplateRef("list");
-const elementOf = (key: string | undefined) =>
-	list.value?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key ?? "")}"]`);
-
 /** Right opens a group and then goes into it. Left closes it, or goes to the group around. */
 function onKeydown(event: KeyboardEvent, row: TreeRow, index: number): void {
 	if (event.key === "Enter" || event.key === " ") {
@@ -79,11 +100,17 @@ function onKeydown(event: KeyboardEvent, row: TreeRow, index: number): void {
 		choose(row);
 		return;
 	}
+	const next = rowAfterKey(event, index, count.value);
+	if (next !== undefined) {
+		event.preventDefault();
+		void focus(next);
+		return;
+	}
 	const isOpen = "group" in row && row.isOpen;
 	if (event.key === "ArrowRight" && "group" in row) {
 		event.preventDefault();
 		if (isOpen) {
-			elementOf(rows.value[index + 1]?.key)?.focus();
+			void focus(index + 1);
 		} else {
 			toggle(row.key);
 		}
@@ -92,8 +119,10 @@ function onKeydown(event: KeyboardEvent, row: TreeRow, index: number): void {
 		if (isOpen && !isSearching) {
 			toggle(row.key);
 		} else {
-			const around = rows.value.slice(0, index).findLast(({ level }) => level < row.level);
-			elementOf(around?.key)?.focus();
+			const around = rows.value.slice(0, index).findLastIndex(({ level }) => level < row.level);
+			if (around !== -1) {
+				void focus(around);
+			}
 		}
 	}
 }
@@ -111,54 +140,113 @@ async function showOpenFile(): Promise<void> {
 	for (const key of around(tree)) {
 		closed.value.delete(key);
 	}
-	active.value = `file ${fileId}`;
-	await nextTick();
-	elementOf(active.value)?.scrollIntoView({ block: "nearest" });
+	const key = `file ${fileId}`;
+	active.value = key;
+	// Not the row that is found now: the open groups are another list of rows.
+	await reach(
+		rows.value.findIndex((row) => row.key === key),
+		"",
+		(row) => row.scrollIntoView({ block: "nearest" }),
+	);
 }
 watch(() => openFileId, showOpenFile);
 onMounted(showOpenFile);
 </script>
 
 <template>
+	<div v-if="isLong" ref="tools" class="tree-tools">
+		<ListPages
+			name="Tree"
+			rows="Rows"
+			:span="span"
+			:count="count"
+			:is-too-tall="isTooTall"
+			@turn="turnTo"
+		/>
+	</div>
 	<div
 		ref="list"
 		class="tree"
+		:class="{ 'is-windowed': isLong }"
 		role="tree"
 		aria-label="Changed files"
-		@keydown="stepTo($event, '[role=treeitem]')"
 	>
-		<div
-			v-for="(row, index) in rows"
-			:key="row.key"
-			role="treeitem"
-			class="nav-row"
-			:data-key="row.key"
-			:data-file="'fileId' in row ? row.fileId : undefined"
-			:style="{ '--level': row.level }"
-			:aria-level="row.level"
-			:aria-expanded="'group' in row ? row.isOpen : undefined"
-			:aria-current="isCurrent(row) ? 'true' : undefined"
-			:tabindex="row.key === activeKey ? 0 : -1"
-			@click="choose(row)"
-			@focus="active = row.key"
-			@keydown="onKeydown($event, row, index)"
-		>
-			<template v-if="'group' in row">
-				<span class="tree-toggle" aria-hidden="true" @click.stop="toggle(row.key)">
-					<component :is="row.isOpen ? ChevronDown : ChevronRight" :size="16" />
-				</span>
-				<span class="file-text">{{ row.group.name }}</span>
-				<small>
-					{{ row.group.fileIds.filter((fileId) => marked.has(fileId)).length }} of
-					{{ row.group.fileIds.length }}<span class="visually-hidden"> reviewed</span>
-				</small>
-			</template>
-			<FileLabel v-else v-bind="describe(row.fileId)" />
-		</div>
+		<template v-for="{ index, gap, row } in shown" :key="row?.key ?? `gap ${index}`">
+			<div
+				v-if="row === undefined"
+				:data-at="index"
+				data-gap
+				aria-hidden="true"
+				:style="{ blockSize: `${gap}px` }"
+			/>
+			<div
+				v-else
+				role="treeitem"
+				class="nav-row"
+				:data-at="index"
+				:data-key="row.key"
+				:data-file="'fileId' in row ? row.fileId : undefined"
+				:style="{ '--level': row.level }"
+				:aria-level="row.level"
+				:aria-posinset="row.position"
+				:aria-setsize="row.siblings"
+				:aria-expanded="'group' in row ? row.isOpen : undefined"
+				:aria-current="isCurrent(row) ? 'true' : undefined"
+				:tabindex="index === activeIndex ? 0 : -1"
+				@click="choose(row)"
+				@focus="active = row.key"
+				@keydown="onKeydown($event, row, index)"
+			>
+				<template v-if="'group' in row">
+					<span class="tree-toggle" aria-hidden="true" @click.stop="toggle(row.key)">
+						<component :is="row.isOpen ? ChevronDown : ChevronRight" :size="16" />
+					</span>
+					<span class="file-text">{{ row.group.name }}</span>
+					<small>
+						{{ row.group.fileIds.filter((fileId) => marked.has(fileId)).length }} of
+						{{ row.group.fileIds.length }}<span class="visually-hidden"> reviewed</span>
+					</small>
+				</template>
+				<FileLabel v-else v-bind="describe(row.fileId)" />
+			</div>
+		</template>
 	</div>
 </template>
 
 <style>
+/* It stays over the list, across the room that the list has around it. */
+.tree-tools {
+	--list-head: 0px;
+	position: sticky;
+	z-index: 1;
+	inset-block-start: var(--header-cover, 0px);
+	margin-inline: calc(-1 * var(--ui--spacing--sm));
+	padding: var(--ui--spacing--sm) var(--ui--spacing--md);
+	border-block-end: 1px solid var(--ui--base--line);
+	background: var(--ui--base--page);
+}
+
+/* A short window leaves the list a few rows, which these would cover. */
+@media (max-height: 50rem) {
+	.tree-tools {
+		position: static;
+	}
+
+	.tree {
+		--list-head: 0px;
+	}
+}
+
+/* Browsers differ on whether what sticks goes up to the list's edge or to its padding. */
+.navigator-list:has(> .tree-tools) {
+	padding-block-start: 0;
+}
+
+/* The rows' own code keeps the place, and two corrections would add up. */
+.tree.is-windowed {
+	overflow-anchor: none;
+}
+
 .tree > .nav-row {
 	padding-inline-start: calc(var(--ui--spacing--sm) + (var(--level) - 1) * 1rem);
 }

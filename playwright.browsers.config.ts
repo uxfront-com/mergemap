@@ -32,6 +32,13 @@ export default defineConfig({
 			grep: /C8 /,
 			use: { ...built?.use, browserName },
 		},
+		{
+			// The focus, a selection and a scroll that's corrected are each engine's own.
+			name: `${browserName} long lists`,
+			testMatch: "long-lists.spec.ts",
+			grep: /long: /,
+			use: { ...built?.use, browserName },
+		},
 	]),
 	// The first one serves the built app, and nothing here opens the development server.
 	webServer: servers.slice(0, 1),
