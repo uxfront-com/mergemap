@@ -1,5 +1,5 @@
 import type { Coverage, SnapshotManifest } from "@mergemap/contracts";
-import { UNCHANGED_LIMIT } from "@mergemap/graph";
+import { isAtUnchangedLimit } from "@mergemap/graph";
 
 import { pathOf } from "./selection";
 import { counted } from "./words";
@@ -45,16 +45,6 @@ const changedIn = ({ files }: Pick<Held, "files">): Set<string> =>
 const filesOf = ({ files, unchangedFiles }: Held): Set<string> =>
 	new Set([...files, ...unchangedFiles].map(({ fileId }) => fileId));
 
-/** Whether a review has as many links between unchanged files as it can hold, so it may lack some. */
-function isAtLimit(manifest: Held): boolean {
-	const changed = changedIn(manifest);
-	const between = manifest.edges.filter(
-		({ sourceFileId, target }) =>
-			!changed.has(sourceFileId) && !(target.kind === "file" && changed.has(target.fileId)),
-	);
-	return between.length >= UNCHANGED_LIMIT;
-}
-
 /**
  * What to say under the dependencies of a place, or nothing when its list says it all. A place
  * with no file the review knows says nothing of its own, so there every file counts. A review holds
@@ -83,7 +73,7 @@ export function dependenciesNote(
 	if (analysis === "in-part") {
 		return "Only part of this was analyzed, so there may be dependencies that aren't listed.";
 	}
-	if ((fileIds.size === 0 || !isChangedOnly) && isAtLimit(manifest)) {
+	if ((fileIds.size === 0 || !isChangedOnly) && isAtUnchangedLimit(manifest)) {
 		return "No dependencies were found, but this review may hold only some of the links between unchanged files.";
 	}
 	// A file that wasn't analyzed may use this place, wherever it is.
@@ -103,7 +93,7 @@ export function undrawnNote(manifest: Held, undrawn: number): string | undefined
 			? "Dependencies weren't analyzed, so there may be connections the map doesn't show."
 			: "Some files weren't analyzed, so there may be more connections.";
 	}
-	if (isAtLimit(manifest)) {
+	if (isAtUnchangedLimit(manifest)) {
 		return "This review may hold only some of the links between unchanged files, so there may be more connections.";
 	}
 	return undrawn === 0 ? "Every connection this change touches is on the map." : undefined;

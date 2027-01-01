@@ -1,7 +1,7 @@
 import type { Anchor, Coverage, DependencyEdge } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { changedEdges } from "./edge-change";
+import { changedEdges, isAtUnchangedLimit, UNCHANGED_LIMIT } from "./edge-change";
 import type { EdgeChange } from "./edge-change";
 import { edge, fileChange } from "./test-support";
 
@@ -77,4 +77,22 @@ test("an anchor on a whole file names no side", () => {
 	expect(changedEdges({ edges: [given], files: [], coverage: analyzed })[0]?.change).toBe(
 		"unstated",
 	);
+});
+
+/** As many links between unchanged files as asked. */
+const between = (count: number) =>
+	Array.from({ length: count }, (_, index) => edge(`edge_${index}`, "one", "other"));
+
+test("a review is at its limit by its links between unchanged files alone", () => {
+	const files = [fileChange("changed", "changed.ts", [])];
+	const touching = [edge("out", "changed", "one"), edge("in", "one", "changed")];
+	const below = between(UNCHANGED_LIMIT - 1);
+	const unresolved = {
+		...edge("lost", "one", "other"),
+		target: { kind: "unresolved" as const, reference: "./lost" },
+	};
+
+	expect(isAtUnchangedLimit({ files, edges: [...below, ...touching] })).toBe(false);
+	expect(isAtUnchangedLimit({ files, edges: between(UNCHANGED_LIMIT) })).toBe(true);
+	expect(isAtUnchangedLimit({ files, edges: [...below, unresolved] })).toBe(true);
 });
