@@ -358,9 +358,9 @@ test("C13 the guide has every message, and the limits it states", () => {
 	expect(guide).toContain("128 MiB");
 });
 
+const fileSymbol = (path: string) => `made-up npm app 1 \`${path}\`/`;
 /** An index in which one reference on the first line of a file leads to another file. */
 function indexLinking(commit: string, from: string, range: Array<number>, to: string): CaseIndex {
-	const fileSymbol = (path: string) => `made-up npm app 1 \`${path}\`/`;
 	const documentOf = (path: string, uses: Array<{ range: Array<number>; symbol: string }>) => ({
 		relativePath: path,
 		positionEncoding: "UTF16CodeUnitOffsetFromLineStart",
@@ -372,14 +372,14 @@ function indexLinking(commit: string, from: string, range: Array<number>, to: st
 	return { name: `${commit}.scip`, commit, index };
 }
 
+const importing = (path: string) => ({ "a.ts": `import { f } from "${path}";\n`, "b.ts": b });
 /** What the change did to the links from `a.ts` to `b.ts`, by whoever gives each. */
 async function importsAfter(before: string, after: string, sides: Array<"base" | "head">) {
-	const filesOf = (path: string) => ({ "a.ts": `import { f } from "${path}";\n`, "b.ts": b });
 	const indexes = sides.map((side) => {
 		const end = 18 + `"${side === "base" ? before : after}"`.length;
 		return indexLinking(side, "a.ts", [0, 18, end], "b.ts");
 	});
-	const { manifest } = await snapshotOf(filesOf(before), filesOf(after), shipped, indexes);
+	const { manifest } = await snapshotOf(importing(before), importing(after), shipped, indexes);
 	return changedEdges(manifest)
 		.filter(({ target }) => target.kind === "file")
 		.map(({ producer, kind, change }) => `${producer.id} ${kind} ${change}`)
