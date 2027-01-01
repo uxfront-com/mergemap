@@ -6,7 +6,7 @@ import { beforeEach, expect, test } from "vitest";
 import type { AnalyzerMessage, FactsMessage, SpannedEdge } from "../packages/contracts/src";
 import { temporaryFolder, useHome, write } from "../packages/git/src/test-support";
 import { changeProblems, foldersIn, problemsOf, readCase } from "./conformance";
-import type { Case } from "./conformance";
+import type { Case, Expected } from "./conformance";
 import { askAboutHead, buildTime, shipped, snapshotOf, withToy } from "./engine";
 import { languagesFolder } from "./fixtures";
 
@@ -238,6 +238,66 @@ test.each<{
 		for (const problem of problems) {
 			expect(problem).toMatchObject({ case: name, file });
 		}
+	},
+);
+
+const fileOf = ({ files }: Expected) => first(Object.values(files));
+
+const edgeOf = (messages: Array<AnalyzerMessage>) =>
+	first(messages.flatMap((it) => (it.type === "facts" ? it.edges : [])));
+
+test(
+	"a case holds what it says of `framework` and of the places an edge goes through",
+	{ timeout: buildTime },
+	async () => {
+		const read = readCase(root, `${languagesFolder}/services/no-handler`);
+		const answer = await askAboutHead(read.head, shipped);
+		const problemsWith = (
+			change: (messages: Array<AnalyzerMessage>, expected: Expected) => void,
+		) => {
+			const [messages, expected] = structuredClone([answer, read.expected] as const);
+			change(messages, expected);
+			return problemsOf({ ...read, expected }, messages).map(({ detail }) => detail);
+		};
+		const reason = "1 HTTP call has no handler that was read.";
+		expect(problemsWith(() => {})).toEqual([]);
+
+		const all = `syntax "available", semantics "available"`;
+		expect(problemsWith((_, expected) => (fileOf(expected).framework = "available"))).toEqual([
+			`lacks the coverage ${all}, framework "available"`,
+			`has the coverage ${all}, framework "partial: ${reason}", which the case doesn't list`,
+		]);
+		// A case that says nothing of it is as it was.
+		expect(problemsWith((_, expected) => delete fileOf(expected).framework)).toEqual([]);
+
+		const through = "through openapi.yaml at line 7";
+		expect(problemsWith((messages) => delete edgeOf(messages).via)).toEqual([
+			expect.stringMatching(new RegExp(`^lacks the link http .* ${through}`)),
+			expect.not.stringContaining(through),
+		]);
+		expect(
+			problemsWith((_, expected) => {
+				for (const { edges = [] } of fileOf(expected).references ?? []) {
+					delete edges[0]?.via;
+				}
+			}),
+		).toEqual([
+			expect.not.stringContaining(through),
+			expect.stringMatching(new RegExp(`^has the link http .* ${through}`)),
+		]);
+
+		// The gap is the framework's own to say, whatever the case accepts.
+		const silent = problemsWith((messages, expected) => {
+			fileOf(expected).framework = "available";
+			for (const it of messages) {
+				if (it.type === "coverage") {
+					it.coverage.capabilities.framework = { status: "available" };
+				}
+			}
+		});
+		expect(silent).toEqual([
+			'hides a gap: it has 1 unresolved, and its framework says "available"',
+		]);
 	},
 );
 

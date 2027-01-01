@@ -24,6 +24,8 @@ const indexFolder = "source/index";
 export interface Covered {
 	syntax: string;
 	semantics: string;
+	/** Compared only where a case gives it. */
+	framework?: string;
 }
 
 /** A declaration or a reference, with its span written as the text it covers. */
@@ -35,9 +37,22 @@ export interface Fact {
 	text: string;
 }
 
+/** A place in a file that an edge goes through. */
+export type ExpectedPlace = Pick<Fact, "line" | "text"> & { file: string };
+
+export interface ExpectedEdge {
+	kind: string;
+	status: string;
+	/** The file it leads to. Without one, it leads to a name: `reference`, or else the fact's own. */
+	to?: string;
+	reference?: string;
+	/** The places between its two ends, in their order. Left out for none. */
+	via?: Array<ExpectedPlace>;
+}
+
 export interface ExpectedReference extends Fact {
 	/** Where it leads. Left out for one that leads out of the repository, which is no gap. */
-	edges?: Array<{ kind: string; status: string; to?: string }>;
+	edges?: Array<ExpectedEdge>;
 }
 
 export interface ExpectedFile extends Covered {
@@ -173,7 +188,7 @@ function differences(what: string, expected: Array<string>, found: Array<string>
 const newline = "\n".charCodeAt(0);
 
 /** The span of an expected fact, or why the case is wrong about it. */
-function spanOf(bytes: Buffer, { line, text }: Fact): ByteSpan | string {
+function spanOf(bytes: Buffer, { line, text }: Pick<Fact, "line" | "text">): ByteSpan | string {
 	const covered = Buffer.from(text);
 	const starts: Array<number> = [];
 	let at = 1;
@@ -203,12 +218,17 @@ const worded = (capability: Capability): string =>
 	capability.status === "available"
 		? capability.status
 		: `${capability.status}: ${capability.reason}`;
-const coveredBy = ({ syntax, semantics }: Capabilities): Covered => ({
+const coveredBy = ({ syntax, semantics, framework }: Capabilities): Required<Covered> => ({
 	syntax: worded(syntax),
 	semantics: worded(semantics),
+	framework: worded(framework),
 });
-const coverageText = ({ syntax, semantics }: Covered): string =>
-	`syntax "${syntax}", semantics "${semantics}"`;
+const coverageText = ({ syntax, semantics, framework }: Covered): string =>
+	`syntax "${syntax}", semantics "${semantics}"${framework === undefined ? "" : `, framework "${framework}"`}`;
+
+/** What an answer covers, as far as a case says what it expects. */
+const comparedTo = (expected: Covered | undefined, { framework, ...found }: Covered): Covered =>
+	expected?.framework === undefined ? found : { ...found, framework };
 
 /** What an adapter said of one file, from every message about it. */
 function answerAbout(path: string, messages: Array<AnalyzerMessage>) {
@@ -219,8 +239,8 @@ function answerAbout(path: string, messages: Array<AnalyzerMessage>) {
 		// A link belongs to the reference at its place, so one edge from two references is two links.
 		links: facts
 			.flatMap((it) => it.edges)
-			.flatMap(({ edge, spans }) =>
-				(spans.length === 0 ? [undefined] : spans).map((span) => ({ edge, span })),
+			.flatMap(({ edge, spans, via = [] }) =>
+				(spans.length === 0 ? [undefined] : spans).map((span) => ({ edge, span, via })),
 			),
 		coverage: messages.flatMap((it) =>
 			it.type === "coverage" &&
@@ -238,11 +258,13 @@ const endOf = ({ target }: DependencyEdge): string =>
 
 function fileProblems(
 	path: string,
-	bytes: Buffer,
+	head: Record<string, string>,
 	expected: ExpectedFile,
 	messages: Array<AnalyzerMessage>,
 ): Array<string> {
 	const wrong: Array<string> = [];
+	const bytesOf = (file: string): Buffer => Buffer.from(head[file] ?? "");
+	const bytes = bytesOf(path);
 	const located = <F extends Fact>(facts: Array<F> = []) =>
 		facts.flatMap((fact) => {
 			const span = spanOf(bytes, fact);
@@ -254,6 +276,28 @@ function fileProblems(
 		});
 	const declarations = located(expected.declarations);
 	const references = located(expected.references);
+	const viaText = (file: string, span: ByteSpan) =>
+		` through ${file} ${placeOf(bytesOf(file), span)}`;
+	const expectedVia = (places: Array<ExpectedPlace> = []): string =>
+		places
+			.map(({ file, ...place }) => {
+				const span = spanOf(bytesOf(file), place);
+				if (typeof span === "string") {
+					wrong.push(`${span} in ${file}`);
+					return "";
+				}
+				return viaText(file, span);
+			})
+			.join();
+	const expectedLinks = references.flatMap(({ name, span, edges = [] }) =>
+		edges.map(({ kind, status, to, reference = name, via }) => ({
+			kind,
+			status,
+			span,
+			end: to ?? `\`${reference}\``,
+			via: expectedVia(via),
+		})),
+	);
 	if (wrong.length > 0) {
 		return wrong;
 	}
@@ -264,35 +308,49 @@ function fileProblems(
 	const linkText = (from: string, kind: string, end: string, status: string, span?: ByteSpan) =>
 		`${kind} from ${from} to ${end}, ${status}, ${placeOf(bytes, span)}`;
 
-	const unresolved = new Set(
-		found.links
-			.filter(({ edge }) => edge.status === "unresolved")
-			.map(({ span }) => placeOf(bytes, span)),
-	).size;
-	const hidesGap = ({ semantics }: Covered) =>
-		unresolved > 0 &&
-		(semantics === "available" || !semantics.match(/\d+/g)?.includes(String(unresolved)));
+	// A gap in what a framework ties together is that capability's to say, and any other is the
+	// language's own.
+	const gapsIn = (capability: "semantics" | "framework") =>
+		new Set(
+			found.links
+				.filter(
+					({ edge }) =>
+						edge.status === "unresolved" &&
+						(edge.kind === "http" ? "framework" : "semantics") === capability,
+				)
+				.map(({ span }) => placeOf(bytes, span)),
+		).size;
+	const hiddenGaps = (covered: Required<Covered>): Array<string> =>
+		(["semantics", "framework"] as const).flatMap((capability) => {
+			const [unresolved, said] = [gapsIn(capability), covered[capability]];
+			const isSaid = said !== "available" && said.match(/\d+/g)?.includes(String(unresolved));
+			const verb = capability === "semantics" ? "say" : "says";
+			return unresolved > 0 && !isSaid
+				? [`hides a gap: it has ${unresolved} unresolved, and its ${capability} ${verb} "${said}"`]
+				: [];
+		});
 
 	return [
 		...differences("declaration", declarations.map(factText), found.declarations.map(factText)),
 		...differences("reference", references.map(factText), found.references.map(factText)),
 		...differences(
 			"link",
-			references.flatMap(({ name, span, edges = [] }) =>
-				edges.map(({ kind, status, to = `\`${name}\`` }) => linkText(path, kind, to, status, span)),
+			expectedLinks.map(
+				({ kind, end, status, span, via }) => linkText(path, kind, end, status, span) + via,
 			),
-			found.links.map(({ edge, span }) =>
-				linkText(edge.sourceFileId, edge.kind, endOf(edge), edge.status, span),
+			found.links.map(
+				({ edge, span, via }) =>
+					linkText(edge.sourceFileId, edge.kind, endOf(edge), edge.status, span) +
+					via.map((it) => viaText(it.fileId, it.span)).join(),
 			),
 		),
-		...differences("coverage", [coverageText(expected)], found.coverage.map(coverageText)),
+		...differences(
+			"coverage",
+			[coverageText(expected)],
+			found.coverage.map((it) => coverageText(comparedTo(expected, it))),
+		),
 		// This holds whatever the case says, so no case can accept a gap that nobody is told of.
-		...found.coverage
-			.filter(hidesGap)
-			.map(
-				({ semantics }) =>
-					`hides a gap: it has ${unresolved} unresolved, and its semantics say "${semantics}"`,
-			),
+		...found.coverage.flatMap(hiddenGaps),
 	];
 }
 
@@ -322,7 +380,8 @@ export function problemsOf(
 	for (const it of messages) {
 		if (it.type === "coverage" && it.coverage.scope.kind === "root") {
 			const { path } = it.coverage.scope;
-			const text = coverageText(coveredBy(it.coverage.capabilities));
+			const covered = comparedTo(expected.roots[path], coveredBy(it.coverage.capabilities));
+			const text = coverageText(covered);
 			roots.set(path, [...(roots.get(path) ?? []), text]);
 		}
 	}
@@ -337,7 +396,7 @@ export function problemsOf(
 				path,
 				file === undefined
 					? [`isn't in the \`files\` of ${expectedName}`]
-					: fileProblems(path, Buffer.from(text), file, messages),
+					: fileProblems(path, head, file, messages),
 			);
 		}),
 		...[...roots].flatMap(([path, found]) => {

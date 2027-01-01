@@ -1,0 +1,85 @@
+{
+	"about": "A linked call is gone beside one that leads out of the repository, so the link is removed.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "ping",
+					"line": 1,
+					"text": "ping = () => fetch(\"https://status.example.com/ping\")"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 1,
+					"text": "fetch"
+				}
+			]
+		},
+		"openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route has no caller that was found.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"change": [
+		{
+			"from": "jobs.ts",
+			"kind": "http",
+			"to": "main.py",
+			"status": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

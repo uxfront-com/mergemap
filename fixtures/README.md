@@ -81,7 +81,7 @@ Everything in these folders is written by hand, the `.json` files too, and `pnpm
 ### The form of a case
 
 ```text
-fixtures/languages/<language or mixed>/<case>/
+fixtures/languages/<language, mixed or services>/<case>/
   expected.json
   source/head/<path>
   source/base/<path>
@@ -116,8 +116,10 @@ fixtures/languages/<language or mixed>/<case>/
 - **`files` has every file of `source/head/`,** settings and files that no adapter reads included. `declarations` and `references` are left out when a file has none.
 - **`roots` has every project root,** by its path. The top of the repository is `""`.
 - **`syntax` and `semantics` are the engine's own words:** `available`, or the status and the reason, like `partial: 1 unresolved reference.`
+- **`framework` is what the file says of its HTTP calls and routes,** in the same words, like `"framework": "partial: 1 HTTP call has no handler that was read."`. It's optional, and the suite compares it only where a case gives it.
 - **`text` is exactly what the fact's span covers,** and `line` is where it starts. The suite compares the two as bytes. The text has to start on that line only once, or the suite can't tell which one you mean and refuses the case. In `join = (...parts) => parts.join("/")`, the call `join` is such a text, so break the line before `parts`.
 - **`edges` is where a reference leads.** A resolved one names its file in `to`. A reference with no `edges` leads out of the repository, like an import of a package from outside, and is no gap.
+- **`reference` and `via` are for an edge of the kind `http`.** `reference` is the name of what an unresolved edge looks for, when it isn't the reference's own, like `POST /jobs/{id}/cancel`. `via` lists the places the link goes through, each with its `file`, `line` and `text`: the operation in the OpenAPI document, then the route. An edge with a `via` that the case doesn't list fails.
 - **`change` lists every edge of the finished review,** only for a case with a `source/base/`. `was` is the edge's status on the base where it differs, and `sides` says which texts it's in. A removed dependency is `resolved` on `old` alone, and one that nobody can confirm is `unresolved`, with `was` as `resolved`. `from` is the source's path on the head, or on the base when the head doesn't have the file.
 
 An index in a case is JSON, so a person can review it:
@@ -129,7 +131,7 @@ An index in a case is JSON, so a person can review it:
 - **`commit` is the commit it says it was made from:** `head`, `base`, or a commit ID for an index that doesn't match.
 - **`index` is the index in SCIP's own JSON form.** `tests/scip.ts` encodes it with the schema that SCIP publishes.
 
-The comparison goes both ways, so a fact the case doesn't list fails too. Whatever a case says, a file with an unresolved reference also fails when its `semantics` is `available`, or when its reason doesn't give their number. Diagnostics and the `framework` capability aren't compared.
+The comparison goes both ways, so a fact the case doesn't list fails too. Whatever a case says, a file with an unresolved reference also fails when its `semantics` is `available`, or when its reason doesn't give their number. For an edge of the kind `http`, its `framework` is held to that instead. Diagnostics aren't compared.
 
 ### Adding a case
 
@@ -162,11 +164,23 @@ A case in `fixtures/languages/mixed/<case>/` holds files of two or more language
 
 A root that two languages share gives its reasons in the order of the adapters' names, so Python's come before TypeScript's.
 
+### Adding a case for a service
+
+A case in `fixtures/languages/services/<case>/` holds a client that sends HTTP requests, a server that answers them, and the OpenAPI document that describes both, or what is left when one is missing. It's for what `crates/frameworks` ties together. Together, these cases cover:
+
+- a link that the document confirms, and the same one without the document, as a `candidate`,
+- what can't be confirmed: another method, two services with one route, a path known only at run time, a router or an app mounted under a prefix, and a library that isn't read,
+- an operation that no route answers, as `unresolved`,
+- a change in the handler alone, a call that is added or removed and a route that is renamed,
+- a document that can't be read any more, and each `left-out-…` case, where a link is missing only because it can't be told any more. It has to be unknown there, and never removed.
+
+A new way to leave a link out gets a `left-out-…` case of its own.
+
 ### Reading a failure
 
 Each problem names the case, the file and what is wrong. A project root's problem has the root's path as its file:
 
 - **`lacks the …`** is something the case expects and the engine didn't give.
 - **`has the …, which the case doesn't list`** is something the engine gave on top. A wrong span or a wrong target gives one of each, so compare the two.
-- **`hides a gap`** is a file whose `semantics` don't say how many of its references are unresolved.
+- **`hides a gap`** is a file whose `semantics` don't say how many of its references are unresolved, or whose `framework` doesn't say it of its HTTP calls.
 - **`can't be compared`** is a mistake in the case: its text isn't on its line, or is there more than once.

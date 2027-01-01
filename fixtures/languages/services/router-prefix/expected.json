@@ -1,0 +1,141 @@
+{
+	"about": "A router that gets another prefix where it's put on the app, so its whole path isn't known.",
+	"files": {
+		"client.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/v1/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch",
+					"edges": [
+						{
+							"kind": "http",
+							"status": "candidate",
+							"to": "jobs.py",
+							"via": [
+								{
+									"file": "openapi.yaml",
+									"line": 7,
+									"text": "post"
+								},
+								{
+									"file": "jobs.py",
+									"line": 6,
+									"text": "post"
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		"openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		},
+		"jobs.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "router",
+					"line": 3,
+					"text": "router = APIRouter(prefix=\"/jobs\")"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.APIRouter",
+					"line": 1,
+					"text": "APIRouter"
+				},
+				{
+					"kind": "call",
+					"name": "APIRouter",
+					"line": 3,
+					"text": "APIRouter"
+				},
+				{
+					"kind": "call",
+					"name": "post",
+					"line": 6,
+					"text": "post"
+				}
+			]
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 4,
+					"text": "app = FastAPI()"
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "import",
+					"name": "jobs.router",
+					"line": 2,
+					"text": "router",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "jobs.py"
+						}
+					]
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 4,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "include_router",
+					"line": 5,
+					"text": "include_router"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

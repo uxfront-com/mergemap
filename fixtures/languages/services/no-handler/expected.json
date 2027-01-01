@@ -1,0 +1,51 @@
+{
+	"about": "A call of an operation that nothing in the repository answers.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP call has no handler that was read.",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch",
+					"edges": [
+						{
+							"kind": "http",
+							"status": "unresolved",
+							"reference": "POST /jobs/{id}/cancel",
+							"via": [
+								{
+									"file": "openapi.yaml",
+									"line": 7,
+									"text": "post"
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		"openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

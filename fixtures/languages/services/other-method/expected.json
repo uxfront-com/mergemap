@@ -1,0 +1,90 @@
+{
+	"about": "A route with the path of the call and another method, so nothing that was read answers the call.",
+	"files": {
+		"jobs.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP call has no handler that was read.",
+			"declarations": [
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 1,
+					"text": "cancel = (jobId: string) =>\n\tfetch(`/jobs/${jobId}/cancel`, { method: \"POST\" })"
+				}
+			],
+			"references": [
+				{
+					"kind": "call",
+					"name": "fetch",
+					"line": 2,
+					"text": "fetch",
+					"edges": [
+						{
+							"kind": "http",
+							"status": "unresolved",
+							"reference": "POST /jobs/{id}/cancel",
+							"via": [
+								{
+									"file": "openapi.yaml",
+									"line": 7,
+									"text": "post"
+								}
+							]
+						}
+					]
+				}
+			]
+		},
+		"openapi.yaml": {
+			"syntax": "unavailable: No adapter reads this file.",
+			"semantics": "unavailable: No adapter reads this file.",
+			"framework": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"framework": "partial: 1 HTTP route has no caller that was found.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "app",
+					"line": 3,
+					"text": "app = FastAPI()"
+				},
+				{
+					"kind": "function",
+					"name": "cancel",
+					"line": 7,
+					"text": "def cancel(job_id: str) -> None:\n    \"\"\"Stops a job.\"\"\""
+				}
+			],
+			"references": [
+				{
+					"kind": "import",
+					"name": "fastapi.FastAPI",
+					"line": 1,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "FastAPI",
+					"line": 3,
+					"text": "FastAPI"
+				},
+				{
+					"kind": "call",
+					"name": "get",
+					"line": 6,
+					"text": "get"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}
