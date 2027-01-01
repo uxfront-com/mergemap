@@ -140,7 +140,7 @@ const guides = `${patterns}/review-changes`;
 /** The group of 131 files that each gain a link to a guide. */
 const guideLinks = {
 	id: "cmp_patterns/insert-lines/0848c0a6cd4f",
-	name: "Add “  guide: ../../docs/guides/guide-….md” after “warning L…: line … breaks this rule”",
+	name: "Add “ guide: ../../docs/guides/guide-….md” after “warning L…",
 };
 const question = expect.stringContaining("Do the new links point at the right guide?");
 for (const { field, address, act, parameter, shown } of [

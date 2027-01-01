@@ -468,32 +468,77 @@ test("comparisons: C1 C2 after a push, the page opens what changed since the rev
 	await expect(button(page, "Mark & next")).toBeVisible();
 });
 
-test("a repeated edit is a group that says what it is, and offers no button yet", async ({
-	page,
-}) => {
-	const names = ["a", "b", "c", "d"];
+/** Files with the same line, whose edit is a group. The last one has more that changes. */
+const repeatedEdit = (names: Array<string>): Checkout => {
 	const filesWith = (clock: string, more = ""): Files =>
 		Object.fromEntries(
 			names.map((name) => [
 				`src/${name}.ts`,
-				`use(${clock});\n${name === "d" ? more : ""}end();\n`,
+				`use(${clock});\n${name === names.at(-1) ? more : ""}end();\n`,
 			]),
 		);
-	const repository = checkout(filesWith("oldClock"), () => filesWith("newClock", "more();\n"));
-	await open(page, await start(repository).link());
-
+	return checkout(filesWith("oldClock"), () => filesWith("newClock", "more();\n"));
+};
+const navigatorOn = (page: Page) => page.getByRole("navigation", { name: "Review navigator" });
+const edit = "Replace “use(oldClock);” with “use(newClock);”";
+const expectProgress = (page: Page, count: number, total: number) =>
+	expect(page.locator(".review-progress")).toHaveText(`${count} of ${total} reviewed`);
+/** Opens the one group of a review, which the address names from then on. */
+async function openGroup(page: Page): Promise<void> {
 	await at(page, "review-changes", "?view=patterns");
-	const navigator = page.getByRole("navigation", { name: "Review navigator" });
-	const edit = "Replace “use(oldClock);” with “use(newClock);”";
-	await navigator.getByRole("button", { name: edit }).click();
+	await navigatorOn(page).getByRole("button", { name: edit }).click();
+	await expect(page.locator(".group-reader")).toContainText("use(newClock);");
+}
 
+test("group: C5 a repeated edit is marked at once, and its undo leaves the mark made by hand", async ({
+	page,
+}) => {
+	await open(page, await start(repeatedEdit(["a", "b", "c", "d"])).link());
+	await openGroup(page);
+	const navigator = navigatorOn(page);
 	await expect(navigator.locator(".nav-group-edit")).toHaveText(edit);
-	await expect(navigator).toContainText("In the group: 3 files");
+	await expect(navigator).toContainText("3 files, 3 occurrences");
 	await expect(navigator).toContainText("Not in the group: 1 file");
-	await expect(navigator).toContainText(
-		"This group can't be marked at once yet. Mark each file in its diff.",
+	await button(page, "Open its full diff").click();
+	await expect(code(page).locator(".diff-path")).toHaveAttribute("title", "src/a.ts");
+	await button(page, "Reviewed").click();
+	await expectProgress(page, 1, 4);
+
+	await button(page, "Review as a group: 2 files").click();
+	await button(page, "Mark 2 files as reviewed").click();
+	await expectProgress(page, 3, 4);
+	await page.reload();
+	await expectProgress(page, 3, 4);
+	await button(page, "Undo 2 marks").click();
+	await expectProgress(page, 1, 4);
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("group: C7 a page of an older run marks nothing of a group that changed, and opens it as it is now", async ({
+	page,
+}) => {
+	const repository = repeatedEdit(["a", "b", "c", "d", "e"]);
+	await open(page, await start(repository).link());
+	await openGroup(page);
+	await button(page, "Review as a group: 4 files").click();
+
+	commit(repository, { "src/b.ts": "use(newClock);\nother();\nend();\n" });
+	repository.git("push", "--quiet", "origin", "feature");
+	await start(repository).link();
+	await button(page, "Mark 4 files as reviewed").click();
+	await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
+		"This group has changed since you opened it, so nothing was marked.",
 	);
-	await expect(page.getByRole("button", { name: /^(Review as a group|Undo)/ })).toHaveCount(0);
+	await expectProgress(page, 0, 5);
+	await button(page, "Open the group as it is now").click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(navigatorOn(page)).toContainText("3 files, 3 occurrences");
+	await expect(navigatorOn(page)).toContainText("Not in the group: 2 files");
+	await expectProgress(page, 0, 5);
+	await button(page, "Review as a group: 3 files").click();
+	await button(page, "Mark 3 files as reviewed").click();
+	await expectProgress(page, 3, 5);
+	await expect(button(page, "Undo 3 marks")).toBeVisible();
 });
 
 /** Three files with the same line, so an edit of it is a group. */

@@ -904,7 +904,10 @@ test("comparisons: C11 no group can be marked on a comparison that is earlier, s
 		const open = page.locator(`[data-pattern="pattern_${id}"]`);
 		await expect(open.locator(".nav-group")).toBeVisible();
 		await expect(open.getByRole("button", { name: /^(Review as a group|Undo)/ })).toHaveCount(0);
-		// A reader who can't mark a file either isn't told to.
-		await expect(open.getByText("Mark each file in its diff.")).toHaveCount(isReadOnly ? 0 : 1);
+		await expect(open).toContainText(
+			isReadOnly
+				? "This group can't be marked here, since this comparison is read-only."
+				: "This group can't be marked at once, since this review lacks files that GitHub lists.",
+		);
 	}
 });
