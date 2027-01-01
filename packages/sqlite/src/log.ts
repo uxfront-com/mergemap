@@ -131,6 +131,24 @@ export function transactionGuard(what: string) {
 	};
 }
 
+/** Writes marks over the scope's own for the same files, and records no action that has to be sent. */
+export function writeMarks(
+	database: Database,
+	scope: MarkScope,
+	given: Array<ReviewMark>,
+): Array<WrittenMark> {
+	const { reviewId, reviewerId, comparisonId } = scope;
+	const checked = given.map((mark) => checkMark(mark, scope));
+	const upsert = database.prepare(
+		`INSERT INTO marks (review_id, reviewer_id, comparison_id, file_id, record)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET record = excluded.record`,
+	);
+	for (const { mark } of checked) {
+		upsert.run(reviewId, reviewerId, comparisonId, mark.fileId, JSON.stringify(mark));
+	}
+	return checked;
+}
+
 /**
  * The marks as a part of a transaction that is already open on `log.sqlite`, so they land with the
  * rest of it. Writing one records the action that has to be sent.
@@ -157,14 +175,7 @@ export const marksWithin = (database: Database, path: string): MarkStore => ({
 			},
 			async put(given) {
 				guard.check();
-				const checked = given.map((mark) => checkMark(mark, scope));
-				const upsert = database.prepare(
-					`INSERT INTO marks (review_id, reviewer_id, comparison_id, file_id, record)
-					VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET record = excluded.record`,
-				);
-				for (const entry of checked) {
-					const { mark } = entry;
-					upsert.run(reviewId, reviewerId, comparisonId, mark.fileId, JSON.stringify(mark));
+				for (const entry of writeMarks(database, scope, given)) {
 					written.push(entry);
 				}
 			},
@@ -234,7 +245,7 @@ export function pendingLog(file: DatabaseFile): PendingLog {
 
 /**
  * Whether an open `log.sqlite` has a row in any of its tables. A comparison is never there without
- * an event of its review, or its current snapshot.
+ * an event of its review, or its current snapshot. A cursor is no work.
  */
 export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
 	file.run((database) =>
@@ -244,8 +255,9 @@ export const holdsWork = (file: DatabaseFile): Promise<boolean> =>
 	);
 
 /**
- * Removes every mark, event, draft and action, and which snapshot and comparisons each review
- * had. Their text stays on the disk until the file is scrubbed.
+ * Removes every mark, event, draft and action, which snapshot and comparisons each review had, and
+ * where to read on from on the service, or the next sign-in would skip what came before it. Their
+ * text stays on the disk until the file is scrubbed.
  *
  * @throws StoreError `unsent-actions` when there are some and `discardUnsent` is false.
  */
@@ -261,7 +273,7 @@ export async function eraseLog(file: DatabaseFile, discardUnsent: boolean): Prom
 			);
 		}
 		database.exec(
-			"DELETE FROM operations; DELETE FROM marks; DELETE FROM events; DELETE FROM drafts; DELETE FROM reviews; DELETE FROM comparisons;",
+			"DELETE FROM operations; DELETE FROM marks; DELETE FROM events; DELETE FROM drafts; DELETE FROM reviews; DELETE FROM comparisons; DELETE FROM cursors;",
 		);
 	});
 }

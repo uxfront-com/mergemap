@@ -99,7 +99,7 @@ export interface ReviewContent {
 export interface HeldReview extends ReviewContent {
 	/** The viewer's own marks on the comparison of `manifest`, active or not. */
 	marks: Array<ReviewMark>;
-	/** Every reviewer's events on the review, by sequence. */
+	/** Every reviewer's events on the review, in the order that counts. */
 	events: Array<ReviewEvent>;
 }
 
@@ -122,7 +122,7 @@ export interface ReviewTransaction {
 	patterns?: Array<Pattern>;
 	/** Reads and writes marks as a part of this transaction. */
 	marks: MarkStore;
-	/** Every reviewer's events on the review, by sequence. */
+	/** Every reviewer's events on the review, in the order that counts. */
 	events: Array<ReviewEvent>;
 	/** The viewer's event with an operation ID, on this review or another one. */
 	eventOf(operationId: string): Promise<ReviewEvent | undefined>;
@@ -150,7 +150,7 @@ export interface ReviewHost<V extends { id: string }> {
 	 */
 	review(viewer: V, reviewId: string, asked?: AskedComparison): Promise<HeldReview | undefined>;
 	/**
-	 * The events after a sequence, and that of the review's last one, or 0. The routes read a review
+	 * The events after a sequence, and the highest one of the review, or 0. The routes read a review
 	 * that someone follows through it, so it needs nothing else of the review.
 	 */
 	events(viewer: V, reviewId: string, after: number): Promise<EventsAnswer | undefined>;

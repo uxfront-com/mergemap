@@ -265,7 +265,7 @@ async function recordedReview(policy: string) {
 	const lines: Array<string> = [];
 	const loop = await shareOpened(
 		{ service, session, pull, pinned, policy: "full-analysis" },
-		review,
+		{ ...review, patterns: [] },
 		store,
 		{
 			directory: there.directory,

@@ -1,10 +1,17 @@
 import type { EventsAnswer } from "@mergemap/api";
-import type { ReviewAction } from "@mergemap/contracts";
+import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
 
-import { evidenceIdsOf, fileIdsOf, isPinned, sentSnapshotIdOf } from "./project";
-import type { SentIds, SnapshotContent } from "./project";
+import {
+	evidenceIdsOf,
+	fileIdsOf,
+	isPinned,
+	localContextDigest,
+	sentSnapshotIdOf,
+} from "./project";
+import type { EventScope, SentIds, SnapshotContent } from "./project";
 import { readEvents } from "./service";
 import type { Pinned, SyncService } from "./service";
+import { projectReview } from "./sync";
 
 /** The reviewer's own ID in every store on this machine. */
 const LOCAL_ACTOR = "local";
@@ -41,7 +48,8 @@ function withLocalIds(
 /**
  * Reads the review's events from the service, with the IDs this machine knows them by: the
  * account's own events are `local`, and everybody else's keep their ID. An event on another
- * comparison keeps its snapshot, file and finding IDs.
+ * comparison keeps its snapshot, file and finding IDs. A mark gets the digest it would have here, or
+ * reads as outdated when it isn't on what is sent now.
  *
  * @param after The cursor to read on from, which starts at 0.
  * @throws SyncServiceError when the service can't be reached or refuses.
@@ -49,38 +57,51 @@ function withLocalIds(
 export async function readBack({
 	service,
 	pinned,
+	localPolicy,
 	accountId,
-	review: { reviewId, manifest, evidence },
+	review,
 	after,
 }: {
 	service: SyncService;
 	pinned: Pinned;
+	localPolicy: unknown;
 	accountId: string;
-	review: Pick<LocalReview, "reviewId" | "manifest" | "evidence">;
+	review: LocalReview;
 	after: number;
 }): Promise<EventsAnswer> {
+	const { reviewId, manifest, evidence } = review;
 	const { events, cursor } = await readEvents(service, pinned.reviewId, after);
 	const { comparison } = manifest;
 	const files = fileIdsOf(manifest, pinned.comparison);
 	const ids = { files, evidence: evidenceIdsOf(evidence, pinned.comparison, files) };
 	const sentSnapshotId = sentSnapshotIdOf(manifest, pinned.comparison);
-	return {
-		events: events.map((event) => {
-			const known = {
-				...event,
-				reviewId,
-				actorId: event.actorId === accountId ? LOCAL_ACTOR : event.actorId,
-			};
-			if (event.comparisonId !== pinned.comparison.id || !isPinned(comparison, pinned.comparison)) {
-				return known;
-			}
-			return {
-				...known,
-				comparisonId: comparison.id,
-				snapshotId: event.snapshotId === sentSnapshotId ? manifest.snapshotId : event.snapshotId,
-				action: withLocalIds(event.action, comparison.id, ids),
-			};
-		}),
-		cursor,
+	let scope: Promise<EventScope | undefined> | undefined;
+	/** What a sync sends now, which only a mark needs. */
+	const sentNow = () =>
+		(scope ??= projectReview(review, pinned, localPolicy).then((projection) =>
+			"failed" in projection ? undefined : projection.scope,
+		));
+	const actionHere = async (given: ReviewAction): Promise<ReviewAction> => {
+		const action = withLocalIds(given, comparison.id, ids);
+		return action.kind === "mark-file"
+			? { ...action, contextDigest: await localContextDigest(action, await sentNow()) }
+			: action;
 	};
+	const known = events.map(async (event): Promise<ReviewEvent> => {
+		const own = {
+			...event,
+			reviewId,
+			actorId: event.actorId === accountId ? LOCAL_ACTOR : event.actorId,
+		};
+		if (event.comparisonId !== pinned.comparison.id || !isPinned(comparison, pinned.comparison)) {
+			return own;
+		}
+		return {
+			...own,
+			comparisonId: comparison.id,
+			snapshotId: event.snapshotId === sentSnapshotId ? manifest.snapshotId : event.snapshotId,
+			action: await actionHere(event.action),
+		};
+	});
+	return { events: await Promise.all(known), cursor };
 }

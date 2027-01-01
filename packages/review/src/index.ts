@@ -23,6 +23,8 @@ export type {
 	MarkTransaction,
 	SourceProvider,
 } from "./ports";
+export { inServiceOrder, lastSequenceOf, replayMarks } from "./replay";
+export type { KnownEvent, MarkedContent } from "./replay";
 export { isReplacedDecision, reviewedComparison } from "./reviewed";
 export { routesOf } from "./routes";
 export type { RouteEdge, RouteGap, Routes, RoutesInput } from "./routes";

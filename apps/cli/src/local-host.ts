@@ -2,6 +2,7 @@ import type { ReviewHost } from "@mergemap/api";
 import { validate } from "@mergemap/contracts";
 import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@mergemap/contracts";
 import type { GitRepository } from "@mergemap/git";
+import { lastSequenceOf } from "@mergemap/review";
 import type { LocalStore } from "@mergemap/sqlite";
 
 import { reviewComparisons } from "./comparisons";
@@ -95,7 +96,7 @@ export function localHost(
 			const events = await store.reviews.transaction(reviewId, async (held) => held.events);
 			return {
 				events: events.filter(({ sequence }) => sequence > after),
-				cursor: events.at(-1)?.sequence ?? 0,
+				cursor: lastSequenceOf(events),
 			};
 		},
 		async snapshot(_viewer, id, askedId, asked) {

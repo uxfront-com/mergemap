@@ -15,7 +15,7 @@ export interface ReviewAnswer extends ReviewContent {
 	decision?: ReviewDecision;
 	/** The IDs of the evidence that the viewer resolved, and didn't open again. */
 	resolvedFindings: Array<string>;
-	/** The sequence of the review's last event, or 0. */
+	/** The highest sequence of the review's events, or 0. */
 	cursor: number;
 }
 
@@ -31,7 +31,7 @@ export interface EventAnswer {
 
 /** What `GET /reviews/{id}/events` answers. */
 export interface EventsAnswer {
-	/** The events after the cursor, by sequence. */
+	/** The events after the cursor, in the order that counts for what they add up to. */
 	events: Array<ReviewEvent>;
 	/** Where to read on from. */
 	cursor: number;
