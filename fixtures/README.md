@@ -81,7 +81,7 @@ Everything in these folders is written by hand, the `.json` files too, and `pnpm
 ### The form of a case
 
 ```text
-fixtures/languages/<language>/<case>/
+fixtures/languages/<language or mixed>/<case>/
   expected.json
   source/head/<path>
   source/base/<path>
@@ -148,6 +148,19 @@ Add a folder for it in `fixtures/languages/`. The suite finds the folder and run
 - each known gap, as `unresolved`,
 - a file read in part and one not read at all, beside a file that is read whole,
 - a change where the source isn't read any more, one where it can't be parsed, and one where the import is really gone.
+
+### Adding a mixed case
+
+A case in `fixtures/languages/mixed/<case>/` holds files of two or more languages, with imports. It's for what one language could do to another, so a case about one language goes in that language's folder. Together, the mixed cases cover:
+
+- files of two languages with one name in one folder,
+- a kind of file that no adapter reads, and a file with no extension,
+- nested roots that hold both languages,
+- a file of each language that isn't read whole, beside whole files of the other,
+- a gap in each language, each counted in its own file,
+- a change in one language while a file of the other breaks.
+
+A root that two languages share gives its reasons in the order of the adapters' names, so Python's come before TypeScript's.
 
 ### Reading a failure
 

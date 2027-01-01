@@ -2,7 +2,12 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { readSnapshotManifest } from "@mergemap/contracts";
-import type { AnalyzerMessage, DependencyEdge, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	AnalyzerMessage,
+	Capabilities,
+	DependencyEdge,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 import { openRepository } from "@mergemap/git";
 import {
 	clone,
@@ -497,6 +502,57 @@ test("C13 a link that the head can confirm is gone reads as removed, and a gap t
 		"file -/resolved new",
 		"file -/resolved old",
 	]);
+});
+
+/** A reference of one letter, and the file it's in. */
+const named = (source: DraftFile, name: string, start: number, kind: "import" | "call") => ({
+	source,
+	reference: { kind, name, span: { start, end: start + 1 } },
+});
+
+test("a name of a link that is gone counts as removed only from a file read whole, with no new gap of its kind", async () => {
+	const { draft, old, new: files } = await oneChange();
+	// Two names lead to one file. On the head, `b` leads elsewhere and `c` is gone.
+	const facts = (
+		target: DraftFile | string,
+		...given: Array<ReturnType<typeof named>>
+	): Array<AnalyzerMessage> =>
+		given.map(({ source, reference }) => {
+			const message = imports(source, target, [[reference.span.start, reference.span.end]]);
+			return message.type === "facts" ? { ...message, references: [reference] } : message;
+		});
+	const read = async (coverage: Partial<Capabilities>, ...more: Array<AnalyzerMessage>) =>
+		asRead(
+			await finished(draft, [
+				...facts(old.b, named(old.a, "b", 0, "import"), named(old.a, "c", 2, "import")),
+				...facts(files.a, named(files.a, "b", 0, "import")),
+				...more,
+				coverageOf(files.a, { ...whole, ...coverage }),
+				complete(),
+			]),
+		).filter((edge) => /^file .* old$/.test(edge));
+
+	const removed = ["file -/resolved old"];
+	const unknown = ["file resolved/unresolved old"];
+	expect(await read({})).toEqual(removed);
+	expect(await read({ syntax: because("partial", "Part of it.") })).toEqual(unknown);
+	const gapOf = (kind: "import" | "call") => facts("d", named(files.a, "d", 2, kind));
+	expect(await read({}, ...gapOf("import"))).toEqual(unknown);
+	expect(await read({}, ...gapOf("call"))).toEqual(removed);
+	// A new import that leads to a file is no gap.
+	expect(await read({}, ...facts(files.a, named(files.a, "d", 2, "import")))).toEqual(removed);
+});
+
+test("in a file read in part, a link at no reference is unknown, and a gap whose name now leads to a file isn't there", async () => {
+	const { draft, old, new: files } = await oneChange();
+	const partial = because("partial", "Part of it.");
+	const cut = coverageOf(files.a, { syntax: partial, semantics: partial });
+	const read = async (...messages: Array<AnalyzerMessage>) =>
+		asRead(await finished(draft, [...messages, cut, complete()]));
+
+	expect(await read(imports(old.a, old.b, [[0, 5]]))).toEqual(["file resolved/unresolved old"]);
+	const repaired = reads(files.a, files.b, [[0, 5]]);
+	expect(await read(reads(old.a, "b", [[0, 5]]), repaired)).toEqual(["file -/resolved new"]);
 });
 
 test("C13 the links of a file that the head deleted read as removed", async () => {

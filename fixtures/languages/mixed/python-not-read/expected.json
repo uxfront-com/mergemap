@@ -1,0 +1,38 @@
+{
+	"about": "A Python file can't be read at all, and the TypeScript files beside it keep their link.",
+	"files": {
+		"lost.py": {
+			"syntax": "unavailable: The adapter \"python\" failed on this file.",
+			"semantics": "unavailable: The adapter \"python\" failed on this file."
+		},
+		"a.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "./b",
+					"line": 1,
+					"text": "import \"./b\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "b.ts"
+						}
+					]
+				}
+			]
+		},
+		"b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "partial: 1 Python file couldn't be read.",
+			"semantics": "partial: 1 Python file couldn't be read, so there may be more imports."
+		}
+	}
+}

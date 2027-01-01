@@ -1,0 +1,46 @@
+{
+	"about": "A TypeScript file is read only in part, and the Python files beside it keep their link.",
+	"files": {
+		"cut.ts": {
+			"syntax": "partial: The parser couldn't read part of this file.",
+			"semantics": "partial: Part of this file couldn't be read, so it may import more.",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "kept",
+					"line": 1,
+					"text": "kept = 1"
+				}
+			]
+		},
+		"a.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "b",
+					"line": 1,
+					"text": "b",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "b.py"
+						}
+					]
+				}
+			]
+		},
+		"b.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "partial: 1 file could only be read in part.",
+			"semantics": "partial: 1 file could only be read in part, so there may be more imports."
+		}
+	}
+}

@@ -1,0 +1,147 @@
+{
+	"about": "Two projects, one inside the other, each hold both languages, and an import in either language leads inside its own project.",
+	"files": {
+		"tsconfig.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		},
+		"pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"src/a.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "@/b",
+					"line": 1,
+					"text": "import \"@/b\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "src/b.ts"
+						}
+					]
+				}
+			]
+		},
+		"src/b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "app.prices",
+					"line": 1,
+					"text": "prices",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/prices.py"
+						}
+					]
+				}
+			]
+		},
+		"app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/prices.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/taxes.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin/tsconfig.json": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from JSON files aren't read."
+		},
+		"admin/pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"admin/src/a.ts": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "@/b",
+					"line": 1,
+					"text": "import \"@/b\";",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "admin/src/b.ts"
+						}
+					]
+				}
+			]
+		},
+		"admin/src/b.ts": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin/main.py": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "app.prices",
+					"line": 1,
+					"text": "prices",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "admin/app/prices.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "app.taxes",
+					"line": 2,
+					"text": "app.taxes",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		},
+		"admin/app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin/app/prices.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference in Python files."
+		}
+	}
+}
