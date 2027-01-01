@@ -766,5 +766,6 @@ test.each([
 		return performance.now() - start;
 	}).sort((a, b) => a - b);
 
+	(globalThis as any).process.stderr.write(`TIMING C14 ${count} ${times.join(" ")}\n`);
 	expect(times[2]).toBeLessThan(LIMIT_MS);
 });

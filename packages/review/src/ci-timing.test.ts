@@ -1,11 +1,10 @@
-import { cpus, loadavg } from "node:os";
-
 import { expect, test } from "vitest";
 
 import { routesOf } from "./routes";
 import { comparison, edge, fileChange } from "./test-support";
 
 // Temporary: prints what the speed test's input takes on CI's runner, in milliseconds.
+const { process } = globalThis as any;
 const named = (index: number) => `f${String(index).padStart(3, "0")}`;
 
 test("TIMING", () => {
@@ -29,8 +28,6 @@ test("TIMING", () => {
 		const { user, system } = process.threadCpuUsage(cpu);
 		return `${wall.toFixed(1)}/${((user + system) / 1000).toFixed(1)}`;
 	});
-	process.stderr.write(
-		`TIMING cores ${cpus().length} load ${loadavg()[0]} wall/cpu ${runs.join(" ")}\n`,
-	);
+	process.stderr.write(`TIMING wall/cpu ${runs.join(" ")}\n`);
 	expect(runs).toHaveLength(30);
 });
