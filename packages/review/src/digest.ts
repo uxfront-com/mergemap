@@ -1,4 +1,9 @@
-import type { BehaviorChange, FileChange } from "@mergemap/contracts";
+import type {
+	BehaviorChange,
+	FileChange,
+	Pattern,
+	PatternTransformation,
+} from "@mergemap/contracts";
 
 import { byCodePoint } from "./order";
 
@@ -17,7 +22,7 @@ export function splitLines(text: string): Array<string> {
 }
 
 /** The SHA-256 of a text's UTF-8 bytes, as the contract writes a digest. */
-async function sha256(text: string): Promise<string> {
+export async function sha256(text: string): Promise<string> {
 	const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
 	const hex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0"));
 	return `sha256:${hex.join("")}`;
@@ -57,22 +62,45 @@ export async function contextDigest(
 	return sha256(JSON.stringify([before.join(""), range.join(""), after.join("")]));
 }
 
+/** How much of a transformation's digest tells one edit of a comparison from another. */
+const SHORT_DIGEST = 12;
+
 /**
- * The digest of a pattern's candidate manifest. A changed patch, candidate, rule version or
+ * The ID of a pattern: its comparison, its rule and, when the rule says what its edit is, a short
+ * digest of that edit. So the same edit keeps its ID on each run, and two edits never share one.
+ */
+export async function patternId(
+	comparisonId: string,
+	ruleId: string,
+	transformation?: PatternTransformation,
+): Promise<string> {
+	const id = `${comparisonId}/${ruleId}`;
+	if (transformation === undefined) {
+		return id;
+	}
+	const [, hex = ""] = (await sha256(JSON.stringify(transformation))).split(":");
+	return `${id}/${hex.slice(0, SHORT_DIGEST)}`;
+}
+
+/**
+ * The digest of a pattern's candidate manifest. A changed patch, candidate, edit, rule version or
  * comparison each give a new one, which is how a stale preview is found.
  *
  * @param candidates Each candidate's file ID and patch digest, in any order.
  */
 export function manifestDigest(
-	ruleId: string,
-	ruleVersion: string,
-	comparisonId: string,
+	{
+		id,
+		ruleId,
+		ruleVersion,
+		comparisonId,
+	}: Pick<Pattern, "id" | "ruleId" | "ruleVersion" | "comparisonId">,
 	candidates: Array<{ fileId: string; patchDigest: string }>,
 ): Promise<string> {
 	const pairs = candidates
 		.map(({ fileId, patchDigest }) => [fileId, patchDigest] as const)
 		.sort(([a], [b]) => byCodePoint(a, b));
-	return sha256(JSON.stringify([ruleId, ruleVersion, comparisonId, pairs]));
+	return sha256(JSON.stringify([id, ruleId, ruleVersion, comparisonId, pairs]));
 }
 
 /**
