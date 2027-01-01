@@ -133,7 +133,7 @@ const isCarried = ({ operationId, patchDigest }: ReviewMark, newer: Array<Review
 	newer.some(
 		(mark) =>
 			mark.patchDigest === patchDigest &&
-			mark.history.some((entry) => entry.kind === "marked" && entry.operationId === operationId),
+			mark.history.some((entry) => entry.operationId === operationId),
 	);
 
 /** The comparisons whose marks can't be compared with anything. */
@@ -150,13 +150,13 @@ function unreadOf({ latest, earlier, marks }: Own): Array<MadeOn> {
 
 /** A file as the viewer last reviewed it. */
 interface ReviewedFile {
+	/** What it goes by on every comparison, as `keyOf` has it. */
+	key: string;
 	from: Earlier & { content: ReviewedContent };
 	file: FileChange;
 	path: string;
 	mark: ReviewMark;
-	/** The entry that made the mark. */
-	entry: ReviewMarkEvent;
-	/** That entry's place among the events. */
+	/** The place among the events of the entry that made the mark. */
 	place: number;
 }
 
@@ -182,32 +182,52 @@ function reviewedFiles({ earlier, marks }: Own, placeOf: (entry: ReviewMarkEvent
 			const place = placeOf(entry);
 			// A carried mark has the same place, so the newer comparison of the two is the one.
 			if (place >= (files.get(key)?.place ?? BEFORE_ALL)) {
-				files.set(key, { from: { on, content, followed }, file, path, mark, entry, place });
+				files.set(key, { key, from: { on, content, followed }, file, path, mark, place });
 			}
 		}
 	}
 	return { files, hasWithheld };
 }
 
-/** What one file goes by on every comparison: the latest's ID, or else the path it had. */
+/** What one file goes by on every comparison: the latest's ID, or else its path where it's known. */
 const keyOf = (latestId: string | undefined, path: string): string =>
 	latestId === undefined ? `path ${path}` : `file ${latestId}`;
 
-/** The place of the last entry that took each file's mark off, by the latest comparison's ID. */
+/** What `keyOf` gives each changed file of a comparison whose name is known, by its ID there. */
+const keysOf = (
+	files: Array<FileChange>,
+	latestIdOf: (file: FileChange) => string | undefined,
+): Map<string, string> =>
+	new Map(
+		files.flatMap((file) => {
+			const path = knownPathOf(file);
+			return path === undefined ? [] : [[file.fileId, keyOf(latestIdOf(file), path)] as const];
+		}),
+	);
+
+/** The place of the last entry that took each file's mark off, by what `keyOf` gives the file. */
 function lastUnmarks(
 	{ latest, earlier, marks, events }: Own,
 	placeOf: (entry: Pick<ReviewMarkEvent, "operationId">) => number,
 ): Map<string, number> {
-	const followed = new Map(earlier.map((from) => [from.on.comparisonId, from.followed]));
+	const keys = new Map([
+		[latest.manifest.comparison.id, keysOf(latest.manifest.files, ({ fileId }) => fileId)],
+		...earlier.map(
+			({ on, content, followed }) =>
+				[
+					on.comparisonId,
+					keysOf(content?.manifest.files ?? [], ({ fileId }) => followed[fileId]),
+				] as const,
+		),
+	]);
 	const last = new Map<string, number>();
 	const take = (
 		{ comparisonId, fileId }: { comparisonId: string; fileId: string },
 		entry: Pick<ReviewMarkEvent, "operationId">,
 	) => {
-		const isLatest = comparisonId === latest.manifest.comparison.id;
-		const latestId = isLatest ? fileId : followed.get(comparisonId)?.[fileId];
-		if (latestId !== undefined) {
-			last.set(latestId, Math.max(placeOf(entry), last.get(latestId) ?? BEFORE_ALL));
+		const key = keys.get(comparisonId)?.get(fileId);
+		if (key !== undefined) {
+			last.set(key, Math.max(placeOf(entry), last.get(key) ?? BEFORE_ALL));
 		}
 	};
 	for (const mark of marks) {
@@ -233,12 +253,12 @@ async function reasonsFrom(
 	{ content }: ReviewedFile["from"],
 	reviewed: Array<ReviewedFile>,
 ): Promise<Map<string, ReopenReason>> {
-	// Each mark by itself, since what was done before and after it is taken care of.
-	const marks = reviewed.map(({ mark, entry }) => ({ ...mark, history: [entry] }));
+	const marks = reviewed.map(({ mark }) => mark);
 	const { reopened } = await carryMarks(
 		scope,
 		content,
 		latest,
+		// Each mark by itself, since what was done before and after it is taken care of.
 		{ marks, events: [], latestFileId: () => undefined },
 		ruleVersions,
 	);
@@ -258,7 +278,7 @@ async function reopenedIn(
 	const unmarks = lastUnmarks(own, placeOf);
 	const marked = new Set(
 		marks.flatMap((mark) =>
-			mark.comparisonId === latest.manifest.comparison.id && isActive(mark) ? [mark.fileId] : [],
+			mark.comparisonId === latest.manifest.comparison.id ? [mark.fileId] : [],
 		),
 	);
 	const listed = new Map(latest.manifest.files.map((file) => [file.fileId, pathOf(file)]));
@@ -266,12 +286,15 @@ async function reopenedIn(
 	const reopened: Array<EarlierFile> = [];
 	const samePath = new Map<string, Array<ReviewedFile>>();
 	for (const reviewed of files.values()) {
-		const { from, file, path, place } = reviewed;
+		const { key, from, file, path, place } = reviewed;
 		const { on } = from;
 		const fileId = from.followed[file.fileId];
+		if ((unmarks.get(key) ?? -Infinity) >= place) {
+			continue;
+		}
 		if (fileId === undefined) {
 			reopened.push({ path, reason: "not-listed", on });
-		} else if (marked.has(fileId) || (unmarks.get(fileId) ?? -Infinity) >= place) {
+		} else if (marked.has(fileId)) {
 			continue;
 		} else if (listed.get(fileId) === path) {
 			samePath.set(on.comparisonId, [...(samePath.get(on.comparisonId) ?? []), reviewed]);
@@ -461,12 +484,7 @@ export async function earlierWork(
 			content,
 			followed: content === undefined ? {} : followedFiles(content.manifest, latest.manifest),
 		})),
-		marks: marks.filter(
-			(mark) =>
-				mark.reviewId === reviewId &&
-				mark.reviewerId === reviewerId &&
-				known.has(mark.comparisonId),
-		),
+		marks: marks.filter((mark) => mark.reviewId === reviewId && mark.reviewerId === reviewerId),
 		events: events.filter(
 			(event) =>
 				event.reviewId === reviewId &&

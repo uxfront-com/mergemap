@@ -56,15 +56,16 @@ test("earlier: the summary counts what there is, and says nothing of what there 
 	expect(summaryText({ ...nothing, unread: [on] })).toBe(unknown);
 });
 
-test("earlier: an outdated comment says whether its code could be read", () => {
+test("earlier: an outdated comment says whether its code could be read, and its file found", () => {
 	expect(outdatedText(comment)).toBe("The code it was written for can't be read any more.");
-	expect(outdatedText({ ...comment, code: { firstLine: 4, lines: ["x\n"] } })).toBe(
+	const code = { firstLine: 4, lines: ["x\n"] };
+	expect(outdatedText({ ...comment, fileId: "file_a", code })).toBe(
 		"The latest comparison doesn't have this code at one clear place.",
 	);
 	const onFile = { ...comment.comment, anchor: anchorAt("file_a") };
-	expect(outdatedText({ ...comment, comment: onFile })).toBe(
-		"The latest comparison doesn't have its file.",
-	);
+	const noFile = "Its file can't be found in the latest comparison.";
+	expect(outdatedText({ ...comment, code })).toBe(noFile);
+	expect(outdatedText({ ...comment, comment: onFile })).toBe(noFile);
 });
 
 test("earlier: a changed check says its result before and now, or that it isn't there", () => {

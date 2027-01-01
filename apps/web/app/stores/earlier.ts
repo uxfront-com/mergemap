@@ -31,10 +31,7 @@ export const useEarlierStore = defineStore("earlier", () => {
 	);
 
 	const read = shallowRef<{ review: Review } & Read>();
-	const current = computed(() => (read.value?.review === review.value ? read.value : undefined));
-	const answer = computed(() =>
-		current.value?.status === "ready" ? current.value.work : undefined,
-	);
+	const answer = computed(() => (read.value?.status === "ready" ? read.value.work : undefined));
 
 	async function ask(): Promise<void> {
 		const on = review.value;
@@ -93,8 +90,8 @@ export const useEarlierStore = defineStore("earlier", () => {
 	);
 
 	return {
-		isLoading: computed(() => current.value?.status === "loading"),
-		hasFailed: computed(() => current.value?.status === "failed"),
+		isLoading: computed(() => read.value?.status === "loading"),
+		hasFailed: computed(() => read.value?.status === "failed"),
 		retry: ask,
 		reopened,
 		hasWithheld: computed(() => answer.value?.hasWithheld === true),

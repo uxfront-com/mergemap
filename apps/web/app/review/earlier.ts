@@ -40,12 +40,13 @@ export const unreadText = (on: MadeOn): string =>
 	`What you reviewed on ${commitText(on)} can't be read any more, so this page can't say which of its files changed.`;
 
 /** Why a comment shows apart from the lines of its file, with its code or without. */
-export const outdatedText = ({ code, comment }: EarlierComment): string => {
-	if (comment.anchor.target.kind === "file") {
-		return "The latest comparison doesn't have its file.";
+export const outdatedText = ({ code, comment, fileId }: EarlierComment): string => {
+	if (comment.anchor.target.kind === "lines" && code === undefined) {
+		return "The code it was written for can't be read any more.";
 	}
-	return code === undefined
-		? "The code it was written for can't be read any more."
+	// The file may be there under another name, or under one that was withheld.
+	return fileId === undefined
+		? "Its file can't be found in the latest comparison."
 		: "The latest comparison doesn't have this code at one clear place.";
 };
 

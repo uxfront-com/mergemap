@@ -86,18 +86,22 @@ function reviewOf(...contents: Array<ReviewedContent>) {
 		asked,
 		act,
 		lose: (comparisonId: string) => void unreadable.add(comparisonId),
-		async mark(comparisonId: string, fileId: string): Promise<ReviewMark> {
+		async mark(comparisonId: string, fileId: string, actorId?: string): Promise<ReviewMark> {
 			const content = contentAt(comparisonId);
 			const file = content.manifest.files.find((changed) => changed.fileId === fileId);
 			if (file === undefined) {
 				throw new Error(`${comparisonId} has no ${fileId}.`);
 			}
 			const contextDigest = await behaviorDigest(behaviorAround(content, file));
-			const by = act(comparisonId, { kind: "mark-file", fileId, contextDigest });
+			const by = act(comparisonId, { kind: "mark-file", fileId, contextDigest }, actorId);
 			return markFile({ ...by, contextDigest }, file, comparisonId, store);
 		},
-		async unmark(comparisonId: string, fileId: string): Promise<void> {
-			const by = act(comparisonId, { kind: "unmark-file", fileId });
+		async unmark(
+			comparisonId: string,
+			fileId: string,
+			action: ReviewAction = { kind: "unmark-file", fileId },
+		): Promise<void> {
+			const by = act(comparisonId, action);
 			await unmarkFile({ ...by, comparisonId, fileId }, store);
 		},
 		/** Puts a mark on another comparison, as it is when it carries. */
@@ -117,7 +121,7 @@ function reviewOf(...contents: Array<ReviewedContent>) {
 			act(comparisonId, { kind: "add-comment", commentId, anchor, body: "Why?" }, actorId);
 			return anchor;
 		},
-		work() {
+		work({ reviewId = reviewer.reviewId, hasHeads = true } = {}) {
 			const [latest] = contents.slice(-1);
 			if (latest === undefined) {
 				throw new Error("The review has no comparison.");
@@ -126,7 +130,11 @@ function reviewOf(...contents: Array<ReviewedContent>) {
 				latest,
 				earlier: contents.slice(0, -1).map((content) => {
 					const { id, head } = content.manifest.comparison;
-					return { comparisonId: id, head, ...(!unreadable.has(id) && { content }) };
+					return {
+						comparisonId: id,
+						...(hasHeads && { head }),
+						...(!unreadable.has(id) && { content }),
+					};
 				}),
 				marks: contents.flatMap(({ manifest }) =>
 					["user_1", "user_2"].flatMap((reviewerId) =>
@@ -136,12 +144,13 @@ function reviewOf(...contents: Array<ReviewedContent>) {
 				events,
 				text,
 			};
-			return earlierWork(reviewer, held);
+			return earlierWork({ ...reviewer, reviewId }, held);
 		},
 	};
 }
 
 const a = fileChange("a");
+const unchanged = { fileId: "file_same", path: "src/same.ts", blob: blobId(13), ownerIds: [] };
 const edited = fileChange("a", { patchDigest: digestOf("4") });
 const described = (proposedText: string): BehaviorChange => ({
 	id: "bc_1",
@@ -216,6 +225,8 @@ test("earlier: C2 a file whose name is withheld isn't listed, and the answer say
 	expect(await review.work()).toMatchObject({ reopened: [], hasWithheld: false });
 	await review.mark("cmp_1", a.fileId);
 	expect(await review.work()).toMatchObject({ reopened: [], hasWithheld: true });
+	await review.unmark("cmp_1", a.fileId);
+	expect((await review.work()).hasWithheld).toBe(false);
 });
 
 const renamed = (name: string) =>
@@ -270,6 +281,21 @@ test("earlier: C3 a file stays off the list when its new mark is taken off again
 	await later.mark("cmp_1", a.fileId);
 	later.act("cmp_2", { kind: "unmark-file", fileId: a.fileId });
 	expect((await later.work()).reopened).toEqual([]);
+	await later.mark("cmp_2", a.fileId);
+	later.act("cmp_3", { kind: "unmark-file", fileId: a.fileId });
+	expect((await later.work()).reopened).toEqual([]);
+});
+
+test("earlier: C3 a file whose mark was taken off isn't listed once it leaves the change", async () => {
+	const review = reviewOf(contentOf("cmp_1", [a]), contentOf("cmp_2", [a]), contentOf("cmp_3", []));
+	await review.carry(await review.mark("cmp_1", a.fileId), "cmp_2");
+	await review.unmark("cmp_2", a.fileId);
+	expect((await review.work()).reopened).toEqual([]);
+	// Marked once more, it was reviewed after all.
+	await review.mark("cmp_2", a.fileId);
+	expect((await review.work()).reopened).toEqual([
+		{ path: "src/a.ts", reason: "not-listed", on: on("cmp_2") },
+	]);
 });
 
 test("earlier: a comparison that can't be read is named, unless each of its marks carried", async () => {
@@ -283,6 +309,60 @@ test("earlier: a comparison that can't be read is named, unless each of its mark
 	expect(await review.work()).toMatchObject({ reopened: [], unread: [on("cmp_1")] });
 	await review.carry(mark, "cmp_2");
 	expect(await review.work()).toMatchObject({ reopened: [{ reason: "patch" }], unread: [] });
+
+	// One action marks a whole group, and here only one of its two files carried.
+	const other = { ...mark, fileId: "file_b", patchDigest: digestOf("9") };
+	await review.carry(other, "cmp_1");
+	expect((await review.work()).unread).toEqual([on("cmp_1")]);
+});
+
+test("earlier: a comparison that can't be read is named only for a mark that still stands on it", async () => {
+	const contents = [contentOf("cmp_1", [a]), contentOf("cmp_2", [a]), contentOf("cmp_3", [a])];
+	const unmarked = reviewOf(...contents);
+	unmarked.lose("cmp_2");
+	await unmarked.mark("cmp_1", a.fileId);
+	expect((await unmarked.work()).unread).toEqual([]);
+
+	const review = reviewOf(...contents);
+	review.lose("cmp_1");
+	await review.mark("cmp_2", a.fileId);
+	expect((await review.work()).unread).toEqual([]);
+	// The same change was marked anew on the next one, which didn't carry this mark.
+	await review.mark("cmp_1", a.fileId);
+	expect((await review.work()).unread).toEqual([on("cmp_1")]);
+	await review.unmark("cmp_1", a.fileId);
+	expect((await review.work()).unread).toEqual([]);
+});
+
+test("earlier: the newest mark of a file counts, whichever comparison it's on", async () => {
+	const files = [a, fileChange("b")];
+	const review = reviewOf(
+		contentOf("cmp_1", files),
+		contentOf("cmp_2", files),
+		contentOf("cmp_3", [edited, fileChange("0", { oldPath: "src/b.ts" })]),
+	);
+	await review.mark("cmp_2", "file_b");
+	await review.mark("cmp_1", "file_b");
+	await review.mark("cmp_1", "file_a");
+	// By path, whatever the reasons.
+	expect((await review.work()).reopened).toMatchObject([
+		{ path: "src/a.ts", reason: "patch", on: on("cmp_1") },
+		{ path: "src/b.ts", reason: "renamed", on: on("cmp_1") },
+	]);
+});
+
+test("earlier: a mark that was undone with its group is off, until the file is marked again", async () => {
+	const contents = ["cmp_1", "cmp_2", "cmp_3"].map((id) => contentOf(id, [a]));
+	const review = reviewOf(...contents, contentOf("cmp_4", [edited]));
+	const undo = { kind: "undo-group", batchId: "op_1" } as const;
+	await review.carry(await review.mark("cmp_1", a.fileId), "cmp_2");
+	await review.unmark("cmp_2", a.fileId, undo);
+	expect((await review.work()).reopened).toEqual([]);
+	await review.mark("cmp_3", a.fileId);
+	expect((await review.work()).reopened).toMatchObject([{ on: on("cmp_3") }]);
+	// Undone where an older comparison is, which was open again by then.
+	await review.unmark("cmp_1", a.fileId, undo);
+	expect((await review.work()).reopened).toEqual([]);
 });
 
 /** Two comparisons of one file, by its text on each head. */
@@ -357,9 +437,66 @@ test("earlier: one viewer never gets another's work", async () => {
 	const review = texted("one\n", "one\n");
 	await review.comment("cmp_1", a.fileId, 1, "user_2");
 	review.act("cmp_1", { kind: "decide", decision: "approve", body: "" }, "user_2");
+	await review.mark("cmp_1", a.fileId, "user_2");
 	const work = await review.work();
+	expect(work.reopened).toEqual([]);
 	expect(work.comments).toEqual([]);
 	expect(work.decision).toBeUndefined();
+});
+
+test("earlier: one review never gets another's work", async () => {
+	const review = texted("one\n", "one\n");
+	await review.comment("cmp_1", a.fileId, 1);
+	await review.mark("cmp_1", a.fileId);
+	expect(await review.work({ reviewId: "rev_2" })).toMatchObject({ reopened: [], comments: [] });
+});
+
+test("earlier: a commit that the log doesn't name comes from the comparison itself", async () => {
+	const review = reviewOf(contentOf("cmp_1", [a]), contentOf("cmp_2", [edited]));
+	await review.mark("cmp_1", a.fileId);
+	expect((await review.work({ hasHeads: false })).reopened).toEqual([
+		{ ...entry, reason: "patch" },
+	]);
+});
+
+test("earlier: each comment is there once, with the path of a file that didn't change too", async () => {
+	const first = contentOf("cmp_1", [a]);
+	first.manifest.unchangedFiles.push(unchanged);
+	const review = reviewOf(first, contentOf("cmp_2", [a]), contentOf("cmp_3", [a]));
+	review.texts[unchanged.blob] = "one\n";
+	await review.comment("cmp_1", unchanged.fileId, 1);
+	await review.comment("cmp_2", a.fileId);
+	expect((await review.work()).comments).toMatchObject([
+		{ on: on("cmp_1"), path: "src/same.ts", code: { lines: ["one\n"] } },
+		{ on: on("cmp_2"), path: "src/a.ts" },
+	]);
+});
+
+test("earlier: comments on two files with one text each stay on their own", async () => {
+	const files = ["a", "b"].map((name) => fileChange(name, { newBlob: blobId(11) }));
+	const review = reviewOf(contentOf("cmp_1", files), contentOf("cmp_2", files));
+	review.texts[blobId(11)] = "one\n";
+	await review.comment("cmp_1", "file_a", 1);
+	await review.comment("cmp_1", "file_b", 1);
+	review.asked.length = 0;
+	const { comments } = await review.work();
+	expect(comments.map(({ now }) => now?.fileId)).toEqual(["file_a", "file_b"]);
+	// The same text is on both comparisons, so the latest one isn't asked for it.
+	expect(review.asked).toEqual([blobId(11), blobId(11)]);
+});
+
+test("earlier: a comment on a deleted file is on it, and one with no latest text is outdated", async () => {
+	const deleted = { ...a, newPath: null, newBlob: null, newMode: null, status: "removed" } as const;
+	const onFile = reviewOf(contentOf("cmp_1", [deleted]), contentOf("cmp_2", [deleted]));
+	await onFile.comment("cmp_1", a.fileId);
+	expect((await onFile.work()).comments).toMatchObject([{ now: { comparisonId: "cmp_2" } }]);
+
+	const review = texted("one\n", "one\n");
+	await review.comment("cmp_1", a.fileId, 1);
+	delete review.texts[review.now];
+	const [comment] = (await review.work()).comments;
+	expect(comment?.now).toBeUndefined();
+	expect(comment?.code?.lines).toEqual(["one\n"]);
 });
 
 const findingOn = (id: string, anchors: Array<Anchor> = []): Evidence => ({
@@ -447,6 +584,7 @@ test("earlier: C6 a finding that the latest lacks comes from the newest comparis
 	const second = contentOf("cmp_2", [a, fileChange("b")], {
 		evidence: [findingOn("ev_1", [anchor])],
 	});
+	second.manifest.unchangedFiles.push(unchanged);
 	const { findings } = await reviewOf(before, second, contentOf("cmp_3", [a])).work();
 	expect(findings).toEqual([
 		{
@@ -468,6 +606,16 @@ test("earlier: C8 the last decision counts until there's one on the latest compa
 		body: "Good.",
 		on: on("cmp_2"),
 	});
+	// The review can have moved on to one that the host doesn't have yet.
+	review.act("cmp_9", { kind: "decide", decision: "comment", body: "" });
+	expect((await review.work()).decision?.on).toEqual(on("cmp_2"));
 	review.act("cmp_3", { kind: "decide", decision: "comment", body: "" });
+	expect((await review.work()).decision).toBeUndefined();
+});
+
+test("earlier: C8 back on a commit that has a decision, a later one elsewhere isn't asked for again", async () => {
+	const review = reviewOf(contentOf("cmp_2", [a]), contentOf("cmp_1", [a]));
+	review.act("cmp_1", { kind: "decide", decision: "approve", body: "" });
+	review.act("cmp_2", { kind: "decide", decision: "comment", body: "" });
 	expect((await review.work()).decision).toBeUndefined();
 });
