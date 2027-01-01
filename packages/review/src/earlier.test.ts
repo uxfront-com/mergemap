@@ -298,6 +298,15 @@ test("earlier: C3 a file whose mark was taken off isn't listed once it leaves th
 	]);
 });
 
+test("earlier: C1 back on a commit where its mark was taken off, a file reviewed since is listed", async () => {
+	// The review returned to the first commit, which makes that one the latest again.
+	const review = reviewOf(contentOf("cmp_2", [edited]), contentOf("cmp_1", [a]));
+	await review.mark("cmp_1", a.fileId);
+	await review.unmark("cmp_1", a.fileId);
+	await review.mark("cmp_2", a.fileId);
+	expect((await review.work()).reopened).toEqual([{ ...entry, reason: "patch", on: on("cmp_2") }]);
+});
+
 test("earlier: a comparison that can't be read is named, unless each of its marks carried", async () => {
 	const review = reviewOf(
 		contentOf("cmp_1", [a]),

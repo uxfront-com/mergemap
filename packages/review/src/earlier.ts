@@ -278,7 +278,7 @@ async function reopenedIn(
 	const unmarks = lastUnmarks(own, placeOf);
 	const marked = new Set(
 		marks.flatMap((mark) =>
-			mark.comparisonId === latest.manifest.comparison.id ? [mark.fileId] : [],
+			mark.comparisonId === latest.manifest.comparison.id && isActive(mark) ? [mark.fileId] : [],
 		),
 	);
 	const listed = new Map(latest.manifest.files.map((file) => [file.fileId, pathOf(file)]));
