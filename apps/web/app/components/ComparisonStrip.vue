@@ -52,7 +52,11 @@ const followed = computed(() =>
 				<RouterLink class="line-link" :to="to">{{ label }}</RouterLink>
 			</li>
 		</ul>
-		<div v-if="words.notes.length > 0 || followed" class="comparison-notes">
+		<div
+			v-if="words.notes.length > 0 || followed"
+			class="comparison-notes"
+			:class="{ 'has-newer-head': review.newerHead !== undefined }"
+		>
 			<p v-for="note in words.notes" :key="note">{{ note }}</p>
 			<template v-if="followed">
 				<p v-if="'note' in followed">{{ followed.note }}</p>
@@ -111,6 +115,12 @@ const followed = computed(() =>
 	grid-column: 2 / -1;
 	color: var(--ui--base--muted);
 	font-size: var(--ui--typography--small);
+}
+
+/* The note on a newer head comes first. It stands out, since all that's shown may be out of date. */
+.comparison-notes.has-newer-head > p:first-child {
+	flex-basis: 100%;
+	color: var(--ui--base--text);
 }
 
 /* With no links, what's said goes beside the name and the strip is one line. */

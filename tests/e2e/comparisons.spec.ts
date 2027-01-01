@@ -547,6 +547,32 @@ test("comparisons: C6 the provider check is the open comparison's, or there is n
 	await expect(warning).toHaveCount(0);
 });
 
+test("comparisons: C17 with a newer head, every comparison and tab names it and the review's own", async ({
+	page,
+}) => {
+	const { made, after } = await reviewed();
+	const command = await madeUpCommand({ ...made, newerHead: "e".repeat(40) });
+	await push(command, made, after);
+	await act(command, after.snapshotId, decision);
+	await serve(page, command);
+	const note =
+		"The pull request is now on eeeeeee. This review is of ddddddd. Run mergemap on eeeeeee to review it.";
+	for (const path of [
+		"/reviews/rev_1/overview",
+		changes,
+		`${changes}?comparison=cmp_1`,
+		`${changes}?comparison=cmp_2&since=cmp_1`,
+	]) {
+		await page.goto(path);
+		const notice = strip(page).locator(".comparison-notes > p").first();
+		await expect(notice).toHaveText(note);
+		// It stands out from the other notes, in the color of the strip's own title.
+		const color = await named(page).evaluate((title) => getComputedStyle(title).color);
+		await expect(notice).toHaveCSS("color", color);
+		await expect(strip(page)).not.toContainText("Your review is on the latest commit.");
+	}
+});
+
 const large: SnapshotManifest = JSON.parse(
 	readFileSync(
 		new URL("../../fixtures/scale/patterns/snapshot-manifest.json", import.meta.url),

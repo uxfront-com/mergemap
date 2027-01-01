@@ -90,6 +90,38 @@ test.each<[string, Review, Array<string>, Array<unknown>]>([
 	expect(linksOf(review)).toEqual(links);
 });
 
+const newerHead = "e".repeat(40);
+const isNowOn = (head: string) =>
+	`The pull request is now on eeeeeee. This review is of ${head}. Run mergemap on eeeeeee to review it.`;
+
+test("C17 with a newer head, the latest comparison names both commits first, and no review is on the latest", () => {
+	const reviewed = [
+		at([had(1), had(2)], { reviewedId: "cmp_2" }, { newerHead }),
+		// Only the base moved since, so the review is on the same head.
+		at([had(1, { head: commit("2") }), had(2)], { reviewedId: "cmp_1" }, { newerHead }),
+	];
+	for (const review of reviewed) {
+		expect(notesOf(review)).toEqual([isNowOn("2222222")]);
+		expect(linksOf(review)).toEqual([toPrevious]);
+	}
+	expect(notesOf(at([had(1)], {}, { newerHead }))).toEqual([isNowOn("1111111"), first]);
+});
+
+test("C17 with a newer head, an earlier comparison and the changes since one name the latest one's commit", () => {
+	const comparisons = [had(1), had(2)];
+	const earlierOne = at(comparisons, { opened: { comparisonId: "cmp_1" } }, { newerHead });
+	expect(notesOf(earlierOne)).toEqual([isNowOn("2222222"), readOnly, first]);
+	const opened = { comparisonId: "cmp_2", since: "cmp_1" };
+	const since = at(comparisons, { opened, reviewedId: "cmp_1" }, { newerHead });
+	expect(notesOf(since)?.slice(0, 2)).toEqual([isNowOn("2222222"), readOnly]);
+});
+
+test("C17 with a newer head, a latest comparison of which no head is known names only the newer one", () => {
+	expect(notesOf(at([had(1), had(2, unknown)], {}, { newerHead }))?.[0]).toBe(
+		"The pull request is now on eeeeeee. Run mergemap on eeeeeee to review it.",
+	);
+});
+
 test("the changes since a review go by its head, also when the comparison can't be read", () => {
 	const review = at([had(1, lost), had(2)], { reviewedId: "cmp_1" });
 	expect(linksOf(review)).toEqual([toSince]);

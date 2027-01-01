@@ -390,6 +390,30 @@ test("comparison: C6 the provider check is that of the comparison asked for, and
 	expect(await checkAt("?since=cmp_1")).toBeUndefined();
 });
 
+test("C16 a newer head is answered as the host gives it, on every comparison a review shows", async () => {
+	const review = await madeUpReview();
+	const newerHead = "e".repeat(40);
+	const host = memoryHost([{ ...review, newerHead }]);
+	host.move("rev_1", await pushedOn(review));
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	for (const [query, opened] of [
+		["", { comparisonId: "cmp_2" }],
+		["?comparison=cmp_1", { comparisonId: "cmp_1" }],
+		["?comparison=cmp_2&since=cmp_1", { comparisonId: "cmp_2", since: "cmp_1" }],
+	] as const) {
+		const response = await app.request(`/api/v1/reviews/rev_1${query}`, {
+			headers: reviewer.headers,
+		});
+		const answer: ReviewAnswer = await response.json();
+		expect(answer.history?.opened).toEqual(opened);
+		expect(answer.newerHead).toBe(newerHead);
+	}
+});
+
+test("C16 a host that gives no newer head answers no such field", async () => {
+	expect(await answerOf(await madeUpReview())).not.toHaveProperty("newerHead");
+});
+
 test("comparison: C5 the changes since a comparison show no work, though a real one has the same ends", async () => {
 	const review = await madeUpReview();
 	const memory = memoryHost([review]);

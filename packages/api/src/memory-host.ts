@@ -35,6 +35,8 @@ export interface MemoryReview extends Omit<MadeUpReview, "manifest"> {
 	manifest: { snapshotId: string };
 	/** What the review is under, for a host that stands for a shared service. */
 	binding?: ReviewBinding;
+	/** The commit the pull request is on, when the review's latest comparison isn't of it. */
+	newerHead?: string;
 	/** The groups of files with the same edit. None, by default. */
 	patterns?: Array<Pattern>;
 	/** Who may see the review. Everyone, by default. */
@@ -268,6 +270,7 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				manifest,
 				history: { ...history, reviewedId: reviewedComparison(done, viewer.id) },
 				binding: review.binding,
+				newerHead: review.newerHead,
 				title: review.title,
 				checks: [],
 				commits: null,

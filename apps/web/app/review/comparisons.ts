@@ -12,7 +12,10 @@ export interface ComparisonWords {
 	title: string;
 	/** The ones that can be opened from here. */
 	links: Array<{ label: string; to: "latest" | "previous" | "since"; change: Partial<Selection> }>;
-	/** What the reader has to know of the open one, and why another one has no link. */
+	/**
+	 * What the reader has to know of the open one, and why another one has no link. That the pull
+	 * request is on another commit comes first, where the strip makes it stand out.
+	 */
 	notes: Array<string>;
 }
 
@@ -32,6 +35,13 @@ const lostNote = ({ head }: KnownComparison): string =>
 		? "An earlier comparison can't be read any more."
 		: `The earlier comparison ${shortRevision(head)} can't be read any more.`;
 
+/** That the pull request moved on, or back, since the latest comparison was made. */
+function newerHeadNote(newerHead: string, latest: KnownComparison): string {
+	const now = shortRevision(newerHead);
+	const ours = latest.head === undefined ? "" : ` This review is of ${shortRevision(latest.head)}.`;
+	return `The pull request is now on ${now}.${ours} Run mergemap on ${now} to review it.`;
+}
+
 /** What is peculiar to the changes since a comparison. */
 function sinceNotes(
 	{ manifest }: Review,
@@ -48,7 +58,7 @@ function sinceNotes(
 
 /** Names the open comparison, and the way to the others. Nothing for a provider with no history. */
 export function comparisonWords(review: Review): ComparisonWords | undefined {
-	const { history } = review;
+	const { history, newerHead } = review;
 	const latest = history?.comparisons.at(-1);
 	if (history === undefined || latest?.comparisonId === undefined) {
 		return undefined;
@@ -65,6 +75,9 @@ export function comparisonWords(review: Review): ComparisonWords | undefined {
 
 	const links: ComparisonWords["links"] = [];
 	const notes: Array<string> = [];
+	if (newerHead !== undefined) {
+		notes.push(newerHeadNote(newerHead, latest));
+	}
 	if (!isLatest) {
 		links.push({
 			label: "Latest comparison",
@@ -100,7 +113,9 @@ export function comparisonWords(review: Review): ComparisonWords | undefined {
 		}
 	} else if (isLatest && previous !== undefined) {
 		if (isOnLatestHead) {
-			notes.push(reviewedLatestNote);
+			if (newerHead === undefined) {
+				notes.push(reviewedLatestNote);
+			}
 		} else if (reviewed === undefined) {
 			notes.push(neverReviewedNote);
 		} else if (reviewed !== previous) {

@@ -175,6 +175,7 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 				policy: held.binding.policy,
 			},
 			providerCheck: held.providerCheck && !isSince ? checkOf(held.providerCheck) : undefined,
+			newerHead: held.newerHead,
 			title: held.title,
 			pullRequest: held.pullRequest,
 			checks: held.checks,
