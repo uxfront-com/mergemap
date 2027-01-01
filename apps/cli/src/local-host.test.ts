@@ -4,10 +4,12 @@ import { join } from "node:path";
 
 import { reviewRoutes } from "@mergemap/api";
 import type { ReviewHost } from "@mergemap/api";
-import { groupHostCases, hostCases } from "@mergemap/api/host-cases";
+import { groupHostCases, historyHostCases, hostCases } from "@mergemap/api/host-cases";
 import { blobs, files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
 import type { MadeUpReview } from "@mergemap/api/made-up-review";
-import type { BehaviorChange, Pattern, SnapshotManifest } from "@mergemap/contracts";
+import type { BehaviorChange, FileChange, Pattern, SnapshotManifest } from "@mergemap/contracts";
+import type { ListedFile } from "@mergemap/git";
+import { patchDigest } from "@mergemap/review";
 import { openStore } from "@mergemap/sqlite";
 import type { LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
@@ -40,17 +42,85 @@ const behaviorChange = (proposedText: string): BehaviorChange => ({
 /** Saves a snapshot and makes it the review's current one, as a run does. */
 async function save(
 	store: LocalStore,
-	{ reviewId, patches }: MadeUpReview,
+	{ reviewId, patches, evidence }: MadeUpReview,
 	manifest: SnapshotManifest,
 ): Promise<void> {
 	const texts = patches.map((patch) => ({ fileId: patch.fileId, text: JSON.stringify(patch) }));
-	await store.snapshots.save(manifest, texts);
-	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId);
+	await store.snapshots.save(manifest, texts, [], evidence);
+	await store.reviews.setSnapshotId(reviewId, manifest.snapshotId, manifest.comparison);
+}
+
+type Sources = Parameters<typeof localHost>[1];
+
+const noRepository: Sources = {
+	text: async () => undefined,
+	texts: async () => {},
+	filesAt: async () => [],
+	changes: async () => [],
+	committedAt: async () => "2026-01-05T10:00:00Z",
+};
+
+/** A repository with the head of each of these manifests, all of them from one base. */
+function repositoryOf(
+	{ texts }: Pick<MadeUpReview, "texts">,
+	manifests: Map<string, SnapshotManifest>,
+): Sources {
+	const treeOf = (commit: string): Map<string, ListedFile> => {
+		const listed = [...manifests.values()].flatMap(({ files: changed }) => changed);
+		const own = manifests.get(commit)?.files ?? [];
+		const sides = (from: Array<FileChange>, side: "old" | "new") =>
+			from.flatMap((file) => {
+				const [path, blob, mode] = [file[`${side}Path`], file[`${side}Blob`], file[`${side}Mode`]];
+				return path === null || blob === null || mode === null
+					? []
+					: [[path, { path, blob, mode, size: 1 }] as const];
+			});
+		return new Map([...sides(listed, "old"), ...sides(own, "new")]);
+	};
+	return {
+		...noRepository,
+		text: async (blob) => texts[blob],
+		async texts(wanted, receive) {
+			for (const blob of wanted) {
+				receive(blob, texts[blob]);
+			}
+		},
+		filesAt: async (commit) => [...treeOf(commit).values()],
+		async changes({ base, head }) {
+			const [before, after] = [treeOf(base), treeOf(head)];
+			const edited = [...after.values()].flatMap((file) => {
+				const old = before.get(file.path);
+				return old === undefined || old.blob === file.blob ? [] : [{ old, file }];
+			});
+			return Promise.all(
+				edited.map(async ({ old, file }) => {
+					const change = {
+						oldPath: old.path,
+						oldBlob: old.blob,
+						oldMode: old.mode,
+						newPath: file.path,
+						newBlob: file.blob,
+						newMode: file.mode,
+					};
+					const isText = texts[file.blob] !== undefined;
+					return {
+						...change,
+						status: "modified" as const,
+						patch: isText ? ("complete" as const) : ("binary" as const),
+						patchDigest: await patchDigest(change),
+						coverage: isText ? ("complete" as const) : ("partial" as const),
+					};
+				}),
+			);
+		},
+	};
 }
 
 async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 	const store = await temporaryStore();
-	const sources = { text: async (blob: string) => review.texts[blob] };
+	const manifests = new Map([[review.manifest.comparison.head, review.manifest]]);
+	const sources = repositoryOf(review, manifests);
+	let current = review.manifest;
 	const { reviewId, title, evidence, patterns = [] } = review;
 	const openAt = (manifest: SnapshotManifest) =>
 		localHost(
@@ -64,9 +134,9 @@ async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 	let latest = openAt(review.manifest);
 	const host: ReviewHost<{ id: typeof LOCAL }> = {
 		viewer: (context) => latest.viewer(context),
-		review: (viewer, id) => latest.review(viewer, id),
+		review: (viewer, id, asked) => latest.review(viewer, id, asked),
 		events: (viewer, id, after) => latest.events(viewer, id, after),
-		snapshot: (viewer, id, snapshotId) => latest.snapshot(viewer, id, snapshotId),
+		snapshot: (viewer, id, snapshotId, asked) => latest.snapshot(viewer, id, snapshotId, asked),
 		transaction: (viewer, id, work) => latest.transaction(viewer, id, work),
 		report: () => {},
 	};
@@ -78,13 +148,23 @@ async function setup(review: MadeUpReview & { patterns?: Array<Pattern> }) {
 		reviewer: { id: LOCAL, headers: {} },
 		/** What another run does once the head has moved. */
 		async move(manifest: SnapshotManifest) {
+			manifests.set(manifest.comparison.head, manifest);
+			current = manifest;
 			await save(store, review, manifest);
 			latest = openAt(manifest);
+		},
+		/** What a run finds after `--clear-cache`: only the snapshot it has just made. */
+		async lose(snapshotId: string) {
+			expect(snapshotId).not.toBe(current.snapshotId);
+			await store.snapshots.clear();
+			await save(store, review, current);
+			latest = openAt(current);
 		},
 	};
 }
 
 hostCases(setup);
+historyHostCases(setup);
 groupHostCases(setup);
 
 test("C12: a page of an older run gets a conflict, whichever snapshot it names", async () => {
@@ -151,7 +231,7 @@ test("the review has the behavior changes and the findings of the snapshot the r
 	const change = behaviorChange("The new text.");
 	const host = localHost(
 		store,
-		{ text: async () => undefined },
+		noRepository,
 		{ reviewId, title, manifest, behaviorChanges: [change], evidence, patterns: [] },
 		() => {},
 	);
@@ -170,7 +250,7 @@ test("C13: a saved patch that the contract refuses is answered like one that was
 	const reports: Array<unknown> = [];
 	const opened = localHost(
 		store,
-		{ text: async () => undefined },
+		noRepository,
 		{ reviewId, title, manifest: later, behaviorChanges: [], evidence: [], patterns: [] },
 		(error) => reports.push(error),
 	);
@@ -202,7 +282,7 @@ test("tells of each saved event once it's in the log, and of nothing else", asyn
 	const count = async () => (await store.pending.list()).actions.length;
 	const host = localHost(
 		store,
-		{ text: async () => undefined },
+		noRepository,
 		{ reviewId, title, manifest, behaviorChanges: [], evidence: [], patterns: [] },
 		() => {},
 		() => void counts.push(count()),

@@ -1,0 +1,236 @@
+import { UnreadableComparisonError } from "@mergemap/api";
+import type { AskedComparison, ComparisonHistory, KnownComparison } from "@mergemap/api";
+import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
+import type {
+	AnalyzerMessage,
+	BehaviorChange,
+	Comparison,
+	Evidence,
+	Pattern,
+	ReviewEvent,
+	SnapshotManifest,
+} from "@mergemap/contracts";
+import { GitError } from "@mergemap/git";
+import type { GitRepository } from "@mergemap/git";
+import { filesInLatest, reviewedComparison } from "@mergemap/review";
+import { openDraft, SnapshotError } from "@mergemap/snapshot";
+import { StoreError } from "@mergemap/sqlite";
+import type { LocalStore, SavedComparison } from "@mergemap/sqlite";
+
+/** One comparison of a review, with the text of each patch it has. */
+export interface OpenComparison {
+	manifest: SnapshotManifest;
+	behaviorChanges: Array<BehaviorChange>;
+	evidence: Array<Evidence>;
+	patterns: Array<Pattern>;
+	patch(fileId: string): Promise<string | undefined>;
+}
+
+/** What is open, and what the review had around it. */
+export interface ShownComparison extends OpenComparison {
+	/** The history as one viewer is told it. The events are every reviewer's, by sequence. */
+	history(events: Array<ReviewEvent>, viewerId: string): ComparisonHistory;
+}
+
+/** What the comparisons are read from. */
+export interface ComparisonSources {
+	store: {
+		reviews: Pick<LocalStore["reviews"], "comparisons">;
+		snapshots: Pick<LocalStore["snapshots"], "manifest" | "patch" | "behaviorChanges" | "evidence">;
+	};
+	repository: Pick<GitRepository, "changes" | "filesAt" | "texts" | "committedAt">;
+	/** Takes the error behind a comparison that can't be read. */
+	report(error: unknown): void;
+}
+
+/** The whole answer of no engine, so each file says that the analysis didn't cover it. */
+const unanalyzed: Array<AnalyzerMessage> = [
+	{
+		type: "complete",
+		requestId: "req_since",
+		analyzers: [{ id: "mergemap-no-analysis", version: "0.0.0" }],
+	},
+];
+
+/** The changes from the head of one comparison to that of another, which nothing analyzes. */
+async function changesSince(
+	repository: ComparisonSources["repository"],
+	{ head: base }: Comparison,
+	{ repositoryId, head }: Comparison,
+): Promise<OpenComparison> {
+	const revisions = { targetTip: base, base, head, method: "explicit" } as const;
+	const draft = await openDraft(repository, { repositoryId, revisions });
+	const texts = new Map<string, string>();
+	const { manifest } = await draft.finish(unanalyzed, {
+		async save(_manifest, patches) {
+			for (const { fileId, text } of patches) {
+				texts.set(fileId, text);
+			}
+		},
+	});
+	return {
+		// Without an analysis, a citation that leads nowhere is no finding.
+		manifest: { ...manifest, evidenceIds: [] },
+		behaviorChanges: [],
+		evidence: [],
+		patterns: [],
+		patch: async (fileId) => texts.get(fileId),
+	};
+}
+
+/** Makes each thing once, by its key. One that fails is made again the next time. */
+function onceEach<T>() {
+	const made = new Map<string, Promise<T>>();
+	return (key: string, make: () => Promise<T>): Promise<T> => {
+		const making =
+			made.get(key) ??
+			make().catch((error: unknown) => {
+				made.delete(key);
+				throw error;
+			});
+		made.set(key, making);
+		return making;
+	};
+}
+
+/** A comparison from before this run. */
+interface Earlier {
+	snapshotId: string;
+	known: KnownComparison;
+}
+
+/** Whether a saved record can never be read by this version. Any other error is a failure. */
+const isUnreadable = (error: unknown): boolean =>
+	error instanceof IncompatibleSchemaVersionError ||
+	(error instanceof StoreError && error.code === "invalid-record");
+
+/**
+ * The comparisons of the review a run opened: the ones it had before, as they were saved, and the
+ * changes since one of them. The run's own is the latest, also once another run moved the review on.
+ */
+export function reviewComparisons(
+	{ store, repository, report }: ComparisonSources,
+	{ reviewId, latest }: { reviewId: string; latest: OpenComparison },
+) {
+	const own = latest.manifest.comparison;
+	const readOnce = onceEach<OpenComparison>();
+	const makeOnce = onceEach<OpenComparison>();
+	const listOnce = onceEach<Array<Earlier>>();
+
+	/** What is known of a saved comparison. Only its manifest says all of an old log's. */
+	async function earlierFrom({ snapshotId, comparison }: SavedComparison): Promise<Earlier> {
+		let manifest: SnapshotManifest | undefined;
+		try {
+			manifest = await store.snapshots.manifest(snapshotId);
+		} catch (error) {
+			// Not swallowed: it's listed as unreadable, and whoever opens it hears why.
+			if (!isUnreadable(error)) {
+				throw error;
+			}
+		}
+		if (manifest === undefined) {
+			const { id: comparisonId, base, head } = comparison ?? {};
+			return { snapshotId, known: { kind: "unreadable", comparisonId, base, head } };
+		}
+		const { id: comparisonId, base, head } = manifest.comparison;
+		return { snapshotId, known: { kind: "readable", comparisonId, base, head } };
+	}
+
+	/** The comparisons before the run's own, oldest first. */
+	const listEarlier = () =>
+		listOnce("", async () => {
+			const saved = await Promise.all((await store.reviews.comparisons(reviewId)).map(earlierFrom));
+			const end = saved.map(({ known }) => known.comparisonId).lastIndexOf(own.id);
+			const before = end === -1 ? saved : saved.slice(0, end);
+			// An old log can name one twice, since it didn't say which comparison a snapshot was of.
+			const isNamedLater = (id: string, index: number) =>
+				id === own.id || before.slice(index + 1).some(({ known }) => known.comparisonId === id);
+			return before.filter(
+				({ known: { comparisonId } }, index) =>
+					comparisonId === undefined || !isNamedLater(comparisonId, index),
+			);
+		});
+
+	/** @throws UnreadableComparisonError, or the contract's own for another major version. */
+	const read = ({ snapshotId }: Earlier) =>
+		readOnce(snapshotId, async () => {
+			const { snapshots } = store;
+			try {
+				const manifest = await snapshots.manifest(snapshotId);
+				const behaviorChanges = await snapshots.behaviorChanges(snapshotId);
+				const evidence = await snapshots.evidence(snapshotId);
+				if (manifest !== undefined && behaviorChanges !== undefined && evidence !== undefined) {
+					const patch = (fileId: string) => snapshots.patch(snapshotId, fileId);
+					// The groups aren't saved, and none can be marked here.
+					return { manifest, behaviorChanges, evidence, patterns: [], patch };
+				}
+			} catch (error) {
+				if (error instanceof IncompatibleSchemaVersionError || !isUnreadable(error)) {
+					throw error;
+				}
+				report(error);
+			}
+			throw new UnreadableComparisonError(`The snapshot ${snapshotId} can't be read.`);
+		});
+
+	/** @throws UnreadableComparisonError when Git doesn't have both heads any more. */
+	const since = (before: Comparison, after: Comparison) =>
+		makeOnce(`${before.head} ${after.head}`, async () => {
+			try {
+				return await changesSince(repository, before, after);
+			} catch (error) {
+				if (!(error instanceof GitError || error instanceof SnapshotError)) {
+					throw error;
+				}
+				report(error);
+				throw new UnreadableComparisonError(`${before.head} can't be compared.`, {
+					cause: error,
+				});
+			}
+		});
+
+	/**
+	 * Opens what is asked for, or the run's own comparison. Nothing for a comparison the review never
+	 * had.
+	 *
+	 * @throws UnreadableComparisonError for one it had, and that can't be read any more.
+	 */
+	return async function open(asked: AskedComparison = {}): Promise<ShownComparison | undefined> {
+		const earlier = await listEarlier();
+		const find = async (id: string): Promise<OpenComparison | undefined> => {
+			const found = earlier.find(({ known }) => known.comparisonId === id);
+			return id === own.id ? latest : found && read(found);
+		};
+		const { comparisonId = own.id } = asked;
+		const [before, after] = [
+			asked.since === undefined ? undefined : await find(asked.since),
+			await find(comparisonId),
+		];
+		if (after === undefined || (asked.since !== undefined && before === undefined)) {
+			return undefined;
+		}
+		const shown =
+			before === undefined
+				? after
+				: await since(before.manifest.comparison, after.manifest.comparison);
+		const { id, base, head } = own;
+		const comparisons: Array<KnownComparison> = [
+			...earlier.map(({ known }) => known),
+			{ kind: "readable", comparisonId: id, base, head },
+		];
+		const known = new Set(comparisons.map((comparison) => comparison.comparisonId));
+		return {
+			...shown,
+			history: (events, viewerId) => ({
+				comparisons,
+				reviewedId: reviewedComparison(
+					// Another run can have moved the review on, to where this one has nothing to show.
+					events.filter((event) => known.has(event.comparisonId)),
+					viewerId,
+				),
+				opened: { comparisonId, since: asked.since },
+				...(shown !== latest && { inLatest: filesInLatest(shown.manifest, latest.manifest) }),
+			}),
+		};
+	};
+}

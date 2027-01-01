@@ -4,6 +4,8 @@ import type { BehaviorChange, Evidence, Pattern, SnapshotManifest } from "@merge
 import type { GitRepository } from "@mergemap/git";
 import type { LocalStore } from "@mergemap/sqlite";
 
+import { reviewComparisons } from "./comparisons";
+
 /**
  * The one person who calls the host: whoever the store's folder belongs to. While nobody is signed
  * in, the account and the workspace go by this name too.
@@ -30,29 +32,44 @@ const blobsIn = ({ files, unchangedFiles }: SnapshotManifest): Set<string> =>
 	]);
 
 /**
- * The review API's host over this machine's store and repository. It has only the review and the
- * snapshot one run opened. Whoever serves it checks the session first, so every caller is `local`.
+ * The review API's host over this machine's store and repository. It has only the review one run
+ * opened, at the snapshot the run opened, and the comparisons that review had before. Whoever
+ * serves it checks the session first, so every caller is `local`.
  *
  * @param report Takes an unexpected error.
  * @param onEvent Told once an event is saved.
  */
 export function localHost(
 	store: Pick<LocalStore, "reviews" | "snapshots">,
-	repository: Pick<GitRepository, "text">,
+	repository: Pick<GitRepository, "text" | "changes" | "filesAt" | "texts" | "committedAt">,
 	{ reviewId, title, manifest, behaviorChanges, evidence, patterns }: OpenedReview,
 	report: (error: unknown) => void,
 	onEvent: () => void = () => {},
 ): ReviewHost<{ id: typeof LOCAL }> {
-	const { snapshotId, comparison } = manifest;
-	const blobs = blobsIn(manifest);
+	const { snapshotId } = manifest;
+	const open = reviewComparisons(
+		{ store, repository, report },
+		{
+			reviewId,
+			latest: {
+				manifest,
+				behaviorChanges,
+				evidence,
+				patterns,
+				patch: (fileId) => store.snapshots.patch(snapshotId, fileId),
+			},
+		},
+	);
 	return {
 		report,
 		viewer: async () => ({ id: LOCAL }),
-		async review(viewer, id) {
-			if (id !== reviewId) {
+		async review(viewer, id, asked) {
+			const shown = id === reviewId ? await open(asked) : undefined;
+			if (shown === undefined) {
 				return undefined;
 			}
-			const scope = { reviewId, reviewerId: viewer.id, comparisonId: comparison.id };
+			const comparisonId = shown.manifest.comparison.id;
+			const scope = { reviewId, reviewerId: viewer.id, comparisonId };
 			// One transaction, so the marks and the events are of one moment.
 			const done = await store.reviews.transaction(reviewId, async (held) => ({
 				marks: await held.marks.transaction(scope, (marks) => marks.list()),
@@ -60,13 +77,14 @@ export function localHost(
 			}));
 			return {
 				...done,
-				manifest,
+				manifest: shown.manifest,
+				history: shown.history(done.events, viewer.id),
 				title,
 				checks: null,
 				commits: null,
-				evidence,
-				behaviorChanges,
-				patterns,
+				evidence: shown.evidence,
+				behaviorChanges: shown.behaviorChanges,
+				patterns: shown.patterns,
 				paths: [],
 			};
 		},
@@ -80,14 +98,16 @@ export function localHost(
 				cursor: events.at(-1)?.sequence ?? 0,
 			};
 		},
-		async snapshot(_viewer, id, askedId) {
-			if (id !== reviewId || askedId !== snapshotId) {
+		async snapshot(_viewer, id, askedId, asked) {
+			const shown = id === reviewId ? await open(asked) : undefined;
+			if (shown?.manifest.snapshotId !== askedId) {
 				return undefined;
 			}
+			const blobs = blobsIn(shown.manifest);
 			return {
-				manifest,
+				manifest: shown.manifest,
 				async patch(fileId) {
-					const text = await store.snapshots.patch(snapshotId, fileId);
+					const text = await shown.patch(fileId);
 					if (text === undefined) {
 						return undefined;
 					}
