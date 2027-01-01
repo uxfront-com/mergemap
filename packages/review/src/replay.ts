@@ -25,9 +25,10 @@ export function inServiceOrder(known: Array<KnownEvent>): Array<ReviewEvent> {
 	return known
 		.map(({ event, serviceSequence }) => {
 			latest = Math.max(latest, serviceSequence ?? 0);
-			return { event, place: serviceSequence ?? latest, isPlaced: serviceSequence !== undefined };
+			return { event, place: serviceSequence ?? latest };
 		})
-		.sort((a, b) => a.place - b.place || Number(b.isPlaced) - Number(a.isPlaced))
+		// A sort that keeps equal ones as they are, so an event stays after the one it's placed by.
+		.sort((a, b) => a.place - b.place)
 		.map(({ event }) => event);
 }
 

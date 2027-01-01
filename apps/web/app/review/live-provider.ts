@@ -107,11 +107,12 @@ export function liveReviews(
 
 	/**
 	 * Reads the work on the open review again, in turn with what this page writes. The drafts stay as
-	 * they are, since the service has none. Nothing comes back to a read-only comparison.
+	 * they are, since the service has none. An answer on another comparison than the open one, like the
+	 * latest for an earlier one, changes nothing.
 	 */
 	async function readAgain(): Promise<void> {
 		const review = showing;
-		if (review === undefined || isReadOnly(review)) {
+		if (review === undefined) {
 			return;
 		}
 		await inTurn(review.id, async () => {

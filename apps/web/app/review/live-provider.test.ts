@@ -1150,24 +1150,135 @@ test("back: C21 work that couldn't be read again is read with the next answer", 
 });
 
 test("back: C21 a decision from before one that came back is the replaced one", async () => {
-	const { there, command, provider, who, takeIn } = await followingPage();
+	const { there, command, provider, who } = await followingPage();
+	const replaced = () =>
+		provider.sync?.items.value?.map(({ isReplaced }) => isReplaced === true) ?? [];
 	await there.work.decide(there.review, "comment", "");
+	const [first = ""] = (await saved(command)).map(({ operationId }) => operationId);
+	command.setSync(() => ({ ...shares, items: [heldBack(first)] }));
+	who.comeBack();
+	await vi.waitFor(() => expect(replaced()).toEqual([false]));
+
+	// Another one made here comes after what's known already.
 	await there.work.decide(there.review, "approve", "");
-	const [first = "", second = ""] = (await saved(command)).map(({ operationId }) => operationId);
+	const second = (await saved(command)).at(-1)?.operationId ?? "";
+	command.setSync(() => ({ ...shares, items: [heldBack(first), heldBack(second)] }));
+	who.comeBack();
+	await vi.waitFor(() => expect(replaced()).toEqual([true, false]));
+
 	// The service has the first one after the second, which only the order of the events says.
 	const held = command.host.events;
 	command.host.events = async (...asked) => {
 		const answer = await held(...asked);
 		return answer && { ...answer, events: answer.events.toReversed() };
 	};
-	command.setSync(() => ({ ...shares, items: [heldBack(first), heldBack(second)], takenIn: 9 }));
-	takeIn(9);
+	command.setSync(() => ({
+		...shares,
+		items: [heldBack(first), heldBack(second)],
+		takenIn: 2,
+	}));
 	who.comeBack();
-	await vi.waitFor(() =>
-		expect(provider.sync?.items.value).toMatchObject([
-			{ id: first },
-			{ id: second, isReplaced: true },
-		]),
-	);
-	expect(provider.sync?.items.value?.[0]?.isReplaced).toBeUndefined();
+	await vi.waitFor(() => expect(replaced()).toEqual([false, true]));
+});
+
+/** A page whose requests wait at a gate, each by its method and the end of its address. */
+async function gatedPage(command: Command, who = someone()) {
+	const forward = command.fetchAs("user_1");
+	const gates = new Map<string, Promise<void>>();
+	const waiting: Array<string> = [];
+	const provider = liveReviews(async (url, init) => {
+		const answer = await forward(url, init);
+		const request = `${init?.method ?? "GET"} ${url.split("/").at(-1)}`;
+		const gate = gates.get(request);
+		if (gate !== undefined) {
+			waiting.push(request);
+			await gate;
+		}
+		return answer;
+	}, who.page);
+	return {
+		who,
+		provider,
+		/** Holds back the answers to one request, until what it gives is called. */
+		hold(request: string) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			gates.set(request, promise);
+			return () => {
+				gates.delete(request);
+				resolve();
+			};
+		},
+		waitingFor: (request: string) =>
+			vi.waitFor(() => expect(waiting.filter((it) => it === request)).not.toEqual([])),
+	};
+}
+
+test("back: C21 a mark made while the work is on its way from the command isn't taken off", async () => {
+	const command = await madeUpCommand();
+	command.setSync(() => ({ ...shares, items: [] }));
+	const { who, provider, hold, waitingFor } = await gatedPage(command);
+	const { work } = await storesOn(provider);
+	await aMoment();
+	const there = await pageOn(command);
+	await there.work.decide(there.review, "approve", "");
+	const release = hold("GET rev_1");
+	command.setSync(() => ({ ...shares, items: [], takenIn: 1 }));
+	who.comeBack();
+	await waitingFor("GET rev_1");
+	// The answer on its way doesn't have this one.
+	const marking = work.toggleMark(files.changed);
+	await aMoment();
+	release();
+	expect(await marking).toBe(true);
+	await vi.waitFor(() => expect(work.notes.decision?.kind).toBe("approve"));
+	await aMoment();
+	expect([...work.marked]).toEqual([files.changed]);
+});
+
+test("back: C21 what a slow sync took in shows, though something was done here meanwhile", async () => {
+	const who = someone();
+	const command = await madeUpCommand();
+	command.setSync(() => ({ ...shares, items: [] }));
+	const forward = command.fetchAs("user_1");
+	/** What the command's sync waits for. */
+	const gate: { opened?: Promise<void> } = {};
+	let syncs = 0;
+	const provider = liveReviews(async (url, init) => {
+		if (url.endsWith("/sync") && init?.method === "POST") {
+			syncs += 1;
+			// The command answers once it has synced.
+			await gate.opened;
+		}
+		return forward(url, init);
+	}, who.page);
+	const { work } = await storesOn(provider);
+	await vi.waitFor(() => expect(syncs).toBe(1));
+	await aMoment();
+	const { promise, resolve: finish } = Promise.withResolvers<void>();
+	gate.opened = promise;
+	who.comeBack();
+	await vi.waitFor(() => expect(syncs).toBe(2));
+	expect(await work.toggleMark(files.changed)).toBe(true);
+	await aMoment();
+
+	const there = await pageOn(command);
+	await there.work.decide(there.review, "approve", "");
+	command.setSync(() => ({ ...shares, items: [], takenIn: 2 }));
+	finish();
+	await vi.waitFor(() => expect(work.notes.decision?.kind).toBe("approve"));
+	expect([...work.marked]).toEqual([files.changed]);
+});
+
+test("back: C21 what came back to the latest comparison changes nothing of an earlier one", async () => {
+	const command = await madeUpCommand();
+	command.setSync(() => ({ ...shares, items: [] }));
+	const { who, provider } = await gatedPage(command);
+	command.host.move("rev_1", await pushedOn(await madeUpReview()));
+	const earlier = await provider.open("rev_1", "cmp_1");
+	const there = await pageOn(command);
+	await there.work.decide(there.review, "approve", "");
+	command.setSync(() => ({ ...shares, items: [], takenIn: 1 }));
+	who.comeBack();
+	await aMoment();
+	expect((await provider.work.read(earlier)).notes.decision).toBeUndefined();
 });

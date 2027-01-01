@@ -474,6 +474,18 @@ test("back: C22 each comparison has its own cursor, and so does each review of t
 	await takeIn([at(1, unmarkOf("op_2")), at(2, markOf("op_1"))], { serviceReviewId: "hosted_2" });
 	expect(await idsOf()).toEqual(["op_2", "op_1"]);
 	expect(await store.reviews.cursor(scope, "hosted_2")).toBe(2);
+
+	// The other comparison's events lost the places that they had there, too.
+	const elsewhere = { ...scope, reviewId: "rev_3", comparisonId: "cmp_2" };
+	const third = { reviewId: "rev_3" };
+	const other = { ...at(8, decide("op_8")), ...third, comparisonId: "cmp_2" };
+	const first = { serviceReviewId: SERVICE, after: 0, events: [other], cursor: 8 };
+	await store.reviews.takeIn(elsewhere, first, content);
+	const events = [{ ...at(1, decide("op_9")), ...third }];
+	const second = { serviceReviewId: "hosted_2", after: 0, events, cursor: 1 };
+	await store.reviews.takeIn({ ...scope, reviewId: "rev_3" }, second, content);
+	const ids = (await eventsOf("rev_3")).map(({ operationId }) => operationId);
+	expect(ids).toEqual(["op_8", "op_9"]);
 	expect(await store.reviews.cursor(scope, SERVICE)).toBe(0);
 });
 
@@ -516,8 +528,13 @@ test("back: C22 an operation of another local review stays there", async () => {
 	await append({ ...markOf("op_1"), reviewId: "rev_2" });
 	expect(await takeIn([at(1, markOf("op_1"))])).toBeUndefined();
 	expect(await eventsOf()).toEqual([]);
+
+	// Nor does its place go to the event here that has the same sequence.
+	await append(decide("op_own"));
+	await takeIn([at(2, decide("op_2")), at(3, markOf("op_1"))]);
+	expect(await idsOf()).toEqual(["op_own", "op_2"]);
 	expect(await eventsOf("rev_2")).toHaveLength(1);
-	expect(await store.reviews.cursor(scope, SERVICE)).toBe(1);
+	expect(await store.reviews.cursor(scope, SERVICE)).toBe(3);
 });
 
 test("back: C22 erase removes the cursors, so the same events come back after the next sign-in", async () => {
