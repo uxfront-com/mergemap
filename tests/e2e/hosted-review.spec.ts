@@ -648,9 +648,14 @@ test("C10 work on the old revision stays with its text, and isn't sent to the ne
 	// Inkline has an announcer of its own beside it.
 	await expect(dialog(page).locator("p[role=status]")).toBeFocused();
 
-	// The address of the old revision says so, and leads to the review as it is now.
-	await page.goto("/reviews/rev_1/overview?comparison=cmp_1");
-	await expect(alert(page, "This review has no comparison “cmp_1”.")).toBeVisible();
+	// The address of the old revision still opens it, with the code it had.
+	await page.goto(`${reader}&comparison=cmp_1`);
+	await expect(code(page)).toContainText("retries = 3");
+	await expect(page).toHaveURL(/comparison=cmp_1/);
+
+	// One the review never had says so, and leads to the review as it is now.
+	await page.goto("/reviews/rev_1/overview?comparison=cmp_0");
+	await expect(alert(page, "This review has no comparison “cmp_0”.")).toBeVisible();
 	await page.getByRole("link", { name: "Open it as it is now" }).click();
 	await expect(page).toHaveURL(/comparison=cmp_2/);
 	await expect(page.locator(".overview-counts")).toBeVisible();
