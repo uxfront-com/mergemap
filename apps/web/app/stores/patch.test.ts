@@ -218,3 +218,35 @@ test("look-ahead: a next file that is held isn't asked for again, and one that i
 	await left;
 	expect(asked()).toEqual([a, b, c, a]);
 });
+
+test("look-ahead: the nearest file is asked for first", async () => {
+	const { calls, asked, until, patches } = storeOn();
+	void patches.open(review, a, [c, b]);
+	calls[0]?.answer();
+	await until(3);
+	expect(asked()).toEqual([a, c, b]);
+});
+
+test("look-ahead: a diff of another review with the same snapshot never shows", async () => {
+	const { calls, asked, until, patches } = storeOn();
+	void patches.open(review, a, [b]);
+	calls[0]?.answer();
+	await until(2);
+	calls[1]?.answer();
+	await settled();
+	void patches.open({ ...review, id: "rev_other" }, b, []);
+	expect(patches.state).toEqual({ status: "loading" });
+	expect(asked()).toEqual([a, b, b]);
+});
+
+test("look-ahead: a file left and opened again keeps its new request when the old one ends", async () => {
+	const { calls, asked, patches } = storeOn();
+	void patches.open(review, a, []);
+	void patches.open(review, b, []);
+	void patches.open(review, a, []);
+	calls[0]?.fail(new DOMException("Left.", "AbortError"));
+	await settled();
+	expect(asked()).toEqual([a, b, a]);
+	patches.leave();
+	expect(calls[2]?.signal?.aborted).toBe(true);
+});
