@@ -1,4 +1,10 @@
-import type { CheckRun, Evidence } from "@mergemap/contracts";
+import type {
+	CheckRun,
+	Evidence,
+	LineForm,
+	Pattern,
+	PatternTransformation,
+} from "@mergemap/contracts";
 
 import type { Notes } from "./provider";
 
@@ -57,4 +63,47 @@ export function waitText(seconds: number | undefined): string {
 			? counted(seconds, "second")
 			: counted(Math.ceil(seconds / SECONDS_IN_MINUTE), "minute");
 	return `Wait ${time}, then try again.`;
+}
+
+/** What one line of a repeated edit looks like, with `…` for each part that varies. */
+const lineOf = (line: LineForm): string =>
+	line.map((part) => ("text" in part ? part.text : "…")).join("");
+const quoted = (text: string): string => `“${text}”`;
+
+/**
+ * What a repeated edit does, like `Replace “oldClock” with “newClock”`. The lines it adds keep
+ * their line breaks, so the whole text needs an element that shows them.
+ */
+export function editText(transformation: PatternTransformation): string {
+	if (transformation.kind === "replace-text") {
+		const { from, to } = transformation;
+		return to === "" ? `Remove ${quoted(from)}` : `Replace ${quoted(from)} with ${quoted(to)}`;
+	}
+	const { after, lines } = transformation;
+	const added = lines.map(lineOf);
+	const isBlank = added.every((line) => line.trim() === "");
+	const what = isBlank ? counted(added.length, "empty line") : quoted(added.join("\n"));
+	const above = lineOf(after);
+	return `Add ${what} after ${above.trim() === "" ? "an empty line" : quoted(above)}`;
+}
+
+/** What a group goes by: its edit, or its rule when the review doesn't have the edit. */
+export const groupName = ({ transformation, ruleId }: Pattern): string =>
+	transformation === undefined ? ruleId : editText(transformation);
+
+/** How much of an edit a sentence can hold. The open group has the whole of it. */
+const MAX_EDIT_IN_SENTENCE = 200;
+
+/** What marking a group at once says of it: the edit first, then the rule that proved it. */
+export function groupSentence({ transformation, ruleId, ruleVersion }: Pattern): string {
+	const rule = `Each of these files changes only by the rule ${ruleId}, version ${ruleVersion}.`;
+	if (transformation === undefined) {
+		return rule;
+	}
+	const edit = [...editText(transformation)];
+	const shown =
+		edit.length > MAX_EDIT_IN_SENTENCE
+			? `${edit.slice(0, MAX_EDIT_IN_SENTENCE).join("")}…`
+			: `${edit.join("")}.`;
+	return `${shown} ${rule}`;
 }

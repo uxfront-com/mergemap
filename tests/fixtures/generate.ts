@@ -26,6 +26,7 @@ import {
 	contextDigest,
 	manifestDigest,
 	patchDigest,
+	patternId,
 	splitLines,
 } from "../../packages/review/src/digest";
 import { byCodePoint } from "../../packages/review/src/order";
@@ -33,7 +34,7 @@ import { changedLinesOf, filePatch } from "../../packages/review/src/patch";
 import { traceOrder } from "../../packages/review/src/trace";
 import { anchors } from "./anchors";
 import type { Case, CaseChange, CaseCommit, CaseLine } from "./case";
-import { gitBlobId, patternId, standInObjectId } from "./digest";
+import { gitBlobId, standInObjectId } from "./digest";
 import { patterns } from "./patterns";
 import { pr482 } from "./pr-482";
 import { project } from "./project";
@@ -356,23 +357,25 @@ async function documentsOf(root: string, fixture: Case): Promise<CaseDocuments> 
 		return behaviorChanges.filter(({ entity }) => seen.has(entity.id));
 	};
 	const patternDocuments = fixture.patterns.map(
-		async ({ ruleId, ruleVersion, matches, exceptions }): Promise<Pattern> => {
+		async ({ ruleId, ruleVersion, transformation, matches, exceptions }): Promise<Pattern> => {
 			const { comparisonId } = fixture;
 			const candidates = [...matches, ...exceptions].map(({ fileId }) => fileId).sort(byCodePoint);
-			return {
-				id: patternId(comparisonId, ruleId),
+			const about = {
+				id: await patternId(comparisonId, ruleId, transformation),
 				ruleId,
 				ruleVersion,
 				comparisonId,
+			};
+			return {
+				...about,
 				manifestDigest: await manifestDigest(
-					ruleId,
-					ruleVersion,
-					comparisonId,
+					about,
 					candidates.map((fileId) => ({ fileId, patchDigest: patchDigestOf(fileId) })),
 				),
 				candidates,
 				matches,
 				exceptions,
+				transformation,
 			};
 		},
 	);

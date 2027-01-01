@@ -2,11 +2,12 @@ import { IncompatibleSchemaVersionError, SCHEMA_VERSION, validate } from "@merge
 import type {
 	Anchor,
 	ApiError,
+	Pattern,
 	ReviewAction,
 	ReviewEventRequest,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { checkAnchor } from "@mergemap/review";
+import { checkAnchor, isActive } from "@mergemap/review";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { expect, test } from "vitest";
@@ -174,6 +175,20 @@ const withCalls = <V extends { id: string }>(
 	report: () => {},
 	...calls,
 });
+
+/** A host that fails as it saves an event, once the event's marks are written. */
+const withFailingAppend = <V extends { id: string }>(host: ReviewHost<V>): ReviewHost<V> =>
+	withCalls(host, {
+		transaction: (viewer, id, work) =>
+			host.transaction(viewer, id, (held) =>
+				work({
+					...held,
+					append: async () => {
+						throw failure;
+					},
+				}),
+			),
+	});
 
 /** A host whose every read and write throws what `errorOf` makes. */
 function throwing<V extends { id: string }>(host: ReviewHost<V>, errorOf: () => Error) {
@@ -651,20 +666,9 @@ export function hostCases<V extends { id: string }>(
 
 	test("C12: an event that can't be saved leaves no mark behind", async () => {
 		const { caller, callerOn, host } = await opened();
-		const failing = withCalls(host, {
-			transaction: (viewer, id, work) =>
-				host.transaction(viewer, id, (held) =>
-					work({
-						...held,
-						append: async () => {
-							throw failure;
-						},
-					}),
-				),
-		});
 		const request = requestOf("op_1", markChanged);
 
-		const response = await callerOn(failing).send(request);
+		const response = await callerOn(withFailingAppend(host)).send(request);
 
 		await expectError(response, 500, "internal_error");
 		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
@@ -939,5 +943,153 @@ export function sharedHostCases<V extends { id: string }>(
 			await expectError(response, 400, "invalid_request");
 		}
 		expect((await theirs.review()).comments).toHaveLength(1);
+	});
+}
+
+/** A review whose host also has to give its groups. */
+export interface GroupReview extends MadeUpReview {
+	patterns: Array<Pattern>;
+}
+
+const groupOf = (id: string, fileIds: Array<string>): Pattern => ({
+	id,
+	ruleId: "replace-text",
+	ruleVersion: "1",
+	comparisonId: "cmp_1",
+	manifestDigest: `sha256:${"6".repeat(64)}`,
+	transformation: { kind: "replace-text", from: "1", to: "2" },
+	candidates: fileIds,
+	matches: fileIds.map((fileId) => ({ fileId, occurrences: 1 })),
+	exceptions: [],
+});
+const group = groupOf("cmp_1/replace-text/1", [files.changed, files.lost]);
+const incompleteGroup = groupOf("cmp_1/replace-text/2", [files.changed, files.binary]);
+const markGroup = ({ id: patternId, manifestDigest }: Pattern): ReviewAction => ({
+	kind: "mark-group",
+	patternId,
+	manifestDigest,
+});
+
+const undoGroup = (batchId: string): ReviewAction => ({ kind: "undo-group", batchId });
+
+/**
+ * Registers the cases for a host that lets a reviewer mark a whole group, which has to give the
+ * review's groups to `ReviewTransaction` too.
+ *
+ * @param open Gives a host that holds this review and its groups, once for each case.
+ */
+export function groupHostCases<V extends { id: string }>(
+	open: (review: GroupReview) => Promise<HostSetup<V>>,
+): void {
+	const opened = async () => {
+		const review = await madeUpReview();
+		const setup = await open({ ...review, patterns: [group, incompleteGroup] });
+		const callerOn = (host: ReviewHost<V>) => callerOf(setup, host, setup.reviewer);
+		const caller = callerOn(setup.host);
+		/** The files that are marked now, each with the batch that marked it, if one did. */
+		const marked = async () =>
+			(await caller.review()).marks
+				.filter(isActive)
+				.map(({ fileId, batchId }) => [fileId, batchId])
+				.sort();
+		return { ...setup, content: review, callerOn, caller, marked };
+	};
+
+	test("a group marks only the files that aren't marked, and undoing it leaves the others", async () => {
+		const { caller, marked } = await opened();
+		expect((await caller.review()).patterns).toEqual([group, incompleteGroup]);
+		await caller.apply(requestOf("op_1", markChanged));
+
+		const { event, marks } = await caller.apply(requestOf("op_2", markGroup(group)));
+
+		expect(event).toMatchObject({ action: markGroup(group), sequence: 2 });
+		expect(marks).toMatchObject([{ fileId: files.lost, batchId: "op_2" }]);
+		expect(await marked()).toEqual([
+			[files.changed, undefined],
+			[files.lost, "op_2"],
+		]);
+
+		const undone = await caller.apply(requestOf("op_3", undoGroup("op_2")));
+		expect(undone.marks.map(({ fileId }) => fileId)).toEqual([files.lost]);
+		expect(await marked()).toEqual([[files.changed, undefined]]);
+	});
+
+	test("a group's action that is sent again gives the first event, and writes nothing", async () => {
+		const { caller, marked } = await opened();
+		const mark = requestOf("op_1", markGroup(group));
+		const undo = requestOf("op_2", undoGroup("op_1"));
+		for (const request of [mark, undo]) {
+			const first = await caller.apply(request);
+			const response = await caller.send(request);
+			expect(response.status).toBe(200);
+			expect(((await response.json()) as EventAnswer).event).toEqual(first.event);
+		}
+		// The mark that was undone since isn't made again.
+		expect((await caller.send(mark)).status).toBe(200);
+		expect(await marked()).toEqual([]);
+		expect((await caller.events()).cursor).toBe(2);
+
+		const other = requestOf("op_1", markGroup({ ...group, manifestDigest: digest }));
+		await expectError(await caller.send(other), 409, "conflict");
+	});
+
+	test("a group that changed since it was shown is a conflict, and writes nothing", async () => {
+		const { caller } = await opened();
+		const stale = markGroup({ ...group, manifestDigest: digest });
+		await expectError(await caller.send(requestOf("op_1", stale)), 409, "conflict");
+		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
+	});
+
+	test("a group the review doesn't have, or not whole, is refused, and writes nothing", async () => {
+		const { caller, callerOn, host } = await opened();
+		const withoutGroups = withCalls(host, {
+			transaction: (viewer, id, work) =>
+				host.transaction(viewer, id, ({ patterns: _, ...held }) => work(held)),
+		});
+		const refused: Array<[typeof caller, ReviewAction]> = [
+			[caller, markGroup({ ...group, id: "cmp_1/replace-text/3" })],
+			[caller, markGroup(incompleteGroup)],
+			[callerOn(withoutGroups), markGroup(group)],
+		];
+		for (const [index, [through, action]] of refused.entries()) {
+			const response = await through.send(requestOf(`op_${index}`, action));
+			await expectError(response, 400, "invalid_request");
+		}
+		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
+	});
+
+	test("only a group that was marked on this comparison can be undone", async () => {
+		const { caller, content, marked, move } = await opened();
+		await caller.apply(requestOf("op_1", markChanged));
+		await caller.apply(requestOf("op_2", markGroup(group)));
+
+		for (const batchId of ["op_x", "op_1", group.id]) {
+			const response = await caller.send(requestOf("op_3", undoGroup(batchId)));
+			await expectError(response, 400, "invalid_request");
+		}
+		expect(await marked()).toHaveLength(2);
+
+		await move(movedOn(content));
+		const later = await caller.send(requestOf("op_3", undoGroup("op_2"), "snap_2"));
+		await expectError(later, 400, "invalid_request");
+	});
+
+	test("no group action is saved with a field the contract doesn't name", async () => {
+		const { caller } = await opened();
+		for (const [index, action] of [markGroup(group), undoGroup("op_0")].entries()) {
+			const sent = { ...action, forged: "a value nobody checked" };
+			const { event } = await caller.apply(requestOf(`op_${index}`, sent));
+			expect(event.action).toEqual(action);
+		}
+	});
+
+	test("a group whose event can't be saved leaves no mark behind", async () => {
+		const { caller, callerOn, host } = await opened();
+		const failing = callerOn(withFailingAppend(host));
+		const request = requestOf("op_1", markGroup(group));
+
+		await expectError(await failing.send(request), 500, "internal_error");
+		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
+		expect((await caller.apply(request)).marks).toHaveLength(2);
 	});
 }

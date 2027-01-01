@@ -6,6 +6,7 @@ import type {
 	Evidence,
 	PatternException,
 	PatternMatch,
+	PatternTransformation,
 	Producer,
 	PullRequest,
 	ReviewPath,
@@ -70,6 +71,7 @@ export interface Case {
 	patterns: Array<{
 		ruleId: string;
 		ruleVersion: string;
+		transformation: PatternTransformation;
 		matches: Array<PatternMatch>;
 		exceptions: Array<PatternException>;
 	}>;

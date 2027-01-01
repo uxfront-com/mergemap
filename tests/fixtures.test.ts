@@ -154,8 +154,8 @@ test("the #415 equivalent has 340 files, groups of 131 and 33, and two near-matc
 	expect(new Set(files.map((file) => file.fileId)).size).toBe(340);
 	expect(new Set(files.map((file) => file.newPath)).size).toBe(340);
 
-	const guideLinks = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`);
-	const indexLinks = json<Pattern>(`${patternsCase}/pattern/rewrite-index-link.json`);
+	const guideLinks = json<Pattern>(`${patternsCase}/pattern/insert-lines.json`);
+	const indexLinks = json<Pattern>(`${patternsCase}/pattern/replace-text.json`);
 	expect(guideLinks.matches).toHaveLength(131);
 	expect(guideLinks.exceptions).toEqual([]);
 	expect(indexLinks.matches).toHaveLength(33);
@@ -170,13 +170,13 @@ test("the #415 equivalent has 340 files, groups of 131 and 33, and two near-matc
 	expect(matched).not.toContain("file_page_027");
 	expect(expectedOf(patternsCase).patterns).toEqual([
 		{
-			patternId: "cmp_patterns/add-guide-link",
+			patternId: "cmp_patterns/insert-lines/0848c0a6cd4f",
 			matches: 131,
 			occurrences: 178,
 			exceptionFileIds: [],
 		},
 		{
-			patternId: "cmp_patterns/rewrite-index-link",
+			patternId: "cmp_patterns/replace-text/9d73e3aea338",
 			matches: 33,
 			occurrences: 304,
 			exceptionFileIds: ["file_page_012", "file_page_027"],
@@ -189,12 +189,12 @@ test("the #415 equivalent's batch of 130 completes the group of 131, and its und
 	expect(mark.history).toEqual([
 		{ kind: "marked", operationId: "op_1", actorId: "user_1", at: "2026-01-05T10:00:00Z" },
 	]);
-	const group = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`).matches.map(
+	const group = json<Pattern>(`${patternsCase}/pattern/insert-lines.json`).matches.map(
 		(match) => match.fileId,
 	);
 	const { batch } = expectedOf(patternsCase);
 	expect(batch).toMatchObject({
-		patternId: "cmp_patterns/add-guide-link",
+		patternId: "cmp_patterns/insert-lines/0848c0a6cd4f",
 		manualMarkFileIds: ["file_output_042"],
 		activeAfterBatch: 131,
 		activeAfterUndoFileIds: ["file_output_042"],
@@ -252,7 +252,7 @@ test("an edge projects to no row without a resolved target, and to one row for e
 });
 
 test("a batch counts a mark by its last event, and only one made by hand starts it", () => {
-	const pattern = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`);
+	const pattern = json<Pattern>(`${patternsCase}/pattern/insert-lines.json`);
 	const byHand = json<ReviewMark>(`${patternsCase}/review-mark/file_output_042.json`);
 	const [event] = byHand.history;
 	if (event === undefined) {
@@ -331,8 +331,8 @@ test("a finding is evidence the manifest lists", () => {
 });
 
 test("the order of the patterns and their exceptions changes nothing", () => {
-	const marked = json<Pattern>(`${patternsCase}/pattern/add-guide-link.json`);
-	const nearly = json<Pattern>(`${patternsCase}/pattern/rewrite-index-link.json`);
+	const marked = json<Pattern>(`${patternsCase}/pattern/insert-lines.json`);
+	const nearly = json<Pattern>(`${patternsCase}/pattern/replace-text.json`);
 	const documents = {
 		...alone(manifestOf(patternsCase)),
 		marks: [json<ReviewMark>(`${patternsCase}/review-mark/file_output_042.json`)],
@@ -380,7 +380,7 @@ const capacity = `${anchorsCase}/behavior-change/bc_capacity.json`;
 const estimate = `${anchorsCase}/evidence/ev_stale_estimate.json`;
 const polling = `${anchorsCase}/behavior-change/bc_polling.json`;
 const patternsManifest = `${patternsCase}/snapshot-manifest.json`;
-const guideLinks = `${patternsCase}/pattern/add-guide-link.json`;
+const guideLinks = `${patternsCase}/pattern/insert-lines.json`;
 const mark = `${patternsCase}/review-mark/file_output_042.json`;
 const basePage = `${patternsCase}/source/base/docs/reference/page-001.md`;
 const otherBlob = "a".repeat(40);
@@ -770,7 +770,8 @@ const plantedProblems: Array<{
 		name: "a pattern ID that isn't its comparison and its rule",
 		changes: { [guideLinks]: withFields({ id: "pat_1" }) },
 		expected: [
-			[guideLinks, "has the ID pat_1, which isn't its comparison and its rule"],
+			[guideLinks, "has a manifest digest that isn't the one its candidates give"],
+			[guideLinks, "has the ID pat_1, which isn't its comparison, its rule and its edit"],
 			staleBatch,
 		],
 	},
@@ -780,7 +781,7 @@ const plantedProblems: Array<{
 		expected: [
 			[guideLinks, "is on comparison cmp_other, and the fixture's is cmp_patterns"],
 			[guideLinks, "has a manifest digest that isn't the one its candidates give"],
-			[guideLinks, "which isn't its comparison and its rule"],
+			[guideLinks, "which isn't its comparison, its rule and its edit"],
 		],
 	},
 	{

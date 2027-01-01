@@ -171,6 +171,21 @@ test("the #415 equivalent replays to 340 files and groups of 131 and 33", async 
 	expect(patterns).toEqual(provider.review.patterns);
 });
 
+/** What finding the groups of 340 files may take. It took 4 to 8 ms when this was set. */
+const PATTERNS_BUDGET_MS = 250;
+
+test("the #415 equivalent's groups are found within their time budget", async () => {
+	const provider = await openFixture("scale/patterns");
+	const times: Array<number> = [];
+	for (let run = 0; run < 5; run += 1) {
+		const start = performance.now();
+		await patternsOf(provider);
+		times.push(performance.now() - start);
+	}
+	// The fastest run, since a busy machine only ever adds to one.
+	expect(Math.min(...times)).toBeLessThan(PATTERNS_BUDGET_MS);
+});
+
 test("the #415 equivalent's batch adds 130 marks, and its undo leaves the manual one", async () => {
 	const provider = await openFixture("scale/patterns");
 	const files = await filesOf(provider);

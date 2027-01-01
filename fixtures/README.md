@@ -45,7 +45,7 @@ A fixture holds no repository, so some values are the hash of a label, and nothi
 - The three revisions of each comparison: `targetTip`, `base` and `head`. A commit's `base` is the `head` of the commit before it.
 - The `newBlob` of a file with no text under `source/head/`, and the `oldBlob` of one with none under `source/base/`.
 
-Every digest is real, and `packages/review/src/digest.ts` computes each one: a file's `patchDigest`, a pattern's `manifestDigest`, and the `contextDigest` of an anchor and of a review mark. The `patchDigest` of a file with no text here is computed from its stand-in blob IDs. A blob's ID with a text and a pattern's `id` are real too, from `tests/fixtures/digest.ts`.
+Every digest is real, and `packages/review/src/digest.ts` computes each one: a file's `patchDigest`, a pattern's `id` and `manifestDigest`, and the `contextDigest` of an anchor and of a review mark. The `patchDigest` of a file with no text here is computed from its stand-in blob IDs. A blob's ID with a text is real too, from `tests/fixtures/digest.ts`.
 
 ## Reading a fixture
 

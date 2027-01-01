@@ -47,7 +47,7 @@ export function edge(
  * in one system, one has two owners in two systems, and one has none.
  */
 export const manifest: SnapshotManifest & { edges: Array<ReviewEdge> } = {
-	schemaVersion: "5.0.0",
+	schemaVersion: "6.0.0",
 	snapshotId: "snap_1",
 	comparison: {
 		id: "cmp_1",
@@ -59,7 +59,7 @@ export const manifest: SnapshotManifest & { edges: Array<ReviewEdge> } = {
 		permissions: { base: "full", head: "full" },
 		engineVersion: "0.1.0",
 		configurationVersion: "1",
-		schemaVersion: "5.0.0",
+		schemaVersion: "6.0.0",
 	},
 	analyzers: [{ id: "typescript", version: "0.1.0" }],
 	systems: [

@@ -21,7 +21,7 @@ export const comparison: Comparison = {
 	permissions: { base: "full", head: "full" },
 	engineVersion: "0.1.0",
 	configurationVersion: "1",
-	schemaVersion: "5.0.0",
+	schemaVersion: "6.0.0",
 };
 
 /** A modified file at `src/<name>.ts`, with any field replaced. */

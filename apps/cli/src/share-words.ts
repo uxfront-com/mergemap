@@ -225,6 +225,7 @@ const reasons: Record<Reason, string> = {
 	"unusable-snapshot": "Mergemap can't read the analysis",
 	"unusable-id": "one of its IDs can't be sent",
 	"file-not-in-snapshot": "the review doesn't list its file",
+	"group-not-sendable": "the marks of a group can't be shared yet",
 	"newer-snapshot":
 		"the pull request has moved on, or a newer Mergemap shared it. Run `mergemap` again, and update Mergemap if this repeats",
 	"incompatible-version":

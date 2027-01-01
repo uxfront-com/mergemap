@@ -312,10 +312,10 @@ export function liveReviews(
 					return (notes) => ({ ...notes, decision });
 				}),
 			markGroup: async () => {
-				throw new Error("A local review has no pattern, so it has no group to mark.");
+				throw new Error("A group of a local review can't be marked at once yet.");
 			},
 			undoGroup: async () => {
-				throw new Error("A local review has no pattern, so it has no group to undo.");
+				throw new Error("A group of a local review can't be undone at once yet.");
 			},
 			setResolved: (review, evidenceId, isResolved) =>
 				changeNotes(review, ["event"], async () => {

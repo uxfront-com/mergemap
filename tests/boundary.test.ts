@@ -158,6 +158,7 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				'const h = require(\n\t// lazy\n\t"planted-h",\n);',
 				'import i from /* lazy */ "planted-i";',
 				'const j = await import /* lazy */ ("@planted/j");',
+				'export*as"k"from"planted-k";',
 				"",
 			].join("\n"),
 		},
@@ -172,6 +173,7 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 			"planted-h",
 			"planted-i",
 			"@planted/j",
+			"planted-k",
 		].map((specifier) => imported(planted, `${specifier} isn't a dependency in ${manifest}`)),
 	},
 	{
@@ -309,6 +311,7 @@ test.each<{ name: string; changes: Record<string, Change>; expected: Array<Viola
 				'import "#src/index.ts";',
 				"const name = 'x';",
 				"const kinds = [\"import\" , \"call\", 'import' , 'call'];",
+				'const fields = ["a.from", "to", \'from\' , \'to\', { "from":"x" }, ["from"], "x"];',
 				"await import(`@planted/${name}`);",
 				"await import(name);",
 				"",

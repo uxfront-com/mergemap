@@ -1,10 +1,10 @@
-import type { PullRequest, ReviewEventRequest } from "@mergemap/contracts";
+import type { Pattern, PullRequest, ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { describe, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
-import { hostCases, sharedHostCases } from "./host-cases";
+import { groupHostCases, hostCases, sharedHostCases } from "./host-cases";
 import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { headersOf, memoryHost } from "./memory-host";
@@ -15,7 +15,7 @@ const reviewer = { id: "user_1", headers: headersOf("user_1") };
 const other = { id: "user_2", headers: headersOf("user_2") };
 
 async function setup(
-	review: MadeUpReview & Pick<MemoryReview, "binding">,
+	review: MadeUpReview & Pick<MemoryReview, "binding" | "patterns">,
 	viewerIds?: MemoryReview["viewerIds"],
 ) {
 	const host = memoryHost([{ ...review, viewerIds }]);
@@ -29,6 +29,7 @@ async function setup(
 }
 
 hostCases((review) => setup(review));
+groupHostCases((review) => setup(review));
 sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["user_1"]));
 
 describe("a review on a host that names its workspace", () => {
@@ -123,6 +124,37 @@ test("C13: a chunked body over the limit is refused, though it names no length",
 	expect(await response.json()).toMatchObject({ code: "invalid_request" });
 	// The answer came without reading all 20 chunks.
 	expect(sent).toBeLessThan(10);
+});
+
+test("nobody undoes a group that someone else marked", async () => {
+	const review = await madeUpReview();
+	const manifestDigest = `sha256:${"6".repeat(64)}`;
+	const pattern: Pattern = {
+		id: "cmp_1/replace-text/1",
+		ruleId: "replace-text",
+		ruleVersion: "1",
+		comparisonId: review.manifest.comparison.id,
+		manifestDigest,
+		candidates: [files.changed],
+		matches: [{ fileId: files.changed, occurrences: 1 }],
+		exceptions: [],
+	};
+	const { host } = await setup({ ...review, patterns: [pattern] });
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const statusOf = async (user: MemoryUser["id"], operationId: string, action: ReviewAction) => {
+		const response = await app.request("/api/v1/reviews/rev_1/events", {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headersOf(user) },
+			body: JSON.stringify({ operationId, snapshotId: "snap_1", action }),
+		});
+		return response.status;
+	};
+	const markGroup: ReviewAction = { kind: "mark-group", patternId: pattern.id, manifestDigest };
+	const undoGroup: ReviewAction = { kind: "undo-group", batchId: "op_1" };
+
+	expect(await statusOf("user_1", "op_1", markGroup)).toBe(201);
+	expect(await statusOf("user_2", "op_2", undoGroup)).toBe(400);
+	expect(await statusOf("user_1", "op_2", undoGroup)).toBe(201);
 });
 
 test("C12: an operation ID used on another review is a conflict there", async () => {

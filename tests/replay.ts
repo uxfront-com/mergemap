@@ -6,7 +6,7 @@ import {
 	applyBatch,
 	compareRevisions,
 	isActive,
-	matchPatterns,
+	findPatterns,
 	resolveAnchor,
 	splitLines,
 	undoBatch,
@@ -14,7 +14,6 @@ import {
 import type { MarkRequest, MarkScope } from "../packages/review/src/index";
 import { byCodePoint } from "../packages/review/src/order";
 import type { Expected, ExpectedEdge } from "./fixtures/project";
-import { rules } from "./replay/rules";
 
 /** The changed files of a recorded review, as the review logic lists them. */
 export async function filesOf(provider: FixtureProvider): Promise<Array<FileChange>> {
@@ -30,11 +29,9 @@ export async function ownershipOf(
 	return resolveOwnership({ systems, subsystems, files: files ?? (await filesOf(provider)) });
 }
 
-/** The patterns the rules find in a review. A rule with no candidate in it has none to show. */
+/** The patterns the product's rules find in a review. */
 export async function patternsOf(provider: FixtureProvider): Promise<Array<Pattern>> {
-	const { comparison } = provider.review.manifest;
-	const patterns = await matchPatterns(comparison, await filesOf(provider), rules, provider);
-	return patterns.filter((pattern) => pattern.candidates.length > 0);
+	return findPatterns(provider.review.manifest.comparison, await filesOf(provider), provider);
 }
 
 /** An anchor as it stands on its file now. A file the review doesn't have has no lines. */

@@ -225,8 +225,12 @@ test("matchPatterns returns a pattern the contract accepts", async () => {
 		ruleId: "rename-call",
 		ruleVersion: "1",
 		comparisonId: "cmp_1",
-		manifestDigest: await manifestDigest("rename-call", "1", "cmp_1", files),
+		manifestDigest: await manifestDigest(
+			{ id: "cmp_1/rename-call", ruleId: "rename-call", ruleVersion: "1", comparisonId: "cmp_1" },
+			files,
+		),
 	});
+	expect(pattern).not.toHaveProperty("transformation");
 });
 
 test("matchPatterns gives a new manifest digest when a candidate's patch changes", async () => {
@@ -237,6 +241,49 @@ test("matchPatterns gives a new manifest digest when a candidate's patch changes
 
 	expect(after?.manifestDigest).not.toBe(before?.manifestDigest);
 	expect(same?.manifestDigest).toBe(before?.manifestDigest);
+});
+
+test("matchPatterns excepts a file that was renamed too, unless the rule declares a rename", async () => {
+	const moved = { status: "renamed", newPath: "src/new/a.ts" } as const;
+	const file = changed("a", old, renamed, moved);
+	const edited = changed("b", old, `${renamed}more();\n`, { ...moved, newPath: "src/new/b.ts" });
+	const elsewhere = changed("c", old, renamed, { ...moved, newPath: "lib/c.ts" });
+	const intoNew: PatternRule = {
+		...rename,
+		rename: (oldPath, newPath) => newPath === oldPath.replace("src/", "src/new/"),
+	};
+
+	expect(await only(file)).toEqual(excepted(file, "renamed"));
+	// What the text says comes first, since the new path may be fine.
+	expect(await only(edited)).toEqual(excepted(edited, "extra"));
+	const [pattern] = await match([file, elsewhere], [intoNew]);
+	expect(pattern?.matches).toEqual([{ fileId: "file_a", occurrences: 2 }]);
+	expect(pattern?.exceptions).toEqual(excepted(elsewhere, "renamed").exceptions);
+});
+
+test("matchPatterns excepts a file whose mode changed too, unless the rule declares a mode", async () => {
+	const file = changed("a", old, renamed, { newMode: "100755" });
+	const back = changed("b", old, renamed, { oldMode: "100755" });
+	const link = changed("c", old, renamed, { newMode: "120000" });
+	const fromLink = changed("d", old, renamed, { oldMode: "120000", newMode: "100755" });
+	const executable: PatternRule = { ...rename, modeChange: { from: "100644", to: "100755" } };
+
+	expect(await only(file)).toEqual(excepted(file, "mode"));
+	const [pattern] = await match([file, back, link, fromLink], [executable]);
+	expect(pattern?.matches).toEqual([{ fileId: "file_a", occurrences: 2 }]);
+	expect(pattern?.exceptions).toEqual(
+		[back, link, fromLink].flatMap((other) => excepted(other, "mode").exceptions),
+	);
+});
+
+test("matchPatterns counts each time the rule applies in one place", async () => {
+	const twice: PatternRule = {
+		...rename,
+		edits: () => [{ startLine: 1, count: 1, lines: ["b b\n"], occurrences: 2 }],
+	};
+
+	const [pattern] = await match([changed("a", "a a\n", "b b\n")], [twice]);
+	expect(pattern?.matches).toEqual([{ fileId: "file_a", occurrences: 2 }]);
 });
 
 test("matchPatterns returns one pattern for each rule, in the rules' order, and none for no rule", async () => {

@@ -1,9 +1,9 @@
 {
-	"id": "cmp_patterns/add-guide-link",
-	"ruleId": "add-guide-link",
+	"id": "cmp_patterns/insert-lines/0848c0a6cd4f",
+	"ruleId": "insert-lines",
 	"ruleVersion": "1",
 	"comparisonId": "cmp_patterns",
-	"manifestDigest": "sha256:fce831e49c719a1fc336098e8542e2d1235839855104331bfbad41c38cdbeab2",
+	"manifestDigest": "sha256:e9393f3f36ae5604a324a3d31dd3a952ed07b1bfb6d646cbc3c0efca455a9a4b",
 	"candidates": [
 		"file_output_001",
 		"file_output_002",
@@ -663,5 +663,38 @@
 			"occurrences": 1
 		}
 	],
-	"exceptions": []
+	"exceptions": [],
+	"transformation": {
+		"kind": "insert-lines",
+		"after": [
+			{
+				"text": "warning L"
+			},
+			{
+				"value": 0
+			},
+			{
+				"text": ": line "
+			},
+			{
+				"value": 1
+			},
+			{
+				"text": " breaks this rule"
+			}
+		],
+		"lines": [
+			[
+				{
+					"text": "  guide: ../../docs/guides/guide-"
+				},
+				{
+					"value": 0
+				},
+				{
+					"text": ".md"
+				}
+			]
+		]
+	}
 }

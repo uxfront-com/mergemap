@@ -1,7 +1,7 @@
 // Generated from packages/contracts/schemas by tests/generated.rs. Change a schema, then run
 // `pnpm run generate`.
 
-pub const SCHEMA_VERSION: &str = "5.1.0";
+pub const SCHEMA_VERSION: &str = "6.1.0";
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
@@ -2111,6 +2111,60 @@ impl ::std::str::FromStr for IndexContent {
         }
     }
 }
+///A line in parts, without its line break. A blank line has none.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Default,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(transparent)]
+pub struct LineForm(pub ::std::vec::Vec<LinePart>);
+impl ::std::ops::Deref for LineForm {
+    type Target = ::std::vec::Vec<LinePart>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<LineForm> for ::std::vec::Vec<LinePart> {
+    fn from(value: LineForm) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::From<::std::vec::Vec<LinePart>> for LineForm {
+    fn from(value: ::std::vec::Vec<LinePart>) -> Self {
+        Self(value)
+    }
+}
+///A piece of a line: a fixed text, or a place whose text varies.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+pub enum LinePart {
+    #[serde(rename = "text")]
+    Text(::std::string::String),
+    #[serde(rename = "value")]
+    Value(u32),
+}
+impl ::std::convert::From<u32> for LinePart {
+    fn from(value: u32) -> Self {
+        Self::Value(value)
+    }
+}
 ///`ObjectId`
 #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 #[serde(transparent)]
@@ -2375,6 +2429,13 @@ pub struct Pattern {
     pub rule_id: Id,
     #[serde(rename = "ruleVersion")]
     pub rule_version: Text,
+    ///Left out when the rule has no such form, or when the text may not be shown.
+    #[serde(
+        default,
+        deserialize_with = "::json_serde::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub transformation: ::std::option::Option<PatternTransformation>,
 }
 ///`PatternException`
 #[derive(
@@ -2410,6 +2471,40 @@ pub struct PatternMatch {
     pub file_id: Id,
     ///How many times the rule applies in the file.
     pub occurrences: ::std::num::NonZeroU32,
+}
+///The edit a rule makes, as it was read from the comparison. It quotes the files' text.
+#[derive(
+    ::serde::Deserialize,
+    ::serde::Serialize,
+    Clone,
+    Debug,
+    Eq,
+    Hash,
+    Ord,
+    PartialEq,
+    PartialOrd
+)]
+#[serde(tag = "kind")]
+pub enum PatternTransformation {
+    /**ReplaceTextTransformation
+
+Every whole occurrence of one text in a line becomes another.*/
+    #[serde(rename = "replace-text")]
+    ReplaceText {
+        from: Text,
+        ///Empty when the edit deletes the text.
+        to: ::std::string::String,
+    },
+    /**InsertLinesTransformation
+
+The same lines go in after each line of one form.*/
+    #[serde(rename = "insert-lines")]
+    InsertLines {
+        ///The form of the line that the new ones go after.
+        after: LineForm,
+        ///The new lines, in order.
+        lines: ::std::vec::Vec<LineForm>,
+    },
 }
 ///`PlainApiErrorCode`
 #[derive(
@@ -2696,6 +2791,22 @@ pub enum ReviewAction {
     ///UnmarkFileAction
     #[serde(rename = "unmark-file")]
     UnmarkFile { #[serde(rename = "fileId")] file_id: Id },
+    /**MarkGroupAction
+
+Marks every file of a pattern's group that the reviewer hasn't marked. The event's operation ID is the ID of the batch.*/
+    #[serde(rename = "mark-group")]
+    MarkGroup {
+        ///The pattern's `manifestDigest` as the reviewer was shown it. Another one is refused.
+        #[serde(rename = "manifestDigest")]
+        manifest_digest: Digest,
+        #[serde(rename = "patternId")]
+        pattern_id: Id,
+    },
+    /**UndoGroupAction
+
+Takes off the marks that a batch made and that are still its own.*/
+    #[serde(rename = "undo-group")]
+    UndoGroup { #[serde(rename = "batchId")] batch_id: Id },
     ///AddCommentAction
     #[serde(rename = "add-comment")]
     AddComment {

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "../packages/api/src";
 import { validate } from "../packages/contracts/src";
+import type { ReviewAction } from "../packages/contracts/src";
 import {
 	clone,
 	createRepository,
@@ -436,6 +437,141 @@ test("C6: a full run runs nothing of the repository's", { timeout: TIME_LIMIT },
 	await command.ended("SIGINT");
 	expect(ran()).toEqual([]);
 });
+
+test(
+	"a repeated edit is a group, which is marked and undone across runs, on an earlier review too",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const names = ["a", "b", "c", "d"];
+		const repository = createRepository();
+		for (const name of names) {
+			write(repository.folder, `src/${name}.ts`, `use(oldClock);\nend("${name}");\n`);
+		}
+		const base = commitAll(repository);
+		for (const name of names) {
+			const more = name === "d" ? "more();\n" : "";
+			write(repository.folder, `src/${name}.ts`, `use(newClock);\n${more}end("${name}");\n`);
+		}
+		commitAll(repository);
+		const args = ["--target", base];
+		const first = start(repository, args);
+		const session = await enter(await first.link());
+		const { patterns, manifest } = await reviewOf(session);
+		expect(patterns).toMatchObject([
+			{
+				ruleId: "replace-text",
+				transformation: { kind: "replace-text", from: "use(oldClock);", to: "use(newClock);" },
+				matches: [{}, {}, {}],
+				exceptions: [{}],
+			},
+		]);
+		const act = async (
+			{ call, reviewId }: typeof session,
+			operationId: string,
+			action: ReviewAction,
+		) => {
+			const body = { operationId, snapshotId: manifest.snapshotId, action };
+			const { status, text } = await call(`/api/v1/reviews/${reviewId}/events`, "POST", body);
+			return { status, marked: JSON.parse(text).marks?.length };
+		};
+		const [{ id: patternId, manifestDigest } = { id: "", manifestDigest: "" }] = patterns;
+		const mark: ReviewAction = { kind: "mark-group", patternId, manifestDigest };
+		expect(await act(session, "op_1", mark)).toEqual({ status: 201, marked: 3 });
+		await first.ended("SIGINT");
+
+		// The analysis of the next commit fails, so the earlier review opens with its group.
+		write(repository.folder, "src/a.ts", "another();\n");
+		commitAll(repository);
+		const later = start(repository, args, { folder: withEngine(stopsHalfway).folder });
+		const again = await enter(await later.link());
+		const reopened = await reviewOf(again);
+		expect(reopened.patterns).toEqual(patterns);
+		expect(reopened.marks).toHaveLength(3);
+		const undo: ReviewAction = { kind: "undo-group", batchId: "op_1" };
+		expect(await act(again, "op_2", undo)).toEqual({ status: 201, marked: 3 });
+		const { marks } = await reviewOf(again);
+		expect(marks.map(({ history }) => history.at(-1)?.kind)).toEqual(Array(3).fill("unmarked"));
+	},
+);
+
+/** Makes the command's search for repeated edits never end, and gives the file that says it began. */
+function neverEndSearch(folder: string): string {
+	const begun = join(folder, "begun");
+	writeFileSync(
+		join(folder, "patterns-worker.mjs"),
+		`import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(begun)}, "");\nfor (;;) {}\n`,
+	);
+	return begun;
+}
+
+/** Four files with one edit, on a branch. */
+function repeatedEdit() {
+	const repository = createRepository();
+	const names = ["a", "b", "c", "d"];
+	const saveAll = (clock: string) => {
+		for (const name of names) {
+			write(repository.folder, `src/${name}.ts`, `use(${clock});\n`);
+		}
+		return commitAll(repository);
+	};
+	const base = saveAll("oldClock");
+	saveAll("newClock");
+	return { repository, args: ["--target", base] };
+}
+
+function copyOfCommand(): string {
+	const folder = join(temporaryFolder(), "dist");
+	cpSync(commandFolder, folder, { recursive: true });
+	return folder;
+}
+
+test(
+	"a search for repeated edits that doesn't end is given up, and the review opens",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const { repository, args } = repeatedEdit();
+		const folder = copyOfCommand();
+		neverEndSearch(folder);
+		const command = start(repository, args, { folder });
+		const session = await enter(await command.link());
+		const notice = "Looking for repeated edits took too long, so none are listed.";
+		expect(command.output()).toContain(notice);
+		// The time that the command tells has the search in it.
+		const [, seconds] = /^Analysis: (\d+\.\d) s$/m.exec(command.output()) ?? [];
+		expect(Number(seconds)).toBeGreaterThanOrEqual(5);
+		expect(await noticesOf(session)).toContain(notice);
+		const { patterns, manifest } = await reviewOf(session);
+		expect(patterns).toEqual([]);
+		expect(manifest.files).toHaveLength(4);
+	},
+);
+
+test.each(["a new review", "an earlier review"])(
+	"Ctrl+C ends a search for repeated edits at once, on %s",
+	{ timeout: TIME_LIMIT },
+	async (which) => {
+		const { repository, args } = repeatedEdit();
+		let folder = copyOfCommand();
+		if (which === "an earlier review") {
+			const first = start(repository, args);
+			await first.link();
+			await first.ended("SIGINT");
+			write(repository.folder, "src/a.ts", "use(newClock);\n\n");
+			commitAll(repository);
+			folder = withEngine(stopsHalfway).folder;
+		}
+		const begun = neverEndSearch(folder);
+		const command = start(repository, args, { folder });
+		while (!existsSync(begun)) {
+			await sleep(20);
+		}
+		const asked = performance.now();
+		const { code, output } = await command.ended("SIGINT");
+		expect(performance.now() - asked).toBeLessThan(2000);
+		expect(code).toBe(130);
+		expect(output.trimEnd()).toMatch(/The analysis was stopped\.$/);
+	},
+);
 
 test.each([
 	["killed", hangs, /The engine ended on SIGKILL\./],

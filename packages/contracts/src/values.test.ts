@@ -110,6 +110,10 @@ const cases: Array<Case> = [
 	["pattern", "matches.0.occurrences", 1.5],
 	["pattern", "matches.0.occurrences", tooLarge],
 	["pattern", "exceptions.0.reason", ""],
+	["pattern", "transformation", null],
+	["pattern", "transformation.kind", "delete-lines"],
+	["pattern", "transformation.from", ""],
+	["pattern", "transformation.to", null],
 	["review-mark", "history", {}],
 	["review-mark", "history", [{}]],
 	["review-mark", "history.0.kind", "approved"],
@@ -123,7 +127,9 @@ const cases: Array<Case> = [
 	["review-event", "actorId", ""],
 	["review-event", "at", "yesterday"],
 	["review-event", "action", "mark-file"],
-	["review-event", "action.kind", "mark-group"],
+	["review-event", "action.kind", "mark-everything"],
+	["review-event", "action", { kind: "mark-group", patternId: "p", manifestDigest: "sha256:4" }],
+	["review-event", "action", { kind: "undo-group", batchId: "" }],
 	["review-event", "action.contextDigest", "sha256:5"],
 	["review-event", "action", { kind: "decide", decision: "reject", body: "" }],
 	["review-event", "action", { kind: "resolve-finding", evidenceId: "" }],
@@ -238,6 +244,14 @@ const changedStatus = {
 	...examples["snapshot-manifest"],
 	edges: [{ ...edge, oldStatus: "candidate" }],
 };
+const insertedLines = {
+	...examples.pattern,
+	transformation: {
+		kind: "insert-lines",
+		after: [{ text: "warning " }, { value: 0 }],
+		lines: [[{ text: "see " }, { value: 0 }], []],
+	},
+};
 const root = { ...examples.coverage, scope: { kind: "root", path: "services/api" } };
 
 const otherCases: Array<
@@ -302,6 +316,10 @@ const otherCases: Array<
 		"message",
 		"",
 	],
+	["inserted lines", "pattern", insertedLines, "transformation.after", ["warning "]],
+	["inserted lines", "pattern", insertedLines, "transformation.after.1.value", -1],
+	["inserted lines", "pattern", insertedLines, "transformation.after.1.value", tooLarge],
+	["inserted lines", "pattern", insertedLines, "transformation.lines.0", "see 1"],
 	["unresolved edge", "snapshot-manifest", unresolved, "edges.0.target.kind", "symbol"],
 	["unresolved edge", "snapshot-manifest", unresolved, "edges.0.target.reference", ""],
 	[
@@ -408,6 +426,10 @@ const allowed: Array<
 		"verification",
 		["verified", "unverified", "failed"],
 	],
+	// An edit can delete a text, and the lines it adds after a blank one can be blank too.
+	["pattern", "pattern", examples.pattern, "transformation.to", ["", "another"]],
+	["inserted lines", "pattern", insertedLines, "transformation.after", [[], [{ value: 1 }]]],
+	["inserted lines", "pattern", insertedLines, "transformation.lines", [[[]]]],
 	["anchor", "anchor", examples.anchor, "state", ["current", "outdated", "obsolete"]],
 	["anchor", "anchor", examples.anchor, "target.side", ["old", "new"]],
 	[

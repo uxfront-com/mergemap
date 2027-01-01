@@ -62,10 +62,11 @@ const gap = String.raw`(?:\s|/\*[\s\S]*?\*/|//[^\n]*\n)*`;
 /**
  * A static specifier: after `from` or a bare `import`, or the string that opens `import()` or
  * `require()`. No statement starts right after a quote, so an `import` there is the string itself.
+ * No specifier starts with what follows a string, so a field's name that ends in `from` is none.
  */
 const specifierPattern = new RegExp(
 	[
-		String.raw`\b(?:from|(?<!["'])import)${gap}["'](?<static>[^"'\n]+)["']`,
+		String.raw`\b(?:from|(?<!["'])import)${gap}["'](?![\s,:;)\]}=])(?<static>[^"'\n]+)["']`,
 		String.raw`\b(?:import|require)${gap}\(${gap}(?:"(?<double>[^"\n]+)"|'(?<single>[^'\n]+)'|\x60(?<template>[^\x60$\n]+)\x60)`,
 	].join("|"),
 	"g",

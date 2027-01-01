@@ -181,6 +181,7 @@ function onClick(event: MouseEvent): void {
 	grid-column: 1 / -1;
 	margin: 0;
 	color: var(--ui--base--muted);
+	overflow-wrap: anywhere;
 }
 
 .ui-dialog-body {

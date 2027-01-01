@@ -36,6 +36,10 @@ export function itemText({ about }: SyncItem, names: Map<string, string>): ItemT
 			return { title: `Mark on ${nameIn(names, action.fileId)}` };
 		case "unmark-file":
 			return { title: `Mark taken off ${nameIn(names, action.fileId)}` };
+		case "mark-group":
+			return { title: "Marks on a group" };
+		case "undo-group":
+			return { title: "Marks taken off a group" };
 		case "add-comment":
 			return { title: `Comment on ${placeText(names, action.anchor)}`, body: action.body };
 		case "remove-comment":
