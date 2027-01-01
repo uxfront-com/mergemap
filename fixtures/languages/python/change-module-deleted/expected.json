@@ -1,0 +1,33 @@
+{
+	"about": "A module is deleted and still imported. Nothing here has its name any more, and the review still says that the link is lost and not removed.",
+	"files": {
+		"a.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "tool",
+					"line": 1,
+					"text": "tool"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"change": [
+		{
+			"from": "a.py",
+			"kind": "imports",
+			"to": "tool.py",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		}
+	]
+}

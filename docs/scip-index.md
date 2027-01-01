@@ -24,7 +24,7 @@ npx @sourcegraph/scip-python index . --project-name my-project --output head.sci
 git rev-parse HEAD > head.scip.commit
 ```
 
-Mergemap adds an index's links to the calls and imports it finds on its own. It reads TypeScript, JavaScript and Vue files for now, so an index of Python files gives no links yet.
+Mergemap finds the calls and imports in your files, and an index says where each one leads. It reads TypeScript, JavaScript, Vue and Python files for now, so an index of another language gives no links.
 
 ## Make one of the base too
 

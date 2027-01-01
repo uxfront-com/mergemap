@@ -1,5 +1,5 @@
 import type { EventsAnswer } from "@mergemap/api";
-import type { ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
+import type { ReviewAction, ReviewEvent } from "@mergemap/contracts";
 import type { Reason } from "@mergemap/sync";
 import { computed, ref, shallowRef } from "vue";
 
@@ -43,6 +43,21 @@ const reasonTexts: Record<Reason, string> = {
 	unreadable: "It can't be read on this machine anymore.",
 };
 
+/** How to get a text shared that was held back, by what the reviewer did with it. */
+const howToShare: Partial<Record<ReviewAction["kind"], string>> = {
+	"add-comment":
+		"To share the comment, remove it and write it again without that text. If it holds no secret, use other words.",
+	decide:
+		"To share the decision, update it without that text. If it holds no secret, use other words.",
+};
+
+/** Why an item isn't synced, and what to do about it when its text was held back. */
+function reasonText(reason: Reason, action: ReviewAction | undefined, isReplaced: boolean): string {
+	const advice =
+		reason.startsWith("holds-") && action && !isReplaced ? howToShare[action.kind] : undefined;
+	return [reasonTexts[reason], advice].filter(Boolean).join(" ");
+}
+
 /** Whether the command still tries to send it. After a conflict it does, though the item failed. */
 const isUnsettled = ({ state, reason }: LocalSync["items"][number]): boolean =>
 	state === "pending" || reason === "conflict";
@@ -68,9 +83,7 @@ export function localSync(asks: Asks, page: Watched) {
 	/** What the command said last. Nothing while it shares nothing. */
 	const standing = shallowRef<LocalSync>();
 	/** What each operation did, so that an item can say so. */
-	const actions = shallowRef<ReadonlyMap<string, { snapshotId: string; action: ReviewAction }>>(
-		new Map(),
-	);
+	const actions = shallowRef<ReadonlyMap<string, ReviewEvent>>(new Map());
 	const cursors = new Map<string, number>();
 	/** The items no event explains, which aren't looked up again. */
 	const strangers = new Set<string>();
@@ -81,12 +94,10 @@ export function localSync(asks: Asks, page: Watched) {
 	let isStale = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
-	const know = (made: Array<{ operationId: string; snapshotId: string; action: ReviewAction }>) => {
+	const know = (made: Array<ReviewEvent>) => {
 		actions.value = new Map([
 			...actions.value,
-			...made.map(({ operationId, snapshotId, action }) => {
-				return [operationId, { snapshotId, action }] as const;
-			}),
+			...made.map((event) => [event.operationId, event] as const),
 		]);
 	};
 
@@ -149,6 +160,16 @@ export function localSync(asks: Asks, page: Watched) {
 	}
 	page.onWake(() => void ask());
 
+	/** Whether the reviewer decided again since, on the same snapshot. */
+	const isReplacedDecision = ({ action, snapshotId, sequence }: ReviewEvent): boolean =>
+		action.kind === "decide" &&
+		[...actions.value.values()].some(
+			(later) =>
+				later.action.kind === "decide" &&
+				later.snapshotId === snapshotId &&
+				later.sequence > sequence,
+		);
+
 	const sync: ReviewSync = {
 		items: computed(() =>
 			standing.value?.items.flatMap(({ kind, id, state, reason }): Array<SyncItem> => {
@@ -157,6 +178,7 @@ export function localSync(asks: Asks, page: Watched) {
 				}
 				const known = actions.value.get(id);
 				const snapshotId = kind === "snapshot" ? id : known?.snapshotId;
+				const isReplaced = known !== undefined && isReplacedDecision(known);
 				return [
 					{
 						id,
@@ -167,8 +189,9 @@ export function localSync(asks: Asks, page: Watched) {
 									? { kind: "unknown" }
 									: { kind: "action", action: known.action },
 						state,
-						reason: reason && reasonTexts[reason],
+						reason: reason && reasonText(reason, known?.action, isReplaced),
 						isElsewhere: snapshotId !== open.value?.snapshotId,
+						...(isReplaced && { isReplaced }),
 						canRetry: false,
 						canDiscard: false,
 					},
@@ -185,10 +208,10 @@ export function localSync(asks: Asks, page: Watched) {
 			void ask();
 		},
 		/** Takes in what the command just saved, which no answer from before can call synced. */
-		saved({ operationId, snapshotId, action }: ReviewEventRequest): void {
-			know([{ operationId, snapshotId, action }]);
-			if (standing.value?.items.every(({ id }) => id !== operationId)) {
-				const item = { kind: "event", id: operationId, state: "pending" } as const;
+		saved(event: ReviewEvent): void {
+			know([event]);
+			if (standing.value?.items.every(({ id }) => id !== event.operationId)) {
+				const item = { kind: "event", id: event.operationId, state: "pending" } as const;
 				standing.value = { ...standing.value, items: [...standing.value.items, item] };
 			}
 			void ask();

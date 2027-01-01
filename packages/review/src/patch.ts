@@ -14,6 +14,25 @@ import type { SourceProvider } from "./ports";
 
 /** How many added and removed lines a diff looks for before it gives up on finding the fewest. */
 const MAX_EDITS = 5000;
+/** How many lines a diff reads, in both texts together. Millions of them would hold up a service. */
+const MAX_LINES_READ = 500_000;
+
+/** Whether the texts have more lines than a diff reads. It counts no further than that. */
+function hasTooManyLines(...texts: Array<string>): boolean {
+	let count = 0;
+	for (const text of texts) {
+		let start = 0;
+		while (start < text.length) {
+			count += 1;
+			if (count > MAX_LINES_READ) {
+				return true;
+			}
+			const end = text.indexOf("\n", start);
+			start = end === -1 ? text.length : end + 1;
+		}
+	}
+	return false;
+}
 
 /** Every line of both texts in order, each as unchanged, removed or added. */
 function compareLines(oldLines: Array<string>, newLines: Array<string>): Array<PatchLine> {
@@ -66,7 +85,7 @@ function hunksOf(lines: Array<PatchLine>): Array<PatchHunk> {
 /**
  * Computes a file's patch from the exact text of its two blobs. A change whose text isn't all
  * there, by the manifest or because nobody can read a blob, gives the reason and never an empty
- * diff.
+ * diff. So does one with more than `MAX_LINES_READ` lines, as `truncated`.
  */
 export async function filePatch(
 	file: FileChange,
@@ -82,6 +101,9 @@ export async function filePatch(
 	const [oldText, newText] = await Promise.all([textOf(oldBlob), textOf(newBlob)]);
 	if (oldText === undefined || newText === undefined) {
 		return { ...about, content: { kind: "unavailable", reason: "inaccessible" } };
+	}
+	if (hasTooManyLines(oldText, newText)) {
+		return { ...about, content: { kind: "unavailable", reason: "truncated" } };
 	}
 	const hunks = hunksOf(compareLines(splitLines(oldText), splitLines(newText)));
 	return { ...about, content: { kind: "hunks", hunks } };

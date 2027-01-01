@@ -120,7 +120,7 @@ test(
 		);
 		expect(analysis.messages.at(-1)).toMatchObject({
 			type: "complete",
-			analyzers: [{ id: "mergemap-engine" }, { id: "typescript" }],
+			analyzers: [{ id: "mergemap-engine" }, { id: "python" }, { id: "typescript" }],
 		});
 		expect(analysis).toMatchObject({ leftOut: 0, log: "" });
 	},

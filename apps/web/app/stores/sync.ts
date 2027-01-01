@@ -30,7 +30,8 @@ export const useSyncStore = defineStore("sync", () => {
 			return undefined;
 		}
 		const own = items.value.filter(
-			({ about, isElsewhere }) => !isElsewhere && about.kind === "action" && isAbout(about.action),
+			({ about, isElsewhere, isReplaced }) =>
+				!isElsewhere && !isReplaced && about.kind === "action" && isAbout(about.action),
 		);
 		const item = own.find(({ state }) => state !== "pending") ?? own.at(-1);
 		if (item !== undefined) {

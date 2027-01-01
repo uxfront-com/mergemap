@@ -6,7 +6,7 @@ import { pipeline } from "node:stream/promises";
 import { AnalyzerError } from "./error";
 
 /** How long one analysis may take before it counts as hung. */
-export const TIME_LIMIT_MS = 600_000;
+export const TIME_LIMIT_MS = 420_000;
 /** How much of the end of the engine's standard error is kept, in bytes. */
 const LOG_LIMIT = 64 * 1024;
 

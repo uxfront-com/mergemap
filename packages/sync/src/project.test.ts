@@ -12,6 +12,7 @@ import { expect, test } from "vitest";
 
 import type { DataPolicy } from "./policy";
 import { evidenceIdsOf, fileIdsOf, isPinned, projectEvent, projectSnapshot } from "./project";
+import { fixedSentences, isOwnReason } from "./reasons";
 import { pinPullRequest } from "./service";
 import { temporaryStore } from "./store-support";
 import {
@@ -679,4 +680,88 @@ test("a manifest of 20,000 files and 40,000 edges is projected in a few seconds"
 	);
 	expect(performance.now() - start).toBeLessThan(5000);
 	expect(new Set(manifest.files.map(({ fileId }) => fileId)).size).toBe(20_000);
+});
+
+const STAYS = "The reason stays on the reviewer's machine.";
+
+/** The reason that arrives for a file's semantics, and how many reasons are listed as withheld. */
+async function reasonSent(reason: string, policy: DataPolicy) {
+	const { manifest, withheld } = await project(await exampleManifest({ reason }), policy);
+	const [semantics] = manifest.coverage.map(({ capabilities }) => capabilities.semantics);
+	return {
+		reason: semantics?.status === "available" ? undefined : semantics?.reason,
+		withheld: withheld.filter(({ field }) => field === "coverage.semantics.reason").length,
+	};
+}
+
+const ownReasons = [
+	...Object.values(fixedSentences).flat(),
+	"1 unresolved reference.",
+	"12 unresolved references.",
+	"1 import is only known at run time.",
+	"3 imports are only known at run time.",
+	"1 file couldn't be read.",
+	"2 files could only be read in part, so there may be more imports.",
+	"2 unresolved references. 1 file couldn't be read, so there may be more imports.",
+	"1 unresolved reference in Python files.",
+	"12 unresolved references in Python files.",
+	"1 import in Python files is only known at run time.",
+	"3 imports in Python files are only known at run time.",
+	"1 Python file couldn't be read.",
+	"2 Python files could only be read in part, so there may be more imports.",
+	"2 unresolved references. 2 unresolved references in Python files.",
+	"Base: This file is binary. Head: This file is too large to read.",
+	"Base: 1 unresolved reference. Part of this file couldn't be read, so it may import more.",
+	"Head: This file is binary.",
+];
+
+test.each(ownReasons)("the reason %j of Mergemap's own is sent", async (reason) => {
+	for (const policy of ["metadata-only", "structured-evidence"] as const) {
+		expect(await reasonSent(reason, policy)).toEqual({ reason, withheld: 0 });
+	}
+});
+
+test.each([
+	"Two imports point nowhere.",
+	...[
+		"No adapter reads this file.",
+		"This file is binary.",
+		"This file is too large to read.",
+		"This file's text isn't available.",
+	].flatMap((sentence) => [
+		`${sentence} const total = 1`,
+		`src/refund.ts: ${sentence}`,
+		`${sentence}\n`,
+		`${sentence}${sentence}`,
+	]),
+	"this file is binary.",
+	"Base: This file is binary. Head: return total",
+	"Head: This file is binary. Base: This file is binary.",
+	"Base: ",
+	"total unresolved references.",
+	"12345678901 unresolved references.",
+	"1 unresolved reference in refund files.",
+	'The adapter "return total" failed on this file.',
+])("the reason %j stays on the machine", async (reason) => {
+	for (const policy of ["metadata-only", "full-analysis"] as const) {
+		const sent = await reasonSent(reason, policy);
+		expect(sent.reason).toBe(STAYS);
+		expect(sent.withheld).toBeGreaterThan(0);
+	}
+});
+
+test("a reason of 1 MiB is read in under a second", () => {
+	for (const part of [
+		"This file is binary. ",
+		// Two adapters write this one.
+		"The parser couldn't read part of this file. ",
+		"1 ",
+		"1",
+		"Base: ",
+		"12 files couldn't be read",
+	]) {
+		const start = performance.now();
+		expect(isOwnReason(`${part.repeat((1024 * 1024) / part.length)}!`)).toBe(false);
+		expect(performance.now() - start).toBeLessThan(1000);
+	}
 });

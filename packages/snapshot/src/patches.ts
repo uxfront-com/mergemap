@@ -15,7 +15,8 @@ const FILES_AT_ONCE = 100;
 
 /**
  * Computes the patch of each complete file. A truncated, binary or inaccessible one gets none, and
- * its `patch` says why. The text of a patch is the JSON of the contract's `FilePatch`.
+ * its `patch` says why. A file with more lines than `filePatch` reads becomes a truncated one, so the
+ * manifest and the diff say the same. The text of a patch is the JSON of the contract's `FilePatch`.
  *
  * @throws SnapshotError `missing-text` when a complete file's text can't be read any more, so no
  * snapshot promises a patch it doesn't have.
@@ -41,6 +42,10 @@ export async function assemblePatches(
 				continue;
 			}
 			const patch = await filePatch(file, comparisonId, { text: async (blob) => texts.get(blob) });
+			if (patch.content.kind === "unavailable" && patch.content.reason === "truncated") {
+				patches.files.push({ ...file, patch: "truncated", coverage: "partial" });
+				continue;
+			}
 			const changedLines = changedLinesOf(patch);
 			if (changedLines === undefined) {
 				throw new SnapshotError(

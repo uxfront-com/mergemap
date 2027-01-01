@@ -1,0 +1,3 @@
+[project]
+name = "shop"
+dependencies = ["acme-money>=1", "PyYAML"]

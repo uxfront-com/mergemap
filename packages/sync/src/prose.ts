@@ -9,7 +9,7 @@ const statementWord =
 /** Words that start a statement or a sentence, so the rest of the line decides. */
 const eitherWord =
 	/^(?:from|if|for|while|case|match|let|class|interface|type|use|with|finally|except|new|package|using|print|do|end|public|private|protected|static|abstract|final|override|default)(?![\w-])/;
-/** The fewest words of a sentence that starts with one of those. */
+/** The fewest words of a sentence that starts with one of those, or that has no other sign of one. */
 const SHORTEST_SENTENCE = 4;
 const query =
 	/^(?:select\s.{1,300}\sfrom|insert\s+into|delete\s+from|update\s+\S{1,200}\s+set|(?:create|alter|drop)\s+(?:table|index|view))\s/i;
@@ -19,6 +19,8 @@ const codeShapes = [
 	/;$/,
 	/\)\s*:$/,
 	/^["'“‘][^"'”’]*["'”’]\s*,?$/,
+	// The same with an apostrophe inside.
+	/^"[^"]*",$/,
 	/^[a-z_]\w*:\s+\S+$/,
 	/^\w+:\s.*,$/,
 	/^\S+,$/,
@@ -81,12 +83,27 @@ function isProse(text: string): boolean {
 const isCell = (cell: string): boolean =>
 	/^\s*(?::?-+:?|[\w-]*)\s*$/.test(cell) || isProse(withoutMarkdown(cell));
 
+/**
+ * A few lowercase words and nothing else, like `puts total` or `loop do`. Prose that short has a
+ * capital, an end or a mark of Markdown. So a short last line with no full stop is withheld, while
+ * `Puts total`, `puts total by name` and `- puts total` are still sent.
+ */
+const isBareFragment = (line: string): boolean =>
+	/^\p{Ll}/u.test(line) &&
+	!/^https?:\/\//.test(line) &&
+	line.split(" ").length < SHORTEST_SENTENCE &&
+	!/[.,:;!?…)"'”’]$/.test(line) &&
+	withoutMarkdown(line) === line;
+
 /** Whether a line of a description reads as source, and not as prose or as Markdown's own marks. */
 function isSource(given: string): boolean {
 	// One space for each run of them, since a pattern would try every part of a long one.
 	const line = given.replaceAll(/\s+/g, " ").trim();
 	if (/^(?:-{3,}|\*{3,}|={3,})$/.test(line)) {
 		return false;
+	}
+	if (isBareFragment(line)) {
+		return true;
 	}
 	const [, cells] = /^\|(.*)\|$/.exec(line) ?? [];
 	return cells === undefined ? !isProse(withoutMarkdown(line)) : !cells.split("|").every(isCell);

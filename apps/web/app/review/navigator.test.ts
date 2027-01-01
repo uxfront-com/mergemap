@@ -12,6 +12,7 @@ import {
 	searchTexts,
 	treeOf,
 	treeRows,
+	upcoming,
 } from "./navigator";
 import type { Filter } from "./navigator";
 import { anchorAt, madeUpReview } from "./test-support";
@@ -194,6 +195,13 @@ test("C13: the next file is the next one with no mark, from the open file and ar
 	expect(nextUnreviewed(order, new Set(["a", "c", "d"]), "b")).toBeUndefined();
 	expect(nextUnreviewed(order, new Set(["a"]), undefined)).toBe("b");
 	expect(nextUnreviewed(order, new Set(), "not here")).toBe("a");
+});
+
+test("the upcoming files are the ones with no mark, from the open one on and around to the start", () => {
+	const order = ["a", "b", "c", "d"];
+	expect(upcoming(order, new Set(["d"]), "b")).toEqual(["c", "a"]);
+	expect(upcoming(order, new Set(), undefined)).toEqual(order);
+	expect(upcoming(order, new Set(["a", "c", "d"]), "b")).toEqual([]);
 });
 
 test("the next file keeps its path open when that path has it, and otherwise opens one that does", () => {

@@ -139,6 +139,8 @@ export interface SyncItem {
 	reason?: string;
 	/** Whether it's on another revision than the open one, so no other place on the page shows it. */
 	isElsewhere: boolean;
+	/** Whether it's a decision that a later one on the same revision took the place of. */
+	isReplaced?: boolean;
 	canRetry: boolean;
 	canDiscard: boolean;
 }
@@ -201,10 +203,11 @@ export interface ReviewProvider {
 	/**
 	 * The diff of one changed file.
 	 *
+	 * @param signal Ends the request when its diff is no longer needed. The call then rejects.
 	 * @throws NotFoundError for a file the review doesn't change, or RestrictedError for one the viewer
 	 * may not read. Any other error is a failure.
 	 */
-	patch(review: Review, fileId: string): Promise<FilePatch>;
+	patch(review: Review, fileId: string, signal?: AbortSignal): Promise<FilePatch>;
 	/**
 	 * An anchor on a line, or on the whole file with no line.
 	 *

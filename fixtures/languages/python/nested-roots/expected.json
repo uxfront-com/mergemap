@@ -1,0 +1,93 @@
+{
+	"about": "Two projects, one inside the other, each have a package with the same name, and each links to its own.",
+	"files": {
+		"pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/prices.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/taxes.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "app.prices",
+					"line": 1,
+					"text": "prices",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/prices.py"
+						}
+					]
+				}
+			]
+		},
+		"admin/pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"admin/app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin/app/prices.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin/main.py": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "app.prices",
+					"line": 1,
+					"text": "prices",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "admin/app/prices.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "app.taxes",
+					"line": 2,
+					"text": "app.taxes",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"admin": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference in Python files."
+		}
+	}
+}
