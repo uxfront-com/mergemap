@@ -15,20 +15,20 @@
 	"anchors": [],
 	"patterns": [
 		{
-			"patternId": "cmp_patterns/add-guide-link",
+			"patternId": "cmp_patterns/insert-lines/0848c0a6cd4f",
 			"matches": 131,
 			"occurrences": 178,
 			"exceptionFileIds": []
 		},
 		{
-			"patternId": "cmp_patterns/rewrite-index-link",
+			"patternId": "cmp_patterns/replace-text/9d73e3aea338",
 			"matches": 33,
 			"occurrences": 304,
 			"exceptionFileIds": ["file_page_012", "file_page_027"]
 		}
 	],
 	"batch": {
-		"patternId": "cmp_patterns/add-guide-link",
+		"patternId": "cmp_patterns/insert-lines/0848c0a6cd4f",
 		"manualMarkFileIds": ["file_output_042"],
 		"insertedFileIds": [
 			"file_output_001",

@@ -1,9 +1,9 @@
 {
-	"id": "cmp_patterns/rewrite-index-link",
-	"ruleId": "rewrite-index-link",
+	"id": "cmp_patterns/replace-text/9d73e3aea338",
+	"ruleId": "replace-text",
 	"ruleVersion": "1",
 	"comparisonId": "cmp_patterns",
-	"manifestDigest": "sha256:76358b69a0c25776f35d8b017d6b5320fb74c6d550bf160b44046d39e1f620fb",
+	"manifestDigest": "sha256:e0b0d9e7ea54a0aac1346465493e984cd918798a03ba6a33ec21a2b8773c3ee9",
 	"candidates": [
 		"file_page_001",
 		"file_page_002",
@@ -184,5 +184,10 @@
 			"fileId": "file_page_027",
 			"reason": "The file has an edit the rule does not explain."
 		}
-	]
+	],
+	"transformation": {
+		"kind": "replace-text",
+		"from": "](../index.md#term-",
+		"to": "](./index.md#term-"
+	}
 }
