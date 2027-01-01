@@ -229,11 +229,13 @@ export function hostCases<V extends { id: string }>(
 		const { manifest, title, evidence } = content;
 		const answer = await caller.review();
 		expect(answer).toEqual({
-			// What a host knows of the pull request, and the workspace it names, are its own to test.
+			// What a host knows of the pull request, how the files compare with the provider's list, and
+			// the workspace it names, are its own to test.
 			pullRequest: answer.pullRequest,
 			checks: answer.checks,
 			commits: answer.commits,
 			binding: answer.binding,
+			providerCheck: answer.providerCheck,
 			id: reviewId,
 			viewerId: reviewer.id,
 			manifest,
