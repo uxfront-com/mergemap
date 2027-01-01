@@ -32,6 +32,7 @@ const reasonTexts: Record<Reason, string> = {
 	"unusable-snapshot": unusable,
 	"unusable-id": unusable,
 	"file-not-in-snapshot": "It's about a file that this review doesn't have.",
+	"group-not-sendable": "The marks of a group can't be sent yet, so they stay on this machine.",
 	"newer-snapshot": "Mergemap has a newer revision of this review. Run mergemap again.",
 	conflict:
 		"Another Mergemap is sending this review at the same time. This one tries again by itself.",

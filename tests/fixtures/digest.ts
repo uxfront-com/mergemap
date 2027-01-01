@@ -10,9 +10,5 @@ export function gitBlobId(bytes: Uint8Array): string {
 	return sha1(Buffer.concat([Buffer.from(`blob ${bytes.byteLength}\0`), bytes]));
 }
 
-/** A pattern's ID in its comparison. */
-export const patternId = (comparisonId: string, ruleId: string): string =>
-	`${comparisonId}/${ruleId}`;
-
 /** An object ID that stands for nothing: a revision, or a blob with no source text. */
 export const standInObjectId = (label: string): string => sha1(label);

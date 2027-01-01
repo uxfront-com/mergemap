@@ -125,12 +125,30 @@ const evidence = {
 	anchors: [examples.anchor],
 };
 
+const insertedLines = {
+	kind: "insert-lines",
+	after: [{ text: "warning " }, { value: 0 }],
+	lines: [[{ text: "see " }, { value: 0 }], []],
+};
+
 const addComment = ["action.kind", "action.commentId", "action.anchor", "action.body"];
 /** The actions no example holds. */
 const otherActions = [
 	{
 		action: { kind: "unmark-file", fileId: "file_scheduler" },
 		paths: ["action.kind", "action.fileId"],
+	},
+	{
+		action: {
+			kind: "mark-group",
+			patternId: "cmp_1/rule",
+			manifestDigest: `sha256:${"4".repeat(64)}`,
+		},
+		paths: ["action.kind", "action.patternId", "action.manifestDigest"],
+	},
+	{
+		action: { kind: "undo-group", batchId: "op_1" },
+		paths: ["action.kind", "action.batchId"],
 	},
 	...["remove-comment", "restore-comment"].map((kind) => ({
 		action: { kind, commentId: "comment_1" },
@@ -216,7 +234,23 @@ const otherCases: Array<{
 		paths: ["id", "name", "result", "revision", "output", "completedAt", "evidenceIds"],
 	},
 	{ record: "review-path", of: "review-path", document: examples["review-path"], paths: ["id"] },
-	{ record: "pattern", of: "pattern", document: examples.pattern, paths: ["id"] },
+	{
+		record: "pattern",
+		of: "pattern",
+		document: examples.pattern,
+		paths: ["id", "transformation.kind", "transformation.from", "transformation.to"],
+	},
+	{
+		record: "pattern",
+		of: "pattern with inserted lines",
+		document: { ...examples.pattern, transformation: insertedLines },
+		paths: [
+			"transformation.after",
+			"transformation.lines",
+			"transformation.after.0.text",
+			"transformation.after.1.value",
+		],
+	},
 	{
 		record: "review-mark",
 		of: "review-mark",

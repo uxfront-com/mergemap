@@ -24,13 +24,14 @@ import {
 	contextDigest,
 	manifestDigest,
 	patchDigest,
+	patternId,
 	splitLines,
 } from "../packages/review/src/digest";
 import { changedLinesOf, filePatch } from "../packages/review/src/patch";
 import { credentialShapes } from "./boundary";
 import { commitProblems } from "./commits";
 import type { CommitChange } from "./commits";
-import { gitBlobId, patternId } from "./fixtures/digest";
+import { gitBlobId } from "./fixtures/digest";
 import { project } from "./fixtures/project";
 
 /** One thing wrong under `fixtures/`, and the file it is in. */
@@ -416,7 +417,7 @@ async function patternProblems(
 	comparisonId: string,
 	patchDigests: Map<string, string>,
 ): Promise<Array<string>> {
-	const { ruleId, ruleVersion, manifestDigest: found } = pattern;
+	const { ruleId, transformation, manifestDigest: found } = pattern;
 	const details: Array<string> = [];
 	const tried = [...pattern.matches, ...pattern.exceptions].map(({ fileId }) => fileId);
 	const candidates = pattern.candidates.flatMap((fileId) => {
@@ -428,16 +429,14 @@ async function patternProblems(
 	}
 	if (candidates.length < pattern.candidates.length) {
 		details.push("has a candidate that is no changed file of the manifest");
-	} else if (
-		found !== (await manifestDigest(ruleId, ruleVersion, pattern.comparisonId, candidates))
-	) {
+	} else if (found !== (await manifestDigest(pattern, candidates))) {
 		details.push("has a manifest digest that isn't the one its candidates give");
 	}
 	if (!isDeepStrictEqual([...tried].sort(), [...pattern.candidates].sort())) {
 		details.push("has candidates that aren't its matches and its exceptions, each once");
 	}
-	if (pattern.id !== patternId(pattern.comparisonId, ruleId)) {
-		details.push(`has the ID ${pattern.id}, which isn't its comparison and its rule`);
+	if (pattern.id !== (await patternId(pattern.comparisonId, ruleId, transformation))) {
+		details.push(`has the ID ${pattern.id}, which isn't its comparison, its rule and its edit`);
 	}
 	return details;
 }

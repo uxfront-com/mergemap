@@ -1,5 +1,5 @@
 import { readSnapshotManifest } from "@mergemap/contracts";
-import type { ReviewEvent, ReviewMark } from "@mergemap/contracts";
+import type { Pattern, ReviewEvent, ReviewMark, SnapshotManifest } from "@mergemap/contracts";
 import type { MarkScope, MarkStore } from "@mergemap/review";
 
 import type { ReviewBinding, ReviewHost, ReviewTransaction } from "./host";
@@ -21,6 +21,8 @@ export interface MemoryReview extends Omit<MadeUpReview, "manifest"> {
 	manifest: { snapshotId: string };
 	/** What the review is under, for a host that stands for a shared service. */
 	binding?: ReviewBinding;
+	/** The groups of files with the same edit. None, by default. */
+	patterns?: Array<Pattern>;
 	/** Who may see the review. Everyone, by default. */
 	viewerIds?: Array<MemoryUser["id"]>;
 }
@@ -29,6 +31,10 @@ const isIn = (scope: MarkScope, mark: ReviewMark): boolean =>
 	mark.reviewId === scope.reviewId &&
 	mark.reviewerId === scope.reviewerId &&
 	mark.comparisonId === scope.comparisonId;
+
+/** The groups a review has on the comparison its manifest is of. */
+const patternsOn = ({ patterns = [] }: MemoryReview, { comparison }: SnapshotManifest) =>
+	patterns.filter(({ comparisonId }) => comparisonId === comparison.id);
 
 const eventsOn = (events: Array<ReviewEvent>, reviewId: string) =>
 	events.filter((event) => event.reviewId === reviewId);
@@ -105,7 +111,7 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				commits: null,
 				evidence: review.evidence,
 				behaviorChanges: [],
-				patterns: [],
+				patterns: patternsOn(review, manifest),
 				paths: [],
 				marks: marks.filter((mark) => isIn(scope, mark)),
 				events: eventsOn(events, reviewId),
@@ -138,10 +144,12 @@ export function memoryHost(reviews: Array<MemoryReview>): ReviewHost<MemoryUser>
 				if (review === undefined) {
 					return undefined;
 				}
+				const manifest = readSnapshotManifest(review.manifest);
 				const draft = { marks: [...marks], events: [...events] };
 				const transaction: ReviewTransaction = {
 					snapshotId: review.manifest.snapshotId,
-					manifest: readSnapshotManifest(review.manifest),
+					manifest,
+					patterns: patternsOn(review, manifest),
 					marks: markStoreOn(draft.marks),
 					events: eventsOn(draft.events, reviewId),
 					eventOf: async (operationId) =>

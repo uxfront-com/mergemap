@@ -25,6 +25,7 @@ export type {
 } from "./ports";
 export { routesOf } from "./routes";
 export type { RouteEdge, RouteGap, Routes, RoutesInput } from "./routes";
+export { findPatterns } from "./rules";
 export { readStandIn, standIns } from "./stand-ins";
 export type { StandIn } from "./stand-ins";
 export { isTestPath } from "./test-path";

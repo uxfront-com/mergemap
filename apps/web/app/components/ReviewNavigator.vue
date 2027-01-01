@@ -19,6 +19,7 @@ import type { Filter } from "../review/navigator";
 import type { Review } from "../review/provider";
 import { pathOf } from "../review/selection";
 import type { Selected } from "../review/selection";
+import { editText, groupName } from "../review/words";
 import FileLabel from "./FileLabel.vue";
 import FileTree from "./FileTree.vue";
 
@@ -27,7 +28,7 @@ const { review, selected, marks, marked, names } = defineProps<{
 	selected: Selected;
 	marks: Array<ReviewMark>;
 	marked: ReadonlySet<string>;
-	/** Whether a group can be marked at once. */
+	/** Whether a group can be marked at once, and that undone. */
 	marksGroups: boolean;
 	/** What each file goes by. */
 	names: Map<string, string>;
@@ -265,13 +266,16 @@ async function clearFilter(): Promise<void> {
 								})
 							"
 						>
-							<span class="file-text">{{ group.pattern.ruleId }}</span>
+							<span class="nav-group-name">{{ groupName(group.pattern) }}</span>
 							<small>
 								{{ doneOf(group.pattern.matches) }}<span class="visually-hidden"> reviewed</span>
 							</small>
 						</button>
 					</h3>
 					<div v-if="group.isOpen" class="nav-group">
+						<p v-if="group.pattern.transformation" class="nav-group-edit">
+							{{ editText(group.pattern.transformation) }}
+						</p>
 						<p v-if="group.incomplete > 0">
 							This group can't be marked at once, since the change of
 							{{ filesText(group.incomplete) }} isn't complete.
@@ -283,8 +287,9 @@ async function clearFilter(): Promise<void> {
 							:label="`Review as a group: ${filesText(group.unreviewed.length)}`"
 							@click="emit('group', group.pattern)"
 						/>
+						<p v-else>This group can't be marked at once yet. Mark each file in its diff.</p>
 						<UiButton
-							v-for="{ batchId, count } in group.batches"
+							v-for="{ batchId, count } in marksGroups ? group.batches : []"
 							:key="batchId"
 							:data-batch="batchId"
 							:label="`Undo ${count} ${count === 1 ? 'mark' : 'marks'}`"
@@ -457,6 +462,19 @@ async function clearFilter(): Promise<void> {
 .nav-group > h4 {
 	margin: 0;
 	font-size: var(--ui--typography--small);
+}
+
+.nav-group-name {
+	flex: 1;
+	min-inline-size: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.nav-group-edit {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
 }
 
 .nav-group summary {

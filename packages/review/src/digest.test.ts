@@ -1,7 +1,14 @@
 import type { BehaviorChange } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { behaviorDigest, contextDigest, manifestDigest, patchDigest, splitLines } from "./digest";
+import {
+	behaviorDigest,
+	contextDigest,
+	manifestDigest,
+	patchDigest,
+	patternId,
+	splitLines,
+} from "./digest";
 import { byCodePoint } from "./order";
 import { digestOf, objectId } from "./test-support";
 
@@ -70,28 +77,45 @@ const pairs = [
 	{ fileId: "file_a", patchDigest: digestOf("1") },
 ];
 
-test("manifestDigest is the SHA-256 of the rule, the comparison and the candidates by file ID", async () => {
-	// The SHA-256 of ["rule","1","cmp_1",[["file_a","sha256:11…"],["file_b","sha256:22…"]]] as JSON.
-	const digest = await manifestDigest("rule", "1", "cmp_1", pairs);
+const about = { id: "cmp_1/rule", ruleId: "rule", ruleVersion: "1", comparisonId: "cmp_1" };
 
-	expect(digest).toBe("sha256:cd5f5007b1c756f05849ba27390c1aeee708ee23723fb8104106d129549b8613");
-	expect(await manifestDigest("rule", "1", "cmp_1", [...pairs].reverse())).toBe(digest);
+test("manifestDigest is the SHA-256 of the pattern, the rule, the comparison and the candidates by file ID", async () => {
+	// The SHA-256 of ["cmp_1/rule","rule","1","cmp_1",[["file_a","sha256:11…"],["file_b","sha256:22…"]]] as JSON.
+	const digest = await manifestDigest(about, pairs);
+
+	expect(digest).toBe("sha256:2d2b21a5c92cb35dbe368d8292c386a13111fc8628e7c6360aaf7df9a8fe891f");
+	expect(await manifestDigest(about, [...pairs].reverse())).toBe(digest);
 });
 
-test("manifestDigest changes with the patch, the candidates, the rule version and the comparison", async () => {
-	const digest = await manifestDigest("rule", "1", "cmp_1", pairs);
-	const [first] = pairs;
+test.each([
+	["the pattern's ID", { id: "cmp_1/rule/2" }],
+	["the rule", { ruleId: "other" }],
+	["the rule's version", { ruleVersion: "2" }],
+	["the comparison", { comparisonId: "cmp_2" }],
+])("manifestDigest changes with %s", async (_, changed) => {
+	const digest = await manifestDigest(about, pairs);
 
-	expect(await manifestDigest("rule", "2", "cmp_1", pairs)).not.toBe(digest);
-	expect(await manifestDigest("rule", "1", "cmp_2", pairs)).not.toBe(digest);
-	expect(await manifestDigest("other", "1", "cmp_1", pairs)).not.toBe(digest);
-	expect(await manifestDigest("rule", "1", "cmp_1", pairs.slice(1))).not.toBe(digest);
-	expect(
-		await manifestDigest("rule", "1", "cmp_1", [
-			{ fileId: "file_b", patchDigest: digestOf("3") },
-			...(first === undefined ? [] : [first]),
-		]),
-	).not.toBe(digest);
+	expect(await manifestDigest({ ...about, ...changed }, pairs)).not.toBe(digest);
+});
+
+test("manifestDigest changes with the candidates and with a candidate's patch", async () => {
+	const digest = await manifestDigest(about, pairs);
+
+	expect(await manifestDigest(about, pairs.slice(1))).not.toBe(digest);
+	const [, ...others] = pairs;
+	const moved = { fileId: "file_b", patchDigest: digestOf("3") };
+	expect(await manifestDigest(about, [moved, ...others])).not.toBe(digest);
+});
+
+test("patternId is the comparison, the rule and a short digest of the edit it makes", async () => {
+	const edit = { kind: "replace-text", from: "oldClock", to: "newClock" } as const;
+
+	expect(await patternId("cmp_1", "rule")).toBe("cmp_1/rule");
+	// The start of the SHA-256 of {"kind":"replace-text","from":"oldClock","to":"newClock"}.
+	expect(await patternId("cmp_1", "replace-text", edit)).toBe("cmp_1/replace-text/ed8bc8dc1a5f");
+	expect(await patternId("cmp_1", "replace-text", { ...edit, to: "clock" })).not.toBe(
+		"cmp_1/replace-text/ed8bc8dc1a5f",
+	);
 });
 
 test("byCodePoint orders as UTF-8 bytes do, where UTF-16 units differ", () => {

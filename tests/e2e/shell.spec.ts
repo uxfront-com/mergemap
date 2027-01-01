@@ -33,7 +33,7 @@ async function selected(page: Page) {
 			".crumbs [aria-current]",
 			'.navigator-views [aria-pressed="true"]',
 			".nav-section[aria-current] > h3",
-			'[data-pattern] [aria-expanded="true"] .file-text',
+			'[data-pattern] [aria-expanded="true"] .nav-group-name',
 		].map((selector) => document.querySelector(selector)?.textContent?.trim() ?? null);
 		return {
 			scope,
@@ -137,6 +137,11 @@ for (const [review, count] of [
 }
 
 const guides = `${patterns}/review-changes`;
+/** The group of 131 files that each gain a link to a guide. */
+const guideLinks = {
+	id: "cmp_patterns/insert-lines/0848c0a6cd4f",
+	name: "Add “  guide: ../../docs/guides/guide-….md” after “warning L…: line … breaks this rule”",
+};
 const question = expect.stringContaining("Do the new links point at the right guide?");
 for (const { field, address, act, parameter, shown } of [
 	{
@@ -170,9 +175,9 @@ for (const { field, address, act, parameter, shown } of [
 	{
 		field: "pattern",
 		address: `${guides}?view=patterns`,
-		act: (page: Page) => navigatorOn(page).getByRole("button", { name: "add-guide-link" }).click(),
-		parameter: { pattern: "cmp_patterns/add-guide-link" },
-		shown: { pattern: "add-guide-link", view: "Patterns" },
+		act: (page: Page) => navigatorOn(page).getByRole("button", { name: guideLinks.name }).click(),
+		parameter: { pattern: guideLinks.id },
+		shown: { pattern: guideLinks.name, view: "Patterns" },
 	},
 	{
 		field: "evidence anchor",
@@ -276,7 +281,7 @@ for (const old of ["review", "unified-review"]) {
 			file: "file_output_001",
 			scope: "subsystem",
 			path: "path_guides",
-			pattern: "cmp_patterns/add-guide-link",
+			pattern: guideLinks.id,
 		};
 		await page.goto(`${patterns}/${old}?${new URLSearchParams(query)}`);
 		await expect(currentTab(page)).toHaveText(/Review changes/);
@@ -286,7 +291,7 @@ for (const old of ["review", "unified-review"]) {
 			file: "examples/case-001/expected.txt",
 			scope: "Examples",
 			view: "Patterns",
-			pattern: "add-guide-link",
+			pattern: guideLinks.name,
 		});
 		// The path shows in its own view.
 		await navigatorOn(page).getByRole("button", { name: "Plan" }).click();

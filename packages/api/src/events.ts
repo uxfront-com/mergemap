@@ -6,7 +6,15 @@ import type {
 	ReviewMark,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { blobsOf, checkAnchor, markFile, unmarkFile } from "@mergemap/review";
+import {
+	applyBatch,
+	blobsOf,
+	checkAnchor,
+	markFile,
+	undoBatch,
+	unmarkFile,
+} from "@mergemap/review";
+import type { MarkRequest } from "@mergemap/review";
 
 import type { ReviewTransaction } from "./host";
 
@@ -23,7 +31,10 @@ export interface Session {
 	at: string;
 }
 
-const conflict = (message: string): Outcome => ({ ok: false, code: "conflict", message });
+type Refusal = Extract<Outcome, { ok: false }>;
+
+const conflict = (message: string): Refusal => ({ ok: false, code: "conflict", message });
+const invalid = (message: string): Refusal => ({ ok: false, code: "invalid_request", message });
 
 function knownAnchor({ comparisonId, fileId, blob, state, target }: Anchor): Anchor {
 	const on = { comparisonId, fileId, blob, state };
@@ -48,6 +59,14 @@ function knownAction(action: ReviewAction): ReviewAction {
 			};
 		case "unmark-file":
 			return { kind: action.kind, fileId: action.fileId };
+		case "mark-group":
+			return {
+				kind: action.kind,
+				patternId: action.patternId,
+				manifestDigest: action.manifestDigest,
+			};
+		case "undo-group":
+			return { kind: action.kind, batchId: action.batchId };
 		case "add-comment":
 			return {
 				kind: action.kind,
@@ -90,7 +109,7 @@ export function anchorProblem(anchor: Anchor, manifest: SnapshotManifest): strin
 function problemOf(
 	action: ReviewAction,
 	actorId: string,
-	{ manifest, events }: ReviewTransaction,
+	{ manifest, events, patterns }: ReviewTransaction,
 ): string | undefined {
 	const addedAs = (commentId: string) =>
 		events.find(
@@ -102,6 +121,21 @@ function problemOf(
 			return manifest.files.some(({ fileId }) => fileId === action.fileId)
 				? undefined
 				: "This snapshot changes no file with that ID.";
+		case "mark-group":
+			return patterns?.some(({ id }) => id === action.patternId)
+				? undefined
+				: "This snapshot has no group with that ID.";
+		case "undo-group":
+			// The batch of a group's marks goes by the ID of the operation that made it.
+			return events.some(
+				(event) =>
+					event.action.kind === "mark-group" &&
+					event.operationId === action.batchId &&
+					event.actorId === actorId &&
+					event.comparisonId === manifest.comparison.id,
+			)
+				? undefined
+				: "You have marked no group with that ID on this comparison.";
 		case "add-comment":
 			return addedAs(action.commentId) === undefined
 				? anchorProblem(action.anchor, manifest)
@@ -123,12 +157,20 @@ function problemOf(
 	}
 }
 
+/** The actions that write marks. */
+const marking = new Set<ReviewAction["kind"]>([
+	"mark-file",
+	"unmark-file",
+	"mark-group",
+	"undo-group",
+]);
+
 /** The marks an event wrote, as they are now. */
 async function marksOf(
 	event: ReviewEvent,
 	{ marks }: ReviewTransaction,
 ): Promise<Array<ReviewMark>> {
-	if (event.action.kind !== "mark-file" && event.action.kind !== "unmark-file") {
+	if (!marking.has(event.action.kind)) {
 		return [];
 	}
 	const { reviewId, comparisonId, actorId: reviewerId, operationId } = event;
@@ -136,6 +178,48 @@ async function marksOf(
 		own.list(),
 	);
 	return saved.filter(({ history }) => history.some((entry) => entry.operationId === operationId));
+}
+
+/** Writes the marks of an action that has any, or says why it can't and writes nothing. */
+async function writeMarks(
+	action: ReviewAction,
+	by: MarkRequest,
+	{ manifest, marks, patterns = [] }: ReviewTransaction,
+): Promise<Refusal | undefined> {
+	const { files, comparison } = manifest;
+	const comparisonId = comparison.id;
+	switch (action.kind) {
+		case "mark-file": {
+			const file = files.find(({ fileId }) => fileId === action.fileId);
+			if (file !== undefined) {
+				await markFile({ ...by, contextDigest: action.contextDigest }, file, comparisonId, marks);
+			}
+			return undefined;
+		}
+		case "unmark-file":
+			await unmarkFile({ ...by, comparisonId, fileId: action.fileId }, marks);
+			return undefined;
+		case "mark-group": {
+			const pattern = patterns.find(({ id }) => id === action.patternId);
+			if (pattern === undefined) {
+				return undefined;
+			}
+			const { manifestDigest } = action;
+			const batch = { ...by, batchId: by.operationId, manifestDigest };
+			const result = await applyBatch(batch, { pattern, files }, marks);
+			if (result.ok) {
+				return undefined;
+			}
+			return result.reason === "stale-preview"
+				? conflict("The group has changed since it was shown.")
+				: invalid("The whole change of some files in the group isn't here.");
+		}
+		case "undo-group":
+			await undoBatch({ ...by, comparisonId, batchId: action.batchId }, marks);
+			return undefined;
+		default:
+			return undefined;
+	}
 }
 
 /**
@@ -161,19 +245,13 @@ export async function applyEvent(
 	const action = knownAction(asked);
 	const problem = problemOf(action, actorId, held);
 	if (problem !== undefined) {
-		return { ok: false, code: "invalid_request", message: problem };
+		return invalid(problem);
 	}
 
-	const { manifest, marks } = held;
-	const comparisonId = manifest.comparison.id;
 	const by = { reviewId, reviewerId: actorId, actorId, operationId, at };
-	if (action.kind === "mark-file") {
-		const file = manifest.files.find(({ fileId }) => fileId === action.fileId);
-		if (file !== undefined) {
-			await markFile({ ...by, contextDigest: action.contextDigest }, file, comparisonId, marks);
-		}
-	} else if (action.kind === "unmark-file") {
-		await unmarkFile({ ...by, comparisonId, fileId: action.fileId }, marks);
+	const refusal = await writeMarks(action, by, held);
+	if (refusal !== undefined) {
+		return refusal;
 	}
 	const event = await held.append({
 		operationId,
@@ -181,7 +259,7 @@ export async function applyEvent(
 		action,
 		actorId,
 		reviewId,
-		comparisonId,
+		comparisonId: held.manifest.comparison.id,
 		at,
 	});
 	return { ok: true, repeated: false, event, marks: await marksOf(event, held) };

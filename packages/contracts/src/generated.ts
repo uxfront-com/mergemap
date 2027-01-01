@@ -1,6 +1,6 @@
 // Generated from schemas/ by scripts/generate.ts. Change a schema, then run `pnpm run generate`.
 
-export const SCHEMA_VERSION = "5.0.0";
+export const SCHEMA_VERSION = "6.0.0";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -33,11 +33,25 @@ export type RevisionPermission = "full" | "metadata" | "none";
  */
 export type FileMode = string;
 /**
+ * The edit a rule makes, as it was read from the comparison. It quotes the files' text.
+ */
+export type PatternTransformation = ReplaceTextTransformation | InsertLinesTransformation;
+/**
+ * A piece of a line: a fixed text, or a place whose text varies.
+ */
+export type LinePart = TextPart | ValuePart;
+/**
+ * A line in parts, without its line break. A blank line has none.
+ */
+export type LineForm = Array<LinePart>;
+/**
  * One thing a reviewer did. It never holds the mark or the state that results.
  */
 export type ReviewAction =
 	| MarkFileAction
 	| UnmarkFileAction
+	| MarkGroupAction
+	| UndoGroupAction
 	| AddCommentAction
 	| RemoveCommentAction
 	| RestoreCommentAction
@@ -599,6 +613,10 @@ export interface Pattern {
 	 * Candidates that stay out of the group.
 	 */
 	exceptions: Array<PatternException>;
+	/**
+	 * Left out when the rule has no such form, or when the text may not be shown.
+	 */
+	transformation?: PatternTransformation;
 }
 export interface PatternMatch {
 	fileId: string;
@@ -613,6 +631,43 @@ export interface PatternException {
 	 * A string with something in it.
 	 */
 	reason: string;
+}
+/**
+ * Every whole occurrence of one text in a line becomes another.
+ */
+export interface ReplaceTextTransformation {
+	kind: "replace-text";
+	/**
+	 * A string with something in it.
+	 */
+	from: string;
+	/**
+	 * Empty when the edit deletes the text.
+	 */
+	to: string;
+}
+/**
+ * The same lines go in after each line of one form.
+ */
+export interface InsertLinesTransformation {
+	kind: "insert-lines";
+	/**
+	 * The form of the line that the new ones go after.
+	 */
+	after: LineForm;
+	/**
+	 * The new lines, in order.
+	 */
+	lines: Array<LineForm>;
+}
+export interface TextPart {
+	text: string;
+}
+export interface ValuePart {
+	/**
+	 * Which varying text it is: one run of letters or of digits. The same number is the same text in the whole edit.
+	 */
+	value: number;
 }
 /**
  * What the provider says of the pull request a review is on.
@@ -677,6 +732,24 @@ export interface MarkFileAction {
 export interface UnmarkFileAction {
 	kind: "unmark-file";
 	fileId: string;
+}
+/**
+ * Marks every file of a pattern's group that the reviewer hasn't marked. The event's operation ID is the ID of the batch.
+ */
+export interface MarkGroupAction {
+	kind: "mark-group";
+	patternId: string;
+	/**
+	 * The pattern's `manifestDigest` as the reviewer was shown it. Another one is refused.
+	 */
+	manifestDigest: string;
+}
+/**
+ * Takes off the marks that a batch made and that are still its own.
+ */
+export interface UndoGroupAction {
+	kind: "undo-group";
+	batchId: string;
 }
 export interface AddCommentAction {
 	kind: "add-comment";

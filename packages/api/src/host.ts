@@ -62,6 +62,11 @@ export interface ReviewTransaction {
 	/** The review's current snapshot. */
 	snapshotId: string;
 	manifest: SnapshotManifest;
+	/**
+	 * The snapshot's groups of files with the same edit, as `HeldReview` has them. A host that gives
+	 * none refuses to mark a group.
+	 */
+	patterns?: Array<Pattern>;
 	/** Reads and writes marks as a part of this transaction. */
 	marks: MarkStore;
 	/** Every reviewer's events on the review, by sequence. */

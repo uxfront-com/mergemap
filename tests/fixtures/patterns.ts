@@ -120,8 +120,20 @@ export const patterns: Case = {
 	behaviorChanges: [],
 	patterns: [
 		{
-			ruleId: "add-guide-link",
+			ruleId: "insert-lines",
 			ruleVersion: "1",
+			// A diagnostic's code is the number of its guide, and its line is the other number.
+			transformation: {
+				kind: "insert-lines",
+				after: [
+					{ text: "warning L" },
+					{ value: 0 },
+					{ text: ": line " },
+					{ value: 1 },
+					{ text: " breaks this rule" },
+				],
+				lines: [[{ text: "  guide: ../../docs/guides/guide-" }, { value: 0 }, { text: ".md" }]],
+			},
 			// 178 occurrences: one for each diagnostic.
 			matches: outputs.map(({ fileId }, index) => ({
 				fileId,
@@ -130,8 +142,13 @@ export const patterns: Case = {
 			exceptions: [],
 		},
 		{
-			ruleId: "rewrite-index-link",
+			ruleId: "replace-text",
 			ruleVersion: "1",
+			transformation: {
+				kind: "replace-text",
+				from: "](../index.md#term-",
+				to: "](./index.md#term-",
+			},
 			// 304 occurrences: one for each link.
 			matches: exactPages.map(({ fileId }, index) => ({
 				fileId,

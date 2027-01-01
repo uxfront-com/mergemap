@@ -72,6 +72,96 @@
 					}
 				}
 			}
+		},
+		"transformation": {
+			"description": "Left out when the rule has no such form, or when the text may not be shown.",
+			"$ref": "#/$defs/PatternTransformation"
+		}
+	},
+	"$defs": {
+		"LinePart": {
+			"title": "LinePart",
+			"description": "A piece of a line: a fixed text, or a place whose text varies.",
+			"oneOf": [
+				{
+					"title": "TextPart",
+					"type": "object",
+					"required": ["text"],
+					"properties": {
+						"text": {
+							"type": "string"
+						}
+					}
+				},
+				{
+					"title": "ValuePart",
+					"type": "object",
+					"required": ["value"],
+					"properties": {
+						"value": {
+							"description": "Which varying text it is: one run of letters or of digits. The same number is the same text in the whole edit.",
+							"type": "integer",
+							"minimum": 0,
+							"maximum": 4294967295,
+							"format": "uint32"
+						}
+					}
+				}
+			]
+		},
+		"PatternTransformation": {
+			"title": "PatternTransformation",
+			"description": "The edit a rule makes, as it was read from the comparison. It quotes the files' text.",
+			"oneOf": [
+				{
+					"title": "ReplaceTextTransformation",
+					"description": "Every whole occurrence of one text in a line becomes another.",
+					"type": "object",
+					"required": ["kind", "from", "to"],
+					"properties": {
+						"kind": {
+							"const": "replace-text"
+						},
+						"from": {
+							"$ref": "common.schema.json#/$defs/Text"
+						},
+						"to": {
+							"description": "Empty when the edit deletes the text.",
+							"type": "string"
+						}
+					}
+				},
+				{
+					"title": "InsertLinesTransformation",
+					"description": "The same lines go in after each line of one form.",
+					"type": "object",
+					"required": ["kind", "after", "lines"],
+					"properties": {
+						"kind": {
+							"const": "insert-lines"
+						},
+						"after": {
+							"description": "The form of the line that the new ones go after.",
+							"$ref": "#/$defs/LineForm"
+						},
+						"lines": {
+							"description": "The new lines, in order.",
+							"type": "array",
+							"items": {
+								"$ref": "#/$defs/LineForm"
+							}
+						}
+					}
+				}
+			]
+		},
+		"LineForm": {
+			"title": "LineForm",
+			"description": "A line in parts, without its line break. A blank line has none.",
+			"type": "array",
+			"items": {
+				"$ref": "#/$defs/LinePart"
+			}
 		}
 	}
 }

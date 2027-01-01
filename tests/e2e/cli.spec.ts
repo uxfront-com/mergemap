@@ -389,6 +389,34 @@ test("C14: a reviewer's work is there in the next run, on another port and in an
 	await context.close();
 });
 
+test("a repeated edit is a group that says what it is, and offers no button yet", async ({
+	page,
+}) => {
+	const names = ["a", "b", "c", "d"];
+	const filesWith = (clock: string, more = ""): Files =>
+		Object.fromEntries(
+			names.map((name) => [
+				`src/${name}.ts`,
+				`use(${clock});\n${name === "d" ? more : ""}end();\n`,
+			]),
+		);
+	const repository = checkout(filesWith("oldClock"), () => filesWith("newClock", "more();\n"));
+	await open(page, await start(repository).link());
+
+	await at(page, "review-changes", "?view=patterns");
+	const navigator = page.getByRole("navigation", { name: "Review navigator" });
+	const edit = "Replace “use(oldClock);” with “use(newClock);”";
+	await navigator.getByRole("button", { name: edit }).click();
+
+	await expect(navigator.locator(".nav-group-edit")).toHaveText(edit);
+	await expect(navigator).toContainText("In the group: 3 files");
+	await expect(navigator).toContainText("Not in the group: 1 file");
+	await expect(navigator).toContainText(
+		"This group can't be marked at once yet. Mark each file in its diff.",
+	);
+	await expect(page.getByRole("button", { name: /^(Review as a group|Undo)/ })).toHaveCount(0);
+});
+
 test("C15: the six tabs break no rule of the policy, which runs no script but the app's", async ({
 	page,
 }) => {

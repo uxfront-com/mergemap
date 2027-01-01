@@ -58,7 +58,12 @@ export interface Withheld {
 }
 
 /** Why a record can't be sent at all. */
-export type Unsendable = "unusable-snapshot" | "unusable-id" | "file-not-in-snapshot";
+export type Unsendable =
+	| "unusable-snapshot"
+	| "unusable-id"
+	| "file-not-in-snapshot"
+	/** It marks a group or undoes that, and the sent snapshot has no groups. */
+	| "group-not-sendable";
 
 /** A snapshot, what changed in the descriptions of its behavior, and its findings. */
 export interface SnapshotContent {
@@ -734,6 +739,9 @@ async function projectAction(
 			};
 		case "unmark-file":
 			return { kind: action.kind, fileId: fileIdOf(action.fileId) };
+		case "mark-group":
+		case "undo-group":
+			throw new RefusalError("group-not-sendable");
 		case "add-comment":
 			return {
 				kind: action.kind,

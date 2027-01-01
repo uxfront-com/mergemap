@@ -20,5 +20,10 @@
 			"fileId": "file_queue",
 			"reason": "The file has an edit the rule does not explain."
 		}
-	]
+	],
+	"transformation": {
+		"kind": "replace-text",
+		"from": "from \"./jobs\"",
+		"to": "from \"./queue/jobs\""
+	}
 }

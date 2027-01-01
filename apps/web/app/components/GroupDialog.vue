@@ -5,6 +5,7 @@ import { computed } from "vue";
 
 import type { GroupPreview } from "../review/groups";
 import { pathOf } from "../review/selection";
+import { groupSentence } from "../review/words";
 
 const { preview, manifest } = defineProps<{
 	/** What the reviewer is shown. The dialog is open while there is one. */
@@ -27,10 +28,7 @@ const files = (count: number): string => `${count} ${count === 1 ? "file" : "fil
 	<UiDialog
 		id="group-dialog"
 		title="Review as a group"
-		:description="
-			preview &&
-			`Each of these files changes only by the rule ${preview.pattern.ruleId}, version ${preview.pattern.ruleVersion}.`
-		"
+		:description="preview && groupSentence(preview.pattern)"
 		:open="preview !== undefined"
 		@close="emit('close')"
 	>
