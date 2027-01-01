@@ -99,8 +99,13 @@ const route = computed(() => (view.value === "plan" ? selected.path : undefined)
 const step = computed(() => route.value && stepAt(route.value, fileId.value, selected.line));
 /** Worked out once for each view, since it takes a while on thousands of files. */
 const order = computed(() => orderOf(view.value, review, route.value?.id));
+/** The files of the open step's route. */
+const onRoute = computed(
+	() =>
+		new Set(step.value === undefined ? [] : route.value?.stops.map(({ fileId: stopAt }) => stopAt)),
+);
 /** The unreviewed files in the order that `Mark & next` opens them. */
-const following = () => upcoming(order.value, work.marked, fileId.value);
+const following = () => upcoming(order.value, work.marked, fileId.value, onRoute.value);
 
 /** The open group, which the reader shows while no file is open. */
 const group = computed(() =>

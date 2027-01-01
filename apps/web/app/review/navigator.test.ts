@@ -216,6 +216,14 @@ test("the upcoming files are the ones with no mark, from the open one on and aro
 	expect(upcoming(order, new Set(["a", "c", "d"]), "b")).toEqual([]);
 });
 
+test("earlier: C12 an earlier step of the open route comes before another route", () => {
+	const order = ["a", "b", "c", "d", "e"];
+	const route = new Set(["a", "b", "c"]);
+	expect(upcoming(order, new Set(["c"]), "b", route)).toEqual(["a", "d", "e"]);
+	expect(upcoming(order, new Set(), "b", route)).toEqual(["c", "a", "d", "e"]);
+	expect(upcoming(order, new Set(["a", "c"]), "b", route)).toEqual(["d", "e"]);
+});
+
 test("the next file keeps its path open when that path has it, and otherwise opens one that does", () => {
 	const made = listed();
 	expect(contextOf("plan", made, "file_free", { pathId: "path_2" })).toEqual({ pathId: "path_2" });

@@ -374,3 +374,44 @@ test("C11 Plan goes on with the chosen route's files first", async () => {
 	expect([...chosen].sort()).toEqual([...orderOf("plan", review)].sort());
 	expect(orderOf("tree", review, `route_${linked.second}`)).toEqual(orderOf("tree", review));
 });
+
+test("earlier: C13 a step says which check reports a finding on its file", () => {
+	const made = madeUpReview();
+	const review = withRoutes({
+		...made,
+		paths: [],
+		manifest: { ...made.manifest, edges: [importOf("link", "file_a", "file_shared")] },
+		checks: [
+			{
+				id: "check_1",
+				name: "Made-up check",
+				result: "failed",
+				revision: made.manifest.comparison.head,
+				output: "",
+				completedAt: "2026-01-05T10:00:00Z",
+				evidenceIds: ["ev_two"],
+			},
+		],
+	});
+	const reasons = routeIn(review, "file_a").stops.map(({ reason }) => reason);
+	expect(reasons).toHaveLength(2);
+	expect(reasons.every((reason) => reason.includes("“Made-up check”"))).toBe(true);
+});
+
+test("earlier: C13 a link to a file with several owners names no subsystem for it", () => {
+	const made = madeUpReview();
+	// The owner of `file_same` isn't the first one of `file_shared`, so naming that one would show.
+	const edges = [importOf("link", "file_same", "file_shared")];
+	const path: ReviewPath = {
+		id: "path_1",
+		question: "Why?",
+		origin: "authored",
+		stops: [{ fileId: "file_shared", anchor: anchorAt("file_shared"), reason: "It starts here." }],
+		edgeIds: ["link"],
+	};
+	const review = { ...made, manifest: { ...made.manifest, edges } };
+	const { others } = linksOf(review, reviewNames(review))(path, 0);
+	expect(others.map(({ sentence, dependence }) => [sentence, dependence])).toEqual([
+		["same.ts imports s.ts.", undefined],
+	]);
+});
