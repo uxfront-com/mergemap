@@ -344,7 +344,14 @@ test("follow: C25 a run that can't read the later comparison keeps its own, and 
 			snapshotId === later ? answers[0]?.() : store.snapshots.manifest(snapshotId),
 	};
 	const own = await run(base, second, {}, { snapshots });
-	later = (await run(base, third)).manifest.snapshotId;
+	const next = await run(base, third);
+	later = next.manifest.snapshotId;
+	const history = (await own.open())?.history(
+		[decidedOn(own.id, 1), decidedOn(next.id, 2)],
+		"local",
+	);
+	// A page can't lead to a comparison that isn't in the list.
+	expect(history?.reviewedId).toBe(own.id);
 
 	while (answers.length > 0) {
 		expect(await own.latest()).toMatchObject({

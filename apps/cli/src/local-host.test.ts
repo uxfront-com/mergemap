@@ -258,7 +258,7 @@ test("follow: C24 once the review moves on, an older run gives the later compari
 });
 
 test("follow: C24 a page that opened before the review moved on still reads the files it shows", async () => {
-	const { first, own, later, moveOn, shown, patchOf } = await twoRuns();
+	const { first, store, own, later, moveOn, shown, patchOf } = await twoRuns();
 	await moveOn();
 
 	expect((await patchOf(own.snapshotId)).status).toBe(200);
@@ -269,6 +269,13 @@ test("follow: C24 a page that opened before the review moved on still reads the 
 	const viewer = { id: LOCAL } as const;
 	const asked = { comparisonId: later.comparison.id };
 	expect(await first.snapshot(viewer, "rev_1", own.snapshotId, asked)).toBeUndefined();
+
+	// The groups of the later one are saved, and it lists none once it's the earlier one.
+	await store.reviews.setSnapshotId("rev_1", own.snapshotId, own.comparison);
+	expect(await shown(`?comparison=${later.comparison.id}`)).toMatchObject({
+		manifest: later,
+		patterns: [],
+	});
 });
 
 test("follow: C25 an older run that can't read the later snapshot serves its own, and refuses a write", async () => {
