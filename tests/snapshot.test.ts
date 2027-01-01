@@ -258,3 +258,40 @@ test(
 		]);
 	},
 );
+
+test("two names of one link have to be accounted for each", { timeout: buildTime }, async () => {
+	const files = { "one/b.ts": empty, "two/b.ts": empty };
+	const before = {
+		...files,
+		"tsconfig.json": aliases({ "@/*": "./one/*" }),
+		"a.ts": 'import "@/b";\nimport "./one/b";\n',
+	};
+	// One name moves with its alias, and the other is rewritten to a name that leads nowhere.
+	const after = {
+		...files,
+		"tsconfig.json": aliases({ "@/*": "./two/*" }),
+		"a.ts": 'import "@/b";\nimport "#b";\n',
+	};
+	expect(await edgesOf(before, after)).toEqual([
+		"a.ts > ?#b -/unresolved new",
+		"a.ts > one/b.ts resolved/unresolved old,old",
+		"a.ts > two/b.ts -/resolved new",
+	]);
+});
+
+test(
+	"mixed: an unchanged importer of a changed module isn't counted as changed",
+	{ timeout: buildTime },
+	async () => {
+		const files = {
+			"web/a.ts": 'import "./b";\n',
+			"web/b.ts": empty,
+			"handler.py": "import jobs\n",
+			"jobs.py": "limit = 1\n",
+		};
+		const found = await snapshotOf(files, { ...files, "jobs.py": "limit = 2\n" });
+		expect(found.manifest.files.map(({ newPath }) => newPath)).toEqual(["jobs.py"]);
+		expect(found.manifest.unchangedFiles.map(({ path }) => path)).toEqual(["handler.py"]);
+		expect(asRead(found)).toEqual(["handler.py > jobs.py -/resolved old,new"]);
+	},
+);

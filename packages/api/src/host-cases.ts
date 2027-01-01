@@ -7,7 +7,7 @@ import type {
 	ReviewEventRequest,
 	SnapshotManifest,
 } from "@mergemap/contracts";
-import { checkAnchor, isActive } from "@mergemap/review";
+import { checkAnchor, isActive, manifestDigest } from "@mergemap/review";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { expect, test } from "vitest";
@@ -171,7 +171,8 @@ const withCalls = <V extends { id: string }>(
 	review: (viewer, reviewId) => host.review(viewer, reviewId),
 	events: (viewer, reviewId, after) => host.events(viewer, reviewId, after),
 	snapshot: (viewer, reviewId, snapshotId) => host.snapshot(viewer, reviewId, snapshotId),
-	transaction: (viewer, reviewId, work) => host.transaction(viewer, reviewId, work),
+	transaction: (viewer, reviewId, work, request) =>
+		host.transaction(viewer, reviewId, work, request),
 	report: () => {},
 	...calls,
 });
@@ -179,14 +180,18 @@ const withCalls = <V extends { id: string }>(
 /** A host that fails as it saves an event, once the event's marks are written. */
 const withFailingAppend = <V extends { id: string }>(host: ReviewHost<V>): ReviewHost<V> =>
 	withCalls(host, {
-		transaction: (viewer, id, work) =>
-			host.transaction(viewer, id, (held) =>
-				work({
-					...held,
-					append: async () => {
-						throw failure;
-					},
-				}),
+		transaction: (viewer, id, work, request) =>
+			host.transaction(
+				viewer,
+				id,
+				(held) =>
+					work({
+						...held,
+						append: async () => {
+							throw failure;
+						},
+					}),
+				request,
 			),
 	});
 
@@ -953,23 +958,34 @@ export interface GroupReview extends MadeUpReview {
 	patterns: Array<Pattern>;
 }
 
-const groupOf = (id: string, fileIds: Array<string>): Pattern => ({
-	id,
-	ruleId: "replace-text",
-	ruleVersion: "1",
-	comparisonId: "cmp_1",
-	manifestDigest: `sha256:${"6".repeat(64)}`,
-	transformation: { kind: "replace-text", from: "1", to: "2" },
-	candidates: fileIds,
-	matches: fileIds.map((fileId) => ({ fileId, occurrences: 1 })),
-	exceptions: [],
+/** A group of some of a snapshot's files, with the digest a service makes from them. */
+async function groupOf(
+	{ comparison, files: changes }: SnapshotManifest,
+	id: string,
+	fileIds: Array<string>,
+): Promise<Pattern> {
+	const about = { id, ruleId: "replace-text", ruleVersion: "1", comparisonId: comparison.id };
+	const candidates = changes.filter(({ fileId }) => fileIds.includes(fileId));
+	return {
+		...about,
+		manifestDigest: await manifestDigest(about, candidates),
+		transformation: { kind: "replace-text", from: "1", to: "2" },
+		candidates: fileIds,
+		matches: fileIds.map((fileId) => ({ fileId, occurrences: 1 })),
+		exceptions: [],
+	};
+}
+
+/** The groups of the made-up review: one that can be marked, and one with a file that has no patch. */
+export const madeUpGroups = async ({ manifest }: MadeUpReview) => ({
+	group: await groupOf(manifest, "cmp_1/replace-text/1", [files.changed, files.lost]),
+	incompleteGroup: await groupOf(manifest, "cmp_1/replace-text/2", [files.changed, files.binary]),
 });
-const group = groupOf("cmp_1/replace-text/1", [files.changed, files.lost]);
-const incompleteGroup = groupOf("cmp_1/replace-text/2", [files.changed, files.binary]);
-const markGroup = ({ id: patternId, manifestDigest }: Pattern): ReviewAction => ({
+
+const markGroup = (group: Pattern): ReviewAction => ({
 	kind: "mark-group",
-	patternId,
-	manifestDigest,
+	patternId: group.id,
+	manifestDigest: group.manifestDigest,
 });
 
 const undoGroup = (batchId: string): ReviewAction => ({ kind: "undo-group", batchId });
@@ -985,7 +1001,8 @@ export function groupHostCases<V extends { id: string }>(
 ): void {
 	const opened = async () => {
 		const review = await madeUpReview();
-		const setup = await open({ ...review, patterns: [group, incompleteGroup] });
+		const groups = await madeUpGroups(review);
+		const setup = await open({ ...review, patterns: Object.values(groups) });
 		const callerOn = (host: ReviewHost<V>) => callerOf(setup, host, setup.reviewer);
 		const caller = callerOn(setup.host);
 		/** The files that are marked now, each with the batch that marked it, if one did. */
@@ -994,11 +1011,11 @@ export function groupHostCases<V extends { id: string }>(
 				.filter(isActive)
 				.map(({ fileId, batchId }) => [fileId, batchId])
 				.sort();
-		return { ...setup, content: review, callerOn, caller, marked };
+		return { ...setup, ...groups, content: review, callerOn, caller, marked };
 	};
 
 	test("a group marks only the files that aren't marked, and undoing it leaves the others", async () => {
-		const { caller, marked } = await opened();
+		const { caller, marked, group, incompleteGroup } = await opened();
 		expect((await caller.review()).patterns).toEqual([group, incompleteGroup]);
 		await caller.apply(requestOf("op_1", markChanged));
 
@@ -1017,7 +1034,7 @@ export function groupHostCases<V extends { id: string }>(
 	});
 
 	test("a group's action that is sent again gives the first event, and writes nothing", async () => {
-		const { caller, marked } = await opened();
+		const { caller, marked, group } = await opened();
 		const mark = requestOf("op_1", markGroup(group));
 		const undo = requestOf("op_2", undoGroup("op_1"));
 		for (const request of [mark, undo]) {
@@ -1036,17 +1053,17 @@ export function groupHostCases<V extends { id: string }>(
 	});
 
 	test("a group that changed since it was shown is a conflict, and writes nothing", async () => {
-		const { caller } = await opened();
+		const { caller, group } = await opened();
 		const stale = markGroup({ ...group, manifestDigest: digest });
 		await expectError(await caller.send(requestOf("op_1", stale)), 409, "conflict");
 		expect(await caller.review()).toMatchObject({ marks: [], cursor: 0 });
 	});
 
 	test("a group the review doesn't have, or not whole, is refused, and writes nothing", async () => {
-		const { caller, callerOn, host } = await opened();
+		const { caller, callerOn, host, group, incompleteGroup } = await opened();
 		const withoutGroups = withCalls(host, {
-			transaction: (viewer, id, work) =>
-				host.transaction(viewer, id, ({ patterns: _, ...held }) => work(held)),
+			transaction: (viewer, id, work, request) =>
+				host.transaction(viewer, id, ({ patterns: _, ...held }) => work(held), request),
 		});
 		const refused: Array<[typeof caller, ReviewAction]> = [
 			[caller, markGroup({ ...group, id: "cmp_1/replace-text/3" })],
@@ -1061,7 +1078,7 @@ export function groupHostCases<V extends { id: string }>(
 	});
 
 	test("only a group that was marked on this comparison can be undone", async () => {
-		const { caller, content, marked, move } = await opened();
+		const { caller, content, marked, move, group } = await opened();
 		await caller.apply(requestOf("op_1", markChanged));
 		await caller.apply(requestOf("op_2", markGroup(group)));
 
@@ -1077,7 +1094,7 @@ export function groupHostCases<V extends { id: string }>(
 	});
 
 	test("no group action is saved with a field the contract doesn't name", async () => {
-		const { caller } = await opened();
+		const { caller, group } = await opened();
 		for (const [index, action] of [markGroup(group), undoGroup("op_0")].entries()) {
 			const sent = { ...action, forged: "a value nobody checked" };
 			const { event } = await caller.apply(requestOf(`op_${index}`, sent));
@@ -1086,7 +1103,7 @@ export function groupHostCases<V extends { id: string }>(
 	});
 
 	test("a group whose event can't be saved leaves no mark behind", async () => {
-		const { caller, callerOn, host } = await opened();
+		const { caller, callerOn, host, group } = await opened();
 		const failing = callerOn(withFailingAppend(host));
 		const request = requestOf("op_1", markGroup(group));
 

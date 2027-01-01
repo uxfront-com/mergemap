@@ -1,0 +1,54 @@
+{
+	"about": "An import is rewritten to a module that isn't there, so nobody can say the old dependency is gone.",
+	"files": {
+		"app/a.py": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference.",
+			"references": [
+				{
+					"kind": "import",
+					"name": "app.core.b",
+					"line": 1,
+					"text": "b",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "unresolved"
+						}
+					]
+				}
+			]
+		},
+		"app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/b.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "partial: 1 unresolved reference in Python files."
+		}
+	},
+	"change": [
+		{
+			"from": "app/a.py",
+			"kind": "imports",
+			"to": "app/b.py",
+			"status": "unresolved",
+			"was": "resolved",
+			"sides": ["old"]
+		},
+		{
+			"from": "app/a.py",
+			"kind": "imports",
+			"reference": "app.core.b",
+			"status": "unresolved",
+			"sides": ["new"]
+		}
+	]
+}
