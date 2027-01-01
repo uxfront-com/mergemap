@@ -9,7 +9,8 @@ import { bodyLimit } from "hono/body-limit";
 import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 import { applyEvent } from "./events";
 import type { Outcome } from "./events";
-import type { ProviderCheck, ReviewHost } from "./host";
+import { UnreadableComparisonError } from "./host";
+import type { AskedComparison, ComparisonHistory, ProviderCheck, ReviewHost } from "./host";
 
 /** The largest body of a request. A comment is the longest thing a reviewer sends. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -74,6 +75,25 @@ function checkOf(check: ProviderCheck): ProviderCheck {
 		: { kind: check.kind, files, added, removed, missing: check.missing };
 }
 
+/** The fields of a host's history, named one by one too. */
+function historyOf(history: ComparisonHistory): ComparisonHistory {
+	const { comparisons, reviewedId, opened, inLatest } = history;
+	return {
+		comparisons: comparisons.map(({ kind, comparisonId, base, head }) =>
+			kind === "readable" ? { kind, comparisonId, base, head } : { kind, comparisonId, base, head },
+		),
+		reviewedId,
+		opened: { comparisonId: opened.comparisonId, since: opened.since },
+		inLatest,
+	};
+}
+
+/** The comparison a query asks for, or nothing when it asks for the latest one. */
+function askedIn(c: Context): AskedComparison | undefined {
+	const { comparison: comparisonId, since } = c.req.query();
+	return comparisonId === undefined && since === undefined ? undefined : { comparisonId, since };
+}
+
 /**
  * The review API, to mount at `/api/v1`. It asks the host who is calling and where reviews are
  * kept, and knows neither. Every error it answers is the contract's `api-error` record.
@@ -99,6 +119,10 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 				supported,
 			});
 		}
+		if (error instanceof UnreadableComparisonError) {
+			const message = "This comparison can't be read any more.";
+			return answerError(c, 404, { code: "unavailable", message, reason: "missing" });
+		}
 		if ("getResponse" in error) {
 			// Made on the context, so it keeps the headers a program in front of the routes has set.
 			const response = error.getResponse();
@@ -121,13 +145,15 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 	app.get("/reviews/:reviewId", async (c) => {
 		const id = c.req.param("reviewId");
 		const viewer = c.get("viewer");
-		const held = await host.review(viewer, id);
+		const held = await host.review(viewer, id, askedIn(c));
 		if (held === undefined) {
 			return notFound(c);
 		}
-		const { manifest, events } = held;
+		const { manifest, events, history } = held;
+		// Nobody works on the changes since a comparison, also when a real one has the same two ends.
+		const isSince = history?.opened.since !== undefined;
 		const onComparison = events.filter(
-			({ comparisonId }) => comparisonId === manifest.comparison.id,
+			({ comparisonId }) => !isSince && comparisonId === manifest.comparison.id,
 		);
 		const own = notesOf(onComparison.filter(({ actorId }) => actorId === viewer.id));
 		// Named one by one, so nothing else a host keeps on the review is ever sent.
@@ -135,12 +161,13 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			id,
 			viewerId: viewer.id,
 			manifest,
+			history: history && historyOf(history),
 			binding: held.binding && {
 				workspaceId: held.binding.workspaceId,
 				projectId: held.binding.projectId,
 				policy: held.binding.policy,
 			},
-			providerCheck: held.providerCheck && checkOf(held.providerCheck),
+			providerCheck: held.providerCheck && !isSince ? checkOf(held.providerCheck) : undefined,
 			title: held.title,
 			pullRequest: held.pullRequest,
 			checks: held.checks,
@@ -149,7 +176,7 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			behaviorChanges: held.behaviorChanges,
 			patterns: held.patterns,
 			paths: held.paths,
-			marks: held.marks,
+			marks: isSince ? [] : held.marks,
 			comments: notesOf(onComparison).comments,
 			decision: own.decision,
 			resolvedFindings: own.resolvedFindings,
@@ -215,7 +242,12 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 		if (!reviewId) {
 			return invalid(c, noReview);
 		}
-		const held = await host.snapshot(c.get("viewer"), reviewId, c.req.param("snapshotId"));
+		const held = await host.snapshot(
+			c.get("viewer"),
+			reviewId,
+			c.req.param("snapshotId"),
+			askedIn(c),
+		);
 		const fileId = c.req.param("fileId");
 		const file = held?.manifest.files.find((changed) => changed.fileId === fileId);
 		if (held === undefined || file === undefined) {
@@ -241,7 +273,12 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 		if (line === "invalid") {
 			return invalid(c, "A line needs “side”, as old or new, and “line”, from 1.");
 		}
-		const held = await host.snapshot(c.get("viewer"), reviewId, c.req.param("snapshotId"));
+		const held = await host.snapshot(
+			c.get("viewer"),
+			reviewId,
+			c.req.param("snapshotId"),
+			askedIn(c),
+		);
 		if (held === undefined) {
 			return notFound(c);
 		}
@@ -263,7 +300,12 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 		) {
 			return invalid(c, "Lines need “side”, as old or new, and “start” and “end”, from 1.");
 		}
-		const held = await host.snapshot(c.get("viewer"), reviewId, c.req.param("snapshotId"));
+		const held = await host.snapshot(
+			c.get("viewer"),
+			reviewId,
+			c.req.param("snapshotId"),
+			askedIn(c),
+		);
 		const blob = held && blobsOf(held.manifest, c.req.param("fileId"))?.[side];
 		if (!held || !blob) {
 			return notFound(c);

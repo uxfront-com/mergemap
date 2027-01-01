@@ -9,6 +9,7 @@ import type {
 import type { FileLine } from "@mergemap/review";
 
 import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
+import type { AskedComparison } from "./host";
 
 /** The part of `fetch` the client calls. Hono's `app.request` fits it too. */
 export type Fetch = (url: string, init?: RequestInit) => Response | Promise<Response>;
@@ -43,16 +44,30 @@ export class ReviewApiError extends Error {
  * API answers. An error of `fetch` itself, like a server that is gone, passes through as it is.
  */
 export interface ReviewClient {
-	review(reviewId: string): Promise<ReviewAnswer>;
-	/** A changed file's patch, in a snapshot that the review has or had. */
+	/**
+	 * A review at its latest comparison, or at the one that's asked for. A service from before the
+	 * two parameters answers the latest whatever is asked, so check the answer's `history.opened`.
+	 */
+	review(reviewId: string, asked?: AskedComparison): Promise<ReviewAnswer>;
+	/**
+	 * A changed file's patch, in a snapshot that the review has or had. This and the two below take
+	 * the comparison that the snapshot was opened as.
+	 */
 	patch(
 		reviewId: string,
 		snapshotId: string,
 		fileId: string,
 		signal?: AbortSignal,
+		asked?: AskedComparison,
 	): Promise<FilePatch>;
 	/** The anchor of a line, or of the whole file with no line. */
-	anchor(reviewId: string, snapshotId: string, fileId: string, line?: FileLine): Promise<Anchor>;
+	anchor(
+		reviewId: string,
+		snapshotId: string,
+		fileId: string,
+		line?: FileLine,
+		asked?: AskedComparison,
+	): Promise<Anchor>;
 	/**
 	 * The text of some lines of one side of a file, which can be one the review leaves as it is. A
 	 * long range gives its first 200 lines, and one past the end of the file gives fewer.
@@ -62,6 +77,7 @@ export interface ReviewClient {
 		snapshotId: string,
 		fileId: string,
 		range: Pick<LinesTarget, "side" | "startLine" | "endLine">,
+		asked?: AskedComparison,
 	): Promise<LinesAnswer>;
 	/** Sends what a reviewer did. A retry sends the same request, and it counts once. */
 	send(reviewId: string, request: ReviewEventRequest): Promise<EventAnswer>;
@@ -105,8 +121,16 @@ export const requestsTo =
 		return response;
 	};
 
-/** The query that names the review a snapshot is read through. */
-const through = (reviewId: string): string => `?review=${encodeURIComponent(reviewId)}`;
+/** The query of these values, without those that aren't there. */
+const queryOf = (values: Record<string, string | number | undefined>): string => {
+	const given = Object.entries(values).flatMap(([name, value]) =>
+		value === undefined ? [] : [`${name}=${encodeURIComponent(value)}`],
+	);
+	return given.length === 0 ? "" : `?${given.join("&")}`;
+};
+
+/** The query of a comparison, which is empty for the latest one. */
+const at = ({ comparisonId, since }: AskedComparison = {}) => ({ comparison: comparisonId, since });
 
 /**
  * Calls the review API.
@@ -120,18 +144,20 @@ export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
 	const call = async <T>(...asked: Parameters<typeof request>): Promise<T> =>
 		(await request(...asked)).json();
 	return {
-		review: (reviewId) => call(["reviews", reviewId]),
-		patch: (reviewId, snapshotId, fileId, signal) =>
-			call(["snapshots", snapshotId, "files", fileId, "patch"], through(reviewId), { signal }),
-		anchor: (reviewId, snapshotId, fileId, line) =>
+		review: (reviewId, asked) => call(["reviews", reviewId], queryOf(at(asked))),
+		patch: (review, snapshotId, fileId, signal, asked) =>
+			call(["snapshots", snapshotId, "files", fileId, "patch"], queryOf({ review, ...at(asked) }), {
+				signal,
+			}),
+		anchor: (review, snapshotId, fileId, line, asked) =>
 			call(
 				["snapshots", snapshotId, "files", fileId, "anchor"],
-				through(reviewId) + (line === undefined ? "" : `&side=${line.side}&line=${line.number}`),
+				queryOf({ review, side: line?.side, line: line?.number, ...at(asked) }),
 			),
-		lines: (reviewId, snapshotId, fileId, { side, startLine, endLine }) =>
+		lines: (review, snapshotId, fileId, { side, startLine, endLine }, asked) =>
 			call(
 				["snapshots", snapshotId, "files", fileId, "lines"],
-				`${through(reviewId)}&side=${side}&start=${startLine}&end=${endLine}`,
+				queryOf({ review, side, start: startLine, end: endLine, ...at(asked) }),
 			),
 		send: (reviewId, request) =>
 			call(["reviews", reviewId, "events"], "", {

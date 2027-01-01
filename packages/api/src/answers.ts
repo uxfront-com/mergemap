@@ -3,7 +3,7 @@ import type { FileLines, ReviewComment, ReviewDecision } from "@mergemap/review"
 
 import type { ReviewContent } from "./host";
 
-/** What `GET /reviews/{id}` answers. The marks and the notes are on the manifest's comparison. */
+/** What `GET /reviews/{id}` answers. The marks and the notes are on the comparison that was asked for. */
 export interface ReviewAnswer extends ReviewContent {
 	id: string;
 	/** Who the server says is reading, whose marks and decision these are. */

@@ -4,9 +4,15 @@ import { HTTPException } from "hono/http-exception";
 import { describe, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "./answers";
-import type { HeldReview, ProviderCheck, ReviewHost } from "./host";
-import { groupHostCases, hostCases, sharedHostCases } from "./host-cases";
-import { blobs, files, madeUpReview, movedOn } from "./made-up-review";
+import type {
+	ComparisonHistory,
+	HeldReview,
+	KnownComparison,
+	ProviderCheck,
+	ReviewHost,
+} from "./host";
+import { groupHostCases, historyHostCases, hostCases, sharedHostCases } from "./host-cases";
+import { blobs, files, madeUpReview, movedOn, pushedOn } from "./made-up-review";
 import type { MadeUpReview } from "./made-up-review";
 import { headersOf, memoryHost } from "./memory-host";
 import type { MemoryReview, MemoryUser } from "./memory-host";
@@ -26,11 +32,13 @@ async function setup(
 		reviewer,
 		other,
 		move: async (manifest: MemoryReview["manifest"]) => host.move(review.reviewId, manifest),
+		lose: async (snapshotId: string) => host.lose(review.reviewId, snapshotId),
 	};
 }
 
 hostCases((review) => setup(review));
 groupHostCases((review) => setup(review));
+historyHostCases((review) => setup(review));
 sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["user_1"]));
 
 describe("a review on a host that names its workspace", () => {
@@ -52,6 +60,22 @@ describe("a review on a host that compares its files with the provider's list", 
 	hostCases(async (review) => {
 		const opened = await setup(review);
 		return { ...opened, host: saying(opened.host, { providerCheck }) };
+	});
+});
+
+describe("a review on a host that keeps no history", () => {
+	hostCases(async (review) => {
+		const opened = await setup(review);
+		const host: ReviewHost<MemoryUser> = {
+			...opened.host,
+			async review(viewer, reviewId) {
+				const held = await opened.host.review(viewer, reviewId);
+				return held && { ...held, history: undefined };
+			},
+			snapshot: (viewer, reviewId, snapshotId) =>
+				opened.host.snapshot(viewer, reviewId, snapshotId),
+		};
+		return { ...opened, host };
 	});
 });
 
@@ -261,6 +285,59 @@ test("C11 a review answers the provider check its host gives, and no more", asyn
 		expect((await answerWith({ providerCheck })).providerCheck).toEqual(check);
 	}
 	expect(await answerWith({})).not.toHaveProperty("providerCheck");
+});
+
+test("comparison: C6 the provider check is that of the comparison asked for, and since has none", async () => {
+	const review = await madeUpReview();
+	const memory = memoryHost([review]);
+	memory.move("rev_1", await pushedOn(review));
+	const totals = { files: 3, added: 2, removed: 1 };
+	const saved = new Map<string, ProviderCheck>([["cmp_1", { kind: "complete", ...totals }]]);
+	const host: ReviewHost<MemoryUser> = {
+		...memory,
+		async review(viewer, reviewId, asked) {
+			const held = await memory.review(viewer, reviewId, asked);
+			// One host keeps a check by the head, so it has one for the changes since too.
+			const id = held?.history?.opened.since ?? held?.manifest.comparison.id ?? "";
+			return held && { ...held, providerCheck: saved.get(id) };
+		},
+	};
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const checkAt = async (query: string) => {
+		const response = await app.request(`/api/v1/reviews/rev_1${query}`, {
+			headers: reviewer.headers,
+		});
+		expect(response.status).toBe(200);
+		return ((await response.json()) as ReviewAnswer).providerCheck;
+	};
+	expect(await checkAt("?comparison=cmp_1")).toEqual({ kind: "complete", ...totals });
+	expect(await checkAt("")).toBeUndefined();
+	expect(await checkAt("?since=cmp_1")).toBeUndefined();
+});
+
+test("comparison: C6 a history has the fields of the API, and no more of its host's", async () => {
+	const comparisons: Array<KnownComparison> = [
+		{ kind: "unreadable" },
+		{ kind: "readable", comparisonId: "cmp_1", base: "b".repeat(40), head: "c".repeat(40) },
+	];
+	const history: ComparisonHistory = {
+		comparisons,
+		reviewedId: "cmp_1",
+		opened: { comparisonId: "cmp_1" },
+		inLatest: { file_a: "file_b" },
+	};
+	const own = { path: "not for a reader" };
+	const host = saying(memoryHost([await madeUpReview()]), {
+		history: {
+			...history,
+			...own,
+			comparisons: comparisons.map((known) => ({ ...known, ...own })),
+			opened: { ...history.opened, ...own },
+		},
+	});
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const response = await app.request("/api/v1/reviews/rev_1", { headers: reviewer.headers });
+	expect(((await response.json()) as ReviewAnswer).history).toEqual(history);
 });
 
 test("C18 a snapshot of one review isn't read through another, and an earlier one still is", async () => {
