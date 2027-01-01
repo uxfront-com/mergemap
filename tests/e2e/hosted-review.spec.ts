@@ -899,6 +899,7 @@ test("C10 provider check: every tab warns of the paths that the review lacks", a
 		await expect(alert(page, filesMessage)).toHaveText(
 			"This review isn't complete. GitHub lists 3 changed paths that it lacks, so check the pull request on GitHub before you decide.",
 		);
+		await expect(page.getByText(filesMessage)).toHaveCount(1);
 	}
 });
 
@@ -912,6 +913,7 @@ test("C10 provider check: every tab says why the files weren't compared, with no
 		await expect(page.locator(".alerts").getByText(filesMessage)).toHaveText(
 			"This review's files weren't compared with GitHub's list, because GitHub lists only 3,000 files.",
 		);
+		await expect(page.getByText(filesMessage)).toHaveCount(1);
 		await expect(page.getByRole("alert")).toHaveCount(0);
 	}
 });
