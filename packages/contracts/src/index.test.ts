@@ -12,7 +12,7 @@ import {
 } from "./index";
 
 test("the package exports the versions, the validator and its two errors", () => {
-	expect(SCHEMA_VERSION).toBe("5.0.0");
+	expect(SCHEMA_VERSION).toBe("5.1.0");
 	expect(PROTOCOL_VERSION).toBe(1);
 	expect(validate("anchor", {}).ok).toBe(false);
 	expect(() => readSnapshotManifest({})).toThrow(InvalidDocumentError);

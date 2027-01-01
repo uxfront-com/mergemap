@@ -5,7 +5,7 @@ use std::{collections::HashMap, fmt};
 use mergemap_contracts::{Id, Producer};
 use mergemap_language_core::{CapabilityName, LanguageAnalyzer};
 
-use crate::ENGINE_ID;
+use crate::{ENGINE_ID, index};
 
 /// The adapters of one engine, in the order of their IDs.
 pub struct Registry {
@@ -24,7 +24,7 @@ pub(crate) struct Registered {
 /// Why a set of adapters can't run together.
 #[derive(Debug, Eq, PartialEq)]
 pub enum RegistryError {
-    /// Two adapters have this ID, or one has the engine's own.
+    /// Two adapters have this ID, or one has an ID the engine gives its own results.
     DuplicateId(Id),
     /// An adapter gives one file name or extension to two of its kinds.
     AmbiguousKind { adapter: Id, pattern: String },
@@ -60,7 +60,11 @@ impl Registry {
             .windows(2)
             .find(|pair| pair[0] == pair[1])
             .map(|pair| pair[0])
-            .or_else(|| ids.iter().copied().find(|id| id.as_str() == ENGINE_ID));
+            .or_else(|| {
+                ids.iter()
+                    .copied()
+                    .find(|id| [ENGINE_ID, index::PRODUCER_ID].contains(&id.as_str()))
+            });
         match taken {
             Some(id) => Err(RegistryError::DuplicateId(id.clone())),
             None => Ok(Self { adapters }),

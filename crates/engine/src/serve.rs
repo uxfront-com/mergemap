@@ -20,8 +20,9 @@ use mergemap_contracts::{AnalyzerMessage, Id};
 
 use crate::{
     analysis::{Analysis, text},
+    index::Indexes,
     registry::Registry,
-    request::{Limits, RequestReader, SentFile, Stop},
+    request::{Limits, RequestReader, Sent, Stop},
 };
 
 /// How long the last message may wait for a caller that has stopped reading. With it, a
@@ -50,7 +51,7 @@ enum Ending {
 
 /// What the reading thread hands the analyzing one.
 enum Input {
-    File(SentFile),
+    Part(Sent),
     /// The request is whole. Without it, nothing is answered.
     End,
 }
@@ -76,6 +77,7 @@ pub fn serve(
         }
     };
     let request_id = request.request_id().clone();
+    let indexes = Indexes::new(request.revisions().clone(), limits.indexes);
     let (ending, endings) = mpsc::channel();
     // It has no bound of its own: the request's limit bounds what can wait in it.
     let (files, sent) = mpsc::channel();
@@ -86,7 +88,9 @@ pub fn serve(
         })
     });
     let (writer, id) = (Arc::clone(&output), request_id.clone());
-    spawn(ending, move || analyze(&sent, &registry, &id, &writer));
+    spawn(ending, move || {
+        analyze(&sent, Analysis::new(&registry, indexes), &id, &writer)
+    });
 
     match endings.recv() {
         Ok(Ending::Answered) => Ok(()),
@@ -119,11 +123,11 @@ fn spawn(endings: Sender<Ending>, work: impl FnOnce() -> Option<Ending> + Send +
     });
 }
 
-/// Hands over each file of the request, and gives an ending only for one that stops early.
+/// Hands over each part of the request, and gives an ending only for one that stops early.
 fn read(request: &mut RequestReader<impl BufRead>, files: &Sender<Input>) -> Option<Ending> {
     loop {
-        let input = match request.next_file() {
-            Ok(Some(file)) => Input::File(file),
+        let input = match request.next_part() {
+            Ok(Some(part)) => Input::Part(part),
             Ok(None) => Input::End,
             Err(Stop::Cancelled) => return Some(cancelled()),
             Err(Stop::Refused(message)) => return Some(Ending::Failed(message)),
@@ -136,17 +140,17 @@ fn read(request: &mut RequestReader<impl BufRead>, files: &Sender<Input>) -> Opt
     }
 }
 
-/// Analyzes the files as they come, and answers once the request is whole.
+/// Analyzes the parts as they come, and answers once the request is whole.
 fn analyze(
     sent: &Receiver<Input>,
-    registry: &Registry,
+    mut analysis: Analysis<'_>,
     request_id: &Id,
     output: &Output,
 ) -> Option<Ending> {
-    let mut analysis = Analysis::new(registry);
     loop {
         match sent.recv() {
-            Ok(Input::File(file)) => analysis.add(file),
+            Ok(Input::Part(Sent::Index(index))) => analysis.add_index(index),
+            Ok(Input::Part(Sent::File(file))) => analysis.add(file),
             Ok(Input::End) => break,
             // The reader stopped early, and reported why.
             Err(_) => return None,

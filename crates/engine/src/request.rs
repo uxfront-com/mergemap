@@ -6,9 +6,12 @@ use std::{
 };
 
 use mergemap_contracts::{
-    AnalyzerMessage, AnalyzerMessageContent, Id, ObjectId, PROTOCOL_VERSION, Side, Text,
+    AnalyzerMessage, AnalyzerMessageContent, Id, IndexContent, ObjectId, PROTOCOL_VERSION, Side,
+    Text,
 };
 use serde_json::{Value, error::Category};
+
+use crate::base64;
 
 /// The most a request can hold. The descriptions in `analyzer-message.schema.json` quote the
 /// default of each.
@@ -16,14 +19,17 @@ use serde_json::{Value, error::Category};
 pub struct Limits {
     /// The bytes of one line, without its line end.
     pub line: usize,
-    /// The bytes of UTF-8 in one chunk.
+    /// The bytes in one chunk of a file, as UTF-8, or of an index.
     pub chunk: usize,
     /// The bytes of UTF-8 in one file.
     pub file: usize,
-    /// The bytes of all the lines up to `end`, with their line ends.
+    /// The bytes of all the lines up to `end`, with their line ends. The lines of an index don't
+    /// count, so none pushes a file out.
     pub request: usize,
     /// The `file` messages, both sides together.
     pub files: usize,
+    /// The bytes of all the indexes together.
+    pub indexes: usize,
 }
 
 const KIB: usize = 1024;
@@ -41,8 +47,31 @@ impl Default for Limits {
             file: 10 * MIB,
             request: 512 * MIB,
             files: 200_000,
+            indexes: 128 * MIB,
         }
     }
+}
+
+/// The commits a request compares.
+#[derive(Clone)]
+pub(crate) struct Revisions {
+    pub base: ObjectId,
+    pub head: ObjectId,
+}
+
+/// A part of a request that is whole.
+pub(crate) enum Sent {
+    Index(SentIndex),
+    File(SentFile),
+}
+
+/// A SCIP index, which nothing is known of yet.
+pub(crate) struct SentIndex {
+    pub name: Text,
+    /// The commit that was saved beside it.
+    pub commit: Option<ObjectId>,
+    /// Nothing when it's over the limit.
+    pub bytes: Option<Vec<u8>>,
 }
 
 /// One file of a request, on one side.
@@ -82,12 +111,15 @@ impl From<String> for Stop {
     }
 }
 
-/// Reads one request, a file at a time.
+/// Reads one request, an index or a file at a time.
 pub(crate) struct RequestReader<R> {
     lines: Lines<R>,
     limits: Limits,
     request_id: Id,
+    revisions: Revisions,
     files: usize,
+    /// The bytes of the indexes so far.
+    index_bytes: usize,
     sent_ids: HashSet<(Side, Id)>,
     sent_paths: HashSet<(Side, Text)>,
 }
@@ -132,11 +164,13 @@ impl<R: BufRead> RequestReader<R> {
         let message =
             serde_json::from_value(document).map_err(|error| refused(describe(&error, 1)))?;
         match message {
-            AnalyzerMessage::Analyze { .. } => Ok(Self {
+            AnalyzerMessage::Analyze { base, head, .. } => Ok(Self {
                 lines,
                 limits,
                 request_id,
+                revisions: Revisions { base, head },
                 files: 0,
+                index_bytes: 0,
                 sent_ids: HashSet::new(),
                 sent_paths: HashSet::new(),
             }),
@@ -150,9 +184,33 @@ impl<R: BufRead> RequestReader<R> {
         &self.request_id
     }
 
-    /// The next file with all of its text, or nothing once `end` has closed the request.
-    pub fn next_file(&mut self) -> Result<Option<SentFile>, Stop> {
+    pub fn revisions(&self) -> &Revisions {
+        &self.revisions
+    }
+
+    /// The next index with its bytes or the next file with its text, or nothing once `end` has
+    /// closed the request.
+    pub fn next_part(&mut self) -> Result<Option<Sent>, Stop> {
+        let counted = self.lines.bytes;
         match self.next_message()? {
+            // An index has to be there before the texts it's checked against.
+            AnalyzerMessage::Index {
+                name,
+                commit,
+                content,
+                ..
+            } if self.files == 0 => {
+                self.lines.bytes = counted;
+                let bytes = match content {
+                    IndexContent::Data => self.bytes_of(&name)?,
+                    IndexContent::Truncated => None,
+                };
+                Ok(Some(Sent::Index(SentIndex {
+                    name,
+                    commit,
+                    bytes,
+                })))
+            }
             AnalyzerMessage::File {
                 file_id,
                 side,
@@ -168,13 +226,13 @@ impl<R: BufRead> RequestReader<R> {
                     AnalyzerMessageContent::Truncated => Content::Truncated,
                     AnalyzerMessageContent::Inaccessible => Content::Inaccessible,
                 };
-                Ok(Some(SentFile {
+                Ok(Some(Sent::File(SentFile {
                     id: file_id,
                     side,
                     path,
                     blob,
                     content,
-                }))
+                })))
             }
             AnalyzerMessage::End { files, .. } => {
                 let sent = self.files;
@@ -239,6 +297,50 @@ impl<R: BufRead> RequestReader<R> {
             .into());
         }
         Ok(())
+    }
+
+    /// The bytes of the index just announced, from its chunks. One that takes the indexes over their
+    /// limit is read to its end and not kept, so the request goes on without it.
+    fn bytes_of(&mut self, name: &Text) -> Result<Option<Vec<u8>>, Stop> {
+        let counted = self.lines.bytes;
+        let mut bytes = Some(Vec::new());
+        let mut expected = 0;
+        loop {
+            let (last, data) = match self.next_message()? {
+                AnalyzerMessage::Chunk {
+                    index, last, data, ..
+                } if index == expected => (last, data),
+                _ => {
+                    return Err(
+                        self.out_of_order(&format!("chunk {expected} of the index {:?}", **name))
+                    );
+                }
+            };
+            self.lines.bytes = counted;
+            let data = base64::decode(&data).ok_or_else(|| {
+                format!(
+                    "Chunk {expected} of the index {:?} isn't valid base64.",
+                    **name
+                )
+            })?;
+            let Limits { chunk, indexes, .. } = self.limits;
+            if data.len() > chunk {
+                return Err(format!(
+                    "Chunk {expected} of the index {:?} is over the chunk limit of {chunk} bytes.",
+                    **name
+                )
+                .into());
+            }
+            bytes = bytes.filter(|kept| self.index_bytes + kept.len() + data.len() <= indexes);
+            if let Some(kept) = &mut bytes {
+                kept.extend_from_slice(&data);
+            }
+            if last {
+                self.index_bytes += bytes.as_ref().map_or(0, Vec::len);
+                return Ok(bytes);
+            }
+            expected += 1;
+        }
     }
 
     /// The text of the file just announced, from its chunks.
@@ -313,6 +415,8 @@ impl<R: BufRead> RequestReader<R> {
 fn request_id_of(message: &AnalyzerMessage) -> &Id {
     match message {
         AnalyzerMessage::Analyze { request_id, .. }
+        | AnalyzerMessage::Index { request_id, .. }
+        | AnalyzerMessage::Chunk { request_id, .. }
         | AnalyzerMessage::File { request_id, .. }
         | AnalyzerMessage::Source { request_id, .. }
         | AnalyzerMessage::End { request_id, .. }

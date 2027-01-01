@@ -19,7 +19,7 @@ impl Sources {
         // What a run that was stopped left behind.
         let _ = fs::remove_dir_all(&root);
         let sources = Self(root);
-        for name in ["contracts", "engine", "languages/core"] {
+        for name in ["contracts", "engine", "languages/core", "parsers/scip"] {
             sources.write(&format!("crates/{name}/Cargo.toml"), "[package]\n");
             sources.write(&format!("crates/{name}/src/lib.rs"), "// one\n");
         }
@@ -65,6 +65,8 @@ fn every_changed_input_gives_another_fingerprint() {
         "crates/engine/src/deep/part.rs",
         "crates/languages/core/Cargo.toml",
         "crates/languages/core/src/lib.rs",
+        "crates/parsers/scip/Cargo.toml",
+        "crates/parsers/scip/src/lib.rs",
         "Cargo.lock",
     ] {
         sources.write(path, "# changed\n");
