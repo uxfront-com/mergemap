@@ -571,11 +571,10 @@ test.each([
 	expect(noCheckFound(input)).toBe(1);
 });
 
+/** Two links from a test to one file. */
+const twice = (name: string) => [link(name, "a"), link(name, "a", { id: "edge_z", kind: "calls" })];
+
 test("C7 a test with two links to a stop is one test", () => {
-	const twice = (name: string) => [
-		link(name, "a"),
-		link(name, "a", { id: "edge_z", kind: "calls" }),
-	];
 	const changed = made({ changed: ["a", "a.test"], edges: twice("a.test") });
 	expect(stopsOf(onlyRoute(changed))).toEqual(["a", "a.test"]);
 
