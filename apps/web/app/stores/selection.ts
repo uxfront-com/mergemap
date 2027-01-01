@@ -50,8 +50,7 @@ export const useSelectionStore = defineStore("selection", () => {
 		const open = review && openedIn(review);
 		const had = review?.history?.comparisons ?? [];
 		const isHad = (id: string | undefined) => had.some((known) => known.comparisonId === id);
-		const isSince = since !== undefined || open?.since !== undefined;
-		if (isSince || (isHad(comparisonId) && isHad(open?.comparisonId))) {
+		if (since !== undefined || (isHad(comparisonId) && isHad(open?.comparisonId))) {
 			return {
 				...left,
 				// A file goes by another ID in each comparison of a review.

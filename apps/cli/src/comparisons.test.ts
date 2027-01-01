@@ -3,7 +3,12 @@ import { join } from "node:path";
 
 import { reviewRoutes, UnreadableComparisonError } from "@mergemap/api";
 import { IncompatibleSchemaVersionError } from "@mergemap/contracts";
-import type { AnalyzerMessage, ReviewAction, SnapshotManifest } from "@mergemap/contracts";
+import type {
+	AnalyzerMessage,
+	ReviewAction,
+	ReviewEvent,
+	SnapshotManifest,
+} from "@mergemap/contracts";
 import { GitError, openRepository } from "@mergemap/git";
 import type { GitRepository } from "@mergemap/git";
 import { createRepository, lines, temporaryFolder, useHome } from "@mergemap/git/test-support";
@@ -242,12 +247,24 @@ test("a run keeps its own comparison as the latest once another run moved the re
 	const before = await run(base, first);
 	const own = await run(base, second);
 	const next = await run(base, third);
+	const decidedOn = (comparisonId: string, sequence: number): ReviewEvent => ({
+		sequence,
+		operationId: `op_${sequence}`,
+		snapshotId: "snap",
+		action: { kind: "decide", decision: "approve", body: "" },
+		actorId: "local",
+		reviewId,
+		comparisonId,
+		at: "2026-01-05T10:00:00Z",
+	});
 
 	const shown = await own.open();
-	const history = shown?.history([], "local");
+	const history = shown?.history([decidedOn(before.id, 1), decidedOn(next.id, 2)], "local");
 
 	expect(shown?.manifest).toEqual(own.manifest);
 	expect(history?.comparisons.map(({ comparisonId }) => comparisonId)).toEqual([before.id, own.id]);
+	// The review it was last decided on is one that this run can't open.
+	expect(history?.reviewedId).toBe(before.id);
 	expect(await own.open({ comparisonId: next.id })).toBeUndefined();
 	expect(await own.open({ since: next.id })).toBeUndefined();
 });
@@ -296,4 +313,45 @@ test("a comparison from an older log says what its snapshot still knows, and is 
 		{ kind: "readable", comparisonId: after.id, base, head: second },
 	]);
 	await expect(open({ comparisonId: "cmp_half" })).rejects.toThrow(UnreadableComparisonError);
+});
+
+test("a comparison that an older log names twice is listed once, where it came last", async () => {
+	const { base, first, second, store, run } = await pushedTwice();
+	const before = await run(base, first);
+	const rows: Array<{ snapshotId: string }> = [];
+	const reviews = { ...store.reviews, comparisons: async () => rows };
+	const after = await run(base, second, {}, { reviews });
+	for (const { manifest } of [after, before, before, after]) {
+		rows.push({ snapshotId: manifest.snapshotId });
+	}
+
+	const shown = await after.open();
+
+	const ids = shown?.history([], "local").comparisons.map(({ comparisonId }) => comparisonId);
+	expect(ids).toEqual([before.id, after.id]);
+});
+
+test("the changes since a comparison claim no finding, and no description that changed", async () => {
+	useHome();
+	const made = createRepository();
+	const jobs = { id: "jobs", name: "Jobs", paths: ["src"] };
+	const systems = [{ id: "core", name: "Core", subsystems: [jobs] }];
+	const treeWith = (text: string, files: Record<string, string> = { "src/old.ts": "1\n" }) => ({
+		"codespace.json": JSON.stringify({ version: 1, systems }),
+		".mergemap/behavior/jobs.md": `---\nscope: subsystem\nowner: jobs\n---\n\n## Runs\n\n${text}\n`,
+		...files,
+	});
+	const base = made.commit(treeWith("It [runs](/src/old.ts)."));
+	const first = made.commit(treeWith("It [runs](/src/old.ts) once."), base);
+	const second = made.commit(treeWith("It [runs](/src/old.ts) twice.", {}), first);
+	const { run } = await reviewIn(made.folder);
+	const before = await run(base, first);
+	const { manifest, open } = await run(base, second);
+	expect(manifest.evidenceIds).toHaveLength(1);
+
+	const shown = await open({ since: before.id });
+
+	expect(shown?.manifest.files).toHaveLength(2);
+	expect(shown?.manifest.evidenceIds).toEqual([]);
+	expect(shown).toMatchObject({ evidence: [], behaviorChanges: [], patterns: [] });
 });
