@@ -337,6 +337,7 @@ impl<'a> Side<'a> {
         };
         if let Some(operation) = operation
             && !has_doubt
+            && call.is_certain
             && !operation.from.is_borrowed
             && !self.has_unknown
             && let Some(route) = self.only_route_for(call, method, operation)
@@ -583,12 +584,12 @@ impl<'a> Side<'a> {
             return false;
         }
         let (client, handlers) = (&self.clients[file], &self.handlers[handler]);
-        let has_calls = client.has_others || !client.calls.is_empty();
+        let has_calls = client.has_others() || !client.calls.is_empty();
         let mut routes = self.routes.iter().filter(|it| it.file == handler);
-        if client.has_others && routes.clone().next().is_some() {
+        if client.has_others() && routes.clone().next().is_some() {
             return false;
         }
-        if handlers.has_others && has_calls {
+        if handlers.has_others() && has_calls {
             return false;
         }
         !routes.any(|placed| {
@@ -610,7 +611,7 @@ impl<'a> Side<'a> {
         operation: &Operation,
     ) -> bool {
         let client = &self.clients[file];
-        if !self.files[file].is_read() || client.has_others {
+        if !self.files[file].is_read() || client.has_others() {
             return false;
         }
         // The handler that answers a call here may still do so on the other side, and only look as if
@@ -672,8 +673,9 @@ impl<'a> Side<'a> {
         files
             .map(|(at, (file, mut counts))| {
                 if file.facts.is_some() {
-                    let has_others = self.clients[at].has_others || self.handlers[at].has_others;
-                    counts.uses_library = has_others;
+                    let (client, handler) = (&self.clients[at], &self.handlers[at]);
+                    counts.uses_library = client.uses_library || handler.uses_library;
+                    counts.may_hide = client.may_hide || handler.may_hide;
                     return Some(partial(counts.sentences()));
                 }
                 match file.reading? {
@@ -760,6 +762,7 @@ const NOT_VALID: &str = "It isn't a valid API specification.";
 const OTHER_VERSION: &str = "Its version of OpenAPI isn't read.";
 const OTHER_DOCUMENTS: &str = "Some of its paths are in other documents.";
 const LIBRARY: &str = "It uses an HTTP library that isn't read.";
+const HIDDEN: &str = "It may have HTTP calls or routes that aren't read.";
 const NO_SPECIFICATION: &str = "An API specification couldn't be read, so its links are unknown.";
 
 fn reason_of(reading: &Reading) -> Option<Capability> {
@@ -786,6 +789,7 @@ struct Counts {
     maybe_called: usize,
     routes_at_run_time: usize,
     uses_library: bool,
+    may_hide: bool,
     lacks_specification: bool,
 }
 
@@ -834,6 +838,8 @@ impl Counts {
             .map(|(count, one, more)| format!("{count} {}", if count == 1 { one } else { more }));
         let others = [
             (self.uses_library, LIBRARY),
+            // The library already says as much.
+            (self.may_hide && !self.uses_library, HIDDEN),
             (self.lacks_specification, NO_SPECIFICATION),
         ];
         let others = others.into_iter().filter(|(is_so, _)| *is_so);

@@ -115,8 +115,8 @@ test(
 );
 
 const call = (path: string) => `await fetch("${path}", { method: "POST" });\n`;
-const route = (path: string) =>
-	`from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.post("${path}")\ndef cancel(): ...\n`;
+const app = "from fastapi import FastAPI\n\napp = FastAPI()\n";
+const route = (path: string) => `${app}\n\n@app.post("${path}")\ndef cancel(): ...\n`;
 const jobs = call("/jobs/cancel");
 const moved = 'const path = "/jobs/cancel";\nawait fetch(path, { method: "POST" });\n';
 const library = 'import axios from "axios";\nawait axios.post("/jobs/cancel");\n';
@@ -147,6 +147,21 @@ test.each<[what: string, without: Files, unknown: [head: Array<string>, base: Ar
 	[
 		"the call moves to a library",
 		{ ...linked, "client.ts": library },
+		[["candidate/unresolved head-unknown"], ["unresolved/candidate evidence-changed"]],
+	],
+	[
+		"the call goes through another object",
+		{ ...linked, "client.ts": jobs.replace("fetch", "self.fetch") },
+		[["candidate/unresolved head-unknown"], ["unresolved/candidate evidence-changed"]],
+	],
+	[
+		"fetch gets another name",
+		{ ...linked, "client.ts": `const send = fetch;\n${jobs.replace("fetch", "send")}` },
+		[["candidate/unresolved head-unknown"], ["unresolved/candidate evidence-changed"]],
+	],
+	[
+		"the route is added by a call that isn't read",
+		{ ...linked, "api.py": `${app}\n\napp.add_route("/jobs/cancel", cancel, methods=["POST"])\n` },
 		[["candidate/unresolved head-unknown"], ["unresolved/candidate evidence-changed"]],
 	],
 	[
@@ -200,5 +215,27 @@ test(
 		const broken = { ...proven, "openapi.yaml": "openapi: 3.1.0\npaths: {\n" };
 		expect(await linksOf(proven, broken)).toEqual(["resolved/unresolved head-unknown"]);
 		expect(await linksOf(broken, proven)).toEqual(["unresolved/resolved evidence-changed"]);
+	},
+);
+
+test(
+	"a route stays when its decorator is called on the function instead",
+	{ timeout: buildTime },
+	async () => {
+		const called = `${app}\n\ndef cancel(): ...\n\n\napp.post("/jobs/cancel")(cancel)\n`;
+		const after = { ...proven, "api.py": called };
+		expect(await linksOf(proven, after)).toEqual(["-/resolved kept"]);
+	},
+);
+
+test(
+	"a route of an app that is mounted under another name of Mount is only a guess",
+	{ timeout: buildTime },
+	async () => {
+		const root =
+			'from starlette.routing import Mount as At\n\nfrom api import app\n\nroutes = [At("/v1", app=app)]\n';
+		const mounted = { ...proven, "main.py": root };
+		const noted = { ...mounted, "api.py": `${proven["api.py"]}# Jobs.\n` };
+		expect(await linksOf(mounted, noted)).toEqual(["-/candidate kept"]);
 	},
 );

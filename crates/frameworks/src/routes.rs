@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use mergemap_language_core::{Argument, Call, FileFacts, Piece, Value};
+use mergemap_language_core::{Argument, Call, FileFacts, Piece, ReferenceKind, Value};
 
 use crate::{clients::with_gaps, libraries, paths::Path};
 
@@ -25,6 +25,8 @@ const DEFAULT_METHOD: &str = "GET";
 
 /// What puts one app inside of another, whatever it's called on.
 const MOUNTS: [&str; 3] = ["mount", "Mount", "DispatcherMiddleware"];
+/// Where the ones that a file imports come from.
+const MOUNTING: [&str; 3] = ["fastapi.", "starlette.", "werkzeug."];
 /// An app of files has no route.
 const FILES: &str = "StaticFiles";
 
@@ -38,8 +40,10 @@ const INCLUDES: [(&str, &str); 2] = [
 #[derive(Debug, Default)]
 pub struct Handler {
     pub routes: Vec<Route>,
-    /// Whether it also adds routes in a way that isn't read.
-    pub has_others: bool,
+    /// Whether it also adds routes with a library that isn't read.
+    pub uses_library: bool,
+    /// Whether it may add others that nothing here sees, like `post('/jobs')` after `post = app.post`.
+    pub may_hide: bool,
     mounts_app: bool,
     /// For each router it puts on an app, whether that adds nothing to the router's own path.
     includes: Vec<bool>,
@@ -74,7 +78,8 @@ enum Owner {
 impl Handler {
     pub fn of(path: &str, facts: &FileFacts) -> Self {
         let mut found = Self {
-            has_others: libraries::of(facts).adds_routes,
+            uses_library: libraries::of(facts).adds_routes,
+            mounts_app: imports_a_mount(facts),
             ..Self::default()
         };
         if !can_hold_routes(path) {
@@ -98,10 +103,50 @@ impl Handler {
             } else if call.decorates && call.receiver.is_some() {
                 let owner = owner_of(&call.receiver);
                 found.routes.extend(Route::of(call, name, owner));
+            } else if call.decorates {
+                // `post` can be the method of an app, and `patch` also replaces what a test names.
+                found.may_hide |= match address_of(call) {
+                    Some(Value::Text(pieces)) => starts_as_path(pieces),
+                    address => address.is_some() && names_methods(name),
+                };
+            } else if names_methods(name) {
+                found.may_hide |= owner_of(&call.receiver).is_some_and(|it| it != Owner::Unknown);
             }
         }
         found
     }
+
+    /// Whether it may add a route that isn't in `routes`.
+    pub fn has_others(&self) -> bool {
+        self.uses_library || self.may_hide
+    }
+}
+
+fn names_methods(name: &str) -> bool {
+    METHODS.contains(&name) || WITH_METHODS.contains(&name)
+}
+
+/// Whether a file imports what mounts an app, and calls nothing by that name. It has another one then,
+/// and what it's called with isn't known.
+fn imports_a_mount(facts: &FileFacts) -> bool {
+    let of_kind = |kind| {
+        let references = facts.references.iter();
+        references.filter(move |it| it.kind == kind)
+    };
+    MOUNTS.iter().any(|mount| {
+        let imports = of_kind(ReferenceKind::Import).filter(|it| {
+            let module = it.name.strip_suffix(mount);
+            module.is_some_and(|it| {
+                it.ends_with('.') && MOUNTING.iter().any(|from| it.starts_with(from))
+            })
+        });
+        // A second import can be there for the other name alone.
+        match imports.count() {
+            0 => false,
+            1 => !of_kind(ReferenceKind::Call).any(|it| it.name.as_str() == *mount),
+            _ => true,
+        }
+    })
 }
 
 /// Whether a file of this path can hold a route.
@@ -178,17 +223,12 @@ impl Route {
         } else {
             return None;
         };
-        let first = call.arguments.first().filter(|it| it.name.is_none());
-        let address = first
-            .map(|it| &it.value)
-            .or_else(|| argument(call, "path"))
-            .or_else(|| argument(call, "rule"));
+        let address = address_of(call);
         let (path, is_path_written) = match address {
             Some(Value::Text(pieces)) => template_of(pieces),
             _ => (Path::unknown(), false),
         };
-        let starts_as_path = matches!(address, Some(Value::Text(pieces))
-            if matches!(pieces.first(), Some(Piece::Written(text)) if text.starts_with('/')));
+        let starts_as_path = matches!(address, Some(Value::Text(pieces)) if starts_as_path(pieces));
         let on = owner.unwrap_or(Owner::Unknown);
         // An empty path is one of a router's, which then has a prefix.
         let is_other_text = is_path_written && !starts_as_path && path != Path::of_template("");
@@ -211,6 +251,19 @@ impl Route {
             .as_ref()
             .is_none_or(|methods| methods.iter().any(|it| it == method))
     }
+}
+
+/// What a call gives as the path of a route.
+fn address_of(call: &Call) -> Option<&Value> {
+    let first = call.arguments.first().filter(|it| it.name.is_none());
+    first
+        .map(|it| &it.value)
+        .or_else(|| argument(call, "path"))
+        .or_else(|| argument(call, "rule"))
+}
+
+fn starts_as_path(pieces: &[Piece]) -> bool {
+    matches!(pieces.first(), Some(Piece::Written(text)) if text.starts_with('/'))
 }
 
 /// The methods a route lists, or nothing when one isn't written out.

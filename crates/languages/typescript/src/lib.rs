@@ -145,6 +145,7 @@ impl LanguageAnalyzer for TypeScript {
                 declarations: found.declarations,
                 references: found.references,
                 calls: Some(found.calls),
+                mentions: Some(found.mentions),
                 private: config::write(&unlinked),
             },
             diagnostics,

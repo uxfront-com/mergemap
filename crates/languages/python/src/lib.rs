@@ -90,6 +90,7 @@ impl LanguageAnalyzer for Python {
                 declarations: found.declarations,
                 references: found.references,
                 calls: Some(found.calls),
+                mentions: None,
                 private: write(&found.module),
             },
             diagnostics,

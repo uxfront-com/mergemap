@@ -43,10 +43,12 @@ const MODULES: [(&str, Unread); 14] = [
 ];
 
 /// The names that a file calls with no import, or on an app it has.
-const CALLED: [(&str, Unread); 6] = [
+const CALLED: [(&str, Unread); 8] = [
     ("$fetch", CALLS),
+    ("APIRoute", ROUTES),
     ("XMLHttpRequest", CALLS),
     ("add_api_route", ROUTES),
+    ("add_route", ROUTES),
     ("add_url_rule", ROUTES),
     ("ofetch", CALLS),
     ("useFetch", CALLS),
@@ -76,7 +78,71 @@ fn is_in(name: &str, module: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use mergemap_language_core::{ByteSpan, Reference};
+
     use super::*;
+
+    #[test]
+    fn says_what_each_library_does() {
+        let of = |kind, name: &str| {
+            let reference = Reference {
+                kind,
+                name: name.try_into().unwrap(),
+                span: ByteSpan { start: 0, end: 1 },
+            };
+            let references = vec![reference];
+            let found = super::of(&FileFacts {
+                references,
+                ..FileFacts::default()
+            });
+            (found.makes_calls, found.adds_routes)
+        };
+        for (names, expected) in [
+            (
+                &[
+                    "axios",
+                    "got",
+                    "httpx",
+                    "ky",
+                    "ofetch",
+                    "requests",
+                    "superagent",
+                ][..],
+                (true, false),
+            ),
+            (&["aiohttp", "hono"], (true, true)),
+            (
+                &[
+                    "django",
+                    "express",
+                    "fastify",
+                    "starlette.applications",
+                    "starlette.routing",
+                ],
+                (false, true),
+            ),
+            (&["fastapi", "starlette.responses"], (false, false)),
+        ] {
+            for name in names {
+                assert_eq!(of(ReferenceKind::Import, name), expected, "{name}");
+            }
+        }
+        for (names, expected) in [
+            (
+                &["$fetch", "XMLHttpRequest", "ofetch", "useFetch"][..],
+                (true, false),
+            ),
+            (
+                &["APIRoute", "add_api_route", "add_route", "add_url_rule"],
+                (false, true),
+            ),
+            (&["fetch", "axios"], (false, false)),
+        ] {
+            for name in names {
+                assert_eq!(of(ReferenceKind::Call, name), expected, "{name}");
+            }
+        }
+    }
 
     #[test]
     fn a_module_is_known_by_its_whole_name() {

@@ -109,6 +109,7 @@ fn extracts(file: &SourceFile<'_>) -> Result<Extraction, AdapterError> {
             }],
             private: String::new(),
             calls: None,
+            mentions: None,
         },
         diagnostics: vec![],
         coverage: vec![

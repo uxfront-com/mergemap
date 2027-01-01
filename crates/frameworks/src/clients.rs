@@ -19,8 +19,10 @@ const DEFAULT_METHOD: &str = "GET";
 #[derive(Debug, Default)]
 pub struct Client {
     pub calls: Vec<HttpCall>,
-    /// Whether it also makes calls in a way that isn't read.
-    pub has_others: bool,
+    /// Whether it also makes calls with a library that isn't read.
+    pub uses_library: bool,
+    /// Whether it may make others that nothing here sees, like one of `fetch` under another name.
+    pub may_hide: bool,
 }
 
 #[derive(Debug)]
@@ -31,6 +33,8 @@ pub struct HttpCall {
     pub method: Option<String>,
     pub host: Host,
     pub path: Path,
+    /// Whether nothing else in the file can be its `fetch`, like a parameter of that name.
+    pub is_certain: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -45,32 +49,45 @@ impl Client {
     pub fn of(path: &str, facts: &FileFacts) -> Self {
         let mut found = Self {
             calls: Vec::new(),
-            has_others: libraries::of(facts).makes_calls,
+            uses_library: libraries::of(facts).makes_calls,
+            may_hide: false,
         };
         // Python has no `fetch`, so one there is some other function.
         if can_hold_routes(path) {
             return found;
         }
-        for call in facts.calls.iter().flatten() {
+        let Some(calls) = &facts.calls else {
+            return found;
+        };
+        let mentions = facts.mentions.as_ref();
+        let is_mentioned = mentions.is_none_or(|it| it.contains(FETCH));
+        found.may_hide = is_mentioned;
+        for call in calls {
             if facts.references[call.reference].name.as_str() != FETCH {
                 continue;
             }
             match &call.receiver {
                 // A `fetch` of the file's own can add to the address whatever it likes.
-                None if call.is_bound => found.has_others = true,
-                None => found.calls.push(HttpCall::of(call)),
+                None if call.is_bound => found.uses_library = true,
+                None => found.calls.push(HttpCall::of(call, !is_mentioned)),
                 Some(Value::Name(name)) if GLOBALS.contains(&name.as_str()) => {
-                    found.calls.push(HttpCall::of(call));
+                    found.calls.push(HttpCall::of(call, !is_mentioned));
                 }
-                Some(_) => {}
+                // It can be the same function, as on `self`, or one that only shares the name.
+                Some(_) => found.may_hide = true,
             }
         }
         found
     }
+
+    /// Whether it may make a call that isn't in `calls`.
+    pub fn has_others(&self) -> bool {
+        self.uses_library || self.may_hide
+    }
 }
 
 impl HttpCall {
-    fn of(call: &Call) -> Self {
+    fn of(call: &Call, is_certain: bool) -> Self {
         let mut arguments = call.arguments.iter().map(|it| &it.value);
         let (address, options) = (arguments.next(), arguments.next());
         let (method, host, path) = match address {
@@ -94,6 +111,7 @@ impl HttpCall {
             method,
             host,
             path,
+            is_certain,
         }
     }
 }

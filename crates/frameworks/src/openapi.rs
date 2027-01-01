@@ -562,6 +562,9 @@ mod tests {
             ("openapi: 4.0.0\n", "OtherVersion"),
             ("swagger: '2.0'\n", "OtherVersion"),
             ("swagger: '3.0'\n", "OtherVersion"),
+            // Both, in either order.
+            ("openapi: 3.1.0\nswagger: '2.0'\n", "OtherVersion"),
+            ("swagger: '2.0'\nopenapi: 3.1.0\n", "OtherVersion"),
             ("openapi: {a: 1}\n", "Other"),
         ] {
             let found = format!("{:?}", Reading::of(text));

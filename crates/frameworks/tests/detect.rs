@@ -151,6 +151,8 @@ const HANDLER: Sent<'_> = (
         "from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.post('/jobs/{job_id}/cancel')\ndef cancel(job_id: str): ...\n",
     ),
 );
+const APP: &str = "from fastapi import FastAPI\n\napp = FastAPI()\n\n";
+const HIDDEN: &str = "It may have HTTP calls or routes that aren't read.";
 const PROVEN: &str = "web.ts:fetch => app.py, by openapi.yaml:post app.py:post";
 const UNANSWERED: &str = "web.ts:fetch =/> POST /jobs/{id}/cancel, by openapi.yaml:post";
 const GUESSED: &str = "web.ts:fetch ~> app.py, by openapi.yaml:post app.py:post";
@@ -448,9 +450,84 @@ fn a_fetch_of_the_files_own_is_not_read() {
     let text = "client.fetch('/jobs/1/cancel', { method: 'POST' });\n";
     let seen = look(&[("web.ts", Some(text)), SPECIFICATION, HANDLER]);
     assert_eq!(seen.links, [""; 0]);
+    assert_eq!(seen.reason("web.ts"), HIDDEN);
     let text = "window.fetch('/jobs/1/cancel', { method: 'POST' });\n";
     let seen = look(&[("web.ts", Some(text)), SPECIFICATION, HANDLER]);
     assert_eq!(seen.links, [PROVEN]);
+}
+
+#[test]
+fn a_route_can_be_called_on_its_function() {
+    for route in [
+        "app.post('/jobs/{job_id}/cancel')(cancel)",
+        "app.route('/jobs/{job_id}/cancel', methods=['POST'])(cancel)",
+    ] {
+        let text = format!("{APP}{route}\n");
+        let seen = look(&[CLIENT, SPECIFICATION, ("app.py", Some(&text))]);
+        let link = PROVEN.replace(
+            "app.py:post",
+            if route.contains("route") {
+                "app.py:route"
+            } else {
+                "app.py:post"
+            },
+        );
+        assert_eq!(seen.links, [link], "{route}");
+        assert_eq!(seen.reason("app.py"), "");
+    }
+}
+
+#[test]
+fn a_file_with_no_route_hides_none() {
+    for text in [
+        // The client of a test, or a call of something else.
+        "client.post('/jobs')\n",
+        "client = TestClient(app)\nclient.get('/jobs')\n",
+        "@patch('a.b')\ndef test(): ...\n",
+        "@cache(SIZE)\ndef read(): ...\n",
+        "@app.exception_handler(404)\ndef lost(): ...\n",
+    ] {
+        let text = format!("{APP}{text}");
+        let seen = look(&[("app.py", Some(&text))]);
+        assert_eq!(seen.reason("app.py"), "", "{text}");
+    }
+}
+
+#[test]
+fn what_mounts_an_app_counts_under_any_name() {
+    let guessed = [GUESSED];
+    for (text, links) in [
+        (
+            "from starlette.routing import Mount as At\nAt('/v1', app=app)\n",
+            &guessed,
+        ),
+        (
+            "from fastapi.routing import Mount as At\nAt('/v1', app=app)\n",
+            &guessed,
+        ),
+        (
+            "from werkzeug.middleware.dispatcher import DispatcherMiddleware as Under\nUnder(a, {'/v1': app})\n",
+            &guessed,
+        ),
+        // One for files, and another one for an app.
+        (
+            "from starlette.routing import Mount\nfrom starlette.routing import Mount as At\nMount('/s', StaticFiles())\nAt('/v1', app=app)\n",
+            &guessed,
+        ),
+        // Its call says that it's only for files.
+        (
+            "from starlette.routing import Mount\nMount('/s', StaticFiles(directory='a'))\n",
+            &[PROVEN],
+        ),
+        ("from disks import Mount as At\nAt('/v1')\n", &[PROVEN]),
+        (
+            "from starlette.routing import SomeMount as At\nAt('/v1')\n",
+            &[PROVEN],
+        ),
+    ] {
+        let seen = look(&[CLIENT, SPECIFICATION, HANDLER, ("main.py", Some(text))]);
+        assert_eq!(seen.links, links, "{text}");
+    }
 }
 
 /// Checks a change that leaves a link out, both ways round: the side without the link says that it
@@ -485,6 +562,16 @@ fn left_out_as_the_path_of_the_call_is_not_written() {
     );
 }
 
+/// A `Request` has a method of its own, which options that name none leave as it is.
+#[test]
+fn left_out_as_the_method_is_in_a_request() {
+    let moved = "const request = new Request('/jobs/1/cancel', { method: 'POST' });\nfetch(request, { signal });\n";
+    assert_left_out(
+        &[CLIENT, SPECIFICATION, HANDLER],
+        &[("web.ts", Some(moved)), SPECIFICATION, HANDLER],
+    );
+}
+
 #[test]
 fn left_out_as_the_client_uses_a_library() {
     let moved = "import axios from 'axios';\naxios.post('/jobs/1/cancel');\n";
@@ -492,6 +579,45 @@ fn left_out_as_the_client_uses_a_library() {
         &[CLIENT, SPECIFICATION, HANDLER],
         &[("web.ts", Some(moved)), SPECIFICATION, HANDLER],
     );
+}
+
+#[test]
+fn left_out_as_the_client_calls_fetch_in_a_way_that_is_not_read() {
+    for moved in [
+        "self.fetch('/jobs/1/cancel', { method: 'POST' });\n",
+        "export const load = (event) => event.fetch('/jobs/1/cancel', { method: 'POST' });\n",
+        "export const load = ({ fetch: send }) => send('/jobs/1/cancel', { method: 'POST' });\n",
+        "const send = fetch;\nsend('/jobs/1/cancel', { method: 'POST' });\n",
+        "const send = window.fetch.bind(window);\nsend('/jobs/1/cancel', { method: 'POST' });\n",
+        "window['fetch']('/jobs/1/cancel', { method: 'POST' });\n",
+        "fetch.call(window, '/jobs/1/cancel', { method: 'POST' });\n",
+    ] {
+        let without = [("web.ts", Some(moved)), SPECIFICATION, HANDLER];
+        assert_left_out(&[CLIENT, SPECIFICATION, HANDLER], &without);
+        assert_eq!(look(&without).reason("web.ts"), HIDDEN, "{moved}");
+    }
+}
+
+#[test]
+fn a_fetch_that_may_be_another_one_proves_nothing() {
+    for (text, links) in [
+        (
+            "export const load = (fetch) => fetch('/jobs/1/cancel', { method: 'POST' });\n",
+            [GUESSED],
+        ),
+        (
+            "export const load = ({ fetch }) => fetch('/jobs/1/cancel', { method: 'POST' });\n",
+            [GUESSED],
+        ),
+        // A method of that name is no name that a plain call can reach.
+        (
+            "export default { fetch() { return fetch('/jobs/1/cancel', { method: 'POST' }); } };\n",
+            [PROVEN],
+        ),
+    ] {
+        let seen = look(&[("web.ts", Some(text)), SPECIFICATION, HANDLER]);
+        assert_eq!(seen.links, links, "{text}");
+    }
 }
 
 #[test]
@@ -547,7 +673,16 @@ fn left_out_as_the_handler_says_less_than_before() {
         .unwrap()
         .replace("'/jobs/{job_id}/cancel'", "PATH");
     let added = "from a import app, cancel\n\napp.add_api_route('/jobs/{job_id}/cancel', cancel)\n";
-    for text in [None, Some("def (:\n"), Some(&moved), Some(added)] {
+    let hidden = [
+        "app.add_route('/jobs/{job_id}/cancel', cancel, methods=['POST'])\n",
+        "register = app.post('/jobs/{job_id}/cancel')\nregister(cancel)\n",
+        "post = app.post\n\n@post('/jobs/{job_id}/cancel')\ndef cancel(job_id: str): ...\n",
+        "post = app.post\npost(PATH)(cancel)\n",
+        "post = app.post\npost(path='/jobs/{job_id}/cancel')(cancel)\n",
+    ]
+    .map(|it| format!("{APP}{it}"));
+    let texts = [None, Some("def (:\n"), Some(&moved), Some(added)];
+    for text in texts.into_iter().chain(hidden.iter().map(|it| Some(&**it))) {
         let without = [CLIENT, SPECIFICATION, ("app.py", text)];
         for (old, new, at) in [(&with, &without, 1), (&without, &with, 0)] {
             let seen = compare(old, new);
@@ -558,6 +693,10 @@ fn left_out_as_the_handler_says_less_than_before() {
                 assert_eq!(side.complete, [("web.ts".to_owned(), false)]);
             }
         }
+    }
+    for text in &hidden[1..] {
+        let seen = look(&[("app.py", Some(text))]);
+        assert_eq!(seen.reason("app.py"), HIDDEN, "{text}");
     }
 }
 
@@ -625,6 +764,43 @@ fn a_link_with_no_handler_is_gone_with_its_operation_or_its_call() {
         assert_eq!(old.links, [UNANSWERED]);
         assert_eq!(new.complete, [("web.ts".to_owned(), is_gone)], "{what}");
     }
+}
+
+/// A specification that names the operation, and has another path where it can't be read.
+const IN_PART: &str = "openapi: 3.1.0\npaths:\n  /jobs/{id}/cancel:\n    post: {}\n  /other:\n    $ref: ./other.yaml\n";
+
+#[test]
+fn a_link_with_no_handler_is_not_gone_when_its_operation_may_be_there() {
+    let library = "import axios from 'axios';\naxios.post('/jobs/1/cancel');\n";
+    for (what, with, without) in [
+        (
+            "no specification can be read",
+            [CLIENT, ("openapi.yaml", Some(IN_PART))],
+            [CLIENT, ("openapi.yaml", None)],
+        ),
+        (
+            "the client uses a library",
+            [CLIENT, SPECIFICATION],
+            [("web.ts", Some(library)), SPECIFICATION],
+        ),
+    ] {
+        let [old, new] = compare(&with, &without);
+        assert_eq!(old.links, [UNANSWERED], "{what}");
+        assert_eq!(new.links, [""; 0], "{what}");
+        assert_eq!(new.complete, [("web.ts".to_owned(), false)], "{what}");
+    }
+}
+
+/// The other side's specification can say what a call means, and isn't there to open.
+#[test]
+fn a_guess_never_goes_through_a_specification_of_the_other_side() {
+    let mounted = ("main.py", Some("main.mount('/v1', app)\n"));
+    let [old, new] = compare(
+        &[CLIENT, SPECIFICATION, HANDLER, mounted],
+        &[CLIENT, ("openapi.yaml", None), HANDLER, mounted],
+    );
+    assert_eq!(old.links, [GUESSED]);
+    assert_eq!(new.links, [GUESSED_BY_PATH]);
 }
 
 /// A call can match one of many operations of one name, each on a host of its own. Looking through the

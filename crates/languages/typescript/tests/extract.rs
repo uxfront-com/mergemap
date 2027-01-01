@@ -1112,3 +1112,35 @@ fn says_which_called_names_the_file_gives_a_meaning() {
     }
     assert_calls("ts", "const fetch = a; b.fetch('/a')", &["b.fetch('/a')"]);
 }
+
+#[test]
+fn says_which_names_are_written_but_not_called() {
+    for (source, is_mentioned) in [
+        ("fetch('/a')", false),
+        ("window.fetch('/a')", false),
+        ("fetch('/a'); fetch('/b')", false),
+        ("class A { fetch() {} }", false),
+        ("export default { fetch() { fetch('/a') } }", false),
+        ("// fetch\n'fetch'", false),
+        ("const send = fetch", true),
+        ("fetch('/a'); send(fetch)", true),
+        ("window.fetch", true),
+        ("window['fetch']('/a')", true),
+        ("fetch.call(window, '/a')", true),
+        ("const { fetch } = a", true),
+        ("const { fetch: send } = a", true),
+        ("const a = { fetch }", true),
+        ("const a = (fetch) => fetch('/a')", true),
+        ("import { fetch as send } from 'a'", true),
+    ] {
+        for kind in ["ts", "tsx", "js"] {
+            let facts = extract(kind, source).unwrap().facts;
+            let mentions = facts.mentions.unwrap();
+            assert_eq!(mentions.contains("fetch"), is_mentioned, "{kind}: {source}");
+        }
+    }
+    // Each script of a component is read on its own.
+    let source = "<script>fetch('/a')</script>\n<script setup>const send = fetch</script>\n";
+    let facts = extract("vue", source).unwrap().facts;
+    assert!(facts.mentions.unwrap().contains("fetch"));
+}

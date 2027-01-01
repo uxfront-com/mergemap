@@ -3,11 +3,14 @@
 //! They visit every node once with a cursor, and never recurse: a tree can be as deep as its file
 //! is long. A Tree-sitter query would leave matches out of a deep file without a word.
 
-use std::{collections::HashSet, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 use mergemap_language_core::{
-    Argument, ByteSpan, Call, Declaration, DeclarationKind, Piece, Reference, ReferenceKind, Text,
-    Value,
+    Argument, ByteSpan, Call, Declaration, DeclarationKind, Names, Piece, Reference, ReferenceKind,
+    Text, Value,
 };
 use mergemap_parser_tree_sitter::{Node, Tree};
 
@@ -19,6 +22,7 @@ pub struct Findings {
     pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
     pub calls: Vec<Call>,
+    pub mentions: Names,
     /// The names that an import or a declaration gives a meaning, wherever it is in the file.
     bound: HashSet<String>,
     /// The places the parser couldn't read.
@@ -32,6 +36,7 @@ pub struct Findings {
 impl Findings {
     /// Adds what one tree holds. The text is the whole file's.
     pub fn read(&mut self, grammar: &Grammar, text: &str, tree: &Tree) {
+        let first_call = self.calls.len();
         let mut reader = Reader {
             grammar,
             text,
@@ -39,6 +44,7 @@ impl Findings {
             functions: 0,
             named: None,
             decorator: None,
+            written: HashMap::new(),
         };
         let mut cursor = tree.walk();
         loop {
@@ -50,6 +56,7 @@ impl Findings {
             }
             while !cursor.goto_next_sibling() {
                 if !cursor.goto_parent() {
+                    reader.keep_mentions(first_call);
                     return;
                 }
                 reader.functions -= usize::from(reader.is_function(cursor.node()));
@@ -99,6 +106,8 @@ struct Reader<'t, 'f> {
     named: Option<(usize, &'t str)>,
     /// The same for what a decorator holds.
     decorator: Option<usize>,
+    /// How often each name is written, but as the name of a method.
+    written: HashMap<&'t str, isize>,
 }
 
 impl<'t> Reader<'t, '_> {
@@ -111,7 +120,20 @@ impl<'t> Reader<'t, '_> {
         };
         let is_outside = self.functions == 0;
         match kind {
-            Kind::Method => self.declare_named(DeclarationKind::Function, node),
+            Kind::Method => {
+                self.declare_named(DeclarationKind::Function, node);
+                if let Some(name) = self.grammar.child(node, Field::Name) {
+                    // The cursor comes to the name later, and counts it once.
+                    *self.written.entry(self.slice(name)).or_default() -= 1;
+                }
+            }
+            Kind::Identifier | Kind::Shorthand | Kind::PropertyName => self.write(node),
+            Kind::Subscript => {
+                let index = self.grammar.child(node, Field::Index);
+                if let Some(name) = index.and_then(|index| self.literal(index)) {
+                    *self.written.entry(name).or_default() += 1;
+                }
+            }
             Kind::Function => {
                 self.declare_named(DeclarationKind::Function, node);
                 self.bind_name(self.grammar.child(node, Field::Name));
@@ -168,6 +190,23 @@ impl<'t> Reader<'t, '_> {
             Kind::Binary => self.comparison(node),
             _ => {}
         }
+    }
+
+    fn write(&mut self, name: Node<'t>) {
+        *self.written.entry(self.slice(name)).or_default() += 1;
+    }
+
+    /// Keeps each name that is written more often than it's called in this tree.
+    fn keep_mentions(self, first_call: usize) {
+        let mut written = self.written;
+        let found = self.found;
+        for call in &found.calls[first_call..] {
+            if let Some(count) = written.get_mut(found.references[call.reference].name.as_str()) {
+                *count -= 1;
+            }
+        }
+        let names = written.into_iter().filter(|(_, count)| *count > 0);
+        found.mentions.extend(names.map(|(name, _)| name));
     }
 
     fn is_function(&self, node: Node<'_>) -> bool {

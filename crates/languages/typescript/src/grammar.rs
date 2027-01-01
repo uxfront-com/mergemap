@@ -52,6 +52,8 @@ pub enum Kind {
     Spread,
     StaticBlock,
     String,
+    /// `a["b"]`.
+    Subscript,
     Substitution,
     Super,
     Template,
@@ -68,6 +70,7 @@ pub enum Field {
     Arguments,
     Constructor,
     Function,
+    Index,
     Key,
     Kind,
     Left,
@@ -86,7 +89,7 @@ enum In {
     TypeScript,
 }
 
-const KINDS: [(&str, Kind, In); 67] = [
+const KINDS: [(&str, Kind, In); 68] = [
     ("abstract_class_declaration", Kind::Class, In::TypeScript),
     ("abstract_method_signature", Kind::Method, In::TypeScript),
     ("ambient_declaration", Kind::Ambient, In::TypeScript),
@@ -153,6 +156,7 @@ const KINDS: [(&str, Kind, In); 67] = [
     ),
     ("spread_element", Kind::Spread, In::All),
     ("string", Kind::String, In::All),
+    ("subscript_expression", Kind::Subscript, In::All),
     ("super", Kind::Super, In::All),
     ("template_string", Kind::Template, In::All),
     ("template_substitution", Kind::Substitution, In::All),
@@ -164,11 +168,12 @@ const KINDS: [(&str, Kind, In); 67] = [
     ("yield_expression", Kind::Open, In::All),
 ];
 
-const FIELDS: [(&str, Field); 12] = [
+const FIELDS: [(&str, Field); 13] = [
     ("alias", Field::Alias),
     ("arguments", Field::Arguments),
     ("constructor", Field::Constructor),
     ("function", Field::Function),
+    ("index", Field::Index),
     ("key", Field::Key),
     ("kind", Field::Kind),
     ("left", Field::Left),

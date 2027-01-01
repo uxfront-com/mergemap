@@ -517,4 +517,15 @@ fn says_which_calls_decorate() {
         "@app.post('/a', tags=[f()])\n@g\ndef b(): h()\n",
         &["app.post('/a', tags=[f()]) decorates", "f()", "h()"],
     );
+    // What it gives is called right away, which does the same.
+    assert_calls(
+        "app.post('/a')(b)\na(c())\na().b()\n",
+        &[
+            "app.post('/a') decorates",
+            "a(c())",
+            "c()",
+            "a()",
+            "a().b()",
+        ],
+    );
 }

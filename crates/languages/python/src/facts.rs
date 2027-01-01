@@ -519,6 +519,11 @@ impl<'t> Reader<'t, '_> {
                 };
                 (self.grammar.child(callee, Field::Object), name)
             }
+            Some(Kind::Call) => {
+                // What is called is what the inner call gives, as when that one decorates.
+                self.decorator = Some(callee.id());
+                return;
+            }
             _ => return,
         };
         let called = self.slice(name);

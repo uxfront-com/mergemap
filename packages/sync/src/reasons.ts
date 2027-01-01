@@ -40,6 +40,7 @@ export const fixedSentences = {
 	http: [
 		"The HTTP detector failed.",
 		"It uses an HTTP library that isn't read.",
+		"It may have HTTP calls or routes that aren't read.",
 		"An API specification couldn't be read, so its links are unknown.",
 		"It isn't a valid API specification.",
 		"Its version of OpenAPI isn't read.",
