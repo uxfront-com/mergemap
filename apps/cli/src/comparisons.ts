@@ -28,7 +28,7 @@ export interface OpenComparison {
 
 /** What is open, and what the review had around it. */
 export interface ShownComparison extends OpenComparison {
-	/** The history as one viewer is told it. The events are every reviewer's, by sequence. */
+	/** The history as one viewer is told it. The events are every reviewer's, in the order that counts. */
 	history(events: Array<ReviewEvent>, viewerId: string): ComparisonHistory;
 }
 

@@ -1,6 +1,6 @@
 import { IncompatibleSchemaVersionError, validate } from "@mergemap/contracts";
 import type { ApiError, ReviewEventRequest } from "@mergemap/contracts";
-import { anchorAt, blobsOf, filePatch, linesIn, notesOf } from "@mergemap/review";
+import { anchorAt, blobsOf, filePatch, lastSequenceOf, linesIn, notesOf } from "@mergemap/review";
 import type { FileLine } from "@mergemap/review";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -187,7 +187,7 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 			comments: notesOf(onComparison).comments,
 			decision: own.decision,
 			resolvedFindings: own.resolvedFindings,
-			cursor: events.at(-1)?.sequence ?? 0,
+			cursor: lastSequenceOf(events),
 		};
 		return c.json(answer);
 	});

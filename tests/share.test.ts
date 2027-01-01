@@ -14,6 +14,7 @@ import {
 } from "../apps/cli/src/test-support";
 import type { FakeKeychain, FakeService } from "../apps/cli/src/test-support";
 import type { ReviewAnswer } from "../packages/api/src";
+import type { ReviewAction } from "../packages/contracts/src";
 import {
 	createRepository,
 	temporaryFolder,
@@ -22,7 +23,8 @@ import {
 	writeProgram,
 } from "../packages/git/src/test-support";
 import type { TestRepository } from "../packages/git/src/test-support";
-import { standIn } from "../packages/sync/src/test-support";
+import { behaviorAround, behaviorDigest } from "../packages/review/src";
+import { connectTo, HOSTED_REVIEW, standIn } from "../packages/sync/src/test-support";
 import type { StandIn } from "../packages/sync/src/test-support";
 import { enter, startCommand, startInTerminal } from "./command";
 import type { RunningCommand } from "./command";
@@ -84,6 +86,17 @@ afterEach(() => {
 		child.kill("SIGKILL");
 	}
 });
+
+/** Another pull request, whose head is checked out, on a service of its own. */
+async function openPull(base: string, top: string): Promise<void> {
+	const gitHub = createRepository();
+	gitHub.git("fetch", "--quiet", checkout.folder, `${top}:refs/pull/13/head`);
+	writeProgram(ssh, "ssh", `exec git upload-pack "${gitHub.folder}"`);
+	const pull = { repositoryId: "repo_there", targetTip: base, base, head: top };
+	hosted = await standIn({ readPull: (number) => (number === 13 ? pull : "none") });
+	service = await startService({ hosted });
+	service.approveAll(ada);
+}
 
 /** The only way these tests get an environment for the command, so none can reach a real keychain. */
 function environment(env: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -159,6 +172,7 @@ async function openPage(command: Pick<RunningCommand, "link">) {
 			expect((await session.call(drafts, "PUT", { anchor, body })).status).toBe(204);
 		},
 		sync: async () => JSON.parse((await session.call("/api/local/sync")).text),
+		syncNow: async () => JSON.parse((await session.call("/api/local/sync", "POST")).text),
 	};
 }
 
@@ -413,16 +427,7 @@ test(
 	"C12: work done offline on a pull request into another branch is sent by the next run",
 	{ timeout: TIME_LIMIT },
 	async () => {
-		// Pull request 13 starts at `head`, one commit after `origin/main`.
-		const parent = head;
-		const top = commitAll("export const a = 3;\n");
-		const gitHub = createRepository();
-		gitHub.git("fetch", "--quiet", checkout.folder, `${top}:refs/pull/13/head`);
-		writeProgram(ssh, "ssh", `exec git upload-pack "${gitHub.folder}"`);
-		const pull = { repositoryId: "repo_there", targetTip: parent, base: parent, head: top };
-		hosted = await standIn({ readPull: (number) => (number === 13 ? pull : "none") });
-		service = await startService({ hosted });
-		service.approveAll(ada);
+		await openPull(head, commitAll("export const a = 3;\n"));
 
 		const first = await shareFirst();
 		await first.command.printed(/The review is shared\./);
@@ -439,5 +444,122 @@ test(
 		await back.printed(/The review is shared\./);
 		await until(async () => expect(await kindsThere()).toEqual(["add-comment"]));
 		await back.ended("SIGINT");
+	},
+);
+
+test(
+	"back: C21 what the reviewer does on the service is in the local review after a sync",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const drop = "export function drop() {\n\treturn 9;\n}\n";
+		write(
+			checkout.folder,
+			"codespace.json",
+			JSON.stringify({
+				version: 1,
+				systems: [
+					{
+						id: "core",
+						name: "Core",
+						subsystems: [{ id: "orders", name: "Orders", paths: ["src/orders"] }],
+					},
+				],
+			}),
+		);
+		write(
+			checkout.folder,
+			".mergemap/behavior/orders.md",
+			"---\nscope: subsystem\nowner: orders\n---\n\nSee [it](../../src/orders/refund.ts#drop).\n",
+		);
+		const base = commitAll(`export const a = 3;\n${drop}`);
+		await openPull(base, commitAll("export const a = 4;\n"));
+		const { command, page } = await shareFirst();
+		await command.printed(/The review is shared\./);
+		const before = await page.read();
+		const [finding] = before.evidence;
+		expect(before).toMatchObject({ marks: [], comments: [], resolvedFindings: [] });
+		await page.draft(DRAFT);
+
+		const there = await hosted.shown();
+		const [file] = there.manifest.files;
+		const act = (operationId: string, action: ReviewAction) =>
+			connectTo(hosted).reviews.send(HOSTED_REVIEW, {
+				operationId,
+				snapshotId: there.manifest.snapshotId,
+				action,
+			});
+		const fileId = file?.fileId ?? "";
+		const contextDigest = await behaviorDigest(
+			behaviorAround(there, file ?? { fileId, ownerIds: [] }),
+		);
+		const comment = (commentId: string, body: string): ReviewAction => ({
+			kind: "add-comment",
+			commentId,
+			anchor: {
+				comparisonId: there.manifest.comparison.id,
+				fileId,
+				blob: file?.newBlob ?? "",
+				state: "current",
+				target: { kind: "file" },
+			},
+			body,
+		});
+		await act("op_mark", { kind: "mark-file", fileId, contextDigest });
+		await act("op_comment", comment("comment_1", "From there."));
+		await act("op_other", comment("comment_2", "Gone soon."));
+		await act("op_decide", { kind: "decide", decision: "approve", body: "Ship it." });
+		const evidenceId = there.evidence[0]?.id ?? "";
+		await act("op_resolve", { kind: "resolve-finding", evidenceId });
+		expect((await page.read()).comments).toEqual([]);
+
+		const answer = await page.syncNow();
+
+		expect(answer).toMatchObject({ isSharing: true, items: [{ state: "synced" }], takenIn: 5 });
+		const [localFile] = before.manifest.files;
+		const first = await page.read();
+		expect(first).toMatchObject({
+			marks: [{ fileId: localFile?.fileId, operationId: "op_mark" }],
+			decision: { kind: "approve", body: "Ship it." },
+			resolvedFindings: [finding?.id],
+			cursor: 5,
+		});
+		expect(first.comments.map(({ body }) => body)).toEqual(["From there.", "Gone soon."]);
+		// The mark is on the behavior that shows here, so it doesn't read as outdated.
+		expect(first.marks[0]?.contextDigest).toBe(
+			await behaviorDigest(behaviorAround(before, localFile ?? { fileId, ownerIds: [] })),
+		);
+
+		await act("op_unmark", { kind: "unmark-file", fileId });
+		await act("op_remove", { kind: "remove-comment", commentId: "comment_2" });
+		expect(await page.syncNow()).toMatchObject({ takenIn: 7 });
+		const last = await page.read();
+		expect(last.comments.map(({ body }) => body)).toEqual(["From there."]);
+		expect(last.marks.map(({ history }) => history.at(-1)?.kind)).toEqual(["unmarked"]);
+		expect(waiting()).toBe(0);
+		expect(await hosted.events()).toHaveLength(7);
+		await command.stop();
+
+		// It's there for the next run too, which has nothing to take in.
+		const next = runSilent();
+		const again = await openPage(next);
+		expect(await again.syncNow()).not.toHaveProperty("takenIn");
+		expect((await again.read()).decision).toMatchObject({ body: "Ship it." });
+		await next.ended("SIGINT");
+	},
+);
+
+test(
+	"back: C21 a review that isn't shared answers a sync, and asks the service nothing",
+	{ timeout: TIME_LIMIT },
+	async () => {
+		const command = runSilent({ MERGEMAP_SERVICE: "" });
+		const page = await openPage(command);
+		expect(await page.syncNow()).toEqual({ isSharing: false, signInNeeded: false, items: [] });
+		expect(service.requests).toEqual([]);
+		const unsigned = await fetch(`${new URL(await command.link()).origin}/api/local/sync`, {
+			method: "POST",
+		});
+		expect(unsigned.status).toBe(403);
+		await command.ended("SIGINT");
 	},
 );

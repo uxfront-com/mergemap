@@ -26,6 +26,8 @@ export interface LocalRun {
 	reached(milestone: Milestone): void;
 	/** Whether the run shares its review, and where each item stands. */
 	sync(): Promise<LocalSync>;
+	/** Sends what waits and takes in what came back, when the run shares its review. */
+	syncNow(): Promise<void>;
 }
 
 /** What a body may hold, none of it checked yet. */
@@ -72,6 +74,7 @@ export function localRoutes({
 	drafts,
 	reached,
 	sync,
+	syncNow,
 }: LocalRun): Hono {
 	const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
 	const app = new Hono();
@@ -84,6 +87,10 @@ export function localRoutes({
 	);
 	app.get("/launch", (c) => c.json({ reviewId, notices, citationProblems }));
 	app.get("/sync", async (c) => c.json(await sync()));
+	app.post("/sync", async (c) => {
+		await syncNow();
+		return c.json(await sync());
+	});
 	app.get("/reviews/:reviewId/drafts", async (c) =>
 		c.req.param("reviewId") === reviewId ? c.json(await drafts.list(scope)) : notFound(c),
 	);

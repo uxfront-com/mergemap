@@ -10,6 +10,8 @@ import type { Review, ReviewSync, SyncItem } from "./provider";
 
 /** How long the page waits before it asks again about what the command still sends. */
 const POLL_MS = 5000;
+/** How long the page waits before it has the command read from the service again. */
+const SYNC_MS = 30_000;
 
 const secret = (what: string): string =>
 	`The text looks like it holds ${what}, so it stays on this machine.`;
@@ -73,12 +75,17 @@ export interface Watched {
 
 interface Asks {
 	sync(): Promise<LocalSync>;
+	/** Has the command sync first. */
+	syncNow(): Promise<LocalSync>;
+	/** Reads the open review's work again. */
+	readAgain(): Promise<void>;
 	events(reviewId: string, after: number): Promise<EventsAnswer>;
 }
 
 /**
  * Where the reviewer's work stands with the service, as the `mergemap` command says. The command
- * sends by itself, so nothing here can be sent again or discarded.
+ * sends by itself, so nothing here can be sent again or discarded. It reads from the service when the
+ * page asks: as it opens, when someone comes back to it, and every so often while it's visible.
  */
 export function localSync(asks: Asks, page: Watched) {
 	const open = shallowRef<{ reviewId: string; snapshotId: string }>();
@@ -86,22 +93,36 @@ export function localSync(asks: Asks, page: Watched) {
 	const standing = shallowRef<LocalSync>();
 	/** What each operation did, so that an item can say so. */
 	const actions = shallowRef<ReadonlyMap<string, ReviewEvent>>(new Map());
+	/** The last event that was read of each review. */
 	const cursors = new Map<string, number>();
 	/** The items no event explains, which aren't looked up again. */
 	const strangers = new Set<string>();
 	/** A command from before the sync has no route for it, and won't get one while it runs. */
 	const isSyncing = ref(true);
 	let isAsking = false;
-	/** Something happened since the running question was asked, so its answer may not have it. */
-	let isStale = false;
+	let isSyncingNow = false;
+	/** Whether the command has to sync as soon as it's known to share the review. */
+	let isDue = false;
+	/** How often something happened here, so an answer from before the last time may not have it. */
+	let happened = 0;
+	/** The last event that came back, as far as the page shows it. */
+	let takenIn: number | undefined;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let syncTimer: ReturnType<typeof setTimeout> | undefined;
 
-	const know = (made: Array<ReviewEvent>) => {
+	/** Reads the events after a sequence. They go after the earlier ones, and before what was saved meanwhile. */
+	async function learn(reviewId: string, after: number): Promise<void> {
+		const { events, cursor } = await asks.events(reviewId, after);
+		cursors.set(reviewId, cursor);
+		const read = new Map(events.map((event) => [event.operationId, event]));
+		const others = [...actions.value].filter(([operationId]) => !read.has(operationId));
+		const isEarlier = ([, { sequence }]: (typeof others)[number]) => sequence <= after;
 		actions.value = new Map([
-			...actions.value,
-			...made.map((event) => [event.operationId, event] as const),
+			...others.filter(isEarlier),
+			...read,
+			...others.filter((known) => !isEarlier(known)),
 		]);
-	};
+	}
 
 	/** Looks up what the items are that another page or an earlier one made. */
 	async function explain({ items }: LocalSync): Promise<void> {
@@ -113,9 +134,7 @@ export function localSync(asks: Asks, page: Watched) {
 		}
 		const { reviewId } = open.value;
 		try {
-			const { events, cursor } = await asks.events(reviewId, cursors.get(reviewId) ?? 0);
-			cursors.set(reviewId, cursor);
-			know(events);
+			await learn(reviewId, cursors.get(reviewId) ?? 0);
 		} catch {
 			// Not swallowed: the items show without a name, and the next answer looks them up again.
 			return;
@@ -127,25 +146,86 @@ export function localSync(asks: Asks, page: Watched) {
 		}
 	}
 
+	/** Reads the work again when some of it came back from the service since. */
+	async function follow(now: LocalSync["takenIn"]): Promise<void> {
+		const on = open.value;
+		if (on === undefined || now === takenIn) {
+			return;
+		}
+		try {
+			// From the start, since what came back can have its place before what is known.
+			await learn(on.reviewId, 0);
+			await asks.readAgain();
+			if (open.value === on) {
+				takenIn = now;
+			}
+		} catch {
+			// Not swallowed: `takenIn` stays as it was, so the next answer reads it all again.
+		}
+	}
+
+	/** Takes an answer in, and says whether it still held by then. */
+	async function take(asking: Promise<LocalSync>): Promise<boolean> {
+		const at = happened;
+		const answer = await asking;
+		await explain(answer);
+		await follow(answer.takenIn);
+		if (at === happened) {
+			standing.value = answer.isSharing ? answer : undefined;
+		}
+		return at === happened;
+	}
+
+	/** Has the command sync now, and again after a while for as long as someone looks. */
+	async function syncNow(): Promise<void> {
+		if (isSyncingNow || standing.value === undefined) {
+			return;
+		}
+		isSyncingNow = true;
+		isDue = false;
+		clearTimeout(syncTimer);
+		const before = takenIn;
+		try {
+			if (!(await take(asks.syncNow())) && takenIn !== before) {
+				// What was read again shows with the next answer that holds.
+				void ask();
+			}
+		} catch {
+			// Not swallowed: nothing of the reviewer's is lost, and the page asks again below.
+		}
+		isSyncingNow = false;
+		syncTimer = setTimeout(() => page.isVisible() && syncNow(), SYNC_MS);
+		pollLater();
+		if (isDue) {
+			// Someone came back, or another review opened, while this one was on its way.
+			void syncNow();
+		}
+	}
+
+	/** Asks again after a while, for as long as something isn't settled. */
+	function pollLater(): void {
+		clearTimeout(timer);
+		if (standing.value?.items.some(isUnsettled)) {
+			timer = setTimeout(() => page.isVisible() && ask(), POLL_MS);
+		}
+	}
+
 	/** Asks the command, and again for as long as something changes meanwhile. */
 	async function ask(): Promise<void> {
 		if (!isSyncing.value) {
 			return;
 		}
-		isStale = true;
+		happened += 1;
 		if (isAsking) {
 			return;
 		}
 		isAsking = true;
 		clearTimeout(timer);
-		while (isStale) {
-			isStale = false;
+		let at: number;
+		do {
+			at = happened;
 			try {
-				const answer = await asks.sync();
-				await explain(answer);
-				if (!isStale) {
-					standing.value = answer.isSharing ? answer : undefined;
-				}
+				await take(asks.sync());
 			} catch (error) {
 				// Not swallowed: what was pending stays so, and the reviewer's next action says what's wrong.
 				if (isRefusedAs(error, "not_found")) {
@@ -154,13 +234,18 @@ export function localSync(asks: Asks, page: Watched) {
 					break;
 				}
 			}
-		}
+		} while (at !== happened);
 		isAsking = false;
-		if (standing.value?.items.some(isUnsettled)) {
-			timer = setTimeout(() => page.isVisible() && ask(), POLL_MS);
+		pollLater();
+		if (isDue) {
+			void syncNow();
 		}
 	}
-	page.onWake(() => void ask());
+	function askAndSync(): void {
+		isDue = true;
+		void ask();
+	}
+	page.onWake(askAndSync);
 
 	const sync: ReviewSync = {
 		items: computed(() =>
@@ -197,11 +282,12 @@ export function localSync(asks: Asks, page: Watched) {
 		sync,
 		opened({ id, manifest }: Pick<Review, "id" | "manifest">): void {
 			open.value = { reviewId: id, snapshotId: manifest.snapshotId };
-			void ask();
+			takenIn = undefined;
+			askAndSync();
 		},
 		/** Takes in what the command just saved, which no answer from before can call synced. */
 		saved(event: ReviewEvent): void {
-			know([event]);
+			actions.value = new Map([...actions.value, [event.operationId, event]]);
 			if (standing.value?.items.every(({ id }) => id !== event.operationId)) {
 				const item = { kind: "event", id: event.operationId, state: "pending" } as const;
 				standing.value = { ...standing.value, items: [...standing.value.items, item] };

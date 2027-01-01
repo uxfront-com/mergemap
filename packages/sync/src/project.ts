@@ -717,6 +717,22 @@ async function sentContextDigest(
 		: OUTDATED_DIGEST;
 }
 
+/**
+ * A mark's digest here, for one that was made on the service: this machine's own when the mark is on
+ * the behavior that is sent now. Any other one reads as outdated.
+ *
+ * @param scope Nothing when the snapshot can't be sent, so no digest is one of it.
+ */
+export async function localContextDigest(
+	{ fileId, contextDigest }: { fileId: string; contextDigest: string },
+	scope: EventScope | undefined,
+): Promise<string> {
+	return scope !== undefined &&
+		contextDigest === (await behaviorDigestAt(scope.sent, scope.fileIds.sent.get(fileId) ?? ""))
+		? ((await behaviorDigestAt(scope.local, fileId)) ?? OUTDATED_DIGEST)
+		: OUTDATED_DIGEST;
+}
+
 type FindingAction = Extract<ReviewAction, { evidenceId: string }>;
 
 /** The ID the service has a finding under, or nothing for one that stays here. */

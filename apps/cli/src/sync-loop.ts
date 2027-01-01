@@ -1,9 +1,9 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-import type { ReviewEvent } from "@mergemap/contracts";
+import type { Pattern, ReviewEvent } from "@mergemap/contracts";
 import { isReplacedDecision } from "@mergemap/review";
-import type { PendingLog } from "@mergemap/sqlite";
-import { isPinned, pendingItems, syncReview, SyncServiceError } from "@mergemap/sync";
+import type { PendingLog, ReviewStore } from "@mergemap/sqlite";
+import { isPinned, pendingItems, readBack, syncReview, SyncServiceError } from "@mergemap/sync";
 import type {
 	DataPolicy,
 	Item,
@@ -14,6 +14,7 @@ import type {
 	SyncService,
 } from "@mergemap/sync";
 
+import { LOCAL } from "./local-host";
 import {
 	caughtUpLine,
 	problemLines,
@@ -28,6 +29,8 @@ const FIRST_RETRY_S = 30;
 const LONGEST_RETRY_S = 5 * 60;
 /** How long the end of the command waits for the request under way. */
 const LAST_WAIT_MS = 3000;
+/** The service has no such cursor, as after it lost events. */
+const HTTP_GONE = 410;
 
 /** What the local page is told of a run's sharing. */
 export interface LocalSync {
@@ -35,6 +38,11 @@ export interface LocalSync {
 	signInNeeded: boolean;
 	/** The snapshot, and every action still in the pending log. Any other action is synced. */
 	items: Array<Pick<Item, "kind" | "id" | "state" | "reason">>;
+	/**
+	 * The sequence here of the last event that came back and changed the reviewer's work. Another one
+	 * than before means that a page has to read the work again.
+	 */
+	takenIn?: number;
 }
 
 /** Shares one review for as long as the command runs. */
@@ -43,6 +51,8 @@ export interface SyncLoop {
 	start(): void;
 	/** Something was submitted, so there is more to send. */
 	changed(): void;
+	/** Syncs now, and waits for the end of it. Nothing happens while an earlier sync is to be tried again. */
+	syncNow(): Promise<void>;
 	state(): Promise<LocalSync>;
 	/** Waits a moment for the request under way, and says what is left for the next run. */
 	stop(): Promise<void>;
@@ -59,7 +69,11 @@ export interface SyncLoopOptions {
 	accountId: string;
 	review: LocalReview;
 	pending: PendingLog;
-	/** Every event of the review, also the ones that were sent and left `pending`. */
+	/** Where what the reviewer did on the service is kept. */
+	reviews: Pick<ReviewStore, "cursor" | "takeIn">;
+	/** The groups of the open review, for the marks of one that comes back. */
+	patterns: Array<Pattern>;
+	/** Every event of the review, in the order that counts, also the ones that were sent and left `pending`. */
 	events(): Promise<Array<ReviewEvent>>;
 	say(line: string): void;
 	/** Takes an unexpected error. */
@@ -81,8 +95,9 @@ const isRefused = ({ state, reason }: Item): boolean =>
 	state === "restricted" || (state === "failed" && reason !== "conflict");
 
 /**
- * Sends a review and what is done on it, one sync at a time. A sync that fails on the way is tried
- * again, after the time the service asks for or an ever longer one.
+ * Sends a review and what is done on it, then takes in what the reviewer did on the service, one sync
+ * at a time. A sync that fails on the way is tried again, after the time the service asks for or an
+ * ever longer one.
  */
 export function syncLoop({
 	service,
@@ -93,6 +108,8 @@ export function syncLoop({
 	accountId,
 	review,
 	pending,
+	reviews,
+	patterns,
 	events,
 	say,
 	report,
@@ -106,6 +123,7 @@ export function syncLoop({
 	/** What was last said of the items that aren't on the service. */
 	let told = "";
 	let wasShared = false;
+	let takenIn: number | undefined;
 	/** The sync under way, with any that follows it at once. */
 	let running: Promise<void> | undefined;
 	let isChanged = false;
@@ -143,6 +161,63 @@ export function syncLoop({
 			isAnnounced = true;
 		}
 		return syncReview({ service, pinned, localPolicy, accountId, review, pending, sent });
+	}
+
+	/**
+	 * Takes in what the reviewer did on the service since the last time. Nobody else's work is theirs,
+	 * and an event on another comparison waits for the run that opens it.
+	 */
+	async function takeBack(on: Pinned): Promise<void> {
+		const { reviewId, manifest } = review;
+		const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
+		const read = (after: number) =>
+			readBack({ service, pinned: on, localPolicy, accountId, review, after });
+		const cursor = await reviews.cursor(scope, on.reviewId);
+		let after = cursor;
+		let answer: Awaited<ReturnType<typeof read>>;
+		try {
+			answer = await read(after);
+		} catch (error) {
+			if (after === 0 || !(error instanceof SyncServiceError) || error.status !== HTTP_GONE) {
+				throw error;
+			}
+			after = 0;
+			answer = await read(after);
+		}
+		if (answer.cursor === cursor && answer.events.length === 0) {
+			return;
+		}
+		const own = answer.events.filter(
+			(event) => event.actorId === LOCAL && event.comparisonId === scope.comparisonId,
+		);
+		const given = { serviceReviewId: on.reviewId, after, events: own, cursor: answer.cursor };
+		const content = { files: manifest.files, patterns };
+		takenIn = (await reviews.takeIn(scope, given, content)) ?? takenIn;
+	}
+
+	/**
+	 * Reads from the service once everything that can be sent is there, or what came back would cover
+	 * newer work that still waits.
+	 *
+	 * @returns Why it couldn't be read.
+	 */
+	async function readAfter({
+		items,
+		signInNeeded,
+	}: SyncResult): Promise<SyncServiceError | undefined> {
+		const isThere = items[0]?.state === "synced" && !items.some(({ state }) => state === "pending");
+		if (pinned === undefined || signInNeeded || !isThere) {
+			return undefined;
+		}
+		try {
+			await takeBack(pinned);
+			return undefined;
+		} catch (error) {
+			if (error instanceof SyncServiceError) {
+				return error;
+			}
+			throw error;
+		}
 	}
 
 	/** The kinds of what is held back for its text. A decision that was made again needs nothing. */
@@ -192,7 +267,10 @@ export function syncLoop({
 	}
 
 	/** Tries again later, unless there is nothing to wait for. */
-	function plan({ items, signInNeeded, retryAfter }: SyncResult): void {
+	function plan(
+		{ items, signInNeeded, retryAfter }: SyncResult,
+		unread: SyncServiceError | undefined,
+	): void {
 		const [first] = items;
 		if (signInNeeded || (first !== undefined && isRefused(first))) {
 			isOver = true;
@@ -200,11 +278,11 @@ export function syncLoop({
 		}
 		const isWaiting =
 			first?.reason === "conflict" || items.some(({ state }) => state === "pending");
-		if (!isWaiting) {
+		if (!isWaiting && !unread?.isPassing) {
 			failures = 0;
 			return;
 		}
-		again(retryAfter);
+		again(retryAfter ?? unread?.retryAfter);
 	}
 
 	function again(retryAfter?: number): void {
@@ -223,10 +301,14 @@ export function syncLoop({
 		do {
 			isChanged = false;
 			try {
-				last = await sync();
-				({ sent } = last);
-				await tell(last);
-				plan(last);
+				const result = await sync();
+				last = result;
+				({ sent } = result);
+				const unread = await readAfter(result);
+				// The loop goes on, so the next thing to send is what the terminal says it of.
+				last = { ...result, signInNeeded: result.signInNeeded || unread?.signInNeeded === true };
+				await tell(result);
+				plan(result, unread);
 			} catch (error) {
 				if (isOver) {
 					// The store was closed under it, at the command's end.
@@ -264,10 +346,15 @@ export function syncLoop({
 	return {
 		start: run,
 		changed: run,
+		async syncNow() {
+			run();
+			await running;
+		},
 		state: async () => ({
 			isSharing: true,
 			signInNeeded: last.signInNeeded,
 			items: (await itemsNow()).map(shown),
+			...(takenIn !== undefined && { takenIn }),
 		}),
 		async stop() {
 			await Promise.race([running, sleep(LAST_WAIT_MS)]);

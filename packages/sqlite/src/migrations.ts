@@ -6,7 +6,8 @@
  * events, the drafts of its comments, and its current snapshot. An event outlives its place in
  * `operations`, so a late repeat of its operation is still found. Then the comparisons each review
  * had, by `position` from the oldest to the latest. A log from before that table gets them from its
- * events, and from its current snapshots, which don't say their comparison.
+ * events, and from its current snapshots, which don't say their comparison. Then each event's sequence
+ * on the service, and where to read on from there, by the service's own ID of the review.
  */
 export const logMigrations = [
 	`CREATE TABLE marks (
@@ -73,6 +74,14 @@ export const logMigrations = [
 	ORDER BY last.snapshot_id IS reviews.snapshot_id, last.sequence;
 	INSERT OR IGNORE INTO comparisons (review_id, snapshot_id)
 	SELECT review_id, snapshot_id FROM reviews;`,
+	`ALTER TABLE events ADD COLUMN service_sequence INTEGER;
+	CREATE TABLE cursors (
+		review_id TEXT NOT NULL,
+		comparison_id TEXT NOT NULL,
+		service_review_id TEXT NOT NULL,
+		cursor INTEGER NOT NULL,
+		PRIMARY KEY (review_id, comparison_id)
+	) STRICT;`,
 ];
 
 /**

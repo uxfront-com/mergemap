@@ -45,6 +45,7 @@ export async function madeUpCommand(given?: MemoryReview) {
 			case "GET /launch":
 				return Response.json(launch);
 			case "GET /sync":
+			case "POST /sync":
 				if (syncing !== undefined) {
 					const { events = [] } = (await host.review({ id: user }, review.reviewId)) ?? {};
 					return Response.json(syncing(events.map(({ operationId }) => operationId)));

@@ -309,3 +309,39 @@ test("tells of each saved event once it's in the log, and of nothing else", asyn
 	await send("op_3");
 	expect(await Promise.all(counts)).toEqual([1, 2]);
 });
+
+test("back: C21 events are answered in the order that counts, with the highest sequence as the cursor", async () => {
+	const review = await madeUpReview();
+	const { host, store, reviewId } = await setup(review);
+	const { manifest } = review;
+	const scope = { reviewId, reviewerId: LOCAL, comparisonId: manifest.comparison.id };
+	const decide = (operationId: string, sequence: number) => ({
+		operationId,
+		sequence,
+		snapshotId: manifest.snapshotId,
+		action: { kind: "decide" as const, decision: "comment" as const, body: operationId },
+		actorId: LOCAL,
+		reviewId,
+		comparisonId: manifest.comparison.id,
+		at: "2026-01-05T10:00:00Z",
+	});
+	const read = (after: number, ...events: Array<ReturnType<typeof decide>>) =>
+		store.reviews.takeIn(
+			scope,
+			{ serviceReviewId: "hosted_1", after, events, cursor: events.at(-1)?.sequence ?? 0 },
+			{ files: manifest.files, patterns: [] },
+		);
+	const { sequence: _sequence, ...own } = decide("op_here", 0);
+	await store.reviews.transaction(reviewId, (held) => held.append(own));
+	await read(0, decide("op_there", 1), decide("op_here", 2));
+
+	const viewer = { id: LOCAL } as const;
+	const answer = await host.events(viewer, reviewId, 0);
+	expect(answer?.events.map(({ operationId }) => operationId)).toEqual(["op_there", "op_here"]);
+	expect(answer?.cursor).toBe(2);
+	expect((await host.events(viewer, reviewId, 2))?.events).toEqual([]);
+
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const shown = await (await app.request(`/api/v1/reviews/${reviewId}`)).json();
+	expect(shown).toMatchObject({ cursor: 2, decision: { body: "op_here" } });
+});

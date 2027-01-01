@@ -31,7 +31,7 @@ export interface ReviewNotes {
  * Works out the comments that stand, the last decision and the findings that are resolved. A comment that was removed and put back
  * is the one it was, with its first time and its first place in the list.
  *
- * @param events The events of one comparison, by sequence. For one reviewer's decision and
+ * @param events The events of one comparison, in the order that counts. For one reviewer's decision and
  * findings, pass only their events.
  */
 export function notesOf(events: Array<ReviewEvent>): ReviewNotes {

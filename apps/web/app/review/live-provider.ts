@@ -73,6 +73,8 @@ export function liveReviews(
 	const start = ref<{ reviewId: string; label: string }>();
 	/** The work on each snapshot that was opened, as the server last said it is. */
 	const held = new Map<string, SavedWork>();
+	/** The review that shows, which is the one to read again. */
+	let showing: Review | undefined;
 	/** The last request about each thing, until it's answered with a success. */
 	const unanswered = new Map<string, ReviewEventRequest>();
 	/** One write after another, so a draft typed first never lands last. */
@@ -103,10 +105,30 @@ export function liveReviews(
 		}
 	}
 
+	/**
+	 * Reads the work on the open review again, in turn with what this page writes. The drafts stay as
+	 * they are, since the service has none. Nothing comes back to a read-only comparison.
+	 */
+	async function readAgain(): Promise<void> {
+		const review = showing;
+		if (review === undefined || isReadOnly(review)) {
+			return;
+		}
+		await inTurn(review.id, async () => {
+			const answer = await answerTo(client.review(review.id));
+			const { snapshotId } = review.manifest;
+			if (answer.manifest.snapshotId === snapshotId) {
+				held.set(snapshotId, workIn(answer, workOn(review).notes.drafts));
+			}
+		});
+	}
+
 	const syncing = localSync(
 		{
 			sync: () => answerTo(local.sync()),
+			syncNow: () => answerTo(local.syncNow()),
 			events: (reviewId, after) => answerTo(client.events(reviewId, after)),
+			readAgain,
 		},
 		page,
 	);
@@ -237,10 +259,12 @@ export function liveReviews(
 				// The drafts are the latest comparison's, and no other has a place for one.
 				const drafts = isReadOnly(answer) ? [] : await answerTo(local.drafts(reviewId));
 				held.set(answer.manifest.snapshotId, workIn(answer, drafts));
+				const review = reviewIn(answer);
 				if (call === asked) {
+					showing = review;
 					syncing.opened(answer);
 				}
-				return reviewIn(answer);
+				return review;
 			} catch (error) {
 				throw isRefusedAs(error, "not_found")
 					? new NotFoundError(`There is no review “${reviewId}”.`)
