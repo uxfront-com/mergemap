@@ -46,6 +46,8 @@ export interface Review {
 	opensCommits: boolean;
 	/** How the files compare with GitHub's own list, when the service has compared them or tried. */
 	providerCheck?: ProviderCheck;
+	/** The commit the pull request is on, when the review's latest comparison isn't of it. */
+	newerHead?: string;
 	/** The files whose name was withheld before the review was sent, by their IDs. */
 	withheld?: ReadonlySet<string>;
 	evidence: Array<Evidence>;

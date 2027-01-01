@@ -81,6 +81,7 @@ export function reviewIn(answer: ReviewAnswer): Review {
 		opensCommits: false,
 		history: answer.history,
 		providerCheck: answer.providerCheck,
+		newerHead: answer.newerHead,
 		withheld,
 		evidence: answer.evidence,
 		behaviorChanges: answer.behaviorChanges,
