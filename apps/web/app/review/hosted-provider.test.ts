@@ -1,6 +1,6 @@
 import "fake-indexeddb/auto";
 import type { Fetch } from "@mergemap/api/client";
-import { files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
+import { blobs, files, madeUpReview, movedOn, pushedOn } from "@mergemap/api/made-up-review";
 import { isActive } from "@mergemap/review";
 import { IDBFactory as MemoryFactory } from "fake-indexeddb";
 import { createPinia } from "pinia";
@@ -674,4 +674,121 @@ test("C7 a review lost while its unsent work is read shows none of it", async ()
 	browser.tell({ kind: "lost", ...about });
 	await textsIn(browser.database);
 	expect(sync.items.value).toEqual([]);
+});
+
+/** A tab on a review that was pushed to once, after some work on its first comparison. */
+async function pushedTo() {
+	const service = await madeUpService();
+	const first = await opened(service);
+	await first.work.mark(first.review, files.changed, digest);
+	await vi.waitFor(async () => expect(await service.events()).toHaveLength(1));
+	service.host.move("rev_1", await pushedOn(await madeUpReview()));
+	return { service, ...first };
+}
+
+test("C5 an earlier comparison shows its own work, and the queue stays the latest one's", async () => {
+	const { service, browser } = await pushedTo();
+	const { provider, work, sync, states } = browser.tab();
+	const latest = await provider.open("rev_1");
+	service.failing(({ method }) => (method === "POST" ? "down" : undefined));
+	await work.mark(latest, files.changed, digest);
+	await work.keepDraft(latest, await provider.anchor(latest, files.changed), "Half a th");
+	expect(states()).toEqual(["pending"]);
+
+	const earlier = await provider.open("rev_1", "cmp_1");
+	expect(earlier.history?.inLatest).toMatchObject({ [files.changed]: files.changed });
+	expect((await work.read(earlier)).marks.map(({ comparisonId }) => comparisonId)).toEqual([
+		"cmp_1",
+	]);
+	expect((await work.read(earlier)).notes.drafts).toEqual([]);
+	// No other place shows the latest one's unsent work now.
+	expect(sync.items.value).toMatchObject([{ state: "pending", isElsewhere: true }]);
+	expect(sync.oldDrafts?.value.map(({ body }) => body)).toEqual(["Half a th"]);
+	expect(sync.isBehind?.value).toBe(false);
+
+	const since = await provider.open("rev_1", "cmp_2", "cmp_1");
+	expect(since.manifest.files.map(({ newBlob }) => newBlob)).toContain(blobs.changedLater);
+	expect((await work.read(since)).marks).toEqual([]);
+	const edited = since.manifest.files.find(({ newPath }) => newPath === "src/changed.ts");
+	expect((await provider.patch(since, edited?.fileId ?? "")).comparisonId).toBe(
+		since.manifest.comparison.id,
+	);
+
+	service.failing(undefined);
+	const back = await provider.open("rev_1", "cmp_2");
+	await vi.waitFor(async () => expect(await service.events()).toHaveLength(2));
+	expect((await service.events())[1]).toMatchObject({ comparisonId: "cmp_2" });
+	await vi.waitFor(() => expect(states()).toEqual([]));
+	expect((await work.read(back)).marks.map(({ comparisonId }) => comparisonId)).toEqual(["cmp_2"]);
+});
+
+test("C5 a page that starts on an earlier comparison still sends what waits on the latest", async () => {
+	const { service, browser } = await pushedTo();
+	const before = browser.tab();
+	const latest = await before.provider.open("rev_1");
+	service.failing(({ method }) => (method === "POST" ? "down" : undefined));
+	await before.work.mark(latest, files.changed, digest);
+	await vi.waitFor(() => expect(service.received.filter(isSend)).toHaveLength(2));
+	service.failing(undefined);
+
+	const { provider, sync, work } = browserOn(service, browser.database).tab();
+	const earlier = await provider.open("rev_1", "cmp_1");
+	await vi.waitFor(async () => expect(await service.events()).toHaveLength(2));
+	expect((await service.events())[1]).toMatchObject({ comparisonId: "cmp_2" });
+	await vi.waitFor(() => expect(sync.items.value).toEqual([]));
+	expect(sync.isBehind?.value).toBe(false);
+	expect((await work.read(earlier)).marks.map(({ comparisonId }) => comparisonId)).toEqual([
+		"cmp_1",
+	]);
+});
+
+test("C5 the page is behind only once the review moves past the latest it knows", async () => {
+	const { service, browser } = await pushedTo();
+	const { provider, sync } = browser.tab();
+	await provider.open("rev_1", "cmp_1");
+	expect(sync.isBehind?.value).toBe(false);
+	const pushed = await pushedOn(await madeUpReview());
+	const comparison = { ...pushed.comparison, id: "cmp_3", head: "e".repeat(40) };
+	const again = { ...pushed, snapshotId: "snap_3", comparison };
+	service.host.move("rev_1", again);
+
+	await provider.open("rev_1", "cmp_1");
+	expect(sync.isBehind?.value).toBe(true);
+	await provider.open("rev_1");
+	expect(sync.isBehind?.value).toBe(false);
+});
+
+test("C3 a comparison the review doesn't have keeps the unsent work", async () => {
+	const { service, browser } = await pushedTo();
+	const { provider, work, states } = browser.tab();
+	const latest = await provider.open("rev_1");
+	service.failing(({ method }) => (method === "POST" ? "down" : undefined));
+	await work.mark(latest, files.changed, digest);
+
+	for (const asked of [provider.open("rev_1", "cmp_9"), provider.open("rev_1", "cmp_2", "cmp_9")]) {
+		await expect(asked).rejects.toBeInstanceOf(OtherRevisionError);
+		await expect(asked).rejects.toThrow("This review has no comparison “cmp_9”.");
+	}
+	service.host.lose("rev_1", "snap_1");
+	const lost = provider.open("rev_1", "cmp_1");
+	await expect(lost).rejects.toBeInstanceOf(OtherRevisionError);
+	await expect(lost).rejects.toThrow("can't be read any more");
+
+	await provider.open("rev_1");
+	expect(states()).toEqual(["pending"]);
+});
+
+test("C3 an older service, which answers the latest whatever it's asked, is never taken at its word", async () => {
+	const service = await madeUpService(undefined, { history: undefined });
+	const older = ((url, init) => service.fetch(url.replace(/\?.*/, ""), init)) satisfies Fetch;
+	const { provider } = browserOn(service).tab(older);
+	expect((await provider.open("rev_1", "cmp_1")).manifest.comparison.id).toBe("cmp_1");
+	for (const [asked, message] of [
+		[provider.open("rev_1", "cmp_0"), "“cmp_0”"],
+		[provider.open("rev_1", "cmp_1", "cmp_0"), "“cmp_0”"],
+		[provider.open("rev_1", undefined, "cmp_0"), "“cmp_0”"],
+	] as const) {
+		await expect(asked).rejects.toBeInstanceOf(OtherRevisionError);
+		await expect(asked).rejects.toThrow(message);
+	}
 });

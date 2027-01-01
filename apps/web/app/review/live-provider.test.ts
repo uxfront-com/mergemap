@@ -1,6 +1,6 @@
 import type { ReviewAnswer } from "@mergemap/api";
 import type { Fetch } from "@mergemap/api/client";
-import { files, madeUpReview, movedOn } from "@mergemap/api/made-up-review";
+import { blobs, files, madeUpReview, movedOn, pushedOn } from "@mergemap/api/made-up-review";
 import type { Anchor, ReviewEventRequest } from "@mergemap/contracts";
 import { isActive } from "@mergemap/review";
 import { createPinia } from "pinia";
@@ -14,7 +14,7 @@ import { liveReviews } from "./live-provider";
 import { madeUpCommand } from "./live-support";
 import type { LocalSync } from "./local-routes";
 import type { Watched } from "./local-sync";
-import { NotFoundError, NotSavedError, NoTextError } from "./provider";
+import { NotFoundError, NotSavedError, NoTextError, OtherRevisionError } from "./provider";
 import type { ReviewProvider } from "./provider";
 
 const stopped = "Mergemap has stopped, so this wasn't saved. Run mergemap again.";
@@ -883,4 +883,63 @@ test("C21 a late answer for another review leaves the open one's states alone", 
 	await vi.waitFor(() =>
 		expect(provider.sync?.items.value).toMatchObject([{ state: "failed", isElsewhere: false }]),
 	);
+});
+
+test("C5 C6 an earlier comparison shows its own work, files and diffs, and has no draft", async () => {
+	const command = await madeUpCommand();
+	const { provider, review, work } = await pageOn(command);
+	await work.mark(review, files.changed, digest);
+	await work.addComment(review, await provider.anchor(review, files.changed), "Why 3?");
+	await work.keepDraft(review, await provider.anchor(review, files.changed, line), "Half a th");
+	command.host.move("rev_1", await pushedOn(await madeUpReview()));
+
+	const earlier = await provider.open("rev_1", "cmp_1");
+	expect(earlier.history).toMatchObject({
+		opened: { comparisonId: "cmp_1" },
+		reviewedId: "cmp_1",
+		inLatest: { [files.changed]: files.changed },
+	});
+	const { marks, notes } = await work.read(earlier);
+	expect(marks.map(({ fileId }) => fileId)).toEqual([files.changed]);
+	expect(notes.comments.map(({ body }) => body)).toEqual(["Why 3?"]);
+	expect(notes.drafts).toEqual([]);
+
+	const since = await provider.open("rev_1", "cmp_2", "cmp_1");
+	expect(since.manifest.files.map(({ newBlob }) => newBlob)).toContain(blobs.changedLater);
+	expect(await work.read(since)).toEqual({
+		marks: [],
+		notes: { comments: [], drafts: [], resolvedFindings: [] },
+	});
+	const edited = since.manifest.files.find(({ newPath }) => newPath === "src/changed.ts");
+	const patch = await provider.patch(since, edited?.fileId ?? "");
+	expect(patch.comparisonId).toBe(since.manifest.comparison.id);
+	expect(await provider.anchor(since, edited?.fileId ?? "")).toMatchObject({
+		blob: blobs.changedLater,
+	});
+	const range = { side: "old", startLine: 1, endLine: 1 } as const;
+	expect((await provider.lines(since, edited?.fileId ?? "", range)).lines).toHaveLength(1);
+
+	const latest = await provider.open("rev_1");
+	expect(latest.manifest.comparison.id).toBe("cmp_2");
+	expect((await work.read(latest)).notes.drafts).toHaveLength(1);
+});
+
+test("C3 a comparison that isn't there or was lost leads to the review as it is now", async () => {
+	const command = await madeUpCommand();
+	const { provider } = await pageOn(command);
+	command.host.move("rev_1", await pushedOn(await madeUpReview()));
+	for (const [asked, message] of [
+		[provider.open("rev_1", "cmp_9"), "This review has no comparison “cmp_9”."],
+		[provider.open("rev_1", "cmp_2", "cmp_9"), "This review has no comparison “cmp_9”."],
+		[provider.open("rev_1", "cmp_9", "cmp_1"), "This review has no comparison “cmp_9”."],
+	] as const) {
+		await expect(asked).rejects.toBeInstanceOf(OtherRevisionError);
+		await expect(asked).rejects.toThrow(message);
+	}
+	await expect(provider.open("rev_9", "cmp_1")).rejects.not.toBeInstanceOf(OtherRevisionError);
+
+	command.host.lose("rev_1", "snap_1");
+	const lost = provider.open("rev_1", "cmp_1");
+	await expect(lost).rejects.toBeInstanceOf(OtherRevisionError);
+	await expect(lost).rejects.toThrow("This comparison can't be read any more.");
 });

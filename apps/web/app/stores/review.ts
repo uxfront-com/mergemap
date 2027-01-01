@@ -1,7 +1,8 @@
 import { defineStore } from "pinia";
-import { inject, shallowRef, watch } from "vue";
+import { inject, ref, shallowRef, watch } from "vue";
 import type { InjectionKey } from "vue";
 
+import { isReadOnly, openedIn } from "../review/opened";
 import { NotFoundError, OtherRevisionError, SignInNeededError } from "../review/provider";
 import type { Review, ReviewProvider } from "../review/provider";
 
@@ -35,28 +36,33 @@ function stateOf(error: unknown): ReviewState {
 	return { status, message: error instanceof Error ? error.message : String(error) };
 }
 
+const readOnlyText =
+	"This comparison is read-only, so this wasn't saved. Open the latest one to go on.";
+
 /** The opened review. It's in a shallow ref, since a snapshot is large and never changes. */
 export const useReviewStore = defineStore("review", () => {
 	const provider = useReviewProvider();
 	const state = shallowRef<ReviewState>({ status: "loading" });
 	let latest = 0;
+	/** Why the last action on a read-only comparison wasn't saved. */
+	const refusal = ref<string>();
 
 	/** Opens a review, unless it's already open at that comparison. The latest call wins. */
-	const open = async (reviewId: string, comparisonId?: string): Promise<void> => {
+	const open = async (reviewId: string, comparisonId?: string, since?: string): Promise<void> => {
 		latest += 1;
 		const call = latest;
 		const { value } = state;
-		if (
-			value.status === "ready" &&
-			value.review.id === reviewId &&
-			value.review.manifest.comparison.id === comparisonId
-		) {
-			return;
+		if (value.status === "ready" && value.review.id === reviewId) {
+			const opened = openedIn(value.review);
+			if (opened.comparisonId === comparisonId && opened.since === since) {
+				return;
+			}
 		}
 		state.value = { status: "loading" };
+		refusal.value = undefined;
 		let next: ReviewState;
 		try {
-			next = { status: "ready", review: await provider.open(reviewId, comparisonId) };
+			next = { status: "ready", review: await provider.open(reviewId, comparisonId, since) };
 		} catch (error) {
 			next = stateOf(error);
 		}
@@ -76,5 +82,12 @@ export const useReviewStore = defineStore("review", () => {
 		{ flush: "sync" },
 	);
 
-	return { state, open };
+	/** Whether work can be saved on a review, and says on the page why when it can't. */
+	function mayWrite(on: Review): boolean {
+		const isRefused = isReadOnly(on);
+		refusal.value = isRefused ? readOnlyText : undefined;
+		return !isRefused;
+	}
+
+	return { state, refusal, open, mayWrite };
 });

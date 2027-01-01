@@ -5,10 +5,11 @@ import { createMemoryHistory, createRouter } from "vue-router";
 
 import { NotFoundError, NotSavedError } from "../review/provider";
 import type { Review, ReviewProvider, SyncItem } from "../review/provider";
-import { inMemory, madeUpReview, memoryStorage } from "../review/test-support";
+import { atComparison, inMemory, madeUpReview, memoryStorage } from "../review/test-support";
 import { useFindingsStore } from "./findings";
 import { reviewProviderKey, useReviewStore } from "./review";
 import { useSelectionStore } from "./selection";
+import { useWorkStore } from "./work";
 
 /** The app's stores at an address, on a provider, with no page. */
 async function storesAt(address: string, provider: ReviewProvider) {
@@ -25,6 +26,8 @@ async function storesAt(address: string, provider: ReviewProvider) {
 		reviews: useReviewStore(pinia),
 		selection: useSelectionStore(pinia),
 		findings: useFindingsStore(pinia),
+		/** Made once it's asked for, since it reads the work too. */
+		workStore: () => useWorkStore(pinia),
 	};
 }
 
@@ -388,3 +391,176 @@ test("a status that can't be read again stays, and one of an earlier review is d
 	expect(findings.isRead).toBe(true);
 	expect([...findings.resolved]).toEqual([]);
 });
+
+/** Every comparison the made-up review had, and the changes since the one before the last. */
+const everyComparison = () => [
+	atComparison("cmp_2"),
+	atComparison("cmp_1"),
+	atComparison("cmp_0"),
+	atComparison("cmp_2", "cmp_1"),
+	atComparison("cmp_2", "cmp_0"),
+];
+
+/** The stores with everything selected that a comparison doesn't share with another. */
+async function movingFrom(comparisonId: string, since?: string) {
+	const place = { comparison: comparisonId, ...(since !== undefined && { since }) };
+	const more = { area: "sub_1", file: "file_a", view: "patterns", path: "path_1" };
+	const query = new URLSearchParams({ ...place, ...more });
+	const stores = await storesAt(
+		`/reviews/review/review-changes?${query}&line=new-4`,
+		inMemory(everyComparison()),
+	);
+	await stores.reviews.open("review", comparisonId, since);
+	expect(stores.selection.problems).toEqual([]);
+	return {
+		...stores,
+		to: (change: Parameters<typeof stores.selection.linkTo>[1]) =>
+			stores.selection.linkTo("review-changes", change).query,
+	};
+}
+
+test("since: a move to an earlier comparison opens its plan, with no file and nothing else", async () => {
+	for (const [from, since] of [["cmp_2"], ["cmp_0"], ["cmp_2", "cmp_1"]] as const) {
+		const { to } = await movingFrom(from, since);
+		expect(to({ comparisonId: "cmp_1" })).toEqual({ comparison: "cmp_1" });
+	}
+});
+
+test("since: a move to the changes since a comparison opens the tree, with no file", async () => {
+	for (const [from, since] of [["cmp_2"], ["cmp_1"], ["cmp_2", "cmp_0"]] as const) {
+		const { to } = await movingFrom(from, since);
+		const query = { comparison: "cmp_2", since: "cmp_1", view: "tree" };
+		expect(to({ comparisonId: "cmp_2", since: "cmp_1" })).toEqual(query);
+	}
+	// It's a move though the comparison stays the same.
+	const { to } = await movingFrom("cmp_2");
+	expect(to({ since: "cmp_1" })).toEqual({ comparison: "cmp_2", since: "cmp_1", view: "tree" });
+});
+
+test("since: a move to the latest comparison opens its plan, with no file", async () => {
+	for (const [from, since] of [["cmp_1"], ["cmp_2", "cmp_1"]] as const) {
+		const { to } = await movingFrom(from, since);
+		expect(to({ comparisonId: "cmp_2" })).toEqual({ comparison: "cmp_2" });
+	}
+	const { to } = await movingFrom("cmp_2", "cmp_1");
+	expect(to({ since: undefined })).toEqual({ comparison: "cmp_2" });
+});
+
+test("since: a file's own link to the latest comparison opens its plan with that file", async () => {
+	for (const [from, since] of [["cmp_1"], ["cmp_2", "cmp_1"]] as const) {
+		const { to } = await movingFrom(from, since);
+		const query = { comparison: "cmp_2", file: "file_latest" };
+		expect(to({ comparisonId: "cmp_2", fileId: "file_latest" })).toEqual(query);
+	}
+});
+
+test("since: a move to a commit and back keeps the file, also on a review with a history", async () => {
+	const commit = (): Review => ({
+		...madeUpReview("review", "cmp_commit"),
+		full: madeUpReview("review", "cmp_2").full,
+		history: {
+			comparisons: atComparison("cmp_2").history?.comparisons ?? [],
+			opened: { comparisonId: "cmp_commit" },
+		},
+	});
+	const { to } = await movingFrom("cmp_2");
+	expect(to({ comparisonId: "cmp_commit" })).toEqual({
+		comparison: "cmp_commit",
+		area: "sub_1",
+		file: "file_a",
+		view: "tree",
+	});
+	const { reviews, selection } = await storesAt(
+		"/reviews/review/review-changes?comparison=cmp_commit&file=file_a&view=tree",
+		inMemory([commit()]),
+	);
+	await reviews.open("review", "cmp_commit");
+	expect(selection.linkTo("review-changes", { comparisonId: "cmp_2" }).query).toEqual({
+		comparison: "cmp_2",
+		file: "file_a",
+	});
+});
+
+test("since: a selection inside the changes since a comparison stays in them, and resolves", async () => {
+	const { router, reviews, selection } = await storesAt(
+		"/reviews/review/review-changes?comparison=cmp_2&since=cmp_1&view=tree",
+		inMemory(everyComparison()),
+	);
+	await reviews.open("review", "cmp_2");
+	expect(selection.selected).toBeUndefined();
+	await reviews.open("review", "cmp_2", "cmp_1");
+	await selection.select({ fileId: "file_a" });
+	expect(router.currentRoute.value.query).toEqual({
+		comparison: "cmp_2",
+		since: "cmp_1",
+		file: "file_a",
+		view: "tree",
+	});
+	expect(selection.selected?.file?.fileId).toBe("file_a");
+	expect(selection.address.selection).toMatchObject({ comparisonId: "cmp_2", since: "cmp_1" });
+	expect(selection.problems).toEqual([]);
+});
+
+test("since: a review is opened again when only what it's since changes", async () => {
+	const provider = inMemory(everyComparison());
+	const open = vi.fn(provider.open);
+	const { reviews } = await storesAt("/reviews/review", { ...provider, open });
+	await reviews.open("review", "cmp_2", "cmp_1");
+	await reviews.open("review", "cmp_2", "cmp_1");
+	expect(open).toHaveBeenCalledTimes(1);
+	await reviews.open("review", "cmp_2");
+	await reviews.open("review", "cmp_2");
+	expect(open).toHaveBeenCalledTimes(2);
+});
+
+test.each([
+	["cmp_1", undefined],
+	["cmp_2", "cmp_1"],
+])(
+	"since: nothing is written on a read-only comparison, and the page says why: %s %s",
+	async (comparisonId, since) => {
+		const storage = memoryStorage();
+		const provider = inMemory(everyComparison(), storage);
+		const { reviews, findings, workStore } = await storesAt("/reviews/review", provider);
+		const work = workStore();
+		await reviews.open("review", comparisonId, since);
+		await vi.waitFor(() => expect([work.isRead, findings.isRead]).toEqual([true, true]));
+		const why = "This comparison is read-only, so this wasn't saved. Open the latest one to go on.";
+		const place = {
+			comparisonId,
+			fileId: "file_a",
+			blob: "b".repeat(40),
+			state: "current",
+			target: { kind: "file" },
+		} as const;
+		const comment = { id: "comment_1", anchor: place, body: "Why?", at: "2026-01-05T10:00:00Z" };
+		const batch = { id: "p", ruleId: "r", ruleVersion: "1", comparisonId, manifestDigest: "d" };
+		const pattern = { ...batch, candidates: [], matches: [], exceptions: [] };
+		const preview = { pattern } as unknown as Parameters<typeof work.markGroup>[0];
+		expect(work.problem).toBeUndefined();
+
+		for (const write of [
+			() => work.mark("file_a"),
+			() => work.toggleMark("file_a"),
+			() => work.keepDraft(place, "Why?"),
+			() => work.addComment(place, "Why?"),
+			() => work.removeComment("comment_1"),
+			() => work.restoreComment(comment),
+			() => work.decide("approve", ""),
+		]) {
+			expect(await write()).toBe(false);
+			expect([work.problem, work.saving]).toEqual([why, false]);
+		}
+		await expect(work.markGroup(preview)).rejects.toBeInstanceOf(NotSavedError);
+		await expect(work.undoGroup("op_1")).rejects.toBeInstanceOf(NotSavedError);
+		await findings.setResolved("ev_two", true);
+		expect([...findings.resolved]).toEqual([]);
+		expect(storage.texts.size).toBe(0);
+
+		await reviews.open("review", "cmp_2");
+		await vi.waitFor(() => expect(work.isRead).toBe(true));
+		expect(work.problem).toBeUndefined();
+		expect(await work.mark("file_a")).toBe(true);
+		expect(work.problem).toBeUndefined();
+	},
+);

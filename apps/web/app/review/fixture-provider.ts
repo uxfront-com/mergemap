@@ -57,8 +57,12 @@ export function fixtureReviews(
 	);
 
 	return {
-		async open(reviewId, comparisonId) {
+		async open(reviewId, comparisonId, since) {
 			const [name, fixture] = await fixtureOf(reviewId);
+			if (since !== undefined) {
+				// A recorded review has no comparison from before it.
+				throw new NotFoundError(missing("comparison", since));
+			}
 			const { review } = fixture;
 			const full = review.manifest;
 			const id = comparisonId ?? full.comparison.id;

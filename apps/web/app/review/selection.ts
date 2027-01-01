@@ -9,6 +9,7 @@ import { behaviorEntitiesOf } from "@mergemap/review";
 
 import { lineName, missing } from "./address";
 import type { Address, FileLine, Problem, Scope, View } from "./address";
+import { openedIn } from "./opened";
 import type { Review } from "./provider";
 
 /** A file of the review, changed or not, under the path it's listed by. */
@@ -147,7 +148,9 @@ export function resolveSelection(
 	};
 
 	const { fileId, anchorId } = selection;
+	// An anchor names the comparison itself, and an address the ones it was opened by.
 	const comparisonId = manifest.comparison.id;
+	const opened = openedIn(review);
 	const area = found("area", selection.areaId, (id) => findArea(manifest, id));
 	let file = found("file", fileId, (id) => findFile(manifest, id));
 	const path = found("path", selection.pathId, (id) => review.paths.find((p) => p.id === id));
@@ -205,7 +208,8 @@ export function resolveSelection(
 			reviewId,
 			tab,
 			selection: {
-				comparisonId,
+				comparisonId: opened.comparisonId,
+				since: opened.since,
 				areaId: area?.id,
 				fileId: file?.fileId,
 				line,

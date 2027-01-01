@@ -1,4 +1,4 @@
-import type { ReviewAnswer } from "@mergemap/api";
+import type { AskedComparison, ReviewAnswer, ReviewBinding } from "@mergemap/api";
 import { ReviewApiError, requestsTo, reviewClient } from "@mergemap/api/client";
 import type { Fetch } from "@mergemap/api/client";
 import type { Anchor } from "@mergemap/contracts";
@@ -6,13 +6,14 @@ import { blobsOf, markFile, memoryMarkStore, unmarkFile } from "@mergemap/review
 import { computed, ref, shallowRef } from "vue";
 
 import { missing } from "./address";
-import { isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
+import { askedReview, isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
 import type { Lock } from "./browser-store";
 import { isOnComment, reviewQueue } from "./hosted-queue";
 import type { ReviewQueue } from "./hosted-queue";
 import { hostedStore } from "./hosted-store";
 import type { ActionRow, DraftRow, Failure, Owner } from "./hosted-store";
 import { anchorIn, spotKey, spotOf, withResolved } from "./notes";
+import { isReadOnly } from "./opened";
 import {
 	NotFoundError,
 	NotSavedError,
@@ -101,11 +102,11 @@ const failureText = ({ kind, message }: Failure): string =>
 
 type Comment = Notes["comments"][number];
 
-/** A review that this page has read. */
+/** A review that this page has read, at the latest comparison it knows, where its work goes. */
 interface Opened {
 	owner: Owner;
 	review: Review;
-	/** The viewer's work that the service has, on the open comparison. */
+	/** The viewer's work that the service has, on that comparison. */
 	held: SavedWork;
 	/** Every comment this page has seen, for one that's put back. */
 	known: Map<string, Comment>;
@@ -232,6 +233,10 @@ export function hostedReviews({
 	/** The reviews this page has read. Each one's queue goes on while another is open. */
 	const reviews = new Map<string, Opened>();
 	const openId = shallowRef<string>();
+	/** Whether the page shows a read-only comparison, and not the one the review's work goes to. */
+	let isShownApart = false;
+	/** The viewer's work on each read-only comparison that was opened, which nothing here changes. */
+	const apart = new WeakMap<Review, SavedWork>();
 	/** How many times a review was asked for, which tells the latest call from an earlier one. */
 	let asked = 0;
 	const items = shallowRef<Array<SyncItem>>([]);
@@ -312,12 +317,12 @@ export function hostedReviews({
 			about: { kind: "action", action: row.action },
 			state: row.failure === undefined ? "pending" : "failed",
 			...(row.failure !== undefined && { reason: failureText(row.failure) }),
-			isElsewhere: row.comparisonId !== comparisonId,
+			isElsewhere: isShownApart || row.comparisonId !== comparisonId,
 			canRetry: row.failure !== undefined && row.failure.kind !== "other-revision",
 			canDiscard: row.failure !== undefined,
 		}));
 		oldDrafts.value = drafts
-			.filter((draft) => draft.comparisonId !== comparisonId)
+			.filter((draft) => isShownApart || draft.comparisonId !== comparisonId)
 			.map((draft) => ({ id: draftId(draft), spot: draft, body: draft.body }));
 	}
 
@@ -408,6 +413,10 @@ export function hostedReviews({
 
 	/** The viewer's work: what the service has, and what's on its way there. */
 	async function workOn(review: Review): Promise<SavedWork> {
+		const settled = apart.get(review);
+		if (settled !== undefined) {
+			return settled;
+		}
 		const opened = openedOf(review);
 		const { comparisonId } = review.scope;
 		const [rows, drafts] = await Promise.all([
@@ -462,6 +471,51 @@ export function hostedReviews({
 		(await kept(review, action)).marks;
 	const notesAfter = async (review: Review, action: () => Promise<void>) =>
 		(await kept(review, action)).notes;
+
+	/** A review as it was read, with what was acknowledged meanwhile, which it may not have. */
+	interface ReadAnswer {
+		answer: ReviewAnswer;
+		binding: ReviewBinding;
+		rows: Array<ActionRow>;
+	}
+	async function readAnswer(reviewId: string, at: AskedComparison = {}): Promise<ReadAnswer> {
+		const read = { reviewId, rows: new Array<ActionRow>() };
+		reading.add(read);
+		let answer: ReviewAnswer;
+		try {
+			answer = await askedReview((named) => client.review(reviewId, named), at);
+		} catch (error) {
+			if (isRefusedAs(error, "not_found")) {
+				await lose(reviewId);
+				throw new NotFoundError(lostText(reviewId), { cause: error });
+			}
+			throw error instanceof OtherRevisionError ? error : readingError(error);
+		} finally {
+			reading.delete(read);
+		}
+		if (answer?.manifest?.comparison === undefined) {
+			throw new Error("The service gave an answer this page can't read. Try again in a moment.");
+		}
+		const { binding } = answer;
+		if (binding === undefined) {
+			throw new Error(outdatedService);
+		}
+		return { answer, binding, rows: read.rows };
+	}
+
+	/** Makes the comparison of an answer the one that the review's work goes to. */
+	async function openLatest({ answer, binding, rows }: ReadAnswer): Promise<Opened> {
+		const { id: reviewId, viewerId: accountId } = answer;
+		const { workspaceId, projectId } = binding;
+		reviews.get(reviewId)?.queue.stop();
+		const opened = openedFrom(answer, { accountId, workspaceId, projectId, reviewId });
+		reviews.set(reviewId, opened);
+		take(opened, answer);
+		for (const row of rows) {
+			await acknowledge(reviewId, row);
+		}
+		return opened;
+	}
 
 	const reads = snapshotReads(client, async (asked) => {
 		try {
@@ -606,56 +660,40 @@ export function hostedReviews({
 				}
 			},
 		},
-		async open(reviewId, comparisonId) {
+		async open(reviewId, comparisonId, since) {
 			asked += 1;
 			const call = asked;
-			const read = { reviewId, rows: new Array<ActionRow>() };
-			reading.add(read);
-			let answer: ReviewAnswer;
-			try {
-				answer = await client.review(reviewId);
-			} catch (error) {
-				reading.delete(read);
-				if (isRefusedAs(error, "not_found")) {
-					await lose(reviewId);
-					throw new NotFoundError(lostText(reviewId), { cause: error });
-				}
-				throw readingError(error);
+			const read = await readAnswer(reviewId, { comparisonId, since });
+			const review = reviewIn(read.answer);
+			const isApart = isReadOnly(review);
+			if (isApart) {
+				apart.set(review, workIn(read.answer, []));
 			}
-			reading.delete(read);
-			if (answer?.manifest?.comparison === undefined) {
-				throw new Error("The service gave an answer this page can't read. Try again in a moment.");
-			}
-			const { binding, viewerId, manifest } = answer;
-			if (binding === undefined) {
-				throw new Error(outdatedService);
-			}
-			if (comparisonId !== undefined && comparisonId !== manifest.comparison.id) {
-				throw new OtherRevisionError(missing("comparison", comparisonId));
-			}
+			const before = reviews.get(reviewId);
+			const known = before?.owner.accountId === read.answer.viewerId ? before : undefined;
+			// What waits to be sent is the latest comparison's, whichever one is shown.
+			const latest = !isApart ? read : known === undefined ? await readAnswer(reviewId) : undefined;
 			if (call !== asked) {
 				// The page went on to another review meanwhile, whose states are the ones that show.
-				return reviewIn(answer);
+				return review;
 			}
-			if (viewer.value?.id !== viewerId) {
+			if (viewer.value?.id !== read.answer.viewerId) {
 				void askViewer();
 			}
-			const { workspaceId, projectId } = binding;
-			const owner = { accountId: viewerId, workspaceId, projectId, reviewId };
-			reviews.get(reviewId)?.queue.stop();
-			const opened = openedFrom(answer, owner);
-			reviews.set(reviewId, opened);
+			const opened = latest && (await openLatest(latest));
+			if (opened === undefined && known !== undefined) {
+				const last = review.history?.comparisons.at(-1)?.comparisonId;
+				known.isBehind ||= last !== known.review.manifest.comparison.id;
+			}
 			openId.value = reviewId;
+			isShownApart = isApart;
+			isBehind.value = reviews.get(reviewId)?.isBehind === true;
 			signInNeeded.value = false;
 			unsaved.value = undefined;
 			lost.value = undefined;
-			take(opened, answer);
-			for (const row of read.rows) {
-				await acknowledge(reviewId, row);
-			}
 			await refresh(reviewId);
-			opened.queue.start();
-			return opened.review;
+			opened?.queue.start();
+			return isApart || opened === undefined ? review : opened.review;
 		},
 		patch: (review, fileId, signal) => readOf(review, reads.patch(review, fileId, signal)),
 		anchor: (review, fileId, line) => readOf(review, reads.anchor(review, fileId, line)),
