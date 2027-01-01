@@ -1,12 +1,12 @@
 import type { Pattern, ReviewPath, SnapshotManifest } from "@mergemap/contracts";
 import { InconsistentTopologyError, resolveOwnership } from "@mergemap/graph";
 import type { FileOwnership, OwnedFile } from "@mergemap/graph";
+import { isTestPath } from "@mergemap/review";
 
 import type { View } from "./address";
 import { behaviorAround } from "./behavior";
 import type { BehaviorSource } from "./behavior";
 import { entitiesAt, pathOf } from "./selection";
-import { isTestPath } from "./test-files";
 
 /** A group of Tree: a system, a subsystem, or the files with no single owner. */
 export interface TreeGroup {

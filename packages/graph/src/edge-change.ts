@@ -25,6 +25,19 @@ export interface ReviewEdge extends DependencyEdge {
  */
 export const UNCHANGED_LIMIT = 2000;
 
+/** Whether a review has as many links between unchanged files as it can hold, so it may lack some. */
+export function isAtUnchangedLimit({
+	edges,
+	files,
+}: Pick<SnapshotManifest, "edges" | "files">): boolean {
+	const changed = new Set(files.map(({ fileId }) => fileId));
+	const between = edges.filter(
+		({ sourceFileId, target }) =>
+			!changed.has(sourceFileId) && !(target.kind === "file" && changed.has(target.fileId)),
+	);
+	return between.length >= UNCHANGED_LIMIT;
+}
+
 /** What the change did to one edge. `isWhole` says whether both sides of a file were analyzed whole. */
 function changeOf(
 	{ anchors, status, oldStatus, sourceFileId }: DependencyEdge,

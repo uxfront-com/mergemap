@@ -20,7 +20,7 @@ export interface Trace {
 }
 
 /** How a stop's reason words each kind of edge, between the file that has it and its target. */
-const verbs: Record<DependencyEdge["kind"], string> = {
+export const verbs: Record<DependencyEdge["kind"], string> = {
 	imports: "imports",
 	calls: "calls",
 	implements: "implements",

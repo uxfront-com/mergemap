@@ -9,7 +9,7 @@ import {
 } from "../apps/web/app/review/coverage";
 import { impactOf } from "../apps/web/app/review/impact";
 import { connectionText, fileNames, undrawnConnections } from "../apps/web/app/review/map-text";
-import { edgesByShown, isTestPath, testFiles } from "../apps/web/app/review/test-files";
+import { edgesByShown, testFiles } from "../apps/web/app/review/test-files";
 import { madeUpReview } from "../apps/web/app/review/test-support";
 import type { DependencyEdge, SnapshotManifest } from "../packages/contracts/src/index";
 import { useHome } from "../packages/git/src/test-support";
@@ -17,6 +17,7 @@ import { aggregateEdges, changedEdges, UNCHANGED_LIMIT } from "../packages/graph
 import type { EdgeChange, ReviewEdge } from "../packages/graph/src/index";
 import { openFixture } from "../packages/replay/src/index";
 import type { FixtureName } from "../packages/replay/src/index";
+import { isTestPath } from "../packages/review/src/index";
 import {
 	draw,
 	edgesAt,
