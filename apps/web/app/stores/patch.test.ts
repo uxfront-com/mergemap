@@ -200,3 +200,21 @@ test("look-ahead: a diff of another snapshot of the review never shows", async (
 	expect(patches.state).toEqual({ status: "loading" });
 	expect(asked()).toEqual([a, b, b]);
 });
+
+test("look-ahead: a next file that is held isn't asked for again, and one that is left never is", async () => {
+	const { calls, asked, until, patches } = storeOn();
+	void patches.open(review, a, [b, c]);
+	calls[0]?.answer();
+	await until(3);
+	const opened = patches.open(review, b, [c]);
+	calls[1]?.answer();
+	await opened;
+	expect(asked()).toEqual([a, b, c]);
+
+	const left = patches.open(review, c, []);
+	void patches.open(review, a, []);
+	expect(calls[2]?.signal?.aborted).toBe(true);
+	calls[2]?.fail(new DOMException("Left.", "AbortError"));
+	await left;
+	expect(asked()).toEqual([a, b, c, a]);
+});
