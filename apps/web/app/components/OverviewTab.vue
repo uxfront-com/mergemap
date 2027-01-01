@@ -11,6 +11,7 @@ import type { Place } from "../review/impact";
 import { reviewNames } from "../review/map-text";
 import { contextOf, nextUnreviewed, orderOf } from "../review/navigator";
 import type { Review } from "../review/provider";
+import { checkWords } from "../review/provider-check";
 import type { Selected } from "../review/selection";
 import { counted, dateText, findingsText } from "../review/words";
 import { useFindingsStore } from "../stores/findings";
@@ -49,12 +50,14 @@ const changedLines = Object.fromEntries(
 );
 
 const counts = countsOf(review);
+const filesCheck = review.providerCheck && checkWords(review.providerCheck);
 const countTexts = [
 	counted(counts.systems, "system"),
 	`${counts.touched} of ${counted(counts.subsystems, "subsystem")} touched`,
 	counted(counts.files, "file"),
 	counted(counts.findings, "finding"),
 	`${counted(counts.unresolved, "file")} with unresolved coverage`,
+	...(filesCheck?.as === "count" ? [filesCheck.text] : []),
 ];
 const analyzed = coverageLine(review.manifest);
 const roots = rootCoverages(review.manifest);

@@ -29,6 +29,7 @@ export function reviewIn(answer: ReviewAnswer): Review {
 		checks: answer.checks,
 		commits: answer.commits,
 		opensCommits: false,
+		providerCheck: answer.providerCheck,
 		withheld,
 		evidence: answer.evidence,
 		behaviorChanges: answer.behaviorChanges,

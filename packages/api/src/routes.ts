@@ -9,7 +9,7 @@ import { bodyLimit } from "hono/body-limit";
 import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
 import { applyEvent } from "./events";
 import type { Outcome } from "./events";
-import type { ReviewHost } from "./host";
+import type { ProviderCheck, ReviewHost } from "./host";
 
 /** The largest body of a request. A comment is the longest thing a reviewer sends. */
 const MAX_BODY_BYTES = 256 * 1024;
@@ -61,6 +61,17 @@ function lineOf(
 		return undefined;
 	}
 	return isSide(side) && isLineNumber(line) ? { side, number: Number(line) } : "invalid";
+}
+
+/** The fields of a host's check, named one by one as the review's are. */
+function checkOf(check: ProviderCheck): ProviderCheck {
+	if (check.kind === "unchecked") {
+		return { kind: check.kind, reason: check.reason };
+	}
+	const { files, added, removed } = check;
+	return check.kind === "complete"
+		? { kind: check.kind, files, added, removed }
+		: { kind: check.kind, files, added, removed, missing: check.missing };
 }
 
 /**
@@ -129,6 +140,7 @@ export function reviewRoutes<V extends { id: string }>(host: ReviewHost<V>) {
 				projectId: held.binding.projectId,
 				policy: held.binding.policy,
 			},
+			providerCheck: held.providerCheck && checkOf(held.providerCheck),
 			title: held.title,
 			pullRequest: held.pullRequest,
 			checks: held.checks,
