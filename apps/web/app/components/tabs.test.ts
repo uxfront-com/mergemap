@@ -182,7 +182,7 @@ test.each<[string, Partial<Review>, boolean]>([
 	const html = await htmlOf(
 		ReviewChanges,
 		{ ...about, patterns: [pattern] },
-		{ selected: { view: "patterns", pattern }, filter: noFilter() },
+		{ selected: { scope: "system", view: "patterns", pattern }, filter: noFilter() },
 	);
 
 	expect(html.includes("Review as a group: 2 files")).toBe(isOn);
