@@ -348,8 +348,8 @@ test("C6 an unknown link to a test is a gap, once for the unchanged tests of a s
 			edges: [
 				link("a", "b"),
 				link("a.test", "a", unknown),
-				link("z.test", "b", unknown),
-				link("y.test", "b", unknown),
+				link("z.test", "b", { id: "edge_1", ...unknown }),
+				link("y.test", "b", { id: "edge_2", ...unknown }),
 			],
 		}),
 	);
@@ -571,6 +571,20 @@ test.each([
 	expect(noCheckFound(input)).toBe(1);
 });
 
+test("C7 a test with two links to a stop is one test", () => {
+	const twice = (name: string) => [
+		link(name, "a"),
+		link(name, "a", { id: "edge_z", kind: "calls" }),
+	];
+	const changed = made({ changed: ["a", "a.test"], edges: twice("a.test") });
+	expect(stopsOf(onlyRoute(changed))).toEqual(["a", "a.test"]);
+
+	const alone = made({ changed: ["a"], unchangedNames: ["x.test"], edges: twice("x.test") });
+	expect(reasonsOf(onlyRoute(alone))[1]).toBe(
+		"This file imports src/a.ts. The change leaves this test alone.",
+	);
+});
+
 test("C7 a stop takes one unchanged test, only where nothing on the route tests it", () => {
 	const unchangedNames = ["x.test", "y.test", "z.test"];
 	const edges = [
@@ -711,6 +725,11 @@ test("C12 a circle is one route, and each of its files is one stop", () => {
 	// The file whose path sorts first is past the circle, so it starts nothing.
 	const input = made({ changed: ["a", "b", "c", "d"], edges: [...circle, link("c", "a")] });
 	expect(stopsOf(onlyRoute(input))).toEqual(["b", "c", "a", "d"]);
+
+	// A file with a link to itself is no circle.
+	const self = made({ changed: ["a", "b"], edges: [link("a", "a"), link("a", "b")] });
+	expect(stopsOf(onlyRoute(self))).toEqual(["a", "b"]);
+	expect(reasonsOf(onlyRoute(self))[0]).toBe(firstReason);
 
 	// A file that leads into the circle starts the route instead.
 	const into = made({ changed: ["b", "c", "d", "z"], edges: [...circle, link("z", "d")] });

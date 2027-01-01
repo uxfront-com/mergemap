@@ -52,14 +52,14 @@ export interface Routes {
 	/**
 	 * The routes with the most changed files first. In each `path`, `edgeIds[i - 1]` is the link that
 	 * led to `stops[i]` from an earlier stop. So a reader moves over a step either way with that one
-	 * link, and never turns it around.
+	 * link, and never turns it around. Routes that share a step share its stop, as one object.
 	 */
 	routes: Array<{ path: ReviewPath; gaps: Array<RouteGap> }>;
 	/** The changed files on no route, by path. Finishing every route leaves these. */
 	uncovered: Array<string>;
 }
 
-/** A file that a stop can be anchored on. */
+/** A file that a stop can be anchored on, with its links to other files. */
 interface RouteFile {
 	fileId: string;
 	/** Its path, or its ID when it has none. */
@@ -68,6 +68,17 @@ interface RouteFile {
 	isTest: boolean;
 	isChanged: boolean;
 	isRemoved: boolean;
+	/** The files that a route can follow a link to from here, each once. */
+	links: Neighbours;
+	/** The ends of the links that a route would follow if the analysis were sure of them. */
+	unknown: Neighbours;
+	/** The stop a route adds here when it has no test of this file yet: its first unchanged one. */
+	unchangedTest?: Stop;
+	/** The number of the last walk that reached this file, each way. A set for each walk is slow. */
+	lastWalk: { targets: number; sources: number };
+	/** Whether a route may have a gap at this file. */
+	mayHaveGap: boolean;
+	isOnRoute: boolean;
 }
 
 /** An edge between two files, from the one that depends to the one it depends on. */
@@ -83,35 +94,33 @@ interface Neighbour {
 	link: Link;
 }
 
-type Neighbours = Map<string, Array<Neighbour>>;
+/** The files at the other end of a file's links, each list by path. */
+interface Neighbours {
+	/** The changed files that this one depends on, and the ones that depend on it, tests aside. */
+	targets: Array<Neighbour>;
+	sources: Array<Neighbour>;
+	/** The tests, whichever way the link points. */
+	tests: Array<Neighbour>;
+}
 
+/** A file on a route. Routes that reach a file over the same link share its stop. */
 interface Stop {
 	file: RouteFile;
 	/** The link that led here, and nothing for the first stop. */
 	link?: Link;
 	/** What the reason adds after the link. */
 	note?: string;
-}
-
-/** A review's links, by the file at one end. Each list is in the order of the other file's path. */
-interface LinkMap {
-	/** What each changed file depends on, and what depends on it, tests aside. */
-	targets: Neighbours;
-	sources: Neighbours;
-	/** The tests that a link joins to each changed file, whichever way it points. */
-	tests: Neighbours;
-	/** The same three, for the links that the analysis isn't sure of. */
-	unknown: { targets: Neighbours; sources: Neighbours; tests: Neighbours };
+	/** The stop as the contract words it, once a route has it. */
+	worded?: ReviewPathStop;
 }
 
 /** What every route of a review reads. */
 interface Review {
 	input: RoutesInput;
-	/** The changed files a route can walk through, which tests aren't. */
-	changed: Array<RouteFile>;
-	links: LinkMap;
 	/** Why each file that wasn't analyzed whole wasn't. */
 	unanalyzed: Map<string, string>;
+	/** The files among those that the change touches, tests aside. */
+	unanalyzedChanged: Array<RouteFile>;
 	/** The checks that report a finding on each file. */
 	checkNames: Map<string, Array<string>>;
 }
@@ -119,12 +128,12 @@ interface Review {
 interface Route {
 	first: RouteFile;
 	stops: Array<Stop>;
-	/** The first stop, with every file that leads to it and back. */
-	circle: ReadonlySet<string>;
+	/** How many of the stops the change touches. */
+	size: number;
+	/** The number of the walks from the first stop, which `isReached` and `isInCircle` read. */
+	walk: number;
 	/** The tests on the route that still test one of its stops. */
-	counting: ReadonlySet<string>;
-	/** For each stop, the unknown links that the route would have followed from it. */
-	unknownAt: Array<Array<Link>>;
+	counting: ReadonlySet<RouteFile>;
 }
 
 const byName = (a: RouteFile, b: RouteFile): number =>
@@ -135,11 +144,7 @@ const isOnHead = ({ edge }: Link): boolean => edge.change !== "removed";
 /** Whether a test still tests the file its link joins it to, which only the head can say. */
 const isCounting = ({ file, link }: Neighbour): boolean => !file.isRemoved && isOnHead(link);
 
-function add(neighbours: Neighbours, { fileId }: RouteFile, neighbour: Neighbour): void {
-	const list = neighbours.get(fileId) ?? [];
-	list.push(neighbour);
-	neighbours.set(fileId, list);
-}
+const noNeighbours = (): Neighbours => ({ targets: [], sources: [], tests: [] });
 
 /** The name a file goes by: its path, or its ID when it has none. */
 const nameOf = (file: FileChange): string => pathOf(file) || file.fileId;
@@ -156,6 +161,11 @@ function filesOf({ files, unchangedFiles }: RoutesInput["manifest"]): Map<string
 			isTest,
 			isChanged: false,
 			isRemoved: false,
+			links: noNeighbours(),
+			unknown: noNeighbours(),
+			lastWalk: { targets: 0, sources: 0 },
+			mayHaveGap: false,
+			isOnRoute: false,
 		});
 	}
 	for (const file of files) {
@@ -168,96 +178,37 @@ function filesOf({ files, unchangedFiles }: RoutesInput["manifest"]): Map<string
 				isTest: isTestPath(pathOf(file)),
 				isChanged: true,
 				isRemoved: file.status === "removed",
+				links: noNeighbours(),
+				unknown: noNeighbours(),
+				lastWalk: { targets: 0, sources: 0 },
+				mayHaveGap: false,
+				isOnRoute: false,
 			});
 		}
 	}
 	return found;
 }
 
-/** Adds a link to one map of neighbours, at each end that a route can stop at. */
-function place(link: Link, { targets, sources, tests }: LinkMap["unknown"]): void {
+/** Adds a link to each of its ends that a route can stop at. */
+function join(link: Link, side: "links" | "unknown"): void {
 	const { from, to } = link;
 	if (from.isTest || to.isTest) {
 		const [test, file] = from.isTest ? [from, to] : [to, from];
 		if (!file.isTest && file.isChanged) {
-			add(tests, file, { file: test, link });
+			file[side].tests.push({ file: test, link });
 		}
 	} else if (from.isChanged && to.isChanged) {
-		add(targets, from, { file: to, link });
-		add(sources, to, { file: from, link });
+		from[side].targets.push({ file: to, link });
+		to[side].sources.push({ file: from, link });
 	}
 }
 
-const emptyMaps = () => ({
-	targets: new Map() as Neighbours,
-	sources: new Map() as Neighbours,
-	tests: new Map() as Neighbours,
-});
-
-/** The links a route can follow, and the ones it would follow if the analysis were sure of them. */
-function linksOf(edges: Array<RouteEdge>, files: Map<string, RouteFile>): LinkMap {
-	const links = edges.flatMap((edge): Array<Link> => {
-		const from = files.get(edge.sourceFileId);
-		const to = edge.target.kind === "file" ? files.get(edge.target.fileId) : undefined;
-		return from === undefined || to === undefined ? [] : [{ edge, from, to }];
-	});
-	// The first link between two files is the one a route follows: one that the head has, then by ID.
-	links.sort(
-		(a, b) => Number(isOnHead(b)) - Number(isOnHead(a)) || byCodePoint(a.edge.id, b.edge.id),
-	);
-	const map: LinkMap = { ...emptyMaps(), unknown: emptyMaps() };
-	for (const link of links) {
-		if (link.edge.status === "resolved") {
-			place(link, map);
-		} else if (isOnHead(link)) {
-			place(link, map.unknown);
-		}
-	}
-	const { targets, sources, tests, unknown } = map;
-	for (const neighbours of [targets, sources, tests, ...Object.values(unknown)]) {
-		for (const list of neighbours.values()) {
-			list.sort((a, b) => byName(a.file, b.file));
-		}
-	}
-	return map;
-}
-
-/**
- * Walks breadth first from a file along its neighbours. A file in `reached` is never a stop, and
- * each stop is added to it.
- */
-function walk(first: RouteFile, neighbours: Neighbours, reached = new Set<string>()): Array<Stop> {
-	const stops: Array<Stop> = [{ file: first }];
-	reached.add(first.fileId);
-	for (const stop of stops) {
-		for (const { file, link } of neighbours.get(stop.file.fileId) ?? []) {
-			if (!reached.has(file.fileId)) {
-				reached.add(file.fileId);
-				stops.push({ file, link });
-			}
-		}
-	}
-	return stops;
-}
-
-/**
- * The files that no other file leads to, and the first by name of each circle that no file outside
- * it leads to.
- */
-function startsOf(files: Array<RouteFile>, { targets }: LinkMap): Array<RouteFile> {
-	const startingFiles = (candidates: Array<RouteFile>): Array<RouteFile> => {
-		const reached = new Set<string>();
-		return candidates.filter((file) => {
-			const isReached = reached.has(file.fileId);
-			if (!isReached) {
-				walk(file, targets, reached);
-			}
-			return !isReached;
-		});
-	};
-	// In order, every file is reached from a candidate, but a later one may lead to an earlier one.
-	// Backwards, a candidate that a later one leads to is reached first, and drops out.
-	return startingFiles(startingFiles([...files].sort(byName)).reverse());
+/** Some neighbours by path, each file once, with the first of its links. */
+function eachOnce(neighbours: Array<Neighbour>): Array<Neighbour> {
+	const seen = new Set<RouteFile>();
+	return neighbours
+		.filter(({ file }) => !seen.has(file) && seen.add(file))
+		.sort((a, b) => byName(a.file, b.file));
 }
 
 /** What the reason at an unchanged test adds: why it's there, and how many more there are. */
@@ -270,10 +221,88 @@ function unchangedNote(file: RouteFile, others: number): string {
 	return `${alone} ${more} to ${file.name}.`;
 }
 
-/** The tests of some neighbours, each once, with the link that a route follows to it. */
-function eachOnce(neighbours: Array<Neighbour>): Array<Neighbour> {
-	const seen = new Set<string>();
-	return neighbours.filter(({ file }) => !seen.has(file.fileId) && seen.add(file.fileId));
+/** Gives each file its links: the ones a route can follow, and the ones it isn't sure of. */
+function linkFiles(edges: Array<RouteEdge>, files: Map<string, RouteFile>): void {
+	const links = edges.flatMap((edge): Array<Link> => {
+		const from = files.get(edge.sourceFileId);
+		const to = edge.target.kind === "file" ? files.get(edge.target.fileId) : undefined;
+		return from === undefined || to === undefined || from === to ? [] : [{ edge, from, to }];
+	});
+	// The first link between two files is the one a route follows: one that the head has, then by ID.
+	links.sort(
+		(a, b) => Number(isOnHead(b)) - Number(isOnHead(a)) || byCodePoint(a.edge.id, b.edge.id),
+	);
+	for (const link of links) {
+		if (link.edge.status === "resolved") {
+			join(link, "links");
+		} else if (isOnHead(link)) {
+			join(link, "unknown");
+		}
+	}
+	for (const file of files.values()) {
+		const { targets, sources, tests } = file.links;
+		file.links = {
+			targets: eachOnce(targets),
+			sources: eachOnce(sources),
+			tests: eachOnce(tests),
+		};
+		for (const list of Object.values(file.unknown)) {
+			list.sort((a: Neighbour, b: Neighbour) => byName(a.file, b.file));
+		}
+		const [first, ...others] = file.links.tests.filter(
+			(test) => isCounting(test) && !test.file.isChanged,
+		);
+		if (first !== undefined) {
+			file.unchangedTest = { ...first, note: unchangedNote(file, others.length) };
+		}
+	}
+}
+
+/**
+ * Walks breadth first from a file along one side of its links. A file that a walk of the same number
+ * reached is never a stop.
+ */
+function walk(first: RouteFile, side: "targets" | "sources", number: number): Array<Stop> {
+	const stops: Array<Stop> = [{ file: first }];
+	first.lastWalk[side] = number;
+	for (const stop of stops) {
+		for (const neighbour of stop.file.links[side]) {
+			const { lastWalk } = neighbour.file;
+			if (lastWalk[side] !== number) {
+				lastWalk[side] = number;
+				stops.push(neighbour);
+			}
+		}
+	}
+	return stops;
+}
+
+/** The number of the first route's walks, after the rounds of `startsOf`. */
+const FIRST_ROUTE_WALK = 3;
+
+/** Whether a route that is being built stops at a file, tests aside. */
+const isReached = ({ lastWalk }: RouteFile, route: Pick<Route, "walk">): boolean =>
+	lastWalk.targets === route.walk;
+/** Whether a file is the first stop of a route that is being built, or leads to it and back. */
+const isInCircle = ({ lastWalk }: RouteFile, route: Pick<Route, "walk">): boolean =>
+	lastWalk.sources === route.walk;
+
+/**
+ * The files that no other file leads to, and the first by name of each circle that no file outside
+ * it leads to. Its two rounds of walks have the numbers 1 and 2.
+ */
+function startsOf(files: Array<RouteFile>): Array<RouteFile> {
+	const startingFiles = (candidates: Array<RouteFile>, round: number): Array<RouteFile> =>
+		candidates.filter((file) => {
+			const isStart = file.lastWalk.targets !== round;
+			if (isStart) {
+				walk(file, "targets", round);
+			}
+			return isStart;
+		});
+	// In order, every file is reached from a candidate, but a later one may lead to an earlier one.
+	// Backwards, a candidate that a later one leads to is reached first, and drops out.
+	return startingFiles(startingFiles([...files].sort(byName), 1).reverse(), 2);
 }
 
 /**
@@ -281,31 +310,38 @@ function eachOnce(neighbours: Array<Neighbour>): Array<Neighbour> {
  * A changed test is at the first stop it counts for, or else at the first one it's joined to. An
  * unchanged test is only at a stop that no changed test counts for, and only the first by path.
  */
-function withTests(stops: Array<Stop>, { tests }: LinkMap): Array<Stop> {
-	const joined = stops.map(({ file }) => eachOnce(tests.get(file.fileId) ?? []));
-	const stopOf = new Map<string, number>();
+function withTests(walked: Array<Stop>): Array<Stop> {
+	if (walked.every(({ file }) => file.links.tests.length === 0)) {
+		return walked;
+	}
+	/** The stop that each test is at. */
+	const stopOf = new Map<RouteFile, RouteFile>();
 	for (const isWanted of [isCounting, () => true]) {
-		for (const [index, neighbours] of joined.entries()) {
-			for (const neighbour of neighbours) {
-				const { fileId, isChanged } = neighbour.file;
-				if (isChanged && !stopOf.has(fileId) && isWanted(neighbour)) {
-					stopOf.set(fileId, index);
+		for (const { file } of walked) {
+			for (const test of file.links.tests) {
+				if (test.file.isChanged && !stopOf.has(test.file) && isWanted(test)) {
+					stopOf.set(test.file, file);
 				}
 			}
 		}
 	}
 
-	return stops.flatMap((stop, index) => {
-		const neighbours = joined[index] ?? [];
-		const counting = neighbours.filter(isCounting);
-		const placed: Array<Stop> = neighbours.filter(({ file }) => stopOf.get(file.fileId) === index);
-		const [first] = counting;
-		if (first !== undefined && counting.every(({ file }) => !stopOf.has(file.fileId))) {
-			stopOf.set(first.file.fileId, index);
-			placed.push({ ...first, note: unchangedNote(stop.file, counting.length - 1) });
+	const stops: Array<Stop> = [];
+	for (const stop of walked) {
+		const { links, unchangedTest } = stop.file;
+		stops.push(stop);
+		for (const test of links.tests) {
+			if (test.file.isChanged && stopOf.get(test.file) === stop.file) {
+				stops.push(test);
+			}
 		}
-		return [stop, ...placed];
-	});
+		const isTested = links.tests.some((test) => isCounting(test) && stopOf.has(test.file));
+		if (unchangedTest !== undefined && !isTested) {
+			stopOf.set(unchangedTest.file, stop.file);
+			stops.push(unchangedTest);
+		}
+	}
+	return stops;
 }
 
 /** The sentence of a link, as the reason at one of its two files says it. */
@@ -374,61 +410,57 @@ function unknownText({ edge, from, to }: Link): string {
 		: `The analysis isn't sure that ${from.name} ${verb} ${to.name}.`;
 }
 
-/** The unknown links that the route would have followed from a stop, if they were sure. */
+/** The unknown links that a route would have followed from a stop, if they were sure. */
 function unknownFrom(
-	{ file }: Stop,
-	{ tests, unknown }: LinkMap,
-	reached: ReadonlySet<string>,
-	counting: ReadonlySet<string>,
-): Array<Link> {
-	const maybeTests = (unknown.tests.get(file.fileId) ?? []).filter(
-		(test) => !counting.has(test.file.fileId),
-	);
+	{ links, unknown }: RouteFile,
+	route: Pick<Route, "walk" | "counting">,
+): Array<Neighbour> {
+	const maybeTests = unknown.tests.filter((test) => !route.counting.has(test.file));
 	// A route takes one unchanged test at a stop, and only where no test counts.
-	const isTested = (tests.get(file.fileId) ?? []).some(isCounting);
-	const unchanged = isTested ? undefined : maybeTests.find((test) => !test.file.isChanged)?.file;
+	const unchanged = links.tests.some(isCounting)
+		? undefined
+		: maybeTests.find((test) => !test.file.isChanged)?.file;
 	return [
-		...(unknown.targets.get(file.fileId) ?? []).filter((it) => !reached.has(it.file.fileId)),
-		...maybeTests.filter((test) => test.file.isChanged || test.file === unchanged),
-	].map(({ link }) => link);
+		...unknown.targets.filter(({ file }) => !isReached(file, route)),
+		...maybeTests.filter(({ file }) => file.isChanged || file === unchanged),
+	];
 }
 
 /** What a route can't say for sure: first at each stop, in order, then about the whole route. */
 function gapsOf(route: Route, review: Review): Array<RouteGap> {
-	const { stops, circle, counting, unknownAt } = route;
-	const { links, unanalyzed, checkNames, input } = review;
-	const unknownInto = (fileId: string): Array<Link> =>
-		circle.has(fileId)
-			? (links.unknown.sources.get(fileId) ?? [])
-					.filter(({ file }) => !circle.has(file.fileId))
-					.map(({ link }) => link)
+	const { first, stops, counting } = route;
+	const { unanalyzed, checkNames, input } = review;
+	const gaps: Array<RouteGap> = [];
+	for (const { file } of stops) {
+		if (!file.mayHaveGap) {
+			continue;
+		}
+		const { fileId, name, unknown } = file;
+		const reason = unanalyzed.get(fileId);
+		if (reason !== undefined) {
+			const text = `${name} wasn't analyzed whole, so links from it may be missing. ${reason}`;
+			gaps.push({ kind: "not-analyzed", fileId, text });
+		}
+		const into = isInCircle(file, route)
+			? unknown.sources.filter((it) => !isInCircle(it.file, route))
 			: [];
-	const gaps = stops.flatMap(({ file: { fileId, name, isTest } }, index): Array<RouteGap> => {
-		const reason = isTest ? undefined : unanalyzed.get(fileId);
 		// Two links between the same files can read the same.
-		const unknown = new Set([...(unknownAt[index] ?? []), ...unknownInto(fileId)].map(unknownText));
-		return [
-			...(reason === undefined
-				? []
-				: [
-						{
-							kind: "not-analyzed" as const,
-							fileId,
-							text: `${name} wasn't analyzed whole, so links from it may be missing. ${reason}`,
-						},
-					]),
-			...[...unknown].map((text) => ({ kind: "unknown-link" as const, fileId, text })),
-		];
-	});
+		const texts = new Set(
+			[...unknownFrom(file, route), ...into].map(({ link }) => unknownText(link)),
+		);
+		for (const text of texts) {
+			gaps.push({ kind: "unknown-link", fileId, text });
+		}
+	}
 
-	const reached = new Set(stops.map(({ file }) => file.fileId));
-	if (review.changed.some(({ fileId }) => unanalyzed.has(fileId) && !reached.has(fileId))) {
+	if (review.unanalyzedChanged.some((file) => !isReached(file, route))) {
 		gaps.push({
 			kind: "not-analyzed",
-			text: `Some changed files that aren't on this route weren't analyzed whole, so one of them may lead to ${route.first.name}.`,
+			text: `Some changed files that aren't on this route weren't analyzed whole, so one of them may lead to ${first.name}.`,
 		});
 	}
-	if (counting.size === 0 && !stops.some(({ file }) => checkNames.has(file.fileId))) {
+	const isChecked = checkNames.size > 0 && stops.some(({ file }) => checkNames.has(file.fileId));
+	if (counting.size === 0 && !isChecked) {
 		gaps.push({
 			kind: "no-check-found",
 			text:
@@ -447,31 +479,53 @@ function gapsOf(route: Route, review: Review): Array<RouteGap> {
 }
 
 /** The route from a file, or nothing when it has no link to follow, sure or not. */
-function routeFrom(first: RouteFile, { links }: Review): Route | undefined {
-	const stops = withTests(walk(first, links.targets), links);
-	const reached = new Set(stops.map(({ file }) => file.fileId));
-	const counting = new Set(
-		stops.flatMap(({ file, link }) =>
-			file.isTest && link !== undefined && isCounting({ file, link }) ? [file.fileId] : [],
-		),
-	);
-	const unknownAt = stops.map((stop) => unknownFrom(stop, links, reached, counting));
-	if (stops.length === 1 && unknownAt.every((unknown) => unknown.length === 0)) {
-		return undefined;
-	}
+function routeFrom(first: RouteFile, number: number): Route | undefined {
+	const stops = withTests(walk(first, "targets", number));
 	// Whatever leads to the first stop is in its circle, or it would be no start.
-	const circle = new Set(walk(first, links.sources).map(({ file }) => file.fileId));
-	return { first, stops, circle, counting, unknownAt };
+	walk(first, "sources", number);
+	const counting = new Set<RouteFile>();
+	let size = 0;
+	for (const { file, link } of stops) {
+		size += Number(file.isChanged);
+		if (file.isTest && link !== undefined && isCounting({ file, link })) {
+			counting.add(file);
+		}
+	}
+	const route = { first, stops, size, walk: number, counting };
+	return stops.length === 1 && unknownFrom(first, route).length === 0 ? undefined : route;
 }
 
-/** How many of a route's stops the change touches. */
-const sizeOf = ({ stops }: Route): number => stops.filter(({ file }) => file.isChanged).length;
+/** A stop as the contract words it. */
+function wordedStop(
+	{ file, link, note }: Stop,
+	firstReason: string,
+	{ checkNames, input }: Review,
+): ReviewPathStop {
+	const checks = (checkNames.get(file.fileId) ?? []).map(
+		(name) => `The check “${name}” reports a finding here.`,
+	);
+	return {
+		fileId: file.fileId,
+		anchor: anchorOf({ file, link }, input.manifest.comparison.id),
+		reason: [
+			link === undefined ? firstReason : linkReason(link, file),
+			...(note === undefined ? [] : [note]),
+			...checks,
+		].join(" "),
+	};
+}
 
 /** A route as the contract words it. */
-function pathFrom({ first, stops, circle }: Route, { checkNames, input }: Review): ReviewPath {
+function pathFrom({ first, stops }: Route, review: Review): ReviewPath {
+	const edgeIds: Array<string> = [];
+	for (const { link } of stops) {
+		if (link !== undefined) {
+			edgeIds.push(link.edge.id);
+		}
+	}
 	// A test that leads to the first stop can be on the route, so these sentences leave tests out.
 	const firstReason =
-		circle.size > 1
+		first.links.sources.length > 0
 			? "This file and others in the change lead to each other in a circle. Tests aside, the analysis found no other changed file that leads to them."
 			: "The change touches this file. Tests aside, the analysis found no other changed file that leads to it.";
 	return {
@@ -479,23 +533,12 @@ function pathFrom({ first, stops, circle }: Route, { checkNames, input }: Review
 		question: first.isRemoved
 			? `What did the removed ${first.name} lead to?`
 			: `What does the change to ${first.name} lead to?`,
-		stops: stops.map((stop): ReviewPathStop => {
-			const { file, link, note } = stop;
-			const checks = (checkNames.get(file.fileId) ?? []).map(
-				(name) => `The check “${name}” reports a finding here.`,
-			);
-			return {
-				fileId: file.fileId,
-				anchor: anchorOf(stop, input.manifest.comparison.id),
-				reason: [
-					link === undefined ? firstReason : linkReason(link, file),
-					...(note === undefined ? [] : [note]),
-					...checks,
-				].join(" "),
-			};
+		stops: stops.map((stop) => {
+			stop.worded ??= wordedStop(stop, firstReason, review);
+			return stop.worded;
 		}),
 		origin: "deterministic",
-		edgeIds: stops.flatMap(({ link }) => (link === undefined ? [] : [link.edge.id])),
+		edgeIds,
 	};
 }
 
@@ -521,25 +564,38 @@ function pathFrom({ first, stops, circle }: Route, { checkNames, input }: Review
 export function routesOf(input: RoutesInput): Routes {
 	const { manifest, edges } = input;
 	const files = filesOf(manifest);
+	linkFiles(edges, files);
+	const changed = [...files.values()].filter(({ isChanged, isTest }) => isChanged && !isTest);
+	const unanalyzed = unanalyzedFiles(manifest.coverage);
+	for (const file of changed) {
+		file.mayHaveGap =
+			unanalyzed.has(file.fileId) || Object.values(file.unknown).some((list) => list.length > 0);
+	}
 	const review: Review = {
 		input,
-		changed: [...files.values()].filter(({ isChanged, isTest }) => isChanged && !isTest),
-		links: linksOf(edges, files),
-		unanalyzed: unanalyzedFiles(manifest.coverage),
+		unanalyzed,
+		unanalyzedChanged: changed.filter(({ fileId }) => unanalyzed.has(fileId)),
 		checkNames: checksByFile(input),
 	};
-	const routes = startsOf(review.changed, review.links)
-		.flatMap((first) => routeFrom(first, review) ?? [])
-		.sort((a, b) => sizeOf(b) - sizeOf(a) || byName(a.first, b.first));
+	const routes = startsOf(changed).flatMap((first, index) => {
+		const route = routeFrom(first, FIRST_ROUTE_WALK + index);
+		if (route === undefined) {
+			return [];
+		}
+		for (const { file } of route.stops) {
+			file.isOnRoute = true;
+		}
+		// Each is worded before the next route's walk, which takes the files' numbers over.
+		return [
+			{ first, size: route.size, path: pathFrom(route, review), gaps: gapsOf(route, review) },
+		];
+	});
+	routes.sort((a, b) => b.size - a.size || byName(a.first, b.first));
 
-	const covered = new Set(routes.flatMap(({ stops }) => stops.map(({ file }) => file.fileId)));
 	return {
-		routes: routes.map((route) => ({
-			path: pathFrom(route, review),
-			gaps: gapsOf(route, review),
-		})),
+		routes: routes.map(({ path, gaps }) => ({ path, gaps })),
 		uncovered: manifest.files
-			.filter(({ fileId }) => !covered.has(fileId))
+			.filter(({ fileId }) => files.get(fileId)?.isOnRoute !== true)
 			.sort((a, b) => byCodePoint(nameOf(a), nameOf(b)) || byCodePoint(a.fileId, b.fileId))
 			.map(({ fileId }) => fileId),
 	};
