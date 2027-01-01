@@ -1,4 +1,4 @@
-import type { Anchor, ReviewEvent } from "@mergemap/contracts";
+import type { Anchor, Comparison, ReviewEvent } from "@mergemap/contracts";
 import type { MarkScope, MarkStore } from "@mergemap/review";
 
 import type { DatabaseFile } from "./database";
@@ -21,12 +21,25 @@ export interface ReviewLog {
 	append(event: Omit<ReviewEvent, "sequence">): Promise<ReviewEvent>;
 }
 
+/** A comparison a review had, with the last snapshot of it. */
+export interface SavedComparison {
+	snapshotId: string;
+	/** Unset for one from before a log kept its comparisons, when its snapshot may still say it. */
+	comparison?: Pick<Comparison, "id"> & Partial<Pick<Comparison, "base" | "head">>;
+}
+
 /** What was done on each review, and which snapshot it is at. */
 export interface ReviewStore {
 	/** The ID of a review's current snapshot, which the cache may no longer hold. */
 	snapshotId(reviewId: string): Promise<string | undefined>;
-	/** Makes a snapshot the review's current one. */
-	setSnapshotId(reviewId: string, snapshotId: string): Promise<void>;
+	/** Makes a snapshot the review's current one, and its comparison the review's latest. */
+	setSnapshotId(
+		reviewId: string,
+		snapshotId: string,
+		comparison: Pick<Comparison, "id" | "base" | "head">,
+	): Promise<void>;
+	/** Each comparison a review had, once, from the oldest to the latest. */
+	comparisons(reviewId: string): Promise<Array<SavedComparison>>;
 	/** Runs `work` so that its reads and writes land together or not at all. */
 	transaction<T>(reviewId: string, work: (held: ReviewLog) => Promise<T>): Promise<T>;
 }
@@ -57,15 +70,47 @@ export function reviewStore(file: DatabaseFile): ReviewStore {
 			const row = await file.run((database) => database.prepare(snapshotQuery).get(reviewId));
 			return row && String(row.snapshot_id);
 		},
-		async setSnapshotId(reviewId, snapshotId) {
-			await file.run((database) =>
+		async setSnapshotId(reviewId, snapshotId, { id, base, head }) {
+			await file.transaction(async (database) => {
 				database
 					.prepare(
 						`INSERT INTO reviews (review_id, snapshot_id) VALUES (?, ?)
 						ON CONFLICT DO UPDATE SET snapshot_id = excluded.snapshot_id`,
 					)
-					.run(reviewId, snapshotId),
+					.run(reviewId, snapshotId);
+				// Taken out first, so a comparison the review returns to goes after the others.
+				database
+					.prepare(
+						"DELETE FROM comparisons WHERE review_id = ? AND (comparison_id = ? OR snapshot_id = ?)",
+					)
+					.run(reviewId, id, snapshotId);
+				database
+					.prepare(
+						`INSERT INTO comparisons (review_id, snapshot_id, comparison_id, base, head)
+						VALUES (?, ?, ?, ?, ?)`,
+					)
+					.run(reviewId, snapshotId, id, base, head);
+			});
+		},
+		async comparisons(reviewId) {
+			const rows = await file.run((database) =>
+				database
+					.prepare(
+						`SELECT snapshot_id, comparison_id, base, head FROM comparisons
+						WHERE review_id = ? ORDER BY position`,
+					)
+					.all(reviewId),
 			);
+			return rows.map(({ snapshot_id: snapshotId, comparison_id: id, base, head }) => ({
+				snapshotId: String(snapshotId),
+				...(id !== null && {
+					comparison: {
+						id: String(id),
+						...(base !== null && { base: String(base) }),
+						...(head !== null && { head: String(head) }),
+					},
+				}),
+			}));
 		},
 		transaction: (reviewId, work) =>
 			file.transaction(async (database) => {

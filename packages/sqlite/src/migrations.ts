@@ -4,7 +4,9 @@
 /**
  * The tables of `log.sqlite`: the marks, and the actions that haven't been sent. Then each review's
  * events, the drafts of its comments, and its current snapshot. An event outlives its place in
- * `operations`, so a late repeat of its operation is still found.
+ * `operations`, so a late repeat of its operation is still found. Then the comparisons each review
+ * had, by \`position\` from the oldest to the latest. A log from before that table gets them from its
+ * events, and from its current snapshots, which don't say their comparison.
  */
 export const logMigrations = [
 	`CREATE TABLE marks (
@@ -45,6 +47,32 @@ export const logMigrations = [
 		review_id TEXT PRIMARY KEY,
 		snapshot_id TEXT NOT NULL
 	) STRICT;`,
+	`CREATE TABLE comparisons (
+		position INTEGER PRIMARY KEY,
+		review_id TEXT NOT NULL,
+		snapshot_id TEXT NOT NULL,
+		comparison_id TEXT,
+		base TEXT,
+		head TEXT,
+		UNIQUE (review_id, snapshot_id),
+		UNIQUE (review_id, comparison_id)
+	) STRICT;
+	WITH done AS (
+		SELECT review_id, sequence,
+			CASE WHEN json_valid(record) THEN record ->> '$.snapshotId' END AS snapshot_id,
+			CASE WHEN json_valid(record) THEN record ->> '$.comparisonId' END AS comparison_id
+		FROM events
+	), last AS (
+		SELECT review_id, snapshot_id, comparison_id, max(sequence) AS sequence FROM done
+		WHERE snapshot_id IS NOT NULL AND comparison_id IS NOT NULL
+		GROUP BY review_id, comparison_id
+	)
+	INSERT OR IGNORE INTO comparisons (review_id, snapshot_id, comparison_id)
+	SELECT last.review_id, last.snapshot_id, last.comparison_id FROM last
+	LEFT JOIN reviews USING (review_id)
+	ORDER BY last.snapshot_id IS reviews.snapshot_id, last.sequence;
+	INSERT OR IGNORE INTO comparisons (review_id, snapshot_id)
+	SELECT review_id, snapshot_id FROM reviews;`,
 ];
 
 /**
