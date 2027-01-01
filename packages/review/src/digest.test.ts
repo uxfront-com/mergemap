@@ -9,6 +9,7 @@ import {
 	patternId,
 	splitLines,
 } from "./digest";
+import { manifestDigest as exported } from "./index";
 import { byCodePoint } from "./order";
 import { digestOf, objectId } from "./test-support";
 
@@ -85,6 +86,10 @@ test("manifestDigest is the SHA-256 of the pattern, the rule, the comparison and
 
 	expect(digest).toBe("sha256:2d2b21a5c92cb35dbe368d8292c386a13111fc8628e7c6360aaf7df9a8fe891f");
 	expect(await manifestDigest(about, [...pairs].reverse())).toBe(digest);
+});
+
+test("the package exports manifestDigest, so a service can check a group's digest", () => {
+	expect(exported).toBe(manifestDigest);
 });
 
 test.each([

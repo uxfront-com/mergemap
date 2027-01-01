@@ -7,6 +7,7 @@ import type {
 	Pattern,
 	PullRequest,
 	ReviewEvent,
+	ReviewEventRequest,
 	ReviewMark,
 	ReviewPath,
 	SnapshotManifest,
@@ -163,11 +164,16 @@ export interface ReviewHost<V extends { id: string }> {
 	/**
 	 * Runs `work` so that all of it lands or none does, with one writer at a time on a review.
 	 * Gives nothing, and runs nothing, for a review that `review` gives nothing for.
+	 *
+	 * @param request What the transaction is for, so a host reads only what that needs. Nothing for
+	 * a body that isn't a request, which `work` refuses. It's as it was sent, so it may have fields
+	 * that the contract doesn't name.
 	 */
 	transaction<T>(
 		viewer: V,
 		reviewId: string,
 		work: (held: ReviewTransaction) => Promise<T>,
+		request?: ReviewEventRequest,
 	): Promise<T | undefined>;
 	/** Takes an unexpected error, for a log. The caller of the API never sees it. */
 	report(error: unknown): void;
