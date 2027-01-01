@@ -16,6 +16,12 @@ export interface SavedGroups {
 	patterns: Array<Pattern>;
 }
 
+/** What the column of the groups holds, none of it checked yet. */
+interface GroupsColumn {
+	search?: unknown;
+	patterns?: unknown;
+}
+
 /** The cached snapshots of one workspace. */
 export interface SnapshotStore {
 	/**
@@ -147,9 +153,7 @@ export function snapshotStore(file: DatabaseFile): SnapshotStore {
 			}
 			const name = `The groups of ${snapshotId} in ${file.path}`;
 			return readRecord(name, () => {
-				const saved: Partial<Record<keyof SavedGroups, unknown>> | null = JSON.parse(
-					String(row.groups),
-				);
+				const saved: GroupsColumn | null = JSON.parse(String(row.groups));
 				const search = patternSearches.find((known) => known === saved?.search);
 				if (search === undefined || !Array.isArray(saved?.patterns)) {
 					throw new StoreError("invalid-record", `${name} can't be used.`);

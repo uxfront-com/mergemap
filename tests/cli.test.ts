@@ -99,7 +99,9 @@ const noticesOf = async ({ call }: Awaited<ReturnType<typeof enter>>): Promise<A
 	JSON.parse((await call("/api/local/launch")).text).notices;
 
 /** Which snapshot a run serves as the latest, and whether the review is at it. */
-const latestOf = async ({ call }: Awaited<ReturnType<typeof enter>>): Promise<unknown> =>
+const latestOf = async ({
+	call,
+}: Awaited<ReturnType<typeof enter>>): Promise<{ snapshotId: string; isCurrent: boolean }> =>
 	JSON.parse((await call("/api/local/sync")).text).latest;
 
 const isRunning = (pid: number): boolean => {
