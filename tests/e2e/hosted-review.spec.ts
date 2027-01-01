@@ -648,8 +648,9 @@ test("C10 work on the old revision stays with its text, and isn't sent to the ne
 	// Inkline has an announcer of its own beside it.
 	await expect(dialog(page).locator("p[role=status]")).toBeFocused();
 
-	// The address of the old revision still opens it, with the code it had.
+	// The address of the old revision still opens it, and the page names the head it had.
 	await page.goto(`${reader}&comparison=cmp_1`);
+	await expect(page.getByRole("banner")).toContainText("ccccccc");
 	await expect(code(page)).toContainText("retries = 3");
 	await expect(page).toHaveURL(/comparison=cmp_1/);
 
