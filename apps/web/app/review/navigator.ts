@@ -190,17 +190,21 @@ export function orderOf(
 	return [...new Set([...listed.filter((fileId) => isChanged.has(fileId)), ...changed])];
 }
 
-/** The next file with no mark, from a file on and around to the start. */
-export function nextUnreviewed(
+/** The files with no mark, in the order they come after a file and around to the start. */
+export function upcoming(
 	order: Array<string>,
 	marked: ReadonlySet<string>,
 	from: string | undefined,
-): string | undefined {
+): Array<string> {
 	const start = from === undefined ? 0 : order.indexOf(from) + 1;
-	return [...order.slice(start), ...order.slice(0, start)].find(
+	return [...order.slice(start), ...order.slice(0, start)].filter(
 		(fileId) => fileId !== from && !marked.has(fileId),
 	);
 }
+
+/** The next file with no mark, from a file on and around to the start. */
+export const nextUnreviewed = (...from: Parameters<typeof upcoming>): string | undefined =>
+	upcoming(...from)[0];
 
 /** The path and the pattern that hold a file, starting with the ones already open. */
 export function contextOf(

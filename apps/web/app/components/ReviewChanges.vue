@@ -4,14 +4,23 @@ import type { Pattern } from "@mergemap/contracts";
 import type { LineRange } from "@mergemap/review";
 import type { TerrainPoint, View as MapView } from "@mergemap/terrain";
 import { UiButton } from "@mergemap/ui";
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+import {
+	computed,
+	nextTick,
+	onBeforeUnmount,
+	onMounted,
+	ref,
+	shallowRef,
+	useTemplateRef,
+	watch,
+} from "vue";
 
 import type { FileLine, Selection } from "../review/address";
 import { previewGroup } from "../review/groups";
 import type { GroupPreview } from "../review/groups";
 import { mapSelection } from "../review/map-selection";
 import { reviewNames } from "../review/map-text";
-import { contextOf, isFiltering, nextUnreviewed, orderOf } from "../review/navigator";
+import { contextOf, isFiltering, orderOf, upcoming } from "../review/navigator";
 import type { Filter } from "../review/navigator";
 import type { CitedPlace } from "../review/places";
 import type { Review } from "../review/provider";
@@ -70,11 +79,22 @@ useMeasuredHeight(useTemplateRef("bar"), "--bar-height");
 /** On a narrow page the navigator and the reader take turns. A wide one always shows both. */
 const isNavigatorOpen = ref(fileId.value === undefined);
 
+const view = computed(() => selected.view);
+/** Worked out once for each view, since it takes a while on thousands of files. */
+const order = computed(() => orderOf(view.value, review));
+/** The unreviewed files in the order that `Mark & next` opens them. */
+const following = () => upcoming(order.value, work.marked, fileId.value);
+
 function loadPatch(): void {
 	if (fileId.value !== undefined && isChanged.value) {
-		void patches.open(review, fileId.value);
+		void patches.open(review, fileId.value, following());
+	} else {
+		patches.leave();
 	}
 }
+// Not before, so the counts and the list are on the page when the first diff is asked for.
+onMounted(loadPatch);
+onBeforeUnmount(patches.leave);
 /** Scrolls a page that's past the start of the columns back to it. A wide page never is. */
 function showStart(): void {
 	const element = columns.value;
@@ -86,18 +106,14 @@ function showStart(): void {
 	}
 }
 // Only another file loads a diff. Another scope or view leaves the open one as it is.
-watch(
-	fileId,
-	async (_, before) => {
-		loadPatch();
-		reader.value?.scrollTo({ top: 0 });
-		if (before !== undefined) {
-			await nextTick();
-			showStart();
-		}
-	},
-	{ immediate: true },
-);
+watch(fileId, async (_, before) => {
+	loadPatch();
+	reader.value?.scrollTo({ top: 0 });
+	if (before !== undefined) {
+		await nextTick();
+		showStart();
+	}
+});
 
 /** Where a narrow page was when the navigator took the reader's place. */
 let readingAt: number | undefined;
@@ -154,34 +170,32 @@ async function follow({ change, anchor }: CitedPlace): Promise<void> {
 const anchorOf = (line?: FileLine) => provider.anchor(review, fileId.value ?? "", line);
 const linesOf = (range: LineRange) => provider.lines(review, fileId.value ?? "", range);
 
-const next = (marked: ReadonlySet<string>) =>
-	nextUnreviewed(orderOf(selected.view, review), marked, fileId.value);
 async function markAndGoOn(): Promise<void> {
 	const marked = fileId.value;
 	if (marked === undefined) {
 		return;
 	}
-	const following = next(work.marked);
+	const [next] = following();
 	if (!(await work.mark(marked))) {
 		return;
 	}
 	const name = names.get(marked) ?? marked;
-	if (following === undefined) {
+	if (next === undefined) {
 		message.value = `${name} is reviewed. No unreviewed file is left.`;
 		return;
 	}
-	await openNext(following);
-	message.value = `${name} is reviewed. ${names.get(following) ?? following} is open.`;
+	await openNext(next);
+	message.value = `${name} is reviewed. ${names.get(next) ?? next} is open.`;
 }
-async function openNext(following: string): Promise<void> {
+async function openNext(next: string): Promise<void> {
 	const { pathId, patternId } = selection.address.selection;
-	const context = contextOf(selected.view, review, following, { pathId, patternId });
+	const context = contextOf(selected.view, review, next, { pathId, patternId });
 	await showReader();
-	await selection.select({ fileId: following, ...context });
+	await selection.select({ fileId: next, ...context });
 }
 /** Its button goes away with the empty reader, so the focus goes to what took its place. */
 async function start(): Promise<void> {
-	const first = next(work.marked);
+	const [first] = following();
 	if (first !== undefined) {
 		await openNext(first);
 		reader.value?.focus({ preventScroll: true });

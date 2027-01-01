@@ -45,7 +45,12 @@ export class ReviewApiError extends Error {
 export interface ReviewClient {
 	review(reviewId: string): Promise<ReviewAnswer>;
 	/** A changed file's patch, in a snapshot that the review has or had. */
-	patch(reviewId: string, snapshotId: string, fileId: string): Promise<FilePatch>;
+	patch(
+		reviewId: string,
+		snapshotId: string,
+		fileId: string,
+		signal?: AbortSignal,
+	): Promise<FilePatch>;
 	/** The anchor of a line, or of the whole file with no line. */
 	anchor(reviewId: string, snapshotId: string, fileId: string, line?: FileLine): Promise<Anchor>;
 	/**
@@ -116,8 +121,8 @@ export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
 		(await request(...asked)).json();
 	return {
 		review: (reviewId) => call(["reviews", reviewId]),
-		patch: (reviewId, snapshotId, fileId) =>
-			call(["snapshots", snapshotId, "files", fileId, "patch"], through(reviewId)),
+		patch: (reviewId, snapshotId, fileId, signal) =>
+			call(["snapshots", snapshotId, "files", fileId, "patch"], through(reviewId), { signal }),
 		anchor: (reviewId, snapshotId, fileId, line) =>
 			call(
 				["snapshots", snapshotId, "files", fileId, "anchor"],

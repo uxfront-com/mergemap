@@ -74,9 +74,9 @@ export const snapshotReads = (
 	client: ReviewClient,
 	answerTo: <T>(asked: Promise<T>) => Promise<T>,
 ): Pick<ReviewProvider, "patch" | "anchor" | "lines"> => ({
-	async patch({ id, manifest }, fileId) {
+	async patch({ id, manifest }, fileId, signal) {
 		try {
-			return await answerTo(client.patch(id, manifest.snapshotId, fileId));
+			return await answerTo(client.patch(id, manifest.snapshotId, fileId, signal));
 		} catch (error) {
 			throw isRefusedAs(error, "not_found")
 				? new NotFoundError(missing("changed file", fileId))
