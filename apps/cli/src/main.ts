@@ -241,6 +241,7 @@ async function serveUntilEnded(
 			latest: host.latest,
 			notices,
 			citationProblems,
+			reviews: store.reviews,
 			drafts: store.drafts,
 			reached: times.reached,
 			sync: async () =>
