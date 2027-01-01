@@ -21,6 +21,7 @@ import { behaviorAround, behaviorDigest, patchDigest, standIns } from "@mergemap
 import { behaviorChangeIdOf, snapshotIdOf } from "@mergemap/snapshot";
 
 import type { DataPolicy } from "./policy";
+import { isOwnReason } from "./reasons";
 import { isPlainId, reviewerTextProblem, textProblem } from "./text";
 import type { TextKind, TextProblem } from "./text";
 
@@ -28,7 +29,7 @@ import type { TextKind, TextProblem } from "./text";
 // So a field that isn't named below stays, one that a later contract adds included.
 
 /** Goes up when a rule changes what is sent, so the same snapshot is sent again. */
-export const PROJECTION_VERSION = 3;
+export const PROJECTION_VERSION = 4;
 
 /** The most bytes that the service takes in one file beside a snapshot. */
 export const MAX_ARTIFACT_BYTES = 10 * 1024 * 1024;
@@ -39,7 +40,7 @@ const OUTDATED_DIGEST = `sha256:${"0".repeat(64)}`;
 /** 128 bits, which no two inputs share by chance. */
 const ID_DIGITS = 32;
 
-/** Stands for a reason, which is free text that can quote the source. */
+/** Stands for a problem or a reason in words that aren't Mergemap's own, which can quote the source. */
 const REASON_STAYS = "The reason stays on the reviewer's machine.";
 
 /** One text or list that the sent snapshot lacks, and why. */
@@ -297,6 +298,9 @@ function projectCapabilities(
 	const project = (name: keyof Capabilities, capability: Capabilities[keyof Capabilities]) => {
 		if (capability.status === "available") {
 			return { status: capability.status };
+		}
+		if (isOwnReason(capability.reason)) {
+			return { status: capability.status, reason: capability.reason };
 		}
 		withhold(`coverage.${name}.reason`, id, "policy");
 		return { status: capability.status, reason: REASON_STAYS };

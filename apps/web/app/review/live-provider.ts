@@ -172,7 +172,7 @@ export function liveReviews(
 		const request = isRetry ? lost : requestAs(crypto.randomUUID());
 		unanswered.set(key, request);
 		const answer = await answerTo(client.send(id, request));
-		syncing.saved(request);
+		syncing.saved(answer.event);
 		await then();
 		unanswered.delete(key);
 		return answer;

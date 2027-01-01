@@ -251,6 +251,10 @@ const verbs = {
 	pending: (count: number) => (count === 1 ? "waits" : "wait"),
 };
 
+/** How to get a text shared that was held back. It follows the reasons, once for all of them. */
+const howToShare =
+	"To share a comment that was held back, remove it in the review and write it again without that text. For a decision, update it. If the text holds no secret, use other words.";
+
 /** What isn't on the service, counted by state and reason. */
 export function problemLines(items: Array<Item>, wait: Wait): Array<string> {
 	const counts = new Map<string, number>();
@@ -270,6 +274,9 @@ export function problemLines(items: Array<Item>, wait: Wait): Array<string> {
 	for (const [key, count] of counts) {
 		const [state, why]: [keyof typeof verbs, string] = JSON.parse(key);
 		lines.push(`${counted(count, "action")} ${verbs[state](count)}: ${why}.`);
+	}
+	if (items.some(({ reason }) => reason?.startsWith("holds-"))) {
+		lines.push(howToShare);
 	}
 	return lines;
 }

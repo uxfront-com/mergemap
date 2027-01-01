@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, beforeEach, expect, test } from "vitest";
 
 import type { ReviewAnswer } from "../packages/api/src";
@@ -12,6 +15,7 @@ import {
 } from "../packages/git/src/test-support";
 import type { TestRepository } from "../packages/git/src/test-support";
 import { fileIdsOf, projectSnapshot } from "../packages/sync/src/project";
+import { fixedSentences, isOwnReason } from "../packages/sync/src/reasons";
 import { enter, startCommand } from "./command";
 import type { RunningCommand } from "./command";
 
@@ -61,6 +65,9 @@ async function commandManifest(): Promise<SnapshotManifest> {
 	write(repository.folder, "src/orders/refund.ts", `${lines("refund", 20)}one more\n`);
 	repository.git("mv", "src/orders/moved.ts", "src/orders/renamed.ts");
 	repository.git("rm", "--quiet", "docs/removed.md");
+	write(repository.folder, "logo.png", Buffer.from([0x89, 0x50, 0, 1]));
+	write(repository.folder, "src/orders/total.py", "total = 1\n");
+	write(repository.folder, "src/orders/lost.ts", 'import { a } from "./nowhere";\n');
 	const head = commitAll(repository);
 
 	const command = startCommand({
@@ -79,7 +86,7 @@ async function commandManifest(): Promise<SnapshotManifest> {
 
 test("C14 the command's own manifest is a valid one under every policy", async () => {
 	const local = await commandManifest();
-	expect(local.files).toHaveLength(4);
+	expect(local.files).toHaveLength(7);
 	const pinned = { ...local.comparison, method: "provider" } as const;
 
 	for (const policy of [
@@ -102,5 +109,60 @@ test("C14 the command's own manifest is a valid one under every policy", async (
 		expect(readSnapshotManifest(manifest).files).toHaveLength(local.files.length);
 		expect(manifest.snapshotId).not.toBe(local.snapshotId);
 		expect(JSON.stringify(manifest).includes("refund")).toBe(policy !== "metadata-only");
+	}
+});
+
+test("the real engine's own reasons arrive, under the strictest policy too", async () => {
+	const local = await commandManifest();
+	const pinned = { ...local.comparison, method: "provider" } as const;
+	const fileIds = fileIdsOf(local, pinned);
+	const projected = await projectSnapshot(
+		{ manifest: local, behaviorChanges: [], evidence: [] },
+		pinned,
+		"metadata-only",
+		fileIds,
+	);
+	if ("failed" in projected) {
+		throw new Error(projected.failed);
+	}
+	const reasonOf = (path: string): string | undefined => {
+		const file = local.files.find(({ newPath }) => newPath === path);
+		const id = fileIds.sent.get(file?.fileId ?? "");
+		const semantics = projected.manifest.coverage.find(
+			({ scope }) => scope.kind === "file" && scope.fileId === id,
+		)?.capabilities.semantics;
+		return semantics?.status === "available" ? undefined : semantics?.reason;
+	};
+	expect(reasonOf("logo.png")).toBe("This file is binary.");
+	expect(reasonOf("src/orders/total.py")).toBe("No adapter reads this file.");
+	expect(reasonOf("src/orders/lost.ts")).toBe("1 unresolved reference.");
+
+	const reasons = local.coverage.flatMap(({ capabilities }) =>
+		Object.values(capabilities).flatMap((it) => (it.status === "available" ? [] : [it.reason])),
+	);
+	expect(reasons.length).toBeGreaterThan(10);
+	expect(reasons.filter((reason) => !isOwnReason(reason))).toEqual([]);
+	expect(projected.withheld.filter(({ field }) => field.endsWith(".reason"))).toEqual([]);
+});
+
+/** What writes the sentences of each part of the list. */
+const writers: Record<keyof typeof fixedSentences, Array<string>> = {
+	engine: ["crates/engine/src/analysis.rs"],
+	snapshot: ["packages/snapshot/src/coverage.ts"],
+	typescript: [
+		"crates/languages/typescript/src/lib.rs",
+		"crates/languages/typescript/src/resolve.rs",
+	],
+};
+
+test("each sentence that may leave is still the one its source writes", () => {
+	for (const [writer, sentences] of Object.entries(fixedSentences)) {
+		const source = writers[writer as keyof typeof fixedSentences]
+			.map((path) => readFileSync(join(import.meta.dirname, "..", path), "utf8"))
+			.join("\n")
+			// The engine fills in an adapter's name.
+			.replaceAll(/\{(?:id)?:\?\}/g, '"typescript"');
+		const changed = sentences.filter((sentence) => !source.includes(`"${sentence}"`));
+		expect(changed, writer).toEqual([]);
 	}
 });
