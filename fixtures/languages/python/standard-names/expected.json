@@ -1,0 +1,60 @@
+{
+	"about": "A file at the top with the name of a standard module is a guess, since the way the program starts decides. Python always has `time` first, and nothing says that a program starts in `tools/`.",
+	"files": {
+		"queue.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"time.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"tools/math.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"tools/run.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "queue",
+					"line": 1,
+					"text": "queue",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "candidate",
+							"to": "queue.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "time",
+					"line": 2,
+					"text": "time"
+				},
+				{
+					"kind": "import",
+					"name": "math",
+					"line": 3,
+					"text": "math"
+				},
+				{
+					"kind": "import",
+					"name": "json",
+					"line": 4,
+					"text": "json"
+				}
+			]
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

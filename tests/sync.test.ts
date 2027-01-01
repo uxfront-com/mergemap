@@ -66,7 +66,8 @@ async function commandManifest(): Promise<SnapshotManifest> {
 	repository.git("mv", "src/orders/moved.ts", "src/orders/renamed.ts");
 	repository.git("rm", "--quiet", "docs/removed.md");
 	write(repository.folder, "logo.png", Buffer.from([0x89, 0x50, 0, 1]));
-	write(repository.folder, "src/orders/total.py", "total = 1\n");
+	write(repository.folder, "src/orders/total.rb", "total = 1\n");
+	write(repository.folder, "src/orders/lost.py", "from . import nowhere\n");
 	write(repository.folder, "src/orders/lost.ts", 'import { a } from "./nowhere";\n');
 	const head = commitAll(repository);
 
@@ -86,7 +87,7 @@ async function commandManifest(): Promise<SnapshotManifest> {
 
 test("C14 the command's own manifest is a valid one under every policy", async () => {
 	const local = await commandManifest();
-	expect(local.files).toHaveLength(7);
+	expect(local.files).toHaveLength(8);
 	const pinned = { ...local.comparison, method: "provider" } as const;
 
 	for (const policy of [
@@ -134,7 +135,8 @@ test("the real engine's own reasons arrive, under the strictest policy too", asy
 		return semantics?.status === "available" ? undefined : semantics?.reason;
 	};
 	expect(reasonOf("logo.png")).toBe("This file is binary.");
-	expect(reasonOf("src/orders/total.py")).toBe("No adapter reads this file.");
+	expect(reasonOf("src/orders/total.rb")).toBe("No adapter reads this file.");
+	expect(reasonOf("src/orders/lost.py")).toBe("1 unresolved reference.");
 	expect(reasonOf("src/orders/lost.ts")).toBe("1 unresolved reference.");
 
 	const reasons = local.coverage.flatMap(({ capabilities }) =>
@@ -153,6 +155,7 @@ const writers: Record<keyof typeof fixedSentences, Array<string>> = {
 		"crates/languages/typescript/src/lib.rs",
 		"crates/languages/typescript/src/resolve.rs",
 	],
+	python: ["crates/languages/python/src/lib.rs", "crates/languages/python/src/resolve.rs"],
 };
 
 test("each sentence that may leave is still the one its source writes", () => {
@@ -161,8 +164,10 @@ test("each sentence that may leave is still the one its source writes", () => {
 			.map((path) => readFileSync(join(import.meta.dirname, "..", path), "utf8"))
 			.join("\n")
 			// The engine fills in an adapter's name.
-			.replaceAll(/\{(?:id)?:\?\}/g, '"typescript"');
-		const changed = sentences.filter((sentence) => !source.includes(`"${sentence}"`));
+			.replaceAll(/\{(?:id)?:\?\}/g, "{adapter}");
+		const changed = sentences
+			.map((sentence) => sentence.replace(/"(?:typescript|python)"/, "{adapter}"))
+			.filter((sentence) => !source.includes(`"${sentence}"`));
 		expect(changed, writer).toEqual([]);
 	}
 });

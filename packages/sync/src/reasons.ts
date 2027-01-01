@@ -19,6 +19,9 @@ export const fixedSentences = {
 		'The adapter "typescript" failed on this file.',
 		'The adapter "typescript" failed to link this side\'s files.',
 		'The adapter "typescript" doesn\'t say how far it got.',
+		'The adapter "python" failed on this file.',
+		'The adapter "python" failed to link this side\'s files.',
+		'The adapter "python" doesn\'t say how far it got.',
 	],
 	snapshot: ["The analysis didn't cover this file."],
 	typescript: [
@@ -28,19 +31,26 @@ export const fixedSentences = {
 		"It has a script in a language this adapter doesn't read.",
 		"Part of this file couldn't be read, so it may import more.",
 	],
+	python: [
+		"It isn't valid TOML.",
+		"Links from TOML files aren't read.",
+		"The parser couldn't read part of this file.",
+		"Part of this file couldn't be read, so it may import more.",
+	],
 };
 
-/** The sentences of the TypeScript adapter that start with a count. */
+/** The sentences of the adapters that start with a count. The Python one names its files. */
 const countedSentences = [
-	String.raw`unresolved references?\.`,
-	String.raw`(?:import is|imports are) only known at run time\.`,
-	String.raw`files? (?:couldn't be read|could only be read in part)(?:, so there may be more imports)?\.`,
+	String.raw`unresolved references?(?: in Python files)?\.`,
+	String.raw`(?:import(?: in Python files)? is|imports(?: in Python files)? are) only known at run time\.`,
+	String.raw`(?:Python )?files? (?:couldn't be read|could only be read in part)(?:, so there may be more imports)?\.`,
 ].map((rest) => String.raw`\d{1,10} ${rest}`);
 
+// Each is in the pattern once. With two ways to read it, a long reason would take for ever.
 const sentence = `(?:${[
-	...Object.values(fixedSentences)
-		.flat()
-		.map((text) => text.replaceAll(/[\\^$.*+?()[\]{}|]/g, String.raw`\$&`)),
+	...[...new Set(Object.values(fixedSentences).flat())].map((text) =>
+		text.replaceAll(/[\\^$.*+?()[\]{}|]/g, String.raw`\$&`),
+	),
 	...countedSentences,
 ].join("|")})`;
 const sentences = `${sentence}(?: ${sentence})*`;

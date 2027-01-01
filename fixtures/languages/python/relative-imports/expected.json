@@ -1,0 +1,173 @@
+{
+	"about": "A relative import leads to a module, to a package's own file or to a submodule, by one, two and three dots. The same names at the top are never meant.",
+	"files": {
+		"app/__init__.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "top",
+					"line": 1,
+					"text": "top = 1"
+				}
+			]
+		},
+		"app/models.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/api/__init__.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"declarations": [
+				{
+					"kind": "value",
+					"name": "limit",
+					"line": 1,
+					"text": "limit = 1"
+				}
+			]
+		},
+		"app/api/users.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/api/v1/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"app/api/v1/routes.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": ".forms.field",
+					"line": 1,
+					"text": "field",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/api/v1/forms.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": ".forms",
+					"line": 2,
+					"text": "forms",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/api/v1/forms.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "..users",
+					"line": 3,
+					"text": "users",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/api/users.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "..limit",
+					"line": 3,
+					"text": "limit",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/api/__init__.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "..users.find",
+					"line": 4,
+					"text": "find",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/api/users.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "...models",
+					"line": 5,
+					"text": "models",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/models.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "...models.User",
+					"line": 6,
+					"text": "User",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/models.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "...top",
+					"line": 7,
+					"text": "top",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "app/__init__.py"
+						}
+					]
+				}
+			]
+		},
+		"app/api/v1/forms.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"forms.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"users.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"models.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

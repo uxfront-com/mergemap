@@ -1,0 +1,87 @@
+{
+	"about": "An import leads to a project of the same repository that its own declares. To one that nobody declares it is a guess. Packages from outside lead nowhere, and are no gap.",
+	"files": {
+		"shop/pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"shop/main.py": {
+			"syntax": "available",
+			"semantics": "available",
+			"references": [
+				{
+					"kind": "import",
+					"name": "money.rates",
+					"line": 1,
+					"text": "rates",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "resolved",
+							"to": "libs/money/src/money/rates.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "stray",
+					"line": 2,
+					"text": "stray",
+					"edges": [
+						{
+							"kind": "imports",
+							"status": "candidate",
+							"to": "libs/stray/stray.py"
+						}
+					]
+				},
+				{
+					"kind": "import",
+					"name": "yaml",
+					"line": 3,
+					"text": "yaml"
+				},
+				{
+					"kind": "import",
+					"name": "requests.auth",
+					"line": 4,
+					"text": "requests.auth"
+				}
+			]
+		},
+		"libs/money/pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"libs/money/src/money/__init__.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"libs/money/src/money/rates.py": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"libs/stray/pyproject.toml": {
+			"syntax": "available",
+			"semantics": "unavailable: Links from TOML files aren't read."
+		},
+		"libs/stray/stray.py": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	},
+	"roots": {
+		"shop": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"libs/money": {
+			"syntax": "available",
+			"semantics": "available"
+		},
+		"libs/stray": {
+			"syntax": "available",
+			"semantics": "available"
+		}
+	}
+}

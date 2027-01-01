@@ -87,7 +87,7 @@ A path is relative to the description's own file, or starts at the root of the r
 | `#L10` or `#L10-L14` | Those lines                                                        |
 | The file's path      | The whole file, with no line selected                              |
 
-Use a name where you can. It still leads to the right code after an edit above it, and a line number doesn't. Names work in TypeScript, JavaScript and Vue files. In any other file, link to its lines.
+Use a name where you can. It still leads to the right code after an edit above it, and a line number doesn't. Names work in TypeScript, JavaScript, Vue and Python files. In any other file, link to its lines.
 
 Mergemap looks up each link in the commit its wording is from. The old wording opens the old code, and the new wording opens the new code. To link to lines that your change deletes, leave the link in the wording that the change replaces: it opens them as they were. New wording can't link to them, since they aren't in the new commit.
 
