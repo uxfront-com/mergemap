@@ -5,7 +5,7 @@
  * The tables of `log.sqlite`: the marks, and the actions that haven't been sent. Then each review's
  * events, the drafts of its comments, and its current snapshot. An event outlives its place in
  * `operations`, so a late repeat of its operation is still found. Then the comparisons each review
- * had, by \`position\` from the oldest to the latest. A log from before that table gets them from its
+ * had, by `position` from the oldest to the latest. A log from before that table gets them from its
  * events, and from its current snapshots, which don't say their comparison.
  */
 export const logMigrations = [
