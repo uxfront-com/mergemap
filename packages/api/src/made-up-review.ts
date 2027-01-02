@@ -156,7 +156,7 @@ export async function madeUpReview(reviewId = "rev_1"): Promise<MadeUpReview> {
 		manifest,
 		patches: [],
 		evidence: [finding],
-		texts,
+		texts: { ...texts },
 	};
 	const sources = { text: async (blob: string) => review.texts[blob] };
 	review.patches.push(await filePatch(changed, manifest.comparison.id, sources));
