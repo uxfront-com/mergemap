@@ -1,11 +1,13 @@
 import { anchorProblem } from "@mergemap/api";
 import { validate } from "@mergemap/contracts";
+import type { SnapshotManifest } from "@mergemap/contracts";
 import type { CommentDraft, LocalStore } from "@mergemap/sqlite";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 
 import { notFound, refuse } from "./answers";
+import { isUnreadable } from "./comparisons";
 import { LOCAL } from "./local-host";
 import type { LocalHost } from "./local-host";
 import type { LocalSync } from "./sync-loop";
@@ -21,6 +23,7 @@ export interface LocalRun {
 	snapshotId: string;
 	/** What the review is at now, which another run can have moved on. */
 	latest: LocalHost["latest"];
+	open: LocalHost["open"];
 	reviews: Pick<LocalStore["reviews"], "comparisons">;
 	/** What the reviewer has to know about the run, each a sentence. */
 	notices: Array<string>;
@@ -64,6 +67,16 @@ function readDraft(body: Body | undefined): CommentDraft | undefined {
 		: undefined;
 }
 
+/** The path of a file that a draft is on. */
+function pathIn({ files, unchangedFiles }: SnapshotManifest, fileId: string): string | undefined {
+	const changed = files.find((file) => file.fileId === fileId);
+	return (
+		changed?.newPath ??
+		changed?.oldPath ??
+		unchangedFiles.find((file) => file.fileId === fileId)?.path
+	);
+}
+
 const isMilestone = (name: unknown): name is Milestone => name === "map" || name === "patch";
 
 const invalid = (c: Context, message: string): Response =>
@@ -74,6 +87,7 @@ export function localRoutes({
 	reviewId,
 	snapshotId,
 	latest,
+	open,
 	reviews,
 	notices,
 	citationProblems,
@@ -91,6 +105,26 @@ export function localRoutes({
 			...(await sync()),
 			latest: { snapshotId: comparison.manifest.snapshotId, isCurrent },
 		};
+	}
+	/** The manifest a draft has to fit. Nothing for a comparison that the review never had. */
+	async function manifestOf(
+		comparisonId: string,
+	): Promise<SnapshotManifest | "unreadable" | undefined> {
+		try {
+			const opened = await open({ comparisonId });
+			if (opened !== undefined) {
+				return opened.manifest;
+			}
+		} catch (error) {
+			// Not swallowed: the page is told that the draft can't be kept there.
+			if (!isUnreadable(error)) {
+				throw error;
+			}
+			return "unreadable";
+		}
+		// Another run can have moved the review on to one that this run can't read.
+		const had = await reviews.comparisons(reviewId);
+		return had.some(({ comparison }) => comparison?.id === comparisonId) ? "unreadable" : undefined;
 	}
 	const app = new Hono();
 	app.use(
@@ -110,8 +144,19 @@ export function localRoutes({
 		if (c.req.param("reviewId") !== reviewId) {
 			return notFound(c);
 		}
-		const { manifest } = (await latest()).comparison;
-		return c.json(await drafts.list(scopeOn(manifest.comparison.id)));
+		// Of every comparison, since text that was typed before the review moved on is still someone's.
+		const had = (await open())?.history([], LOCAL).comparisons ?? [];
+		const kept = await Promise.all(
+			had.map(async ({ comparisonId }) => {
+				const own = comparisonId === undefined ? [] : await drafts.list(scopeOn(comparisonId));
+				const on = own[0] && (await manifestOf(own[0].anchor.comparisonId));
+				return own.map((draft) => ({
+					...draft,
+					...(typeof on === "object" && { path: pathIn(on, draft.anchor.fileId) }),
+				}));
+			}),
+		);
+		return c.json(kept.flat());
 	});
 	app.put("/reviews/:reviewId/drafts", async (c) => {
 		if (c.req.param("reviewId") !== reviewId) {
@@ -121,21 +166,27 @@ export function localRoutes({
 		if (draft === undefined) {
 			return invalid(c, "The body has to be a draft, as application/json.");
 		}
-		const { manifest } = (await latest()).comparison;
 		const { comparisonId } = draft.anchor;
-		const had = await reviews.comparisons(reviewId);
-		const isHad = had.some(({ comparison }) => comparison?.id === comparisonId);
-		if (isHad && comparisonId !== manifest.comparison.id) {
+		const manifest = await manifestOf(comparisonId);
+		if (manifest === "unreadable" && draft.body.trim() === "") {
+			// A blank one is thrown away, which needs nothing of what was saved.
+			await drafts.keep(scopeOn(comparisonId), draft);
+			return c.body(null, 204);
+		}
+		if (manifest === "unreadable") {
 			return refuse(c, 409, {
 				code: "conflict",
-				message: "The review has moved on from that comparison.",
+				message: "That comparison can't be read any more.",
 			});
 		}
-		const problem = anchorProblem(draft.anchor, manifest);
+		const problem =
+			manifest === undefined
+				? "The comment is on a comparison the review never had."
+				: anchorProblem(draft.anchor, manifest);
 		if (problem !== undefined) {
 			return invalid(c, problem);
 		}
-		await drafts.keep(scopeOn(manifest.comparison.id), draft);
+		await drafts.keep(scopeOn(comparisonId), draft);
 		return c.body(null, 204);
 	});
 	app.post("/milestones", async (c) => {

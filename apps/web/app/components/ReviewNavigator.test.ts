@@ -5,7 +5,8 @@ import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 
 import { noFilter } from "../review/navigator";
-import { inMemory, madeUpReview } from "../review/test-support";
+import type { Review } from "../review/provider";
+import { atComparison, inMemory, madeUpReview } from "../review/test-support";
 import { reviewProviderKey } from "../stores/review";
 import ReviewNavigator from "./ReviewNavigator.vue";
 
@@ -85,4 +86,35 @@ test("a group goes by its edit, or by its rule when the review doesn't have the 
 	const without = await groupHtml(true, withheld);
 	expect(nameIn(without)).toBe("Replaced text, group 1");
 	expect(textOf(without)).not.toContain("Replace “");
+});
+
+/** Plan, on a comparison with no route and no file to list in its place. */
+function planHtml(review: Review): Promise<string> {
+	const given = { ...review, paths: [], manifest: { ...review.manifest, files: [] } };
+	return renderToString(
+		createSSRApp(ReviewNavigator, {
+			review: given,
+			selected: { view: "plan" },
+			marks: [],
+			marked: new Set(),
+			marksGroups: true,
+			names: new Map(),
+			filter: noFilter(),
+		})
+			.use(createPinia())
+			.provide(reviewProviderKey, inMemory([given])),
+	);
+}
+
+test("earlier: C10 Plan says that a review has no route only on its latest comparison", async () => {
+	const ofReview = "This review has no route.";
+	const ofComparison = "No route is known in this comparison.";
+	for (const readOnly of [atComparison("cmp_2", "cmp_0"), atComparison("cmp_1")]) {
+		const text = textOf(await planHtml(readOnly));
+		expect(text).toContain(ofComparison);
+		expect(text).not.toContain(ofReview);
+	}
+	const latest = textOf(await planHtml(atComparison("cmp_2")));
+	expect(latest).toContain(ofReview);
+	expect(latest).not.toContain(ofComparison);
 });

@@ -58,6 +58,7 @@ test("C11: the client has a function for each route", async () => {
 	const { event } = await client.send("rev_1", mark);
 	expect((await client.send("rev_1", mark)).event).toEqual(event);
 	expect(await client.events("rev_1", 0)).toEqual({ events: [event], cursor: 1 });
+	expect(await client.earlier("rev_1")).toMatchObject({ comparisonId: "cmp_1", comments: [] });
 });
 
 test("C11: an ID with a slash, a space or a question mark reaches its review", async () => {

@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import type { EarlierComment } from "@mergemap/review";
 import { UiButton } from "@mergemap/ui";
 import { useTemplateRef, watch } from "vue";
 
+import { commitText, outdatedText } from "../review/earlier";
 import type { Standing } from "../stores/sync";
 import type { Comment } from "../stores/work";
+import OriginalCode from "./OriginalCode.vue";
 import SyncStatus from "./SyncStatus.vue";
 
 const { isRemoved } = defineProps<{
@@ -18,6 +21,8 @@ const { isRemoved } = defineProps<{
 	isReadOnly: boolean;
 	/** Where it stands with the service, when it's sent to one. */
 	standing?: Standing;
+	/** What is known of one that was made before the review moved on. */
+	earlier?: EarlierComment;
 }>();
 const emit = defineEmits<{ remove: []; restore: [] }>();
 
@@ -40,13 +45,22 @@ watch(
 			<div>
 				<p>
 					<strong>Your comment on {{ where }}</strong>
+					<template v-if="earlier">
+						{{ " "
+						}}<span class="comment-commit">from <code>{{ commitText(earlier.on) }}</code></span>
+						{{ " " }}<strong v-if="!earlier.now" class="note-message">Outdated</strong>
+					</template>
 				</p>
 				<p class="comment-body">{{ comment.body }}</p>
 				<p v-if="message" class="note-message">{{ message }}</p>
+				<template v-if="earlier && (message || !earlier.now)">
+					<OriginalCode v-if="earlier.code" :lines="earlier.code" />
+					<p v-if="!earlier.now" class="comment-commit">{{ outdatedText(earlier) }}</p>
+				</template>
 				<SyncStatus v-if="standing" :standing="standing" />
 			</div>
 			<UiButton
-				v-if="!isReadOnly"
+				v-if="!isReadOnly && !earlier"
 				key="remove"
 				label="Remove"
 				variant="quiet"
@@ -74,6 +88,10 @@ watch(
 
 .comment-note > .ui-button {
 	flex-shrink: 0;
+}
+
+.comment-commit {
+	color: var(--ui--base--muted);
 }
 
 .comment-body {

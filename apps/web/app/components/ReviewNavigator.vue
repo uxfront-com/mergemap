@@ -193,7 +193,13 @@ async function clearFilter(): Promise<void> {
 					@select="emit('select', $event)"
 				/>
 				<div v-if="review.paths.length + uncovered.length === 0" class="navigator-empty">
-					<p>This review has no route.</p>
+					<p>
+						{{
+							isReadOnly(review)
+								? "No route is known in this comparison."
+								: "This review has no route."
+						}}
+					</p>
 				</div>
 				<UncoveredFiles
 					v-if="keptUncovered.length > 0"

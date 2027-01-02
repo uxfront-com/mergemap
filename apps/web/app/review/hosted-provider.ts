@@ -14,7 +14,14 @@ import {
 import { computed, ref, shallowRef } from "vue";
 
 import { missing } from "./address";
-import { askedReview, isRefusedAs, reviewIn, snapshotReads, workIn } from "./answered";
+import {
+	askedEarlier,
+	askedReview,
+	isRefusedAs,
+	reviewIn,
+	snapshotReads,
+	workIn,
+} from "./answered";
 import type { Lock } from "./browser-store";
 import { isOnComment, reviewQueue } from "./hosted-queue";
 import type { ReviewQueue } from "./hosted-queue";
@@ -32,6 +39,7 @@ import {
 import type {
 	Account,
 	Notes,
+	OldDraft,
 	Place,
 	Review,
 	ReviewProvider,
@@ -279,7 +287,7 @@ export function hostedReviews({
 	/** How many times a review was asked for, which tells the latest call from an earlier one. */
 	let asked = 0;
 	const items = shallowRef<Array<SyncItem>>([]);
-	const oldDrafts = shallowRef<Array<{ id: string; spot: Spot; body: string }>>([]);
+	const oldDrafts = shallowRef<Array<OldDraft>>([]);
 	const signInNeeded = ref(false);
 	const marksGroups = ref(false);
 	const lost = shallowRef<{ reviewId: string; message: string }>();
@@ -572,7 +580,8 @@ export function hostedReviews({
 		return opened;
 	}
 
-	const reads = snapshotReads(client, async (asked) => {
+	/** Waits for an answer, and says what its failure means. One that finds nothing goes through. */
+	async function answerTo<T>(asked: Promise<T>): Promise<T> {
 		try {
 			return await asked;
 		} catch (error) {
@@ -585,7 +594,8 @@ export function hostedReviews({
 			}
 			throw said;
 		}
-	});
+	}
+	const reads = snapshotReads(client, answerTo);
 	/** Asks for the review's next events, and only takes in when the whole review isn't there. */
 	async function confirmAccess(reviewId: string): Promise<void> {
 		try {
@@ -750,6 +760,7 @@ export function hostedReviews({
 			opened?.queue.start();
 			return isApart || opened === undefined ? review : opened.review;
 		},
+		earlier: ({ id }) => askedEarlier(answerTo(client.earlier(id))),
 		patch: (review, fileId, signal) => readOf(review, reads.patch(review, fileId, signal)),
 		anchor: (review, fileId, line) => readOf(review, reads.anchor(review, fileId, line)),
 		lines: (review, fileId, range) => readOf(review, reads.lines(review, fileId, range)),

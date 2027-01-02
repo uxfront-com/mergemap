@@ -1291,3 +1291,357 @@ test("control run: a whole review from Tree, with no map", async ({ page, browse
 	await expect(later.locator(".review-progress")).toContainText(`2 of ${total}`);
 	await context.close();
 });
+
+/** A later commit of the branch, which the next run of the command finds. */
+function pushOn(repository: Checkout, files: Files): string {
+	const head = commit(repository, files);
+	repository.git("push", "--quiet", "origin", "feature");
+	return head;
+}
+/** Ends a run, and opens the review as the next one has it. */
+async function runAgain(page: Page, repository: Checkout, running: RunningCommand) {
+	await running.ended("SIGINT");
+	return openRun(page, repository);
+}
+async function openRun(page: Page, repository: Checkout) {
+	const command = start(repository);
+	return { command, manifest: await open(page, await command.link()) };
+}
+const openFile = (page: Page, manifest: SnapshotManifest, path: string) =>
+	at(page, "review-changes", `?file=${fileIn(manifest, path)}&view=tree`);
+async function markFile(page: Page, manifest: SnapshotManifest, path: string): Promise<void> {
+	await openFile(page, manifest, path);
+	await button(page, "Reviewed").click();
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+}
+const openComparison = (page: Page) => page.getByRole("region", { name: "Open comparison" });
+const reopenedNote = (page: Page) => code(page).locator(".diff-reopened");
+const shortOf = (commitId: string) => commitId.slice(0, 7);
+/** Opens the list of earlier work, which the strip sums up. */
+async function openEarlier(page: Page, summary: string) {
+	const toggle = openComparison(page).getByRole("button", { name: summary, exact: true });
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-expanded", "true");
+	return openComparison(page).locator(".earlier-row");
+}
+const changedSince = "Its change is different from the one you reviewed.";
+
+test("earlier: C1 after a push, the file it changed says why it's open again, and the other doesn't", async ({
+	page,
+}) => {
+	const repository = checkout({ "src/a.ts": "a\n", "src/b.ts": "b\n" }, () => ({
+		"src/a.ts": "a one\n",
+		"src/b.ts": "b one\n",
+	}));
+	const { command, manifest } = await openRun(page, repository);
+	await expect(openComparison(page).getByRole("button")).toHaveCount(0);
+	await markFile(page, manifest, "src/a.ts");
+	await markFile(page, manifest, "src/b.ts");
+	pushOn(repository, { "src/a.ts": "a two\n" });
+
+	const { manifest: later } = await runAgain(page, repository, command);
+	const rows = await openEarlier(page, "1 file reopened");
+	await expect(rows).toHaveCount(1);
+	await expect(rows).toContainText(changedSince);
+	await expect(rows).toContainText(`Reviewed on ${shortOf(repository.head)}`);
+	await rows.getByRole("link", { name: "src/a.ts" }).click();
+	await expect(line(page, "a two")).toBeVisible();
+	const note = `You reviewed this file on ${shortOf(repository.head)}. ${changedSince}`;
+	await expect(reopenedNote(page)).toHaveText(note);
+
+	await openFile(page, later, "src/b.ts");
+	await expect(line(page, "b one")).toBeVisible();
+	await expect(openComparison(page).getByRole("button")).toHaveText("1 file reopened");
+	await expect(reopenedNote(page)).toHaveCount(0);
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+});
+
+test("earlier: C1 after two pushes with no review between them, the reason is about the reviewed commit", async ({
+	page,
+}) => {
+	const repository = checkout({ "src/a.ts": "a\n", "src/b.ts": "b\n" }, () => ({
+		"src/a.ts": "a one\n",
+		"src/b.ts": "b one\n",
+	}));
+	const first = await openRun(page, repository);
+	await markFile(page, first.manifest, "src/a.ts");
+	await markFile(page, first.manifest, "src/b.ts");
+	pushOn(repository, { "src/a.ts": "a two\n" });
+	const second = await runAgain(page, repository, first.command);
+	pushOn(repository, { "src/c.ts": "c\n" });
+	await runAgain(page, repository, second.command);
+
+	const rows = await openEarlier(page, "1 file reopened");
+	await expect(rows).toHaveCount(1);
+	await expect(rows.getByRole("link")).toHaveText("src/a.ts");
+	await expect(rows).toContainText(changedSince);
+	await expect(rows).toContainText(`Reviewed on ${shortOf(repository.head)}`);
+});
+
+const before = { "src/a.ts": twentyLines("a"), "src/other.ts": "other\n" };
+const edited = twentyLines("a").replace("a 3", "a three");
+for (const { name, change, next, path, reason } of [
+	{
+		name: "a changed file",
+		change: () => ({ "src/a.ts": edited }),
+		next: () => ({ "src/a.ts": edited.replace("a 9", "a nine") }),
+		path: ["src/a.ts", "src/a.ts"],
+		reason: changedSince,
+	},
+	{
+		name: "a renamed file, under its new name",
+		change: () => ({ "src/a.ts": edited }),
+		next: ({ git }: TestRepository) => {
+			git("mv", "src/a.ts", "src/b.ts");
+			return {};
+		},
+		path: ["src/a.ts", "src/b.ts"],
+		reason: "It has another name now. You reviewed it as src/a.ts.",
+	},
+	{
+		name: "a file that the pull request added and renamed",
+		change: () => ({ "src/new.ts": twentyLines("new") }),
+		next: ({ git }: TestRepository) => {
+			git("mv", "src/new.ts", "src/newer.ts");
+			return {};
+		},
+		path: ["src/new.ts", "src/newer.ts"],
+		reason: "It has another name now. You reviewed it as src/new.ts.",
+	},
+] as const) {
+	test(`earlier: C3 once it's marked again, nothing asks for ${name}`, async ({ page }) => {
+		const repository = checkout(before, change);
+		const { command, manifest } = await openRun(page, repository);
+		await markFile(page, manifest, path[0]);
+		pushOn(repository, next(repository));
+		const { manifest: later } = await runAgain(page, repository, command);
+		await openFile(page, later, path[1]);
+		await expect(reopenedNote(page)).toContainText(reason);
+		await expect(openComparison(page).getByRole("button")).toHaveText("1 file reopened");
+
+		await button(page, "Reviewed").click();
+		await expect(reopenedNote(page)).toHaveCount(0);
+		await expect(openComparison(page).getByRole("button")).toHaveCount(0);
+		const answered = page.waitForResponse(/\/earlier$/);
+		await page.reload();
+		await answered;
+		await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+		await expect(reopenedNote(page)).toHaveCount(0);
+		await expect(openComparison(page).getByRole("button")).toHaveCount(0);
+	});
+}
+
+/** Comments on a line of a new file, pushes another text of it, and opens that. */
+async function commentedOn(page: Page, [text, later]: [string, string], number: number) {
+	const repository = checkout({ "src/other.ts": "other\n" }, () => ({ "src/a.ts": text }));
+	const { command, manifest } = await openRun(page, repository);
+	await openFile(page, manifest, "src/a.ts");
+	await button(page, `Comment on line ${number}`).click();
+	await page.getByRole("textbox", { name: `Comment on line ${number}` }).fill("Why this?");
+	await button(page, "Add comment").click();
+	await expect(code(page).locator("[data-comment]")).toContainText("Why this?");
+	pushOn(repository, { "src/a.ts": later });
+	const { manifest: now } = await runAgain(page, repository, command);
+	await openFile(page, now, "src/a.ts");
+	const note = code(page).locator(".comment-note").filter({ hasText: "Why this?" });
+	await expect(note).toHaveCount(1);
+	await expect(note).toContainText(`from ${shortOf(repository.head)}`);
+	await expect(note.getByRole("button", { name: "Remove" })).toHaveCount(0);
+	return { repository, note };
+}
+/** The line that a comment stands under. */
+const lineAbove = (note: ReturnType<Page["locator"]>) =>
+	note.locator("xpath=ancestor::tr[1]/preceding-sibling::tr[@data-line][1]");
+
+test("earlier: C4 a comment whose line moved shows on that line, with the commit it was made on", async ({
+	page,
+}) => {
+	const text = twentyLines("a");
+	const { note } = await commentedOn(page, [text, `one\ntwo\n${text}`], 6);
+	await expect(lineAbove(note)).toHaveAttribute("data-line", "new-8");
+	await expect(lineAbove(note)).toContainText("a 5");
+	await expect(note).not.toContainText("Outdated");
+	await expect(openComparison(page).getByRole("button")).toHaveCount(0);
+});
+
+for (const { name, texts, number, original } of [
+	{
+		name: "was deleted",
+		texts: [twentyLines("a"), twentyLines("a").replace("a 5\n", "")],
+		number: 6,
+		original: "a 5",
+	},
+	{
+		name: "fits two places of the old text",
+		texts: ["step();\n".repeat(20), "step();\n".repeat(19)],
+		number: 10,
+		original: "step();",
+	},
+] satisfies Array<{ name: string; texts: [string, string]; number: number; original: string }>) {
+	test(`earlier: C4 a comment whose line ${name} is outdated, and keeps its code`, async ({
+		page,
+	}) => {
+		const { repository, note } = await commentedOn(page, texts, number);
+		await expect(note).toContainText("Outdated");
+		await expect(note).toContainText(`line ${number}`);
+		await expect(note.locator(".original-code td").first()).toHaveText(String(number));
+		await expect(note.locator(".original-code .code-text")).toHaveText(original);
+		// Above the diff, and under no line of it.
+		await expect(code(page).locator("tr .comment-note")).toHaveCount(0);
+
+		const row = await openEarlier(page, "1 outdated comment");
+		await expect(row).toContainText(`src/a.ts, line ${number}`);
+		await expect(row).toContainText("Why this?");
+		await expect(row.locator(".original-code .code-text")).toHaveText(original);
+		await expect(row).toContainText(`Written on ${shortOf(repository.head)}.`);
+	});
+}
+
+const findingDetail = (page: Page) => page.getByRole("region", { name: "Finding", exact: true });
+
+test("earlier: C6 a finding that the latest comparison lacks opens on the commit it was found on", async ({
+	page,
+}) => {
+	const repository = citingChange();
+	const { command } = await openRun(page, repository);
+	const head = pushOn(repository, { "src/run.ts": runner(2, "// one\n// two\n") + dropped });
+	await runAgain(page, repository, command);
+	await at(page, "findings");
+	await expect(page.getByText("The latest comparison has no findings.")).toBeVisible();
+	const group = page.getByRole("region", { name: "From earlier commits" });
+	await expect(group.getByRole("listitem")).toHaveCount(1);
+	await expect(group).toContainText("cites `drop`");
+	await expect(group).toContainText(
+		`Found on ${shortOf(repository.head)}. The latest comparison doesn't have it.`,
+	);
+	await expect(group.getByRole("button")).toHaveCount(0);
+
+	await group.getByRole("link", { name: `Open it on ${shortOf(repository.head)}` }).click();
+	await expect(openComparison(page).locator("#open-comparison")).toHaveText(
+		`Earlier comparison from ${shortOf(repository.base)} to ${shortOf(repository.head)}`,
+	);
+	await expect(findingDetail(page)).toContainText("cites `drop`");
+	await findingDetail(page).getByRole("link", { name: "run.ts, old lines 47 to 49" }).click();
+	const cited = code(page).locator("tr[data-cited]");
+	await expect(cited).toHaveCount(3);
+	await expect(cited.nth(1)).toContainText("return 9;");
+	await expect(page.locator("header.top code").last()).not.toHaveText(shortOf(head));
+});
+
+test("earlier: C8 a decision on an earlier commit is named, and asked for again", async ({
+	page,
+}) => {
+	const repository = oneChange();
+	const { command } = await openRun(page, repository);
+	const decide = async (kind: string) => {
+		await button(page, "Finish review").click();
+		await page.getByRole("dialog").getByRole("radio", { name: kind }).check();
+		await page.getByRole("dialog").getByRole("textbox").fill("Read.");
+		await button(page, "Save decision").click();
+		await expect(page.getByRole("dialog")).toBeHidden();
+	};
+	await decide("Approve");
+	await expect(page.getByText(/^Approved at/)).toBeVisible();
+	const head = pushOn(repository, { "src/a.ts": "one\n2, later\nthree\n" });
+	await runAgain(page, repository, command);
+
+	const asks = `You approved ${shortOf(repository.head)}. Decide again on ${shortOf(head)}.`;
+	await expect(page.locator(".review-decision")).toHaveText(asks);
+	await expect(page.getByText(/^Approved at/)).toHaveCount(0);
+	await at(page, "overview");
+	await expect(page.locator(".overview")).toContainText(asks);
+	await expect(page.locator(".overview")).not.toContainText("Approved at");
+
+	await at(page, "review-changes");
+	await decide("Comment");
+	await expect(page.locator(".review-decision")).toContainText("Commented at");
+	await expect(page.getByText("Decide again")).toHaveCount(0);
+});
+
+test("earlier: C9 an earlier comparison leads to a file's new name in the latest one", async ({
+	page,
+}) => {
+	const repository = checkout(before, () => ({ "src/a.ts": edited }));
+	const { command, manifest } = await openRun(page, repository);
+	repository.git("mv", "src/a.ts", "src/b.ts");
+	pushOn(repository, { "src/b.ts": edited.replace("a 9", "a nine") });
+	await runAgain(page, repository, command);
+	await openComparison(page).getByRole("link", { name: "Previous comparison" }).click();
+	await expect(openComparison(page)).toContainText("This comparison is read-only.");
+	await at(
+		page,
+		"review-changes",
+		`?comparison=${manifest.comparison.id}&file=${fileIn(manifest, "src/a.ts")}&view=tree`,
+	);
+	await expect(code(page).locator(".diff-path")).toHaveAttribute("title", "src/a.ts");
+	await openComparison(page)
+		.getByRole("link", { name: "Open this file in the latest comparison" })
+		.click();
+	await expect(code(page).locator(".diff-path")).toHaveAttribute("title", "src/b.ts");
+	await expect(line(page, "a nine")).toBeVisible();
+});
+
+test("earlier: C11 a comment typed before the review moved on is there, whole, on the later comparison", async ({
+	page,
+}) => {
+	const repository = oneChange();
+	const { manifest } = await openRun(page, repository);
+	await openFile(page, manifest, "src/a.ts");
+	await button(page, "Comment on line 2").click();
+	const editor = page.getByRole("textbox", { name: "Comment on line 2" });
+	await editor.fill("Why 2?");
+	await expect(page.getByText("Saved on this machine", { exact: true })).toBeVisible();
+
+	pushOn(repository, { "src/a.ts": "one\n2, later\nthree\n" });
+	await start(repository).link();
+	const whole = "Why 2?\n\nIt was two before, and “three” still follows it.";
+	await editor.fill(whole);
+	await button(page, "Add comment").click();
+	await page.getByRole("link", { name: "Open it as it is now" }).click();
+	await expect(openComparison(page).locator("#open-comparison")).toContainText("Latest comparison");
+
+	await button(page, "Earlier drafts: 1").click();
+	const dialog = page.getByRole("dialog", { name: "Earlier drafts" });
+	await expect(dialog.getByRole("listitem")).toHaveCount(1);
+	await expect(dialog.getByRole("heading", { level: 3 })).toHaveText(
+		"Draft on a.ts, line 2, on an earlier revision",
+	);
+	await expect(dialog.locator(".row-text")).toHaveText(whole, { useInnerText: true });
+	await dialog.getByRole("button", { name: "Discard" }).click();
+	await expect(dialog).toContainText("No earlier draft is left.");
+	await expect(dialog.getByRole("status")).toBeFocused();
+	await page.reload();
+	await expect(page.locator(".review-columns")).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Earlier drafts/ })).toHaveCount(0);
+});
+
+test("earlier: C16 a finding resolved before is open, and says where until it's resolved again", async ({
+	page,
+}) => {
+	const repository = citingChange();
+	const { command } = await openRun(page, repository);
+	const status = findingDetail(page).getByRole("definition").nth(1);
+	const choose = () => page.getByRole("button", { name: /cites `drop`/ }).click();
+	await at(page, "findings");
+	await choose();
+	await button(page, "Resolve finding").click();
+	await expect(status).toHaveText("Resolved");
+	pushOn(repository, { "src/added.ts": "added();\n" });
+	await runAgain(page, repository, command);
+
+	await at(page, "findings");
+	const note = `You resolved this on ${shortOf(repository.head)}. Resolve it again if that still holds.`;
+	const list = page.locator(".findings").getByRole("list").first();
+	await expect(list).toContainText(note);
+	await choose();
+	await expect(status).toHaveText("Open");
+	await expect(findingDetail(page)).toContainText(note);
+	await button(page, "Resolve finding").click();
+	await expect(status).toHaveText("Resolved");
+	await expect(page.getByText(note)).toHaveCount(0);
+	const answered = page.waitForResponse(/\/earlier$/);
+	await page.reload();
+	await answered;
+	await expect(status).toHaveText("Resolved");
+	await expect(page.getByText(note)).toHaveCount(0);
+});

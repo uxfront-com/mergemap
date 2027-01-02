@@ -4,12 +4,14 @@ import { computed, ref, useTemplateRef, watch } from "vue";
 
 import { reviewNames } from "../review/map-text";
 import type { Review } from "../review/provider";
-import { draftTitle, itemText } from "../review/sync-text";
-import { counted } from "../review/words";
+import { draftTitle, itemText, unsentWords } from "../review/sync-text";
 import { useSyncStore } from "../stores/sync";
 import SyncStatus from "./SyncStatus.vue";
 
-/** The button that says how much isn't synced, and the list it opens. */
+/**
+ * The button that says how much isn't synced, and the list it opens. A review that isn't shared has
+ * it only for the drafts of earlier comparisons.
+ */
 const { review } = defineProps<{ review: Review }>();
 const sync = useSyncStore();
 
@@ -17,9 +19,14 @@ const isOpen = ref(false);
 const names = computed(() => reviewNames(review));
 const items = computed(() => sync.items.map((item) => ({ item, ...itemText(item, names.value) })));
 const drafts = computed(() =>
-	sync.oldDrafts.map(({ id, spot, body }) => ({ id, body, title: draftTitle(spot, names.value) })),
+	sync.oldDrafts.map((draft) => ({
+		id: draft.id,
+		body: draft.body,
+		title: draftTitle(draft, names.value),
+	})),
 );
 const count = computed(() => items.value.length + drafts.value.length);
+const words = computed(() => unsentWords(count.value, sync.isTracked));
 
 /** What the last press did, for a screen reader too. */
 const message = ref("");
@@ -46,23 +53,19 @@ async function copy(text: string): Promise<void> {
 </script>
 
 <template>
-	<SyncStatus v-if="count === 0" :standing="{ state: 'synced' }" />
-	<UiButton v-else :label="`Unsent work: ${count}`" @click="isOpen = true" />
+	<UiButton v-if="count > 0" :label="words.label" @click="isOpen = true" />
+	<SyncStatus v-else-if="sync.isTracked" :standing="{ state: 'synced' }" />
 	<!-- A dialog has a header of its own, which can't be inside the page's. -->
 	<Teleport to="body">
 		<UiDialog
 			id="unsent-dialog"
-			title="Unsent work"
-			:description="
-				count === 0
-					? 'Everything you did here is synced.'
-					: `Mergemap doesn't have ${counted(count, 'thing')} you did yet.`
-			"
+			:title="words.title"
+			:description="words.description"
 			:open="isOpen"
 			@close="isOpen = false"
 		>
 			<p ref="status" role="status" tabindex="-1">{{ message }}</p>
-			<ul v-if="count > 0" class="rows" aria-label="Unsent work">
+			<ul v-if="count > 0" class="rows" :aria-label="words.title">
 				<li v-for="{ item, title, body } in items" :key="item.id" class="row">
 					<h3>{{ title }}</h3>
 					<p v-if="body" class="row-text">{{ body }}</p>

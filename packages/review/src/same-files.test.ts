@@ -1,7 +1,7 @@
 import type { FileChange } from "@mergemap/contracts";
 import { expect, test } from "vitest";
 
-import { filesInLatest } from "./same-files";
+import { filesInLatest, followedFiles } from "./same-files";
 import { standIns } from "./stand-ins";
 
 const change = (fileId: string, oldPath: string | null, newPath: string | null): FileChange => ({
@@ -54,4 +54,48 @@ test("C5 a file whose name is withheld on either side has no match", () => {
 	expect(match([change("named", "a.ts", "a.ts")], [withheld])).toEqual({});
 	const removed = change("removed", standIns.file(2, "old"), null);
 	expect(match([removed], [removed])).toEqual({});
+});
+
+const follow = (before: Array<FileChange>, latest: Array<FileChange>) =>
+	followedFiles({ files: before }, { files: latest });
+const added = (fileId: string, path: string, newBlob = "b".repeat(40)): FileChange => ({
+	...change(fileId, null, path),
+	newBlob,
+	status: "added",
+});
+
+test("earlier: C9 a file with another name now is the one with the same path on the base", () => {
+	const latest = [change("x", "other.ts", "other.ts"), change("y", "a.ts", "c.ts")];
+	expect(follow([change("old", "a.ts", "a.ts")], latest)).toEqual({ old: "y" });
+	expect(follow([change("old", "a.ts", "b.ts")], latest)).toEqual({ old: "y" });
+	// The file that has the path comes first.
+	const taken = [...latest, change("z", "b.ts", "b.ts")];
+	expect(follow([change("old", "a.ts", "b.ts")], taken)).toEqual({ old: "z" });
+});
+
+test("earlier: C9 a file that the pull request added is the added one with its text", () => {
+	const latest = [added("y", "b.ts"), added("z", "c.ts", "c".repeat(40))];
+	expect(follow([added("old", "a.ts")], latest)).toEqual({ old: "y" });
+	expect(follow([added("old", "a.ts", "d".repeat(40))], latest)).toEqual({});
+	// The base's file with that text is another one.
+	expect(follow([added("old", "a.ts")], [change("y", "b.ts", "b.ts")])).toEqual({});
+});
+
+test("earlier: C9 two added files with one text are followed by their paths alone", () => {
+	const two = [added("one", "a.ts"), added("two", "b.ts")];
+	expect(follow(two, [added("x", "c.ts")])).toEqual({});
+	expect(follow([added("one", "a.ts")], [added("x", "c.ts"), added("y", "d.ts")])).toEqual({});
+	expect(follow(two, [added("x", "b.ts"), added("y", "d.ts", "d".repeat(40))])).toEqual({
+		two: "x",
+	});
+});
+
+test("earlier: C9 a file whose name is withheld on either side isn't followed", () => {
+	const [withheld, old] = [standIns.file(1), standIns.file(1, "old")];
+	const moved = change("moved", old, withheld);
+	expect(follow([moved], [moved])).toEqual({});
+	expect(follow([change("old", "a.ts", "a.ts")], [change("x", "a.ts", withheld)])).toEqual({});
+	expect(follow([change("old", "a.ts", withheld)], [change("x", "a.ts", "b.ts")])).toEqual({});
+	expect(follow([added("old", "a.ts")], [added("x", withheld)])).toEqual({});
+	expect(follow([added("old", withheld)], [added("x", "a.ts")])).toEqual({});
 });

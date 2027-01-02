@@ -38,10 +38,10 @@ export async function madeUpCommand(given?: MemoryReview) {
 		| ((operationIds: Array<string>) => Omit<LocalSync, "latest"> & Partial<LocalSync>)
 		| undefined;
 
-	/** The comparison the review is at, whose drafts are the ones that show. */
+	/** The snapshot the review is at. */
 	async function latestOf(user: MemoryUser["id"]) {
 		const { manifest, events } = (await host.review({ id: user }, review.reviewId)) ?? {};
-		return { snapshotId: manifest?.snapshotId ?? "", id: manifest?.comparison.id, events };
+		return { snapshotId: manifest?.snapshotId ?? "", events };
 	}
 
 	async function local(
@@ -66,16 +66,21 @@ export async function madeUpCommand(given?: MemoryReview) {
 				break;
 			case "POST /milestones":
 				return new Response(null, { status: 204 });
-			case `GET /reviews/${review.reviewId}/drafts`: {
-				const { id } = await latestOf(user);
-				return Response.json(drafts.filter(({ anchor }) => anchor.comparisonId === id));
-			}
+			case `GET /reviews/${review.reviewId}/drafts`:
+				return Response.json(drafts);
 			case `PUT /reviews/${review.reviewId}/drafts`: {
 				const draft: Draft = JSON.parse(body);
-				if (draft.anchor.comparisonId !== (await latestOf(user)).id) {
-					return refusal(409, { code: "conflict", message: "The review has moved on." });
+				const { comparisonId } = draft.anchor;
+				const had = (await host.review({ id: user }, review.reviewId))?.history?.comparisons;
+				if (!had?.some((known) => known.comparisonId === comparisonId)) {
+					return refusal(400, { code: "invalid_request", message: "The review never had it." });
 				}
-				({ drafts } = withDraft({ comments: [], drafts }, draft.anchor, draft.body));
+				const isOnSame = ({ anchor }: Draft) => anchor.comparisonId === comparisonId;
+				const own = { comments: [], drafts: drafts.filter(isOnSame) };
+				drafts = [
+					...drafts.filter((kept) => !isOnSame(kept)),
+					...withDraft(own, draft.anchor, draft.body).drafts,
+				];
 				return new Response(null, { status: 204 });
 			}
 		}

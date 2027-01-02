@@ -662,6 +662,28 @@ test("C10 work on the old revision stays with its text, and isn't sent to the ne
 	await expect(page.locator(".overview-counts")).toBeVisible();
 });
 
+test("earlier: C11 a comment typed before the review moved on is there, whole, on the later comparison", async ({
+	context,
+	page,
+}) => {
+	const service = await madeUpService();
+	await serve(context, service);
+	await page.goto(reader);
+	await openEditor(page);
+	await editor(page).fill("Why 3?");
+	service.host.move("rev_1", movedOn(await madeUpReview()));
+	const whole = "Why 3?\n\nIt was two before, and “run” still follows it.";
+	await editor(page).fill(whole);
+	await expect.poll(() => keptText(page)).toContain("still follows it.");
+
+	await page.goto("/reviews/rev_1");
+	await expect(page).toHaveURL(/comparison=cmp_2/);
+	await unsent(page, 1).click();
+	const item = dialog(page).getByRole("listitem");
+	await expect(item).toContainText("Draft on changed.ts, line 2, on an earlier revision");
+	await expect(item.locator(".row-text")).toHaveText(whole, { useInnerText: true });
+});
+
 test("C11 a viewer with no session signs in and is back at the address", async ({
 	context,
 	page,

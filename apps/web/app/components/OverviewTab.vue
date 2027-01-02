@@ -26,12 +26,14 @@ import ImpactDetails from "./ImpactDetails.vue";
 import ImpactMap from "./ImpactMap.vue";
 import SyncStatus from "./SyncStatus.vue";
 
-const { review, selected, decided } = defineProps<{
+const { review, selected, decided, decideAgain } = defineProps<{
 	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
 	review: Review;
 	selected: Selected;
 	/** The saved decision in words, with its revision. */
 	decided?: string;
+	/** The decision on an earlier commit, which has to be made again. */
+	decideAgain?: string;
 }>();
 const emit = defineEmits<{ finish: [] }>();
 const mapView = defineModel<MapView>("mapView");
@@ -142,6 +144,7 @@ const nextFile = computed(() => {
 					<span>{{ reviewed }} of {{ counted(files.length, "file") }} reviewed</span>
 				</p>
 				<p v-if="decided" class="overview-opened">{{ decided }}</p>
+				<p v-else-if="decideAgain">{{ decideAgain }}</p>
 				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
 				<template v-if="!readOnly">
 					<RouterLink v-if="nextFile" class="action-link" :to="nextFile"

@@ -30,8 +30,9 @@ async function savedResult<T>(action: Promise<T>): Promise<T | undefined> {
 const isSaved = async (action: Promise<unknown>): Promise<boolean> =>
 	(await savedResult(action.then(() => true))) ?? false;
 
-/** What a draft goes by among those of every review. */
-const draftKey = (on: Review, place: Place): string => `${on.id} ${spotKey(spotOf(place))}`;
+/** What a draft goes by among those of every comparison of every review. */
+const draftKey = ({ id, scope }: Review, place: Place): string =>
+	JSON.stringify([id, scope.comparisonId, spotKey(spotOf(place))]);
 
 /** The reviewer's own work on the open review: marks, comments, drafts and the decision. */
 export const useWorkStore = defineStore("work", () => {
@@ -156,12 +157,12 @@ export const useWorkStore = defineStore("work", () => {
 		return isSaved(change(on).then((notes) => keep(on, { notes })));
 	}
 	/**
-	 * The last text of each draft until it's saved, by its review and spot. The page holds the only
+	 * The last text of each draft until it's saved, by its comparison and spot. The page holds the only
 	 * copy, so it outlasts its editor and a visit to another review.
 	 */
-	const unsaved = shallowRef<ReadonlyMap<string, Spot & { reviewId: string; body: string }>>(
-		new Map(),
-	);
+	const unsaved = shallowRef<
+		ReadonlyMap<string, Spot & { reviewId: string; comparisonId: string; body: string }>
+	>(new Map());
 	watch(
 		() => provider.lost?.value,
 		(lost) => {
@@ -180,7 +181,8 @@ export const useWorkStore = defineStore("work", () => {
 	async function keepDraft(place: Place, body: string): Promise<boolean> {
 		const on = opened();
 		const key = draftKey(on, place);
-		const held = { ...spotOf(place), reviewId: on.id, body };
+		const { comparisonId } = on.scope;
+		const held = { ...spotOf(place), reviewId: on.id, comparisonId, body };
 		unsaved.value = new Map([...unsaved.value, [key, held]]);
 		const isKept = await changeNotes(() => provider.work.keepDraft(on, place, body));
 		if (isKept) {
@@ -217,7 +219,10 @@ export const useWorkStore = defineStore("work", () => {
 		marked,
 		notes,
 		unsaved: computed(() =>
-			[...unsaved.value.values()].filter(({ reviewId }) => reviewId === review.value?.id),
+			[...unsaved.value.values()].filter(
+				({ reviewId, comparisonId }) =>
+					reviewId === review.value?.id && comparisonId === review.value.scope.comparisonId,
+			),
 		),
 		mark,
 		toggleMark,

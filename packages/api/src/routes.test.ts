@@ -1,4 +1,10 @@
-import type { Pattern, PullRequest, ReviewAction, ReviewEventRequest } from "@mergemap/contracts";
+import type {
+	CheckRun,
+	Pattern,
+	PullRequest,
+	ReviewAction,
+	ReviewEventRequest,
+} from "@mergemap/contracts";
 import { manifestDigest as digestOfGroup } from "@mergemap/review";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
@@ -14,6 +20,7 @@ import type {
 	ReviewHost,
 } from "./host";
 import {
+	earlierHostCases,
 	groupHostCases,
 	historyHostCases,
 	hostCases,
@@ -30,7 +37,7 @@ const reviewer = { id: "user_1", headers: headersOf("user_1") };
 const other = { id: "user_2", headers: headersOf("user_2") };
 
 async function setup(
-	review: MadeUpReview & Pick<MemoryReview, "binding" | "patterns">,
+	review: MadeUpReview & Pick<MemoryReview, "binding" | "found" | "patterns">,
 	viewerIds?: MemoryReview["viewerIds"],
 ) {
 	const host = memoryHost([{ ...review, viewerIds }]);
@@ -47,6 +54,7 @@ async function setup(
 hostCases((review) => setup(review));
 groupHostCases((review) => setup(review));
 historyHostCases((review) => setup(review));
+earlierHostCases((review) => setup(review));
 sharedHostCases((review, { shared }) => setup(review, shared ? undefined : ["user_1"]));
 
 describe("a review on a host that names its workspace", () => {
@@ -534,4 +542,57 @@ test("a long range of lines gives its first 200", async () => {
 			lines: all.slice(start - 1, last),
 		});
 	}
+});
+
+const checkOf = (result: CheckRun["result"]): CheckRun => ({
+	id: `check_${result}`,
+	name: "unit",
+	revision: "c".repeat(40),
+	result,
+	output: "",
+	completedAt: null,
+	evidenceIds: ["ev_1"],
+});
+
+/** What the routes answer of a finding that was resolved before a push, by the checks since. */
+async function recheckedAfter(latest: NonNullable<MemoryReview["found"]>[string]) {
+	const review = await madeUpReview();
+	const { evidence } = review;
+	const found = { cmp_1: { evidence, checks: [checkOf("failed")] }, cmp_2: latest };
+	const { host, move } = await setup({ ...review, found });
+	const app = new Hono().route("/api/v1", reviewRoutes(host));
+	const client = reviewClient((url, init) =>
+		app.request(url, { ...init, headers: { ...init?.headers, ...reviewer.headers } }),
+	);
+	await client.send("rev_1", {
+		operationId: "op_1",
+		snapshotId: "snap_1",
+		action: { kind: "resolve-finding", evidenceId: "ev_1" },
+	});
+	await move(await pushedOn(review));
+	return client.earlier("rev_1");
+}
+
+test("earlier: C7 a finding whose check went away with it is answered with both results", async () => {
+	expect(await recheckedAfter({ evidence: [], checks: [] })).toMatchObject({
+		findings: [{ evidence: { id: "ev_1" }, isResolved: true }],
+		rechecked: [{ evidenceId: "ev_1", check: "unit", before: ["failed"], now: [] }],
+	});
+});
+
+test("earlier: C7 a host that can't read the checks makes the answer say nothing of them", async () => {
+	expect(await recheckedAfter({ evidence: [], checks: null })).toMatchObject({
+		findings: [{ evidence: { id: "ev_1" }, isResolved: true }],
+		rechecked: [],
+	});
+});
+
+test("earlier: a host that knows no earlier work answers as for an unknown review", async () => {
+	const { host } = await setup(await madeUpReview());
+	const app = new Hono().route("/api/v1", reviewRoutes({ ...host, earlier: undefined }));
+	const [known, unknown] = await Promise.all(
+		["rev_1/earlier", "rev_x"].map((path) => app.request(`/api/v1/reviews/${path}`, reviewer)),
+	);
+	expect(known?.status).toBe(404);
+	expect(await known?.text()).toBe(await unknown?.text());
 });

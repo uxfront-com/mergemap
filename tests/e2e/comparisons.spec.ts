@@ -8,13 +8,16 @@ import { madeUpCommand } from "../../apps/web/app/review/live-support";
 import type { ProviderCheck, ReviewAnswer } from "../../packages/api/src";
 import { blobs, files, madeUpReview, pushedOn } from "../../packages/api/src/made-up-review";
 import type {
+	CheckRun,
+	Evidence,
 	FileChange,
 	FilePatch,
 	Pattern,
 	ReviewAction,
 	SnapshotManifest,
 } from "../../packages/contracts/src";
-import { filePatch } from "../../packages/review/src";
+import { filePatch, patchDigest, standIns } from "../../packages/review/src";
+import { gitBlobId } from "../fixtures/digest";
 import { tabTo } from "./keyboard";
 
 // The built app on a review that had more than one comparison, which a made-up command in the
@@ -936,4 +939,414 @@ test("comparisons: C11 no group can be marked on a comparison that is earlier, s
 				: "This group can't be marked at once, since this review lacks files that GitHub lists.",
 		);
 	}
+});
+
+const earlierToggle = (page: Page) => strip(page).locator(".earlier-toggle");
+const earlierRows = (page: Page) => strip(page).locator(".earlier-row");
+const reopenedNote = (page: Page) => code(page).locator(".diff-reopened");
+const commentNote = (page: Page) => code(page).locator(".comment-note");
+
+/** Opens a file of the latest comparison in Tree. */
+const openFile = (page: Page, fileId: string) => page.goto(`${changes}?view=tree&file=${fileId}`);
+async function markOnPage(page: Page, fileId: string): Promise<void> {
+	await openFile(page, fileId);
+	await button(page, "Reviewed").click();
+	await expect(button(page, "Reviewed")).toHaveAttribute("aria-pressed", "true");
+}
+/** A manifest with another file in place of `files.changed`. */
+const withChanged = (
+	manifest: SnapshotManifest,
+	change: (file: FileChange) => FileChange,
+): SnapshotManifest => ({
+	...manifest,
+	files: manifest.files.map((file) => (file.fileId === files.changed ? change(file) : file)),
+});
+
+const followed = { ...files, renamed: "file_renamed" };
+for (const { name, next, fileId, text } of [
+	{
+		name: "a changed diff",
+		next: (_: SnapshotManifest, after: SnapshotManifest) => after,
+		fileId: followed.changed,
+		text: "Its change is different from the one you reviewed.",
+	},
+	{
+		name: "a diff that isn't whole any more",
+		next: (made: SnapshotManifest) =>
+			withChanged(made, (file) => ({ ...file, patch: "truncated" })),
+		fileId: followed.changed,
+		text: "Part of its change isn't here, so it can't be compared with what you reviewed.",
+	},
+	{
+		name: "a file with another name",
+		next: (made: SnapshotManifest) =>
+			withChanged(made, (file) => ({
+				...file,
+				fileId: followed.renamed,
+				newPath: "src/renamed.ts",
+				status: "renamed",
+			})),
+		fileId: followed.renamed,
+		text: "It has another name now. You reviewed it as src/changed.ts.",
+	},
+	{
+		name: "a file that's as it was, without its mark",
+		next: (made: SnapshotManifest) => made,
+		fileId: followed.changed,
+		text: "Its change is the one you reviewed, but your mark didn't follow it here.",
+	},
+]) {
+	test(`earlier: C2 the page says why ${name} is open again`, async ({ page }) => {
+		const { made, after } = await reviewed();
+		const command = await madeUpCommand(made);
+		await serve(page, command);
+		await markOnPage(page, files.changed);
+		const { snapshotId, comparison } = after;
+		await push(command, made, { ...next(made.manifest, after), snapshotId, comparison });
+
+		await openFile(page, fileId);
+		await expect(reopenedNote(page)).toHaveText(`You reviewed this file on ccccccc. ${text}`);
+		await earlierToggle(page).click();
+		await expect(earlierRows(page)).toHaveCount(1);
+		await expect(earlierRows(page)).toContainText(text);
+	});
+}
+
+test("earlier: C2 the page says when only what a file was read with has changed", async ({
+	page,
+}) => {
+	const { made, after } = await reviewed();
+	const command = await madeUpCommand(made);
+	await serve(page, command);
+	// This mark was made with other descriptions than the latest comparison has.
+	await act(command, "snap_1", mark(files.changed));
+	const { snapshotId, comparison } = after;
+	await push(command, made, { ...made.manifest, snapshotId, comparison });
+	await openFile(page, files.changed);
+	const text =
+		"Its code is the same, but the description or the rule you reviewed it with changed.";
+	await expect(reopenedNote(page)).toContainText(text);
+	await earlierToggle(page).click();
+	await expect(earlierRows(page)).toContainText(text);
+});
+
+test("earlier: C2 a file that left the change is listed apart, with no link", async ({ page }) => {
+	const { made, after } = await reviewed();
+	const command = await madeUpCommand(made);
+	await serve(page, command);
+	await markOnPage(page, files.binary);
+	await push(command, made, after);
+	await page.goto(changes);
+	await expect(earlierToggle(page)).toHaveText("1 file not listed any more");
+	await earlierToggle(page).click();
+	const group = strip(page).getByRole("region", { name: "No longer under this path" });
+	await expect(group).toContainText("logo.png");
+	await expect(group).toContainText("The latest comparison lists no file under this path.");
+	await expect(group.getByRole("link")).toHaveCount(0);
+});
+
+test("earlier: C2 a file whose name is withheld says once that it can't be followed", async ({
+	page,
+}) => {
+	const { made, after } = await reviewed();
+	const withheld = standIns.file(1);
+	const hide = (file: FileChange) => ({ ...file, oldPath: withheld, newPath: withheld });
+	made.manifest = withChanged(made.manifest, hide);
+	const command = await madeUpCommand(made);
+	await serve(page, command);
+	await markOnPage(page, files.changed);
+	await push(command, made, withChanged(after, hide));
+	await openFile(page, files.changed);
+	await earlierToggle(page).click();
+	await expect(strip(page).locator(".earlier-panel")).toHaveText(
+		"Files with a withheld name can't be followed from an earlier commit.",
+	);
+	await expect(reopenedNote(page)).toHaveCount(0);
+	await expect(strip(page)).not.toContainText(withheld);
+});
+
+test("earlier: a failure stops nothing and offers another try, and a host that doesn't say changes nothing", async ({
+	page,
+}) => {
+	const { command } = await moved(page);
+	await act(command, "snap_2", mark(files.lost));
+	let status: number | undefined = 500;
+	await page.route("**/earlier", (route) =>
+		status === undefined
+			? route.fallback()
+			: route.fulfill({ status, json: { code: "not_found", message: "Made up." } }),
+	);
+	await openFile(page, files.changed);
+	const alert = strip(page).getByRole("alert");
+	await expect(alert).toContainText("Your earlier work couldn't be read.");
+	await expect(code(page)).toContainText("limit = 2");
+	await expect(button(page, "Mark & next")).toBeVisible();
+	await tabTo(page, alert.getByRole("button", { name: "Try again" }));
+	status = undefined;
+	await page.keyboard.press("Enter");
+	await expect(alert).toHaveCount(0);
+	await expect(page.locator(".review-decision")).toHaveText(
+		"You commented on ccccccc. Decide again on ddddddd.",
+	);
+	await expect(strip(page)).toBeFocused();
+
+	status = 404;
+	const answered = page.waitForResponse(/\/earlier$/);
+	await openFile(page, files.changed);
+	await answered;
+	await expect(code(page)).toContainText("limit = 2");
+	await expect(strip(page).getByRole("alert")).toHaveCount(0);
+	await expect(strip(page).getByRole("button")).toHaveCount(0);
+	await expect(page.locator(".review-decision")).toHaveCount(0);
+});
+
+const fixture = new URL("../../fixtures/scale/anchors/", import.meta.url);
+const recorded = <T>(path: string): T =>
+	JSON.parse(readFileSync(new URL(path, fixture), "utf8")) as T;
+const feed = { fileId: "file_status_feed", path: "services/tracking/src/status-feed.ts", line: 23 };
+
+/**
+ * The public equivalent of n8n #46420, with a comment on the line that its finding cites, and then
+ * a second head where that file has another text. The page is on the latest comparison.
+ */
+async function secondHead(page: Page, edit: (lines: Array<string>) => Array<string>) {
+	const manifest = recorded<SnapshotManifest>("snapshot-manifest.json");
+	const finding = recorded<Evidence>("evidence/ev_stale_estimate.json");
+	const source = (side: "base" | "head") =>
+		readFileSync(new URL(`source/${side}/${feed.path}`, fixture), "utf8");
+	const file = manifest.files.find(({ fileId }) => fileId === feed.fileId)!;
+	const now = edit(source("head").split(/(?<=\n)/)).join("");
+	const newBlob = gitBlobId(Buffer.from(now));
+	const edited = { ...file, newBlob, patchDigest: await patchDigest({ ...file, newBlob }) };
+	const second: SnapshotManifest = {
+		...manifest,
+		snapshotId: "snap_second",
+		comparison: { ...manifest.comparison, id: "cmp_second", head: "d".repeat(40) },
+		files: manifest.files.map((each) => (each === file ? edited : each)),
+		evidenceIds: [],
+	};
+	const texts = {
+		[file.oldBlob ?? ""]: source("base"),
+		[file.newBlob ?? ""]: source("head"),
+		[newBlob]: now,
+	};
+	const text = async (blob: string) => texts[blob];
+	const made = {
+		reviewId: "rev_1",
+		title: "anchors",
+		manifest,
+		patches: [await filePatch(file, manifest.comparison.id, { text })],
+		evidence: [finding],
+		found: { cmp_second: { evidence: [], checks: null } },
+		texts,
+	};
+	const command = await madeUpCommand(made);
+	await serve(page, command);
+	await openFile(page, feed.fileId);
+	await button(page, `Comment on line ${feed.line}`).click();
+	await page.getByRole("textbox", { name: `Comment on line ${feed.line}` }).fill("Is it newer?");
+	await button(page, "Add comment").click();
+	await expect(commentNote(page)).toContainText("Is it newer?");
+	made.patches.splice(0, 1, await filePatch(edited, "cmp_second", { text }));
+	command.host.move("rev_1", second);
+	await openFile(page, feed.fileId);
+}
+/** The line that a note of the diff stands under. */
+const lineAbove = (note: Locator) =>
+	note.locator("xpath=ancestor-or-self::tr[1]/preceding-sibling::tr[@data-line][1]");
+const original = "subscriber({ ...event, estimate: stop.arrival });";
+const findingNote = (page: Page) =>
+	code(page).locator("tr").filter({ hasText: "A second plan for a parcel" });
+
+/** The earlier comparison has both on the line they were written for. */
+async function expectOriginal(page: Page): Promise<void> {
+	await link(page, toPrevious).click();
+	await expectOpen(page, "Earlier comparison", "0c7a686", "d3b1b33");
+	await openTree(page).click();
+	await fileRow(page, feed.fileId).click();
+	for (const note of [commentNote(page), findingNote(page)]) {
+		await expect(note).toHaveCount(1);
+		await expect(lineAbove(note)).toHaveAttribute("data-line", `new-${feed.line}`);
+	}
+	await expect(lineAbove(commentNote(page))).toContainText(original);
+	await link(page, inLatest).click();
+	await expectOpen(page, "Latest comparison", "0c7a686", second);
+}
+
+test("earlier: C5 a comment on a deleted line never goes to its copy elsewhere", async ({
+	page,
+}) => {
+	const copy = ["\n", "export function again() {\n", `\t\t${original}\n`, "}\n"];
+	await secondHead(page, (lines) => [
+		...lines.filter((_, index) => index !== feed.line - 1),
+		...copy,
+	]);
+	const expectOutdated = async () => {
+		await expect(code(page).locator("tr[data-line]", { hasText: original })).toHaveCount(1);
+		await expect(commentNote(page)).toHaveCount(1);
+		await expect(commentNote(page)).toContainText("Outdated");
+		await expect(commentNote(page).locator(".code-text")).toContainText(original);
+		await expect(code(page).locator("tr .comment-note")).toHaveCount(0);
+		await expect(findingNote(page)).toHaveCount(0);
+	};
+	await expectOutdated();
+	await expectOriginal(page);
+	await expectOutdated();
+});
+
+test("earlier: C5 a comment on a line that moved goes with it, and back", async ({ page }) => {
+	const added = Array.from({ length: 4 }, (_, index) => `// Line ${index}.\n`);
+	await secondHead(page, (lines) => [...added, ...lines]);
+	const expectMoved = async () => {
+		await expect(commentNote(page)).toHaveCount(1);
+		await expect(commentNote(page)).not.toContainText("Outdated");
+		await expect(lineAbove(commentNote(page))).toHaveAttribute("data-line", `new-${feed.line + 4}`);
+		await expect(lineAbove(commentNote(page))).toContainText(original);
+		await expect(findingNote(page)).toHaveCount(0);
+	};
+	await expectMoved();
+	await expectOriginal(page);
+	await expectMoved();
+});
+
+const checkRun = (result: CheckRun["result"], evidenceIds = ["ev_1"]): CheckRun => ({
+	id: `check_${result}`,
+	name: "Citations",
+	result,
+	revision: first,
+	output: "",
+	completedAt: "2026-01-05T10:00:00Z",
+	evidenceIds,
+});
+/** A review whose finding was resolved on `cmp_1`, and what its two comparisons found. */
+async function rechecked(
+	page: Page,
+	isStillThere: boolean,
+	checks: { before: Array<CheckRun> | null; now: Array<CheckRun> | null },
+): Promise<void> {
+	const { made, after } = await reviewed();
+	const evidence = isStillThere ? made.evidence : [];
+	const command = await madeUpCommand({
+		...made,
+		found: {
+			cmp_1: { evidence: made.evidence, checks: checks.before },
+			cmp_2: { evidence, checks: checks.now },
+		},
+	});
+	await act(command, "snap_1", { kind: "resolve-finding", evidenceId: "ev_1" });
+	await push(command, made, { ...after, evidenceIds: evidence.map(({ id }) => id) });
+	await serve(page, command);
+	await page.goto("/reviews/rev_1/findings");
+}
+const resolvedBefore = "You resolved this on ccccccc. Resolve it again if that still holds.";
+
+test("earlier: C7 a finding whose check says something else is open again, with both results", async ({
+	page,
+}) => {
+	await rechecked(page, true, { before: [checkRun("warning")], now: [checkRun("failed")] });
+	const row = page.locator(".findings li").first();
+	const text = "The check “Citations” said “Warning” on ccccccc. It says “Failed” now.";
+	await expect(row).toContainText("Open");
+	await expect(row).toContainText(resolvedBefore);
+	await expect(row).toContainText(text);
+	await row.getByRole("button").click();
+	await expect(page.getByRole("region", { name: "Finding", exact: true })).toContainText(text);
+});
+
+test("earlier: C7 a resolved finding that went away with its check is open, and only links back", async ({
+	page,
+}) => {
+	await rechecked(page, false, { before: [checkRun("failed")], now: [] });
+	const group = page.getByRole("region", { name: "From earlier commits" });
+	await expect(group.getByRole("listitem")).toHaveCount(1);
+	await expect(group.locator(".finding-status")).toHaveText("Open");
+	await expect(group).toContainText(
+		"The check “Citations” said “Failed” on ccccccc. This check isn't there any more.",
+	);
+	await expect(group.getByRole("link")).toHaveText("Open it on ccccccc");
+	await expect(group.getByRole("button")).toHaveCount(0);
+});
+
+test("earlier: C7 where nobody could read the checks, the page says nothing of them", async ({
+	page,
+}) => {
+	await rechecked(page, true, { before: [checkRun("failed")], now: null });
+	const row = page.locator(".findings li").first();
+	await expect(row).toContainText(resolvedBefore);
+	await expect(page.getByRole("main")).not.toContainText("The check “");
+});
+
+const longPath = `src/${"deeply-nested-folder/".repeat(8)}changed.ts`;
+const longLine = `export const retries = ${"3 + ".repeat(60)}0;\n`;
+const longNames = (file: FileChange) => ({ ...file, oldPath: longPath, newPath: longPath });
+/** A review with a file to read again, an outdated comment and a finding that went away. */
+async function withEarlierWork(page: Page): Promise<void> {
+	const { made, after } = await reviewed();
+	made.manifest = withChanged(made.manifest, longNames);
+	made.texts[blobs.changedNew] = `export const limit = 1;\n${longLine}export function run() {}\n`;
+	const command = await madeUpCommand({
+		...made,
+		found: { cmp_2: { evidence: [], checks: null } },
+	});
+	await serve(page, command);
+	await markOnPage(page, files.changed);
+	await button(page, "Comment on line 2").click();
+	await page.getByRole("textbox", { name: "Comment on line 2" }).fill("Why so many?");
+	await button(page, "Add comment").click();
+	await expect(commentNote(page)).toContainText("Why so many?");
+	made.texts[blobs.changedLater] = "export const limit = 1;\nexport function run() {}\n";
+	const later = withChanged(after, longNames);
+	await push(command, made, { ...later, evidenceIds: [] });
+	await openFile(page, files.lost);
+	await expect(earlierToggle(page)).toHaveText("1 file reopened, 1 outdated comment");
+}
+
+test("earlier: C14 the earlier work is opened, followed and read by keyboard alone", async ({
+	page,
+}) => {
+	await withEarlierWork(page);
+	await tabTo(page, earlierToggle(page));
+	await page.keyboard.press("Enter");
+	await expect(earlierToggle(page)).toHaveAttribute("aria-expanded", "true");
+	await tabTo(page, strip(page).getByRole("link", { name: longPath }), 5);
+	await page.keyboard.press("Enter");
+	await expect(code(page).locator(".diff-path")).toHaveAttribute("title", longPath);
+	await expect(strip(page).locator(".earlier-panel")).toHaveCount(0);
+	// The focus goes on from a place that's still on the page.
+	await expect(page.locator("body")).not.toBeFocused();
+	await expect(reopenedNote(page)).toBeVisible();
+	await expect(commentNote(page)).toContainText("Outdated");
+
+	await page.goto("/reviews/rev_1/findings");
+	await tabTo(page, page.getByRole("link", { name: "Open it on ccccccc" }));
+	await page.keyboard.press("Enter");
+	await expectOpen(page, "Earlier comparison", base, first);
+	await expect(page.getByRole("region", { name: "Finding", exact: true })).toContainText(
+		"cites `retries`",
+	);
+});
+
+test("earlier: C14 on a phone nothing of it scrolls the page sideways or breaks a rule", async ({
+	page,
+}) => {
+	await withEarlierWork(page);
+	await page.setViewportSize(phone);
+	const check = async () => {
+		expect(
+			await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+		).toBeLessThanOrEqual(0);
+		expect(await violations(page)).toEqual([]);
+	};
+	await check();
+	await earlierToggle(page).click();
+	await expect(earlierRows(page)).toHaveCount(2);
+	await check();
+	await strip(page).getByRole("link", { name: longPath }).click();
+	// Under the header and above the bar, which both stay on top.
+	await expect.poll(() => isOnTop(reopenedNote(page))).toBe(true);
+	await expect(commentNote(page)).toContainText("Outdated");
+	await check();
+	await page.goto("/reviews/rev_1/findings");
+	await expect(page.getByRole("region", { name: "From earlier commits" })).toBeVisible();
+	await check();
 });

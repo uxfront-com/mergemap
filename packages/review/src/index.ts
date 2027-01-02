@@ -1,4 +1,4 @@
-export { anchorAt, blobsOf, checkAnchor, resolveAnchor, resolveAnchors } from "./anchors";
+export { anchorAt, blobsIn, blobsOf, checkAnchor, resolveAnchor, resolveAnchors } from "./anchors";
 export type { AnchorResult, FileLine } from "./anchors";
 export { behaviorAround, behaviorEntitiesOf, behaviorOf } from "./behavior";
 export { carryMarks } from "./carry";
@@ -15,6 +15,16 @@ export {
 	ruleDigest,
 	splitLines,
 } from "./digest";
+export { earlierWork } from "./earlier";
+export type {
+	EarlierComment,
+	EarlierFile,
+	EarlierFinding,
+	EarlierWork,
+	HeldEarlier,
+	MadeOn,
+	ReviewedContent,
+} from "./earlier";
 export { linesIn, MAX_LINES } from "./lines";
 export type { FileLines, LineRange } from "./lines";
 export { applyBatch, isActive, isComplete, markFile, undoBatch, unmarkFile } from "./marks";
@@ -40,7 +50,7 @@ export { isReplacedDecision, reviewedComparison } from "./reviewed";
 export { routesOf } from "./routes";
 export type { RouteEdge, RouteGap, Routes, RoutesInput } from "./routes";
 export { findPatterns, ruleVersions } from "./rules";
-export { filesInLatest } from "./same-files";
+export { filesInLatest, followedFiles } from "./same-files";
 export { readStandIn, standIns } from "./stand-ins";
 export type { StandIn } from "./stand-ins";
 export { isTestPath } from "./test-path";

@@ -32,6 +32,16 @@ export function blobsOf(
 	return blob === undefined ? undefined : { old: blob, new: blob };
 }
 
+/** Every blob that a manifest names. */
+export const blobsIn = ({
+	files,
+	unchangedFiles,
+}: Pick<SnapshotManifest, "files" | "unchangedFiles">): Set<string> =>
+	new Set([
+		...files.flatMap(({ oldBlob, newBlob }) => [oldBlob, newBlob].filter((blob) => blob !== null)),
+		...unchangedFiles.map(({ blob }) => blob),
+	]);
+
 /**
  * The anchor of a line, with the digest of the text around it, or of the whole file with no line.
  * A whole file's needs no text, and is on the head's blob unless the file is removed.

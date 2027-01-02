@@ -8,7 +8,13 @@ import type {
 } from "@mergemap/contracts";
 import type { FileLine } from "@mergemap/review";
 
-import type { EventAnswer, EventsAnswer, LinesAnswer, ReviewAnswer } from "./answers";
+import type {
+	EarlierAnswer,
+	EventAnswer,
+	EventsAnswer,
+	LinesAnswer,
+	ReviewAnswer,
+} from "./answers";
 import type { AskedComparison } from "./host";
 
 /** The part of `fetch` the client calls. Hono's `app.request` fits it too. */
@@ -49,6 +55,11 @@ export interface ReviewClient {
 	 * two parameters answers the latest whatever is asked, so check the answer's `history.opened`.
 	 */
 	review(reviewId: string, asked?: AskedComparison): Promise<ReviewAnswer>;
+	/**
+	 * What the viewer did on the earlier comparisons, as it is on the latest one. A service that
+	 * doesn't know it answers a 404.
+	 */
+	earlier(reviewId: string): Promise<EarlierAnswer>;
 	/**
 	 * A changed file's patch, in a snapshot that the review has or had. This and the two below take
 	 * the comparison that the snapshot was opened as.
@@ -145,6 +156,7 @@ export function reviewClient(fetch: Fetch, base = "/api/v1"): ReviewClient {
 		(await request(...asked)).json();
 	return {
 		review: (reviewId, asked) => call(["reviews", reviewId], queryOf(at(asked))),
+		earlier: (reviewId) => call(["reviews", reviewId, "earlier"]),
 		patch: (review, snapshotId, fileId, signal, asked) =>
 			call(["snapshots", snapshotId, "files", fileId, "patch"], queryOf({ review, ...at(asked) }), {
 				signal,

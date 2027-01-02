@@ -1,14 +1,15 @@
-import type { AskedComparison, ReviewAnswer } from "@mergemap/api";
+import type { AskedComparison, EarlierAnswer, ReviewAnswer } from "@mergemap/api";
 import { ReviewApiError } from "@mergemap/api/client";
 import type { ReviewClient } from "@mergemap/api/client";
 import { blobsOf } from "@mergemap/review";
+import type { EarlierWork } from "@mergemap/review";
 
 import { missing, missingAt } from "./address";
 import { isReadOnly, openedIn } from "./opened";
 import { NotFoundError, NoTextError, OtherRevisionError } from "./provider";
 import type { Notes, Review, ReviewProvider, SavedWork } from "./provider";
 import { withRoutes } from "./routes";
-import { withWords } from "./withheld";
+import { earlierWithWords, withWords } from "./withheld";
 
 // What the review API answers, as the app's own records. Every provider over that API reads here.
 
@@ -116,6 +117,25 @@ export function workIn(
 			}),
 		},
 	};
+}
+
+const HTTP_NOT_FOUND = 404;
+
+/**
+ * Reads the work on the earlier comparisons. Nothing from a service that has no such route, which
+ * says nothing of whether the review is there.
+ */
+export async function askedEarlier(
+	asked: Promise<EarlierAnswer>,
+): Promise<EarlierWork | undefined> {
+	try {
+		return earlierWithWords(await asked);
+	} catch (error) {
+		if (error instanceof ReviewApiError && error.status === HTTP_NOT_FOUND) {
+			return undefined;
+		}
+		throw error;
+	}
 }
 
 /** What to ask of a file for. The latest comparison goes by its snapshot alone, as it always has. */

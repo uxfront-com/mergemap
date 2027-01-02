@@ -28,3 +28,65 @@ export function filesInLatest(
 		}),
 	);
 }
+
+/** Whether a name of a file was withheld, on either side of its change. */
+const isWithheld = ({ oldPath, newPath }: FileChange): boolean =>
+	[oldPath, newPath].some((path) => path !== null && readStandIn(path) !== undefined);
+
+/** The one file that each key stands for. A key that two files share stands for none. */
+function oneEach(
+	files: Array<FileChange>,
+	keyOf: (file: FileChange) => string | null,
+): Map<string, FileChange> {
+	const keyed = files.flatMap((file) => {
+		const key = keyOf(file);
+		return key === null ? [] : [[key, file] as const];
+	});
+	const once = new Map(keyed);
+	for (const [key, file] of keyed) {
+		if (once.get(key) !== file) {
+			once.delete(key);
+		}
+	}
+	return once;
+}
+
+/** What a file goes by that only the pull request has: its text, when the pull request added it. */
+const addedBlob = ({ oldPath, newBlob }: FileChange): string | null =>
+	oldPath === null ? newBlob : null;
+
+/**
+ * The same as `filesInLatest`, for a comparison the review had, and through a rename too. A file that
+ * isn't listed under its path any more is the one with the same path on the base. One that the pull
+ * request added has none there, so it's the one added file with the same text.
+ */
+export function followedFiles(
+	earlier: Pick<SnapshotManifest, "files">,
+	latest: Pick<SnapshotManifest, "files">,
+): Record<string, string> {
+	const samePath = filesInLatest(earlier, latest);
+	const named = latest.files.filter((file) => !isWithheld(file));
+	const byOldPath = new Map(named.map((file) => [file.oldPath, file.fileId]));
+	const addedBefore = oneEach(earlier.files, addedBlob);
+	const addedNow = oneEach(latest.files, addedBlob);
+	return Object.fromEntries(
+		earlier.files.flatMap((file) => {
+			const { fileId, oldPath } = file;
+			if (samePath[fileId] !== undefined) {
+				return [[fileId, samePath[fileId]]];
+			}
+			if (isWithheld(file)) {
+				return [];
+			}
+			const blob = addedBlob(file) ?? "";
+			const added = addedBefore.get(blob) === file ? addedNow.get(blob) : undefined;
+			const same =
+				oldPath === null
+					? added && !isWithheld(added)
+						? added.fileId
+						: undefined
+					: byOldPath.get(oldPath);
+			return same === undefined ? [] : [[fileId, same]];
+		}),
+	);
+}

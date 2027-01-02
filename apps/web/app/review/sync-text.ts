@@ -1,8 +1,8 @@
 import type { Anchor } from "@mergemap/contracts";
 
 import { lineText } from "./places";
-import type { Spot, SyncItem, SyncState } from "./provider";
-import { decisionWords } from "./words";
+import type { OldDraft, SyncItem, SyncState } from "./provider";
+import { counted, decisionWords } from "./words";
 
 export const stateWords: Record<SyncState, string> = {
 	pending: "Pending",
@@ -56,7 +56,33 @@ export function itemText({ about }: SyncItem, names: Map<string, string>): ItemT
 }
 
 /** Where an old draft was, on the revision it was written on. */
-export function draftTitle({ fileId, line }: Spot, names: Map<string, string>): string {
+export function draftTitle(
+	{ spot: { fileId, line }, path }: Pick<OldDraft, "spot" | "path">,
+	names: Map<string, string>,
+): string {
 	const where = line === undefined ? "" : `, ${line.side === "old" ? "removed line" : "line"} `;
-	return `Draft on ${nameIn(names, fileId)}${where}${line?.number ?? ""}, on an earlier revision`;
+	return `Draft on ${names.get(fileId) ?? path ?? fileId}${where}${line?.number ?? ""}, on an earlier revision`;
 }
+
+/** What the list of unsent work goes by, and says of how much is in it. */
+export const unsentWords = (
+	count: number,
+	isTracked: boolean,
+): { label: string; title: string; description: string } =>
+	isTracked
+		? {
+				label: `Unsent work: ${count}`,
+				title: "Unsent work",
+				description:
+					count === 0
+						? "Everything you did here is synced."
+						: `Mergemap doesn't have ${counted(count, "thing")} you did yet.`,
+			}
+		: {
+				label: `Earlier drafts: ${count}`,
+				title: "Earlier drafts",
+				description:
+					count === 0
+						? "No earlier draft is left."
+						: "You typed these comments before the review moved on, and didn't add them.",
+			};

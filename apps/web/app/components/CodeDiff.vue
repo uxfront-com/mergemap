@@ -2,7 +2,7 @@
 import { MessageSquarePlus, MessageSquareText, Square, SquareCheck } from "@lucide/vue";
 import type { Anchor, Evidence } from "@mergemap/contracts";
 import { isOnOtherRevision } from "@mergemap/review";
-import type { FileLines, LineRange } from "@mergemap/review";
+import type { EarlierComment, FileLines, LineRange } from "@mergemap/review";
 import { UiButton } from "@mergemap/ui";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch, watchPostEffect } from "vue";
 
@@ -11,13 +11,16 @@ import type { FileLine } from "../review/address";
 import { codeHunks, patchMessage } from "../review/code-lines";
 import type { CodeLine } from "../review/code-lines";
 import { unanalyzed } from "../review/coverage";
+import { reopenedText } from "../review/earlier";
 import { isReadOnly } from "../review/opened";
 import { linesAt, placeNotes } from "../review/placement";
+import type { TopNote } from "../review/placement";
 import { citedPlaces, linesOn, lineText } from "../review/places";
 import type { CitedPlace } from "../review/places";
 import type { Place, Review, ReviewProvider, Spot } from "../review/provider";
 import { rowAfterKey } from "../review/row-window";
 import type { Selected, SelectedFile } from "../review/selection";
+import { useEarlierStore } from "../stores/earlier";
 import type { PatchState } from "../stores/patch";
 import { useSyncStore } from "../stores/sync";
 import { isSamePlace } from "../stores/work";
@@ -82,6 +85,9 @@ const emit = defineEmits<{
 }>();
 
 const sync = useSyncStore();
+const earlier = useEarlierStore();
+/** Why the file has to be read again, while it does. */
+const reopened = computed(() => earlier.reopened.find(({ fileId }) => fileId === file.fileId));
 /** Nothing can be written here, so the lines themselves take the keys that their buttons have. */
 const readOnly = computed(() => isReadOnly(review));
 const markStanding = computed(() => sync.ofMark(file.fileId, isMarked));
@@ -122,7 +128,14 @@ const removed = shallowRef<Comment>();
 
 type Note =
 	| { kind: "evidence"; key: string; evidence: Evidence; others: Array<CitedPlace> }
-	| { kind: "comment"; key: string; comment: Comment; where: string };
+	| {
+			kind: "comment";
+			key: string;
+			comment: Comment;
+			where: string;
+			/** Set for one from before the review moved on. */
+			earlier?: EarlierComment;
+	  };
 
 const onFile = ({ fileId }: Anchor): boolean => fileId === file.fileId;
 const whereOf = (anchor: Anchor): string => lineText(anchor) ?? "this file";
@@ -159,12 +172,40 @@ const commentNotes = computed(() => {
 		}));
 });
 const isRemoved = ({ id }: Comment): boolean => comments.every((comment) => comment.id !== id);
-
-const notes = computed(() =>
-	ready.value === undefined || change.value === undefined
-		? undefined
-		: placeNotes<Note>(ready.value, change.value, [...evidenceNotes.value, ...commentNotes.value]),
+/** The comments from before the review moved on, each with its place here when it has one. */
+const earlierNotes = computed(() =>
+	earlier.comments
+		.filter(({ fileId }) => fileId === file.fileId)
+		.map((made) => ({
+			anchor: made.now,
+			item: {
+				kind: "comment",
+				key: made.comment.id,
+				comment: made.comment,
+				where: whereOf(made.now ?? made.comment.anchor),
+				earlier: made,
+			} satisfies Note,
+		})),
 );
+
+const notes = computed(() => {
+	if (ready.value === undefined || change.value === undefined) {
+		return undefined;
+	}
+	const placed = earlierNotes.value.flatMap(({ anchor, item }) =>
+		anchor ? [{ anchor, item }] : [],
+	);
+	const outdated: Array<TopNote<Note>> = earlierNotes.value.flatMap(({ anchor, item }) =>
+		anchor ? [] : [{ item }],
+	);
+	const { top, below } = placeNotes<Note>(ready.value, change.value, [
+		...evidenceNotes.value,
+		...placed,
+		...commentNotes.value,
+	]);
+	// Its line number here is some other code's, so an outdated one is never placed by it.
+	return { top: [...top, ...outdated], below };
+});
 /** The notes below each line that has some, by the line's index, in the lines' order. */
 const notesAt = computed(() => {
 	const { below } = notes.value ?? { below: new Map<string, Array<Note>>() };
@@ -438,7 +479,11 @@ const rows = useWindowedRows(body, {
 			activeIndex.value,
 			...openEditor.value,
 			...[...notesAt.value].flatMap(([index, all]) =>
-				all.some((note) => note.kind === "comment" || note.others.length > 0) ? [index] : [],
+				all.some((note) =>
+					note.kind === "comment" ? note.earlier === undefined : note.others.length > 0,
+				)
+					? [index]
+					: [],
 			),
 		].sort((a, b) => a - b),
 	resized: measureColumns,
@@ -635,6 +680,7 @@ defineExpose({
 				/>
 			</div>
 		</header>
+		<p v-if="reopened" class="diff-message diff-reopened">{{ reopenedText(reopened) }}</p>
 		<p v-if="unanalyzedNote" class="diff-message">{{ unanalyzedNote }}</p>
 
 		<p v-if="review.withheld?.has(file.fileId)" class="diff-message">
@@ -695,9 +741,10 @@ defineExpose({
 						:comment="item.comment"
 						:where="item.where"
 						:message="why"
-						:is-removed="isRemoved(item.comment)"
+						:is-removed="!item.earlier && isRemoved(item.comment)"
 						:is-read-only="readOnly"
-						:standing="sync.ofComment(item.comment.id)"
+						:standing="item.earlier ? undefined : sync.ofComment(item.comment.id)"
+						:earlier="item.earlier"
 						@remove="remove(item.comment)"
 						@restore="emit('restore', item.comment)"
 					/>
@@ -833,9 +880,10 @@ defineExpose({
 										v-else
 										:comment="note.comment"
 										:where="note.where"
-										:is-removed="isRemoved(note.comment)"
+										:is-removed="!note.earlier && isRemoved(note.comment)"
 										:is-read-only="readOnly"
-										:standing="sync.ofComment(note.comment.id)"
+										:standing="note.earlier ? undefined : sync.ofComment(note.comment.id)"
+										:earlier="note.earlier"
 										@remove="remove(note.comment)"
 										@restore="emit('restore', note.comment)"
 									/>

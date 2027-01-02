@@ -47,12 +47,14 @@ import RouteSteps from "./RouteSteps.vue";
 import RouteStop from "./RouteStop.vue";
 import SyncStatus from "./SyncStatus.vue";
 
-const { review, selected, decided } = defineProps<{
+const { review, selected, decided, decideAgain } = defineProps<{
 	/** One snapshot for as long as this is mounted, so the page keys it by its ID. */
 	review: Review;
 	selected: Selected;
 	/** The saved decision in words, with its revision. */
 	decided?: string;
+	/** The decision on an earlier commit, which has to be made again. */
+	decideAgain?: string;
 }>();
 const emit = defineEmits<{ finish: [] }>();
 const mapView = defineModel<MapView>("mapView");
@@ -97,8 +99,13 @@ const route = computed(() => (view.value === "plan" ? selected.path : undefined)
 const step = computed(() => route.value && stepAt(route.value, fileId.value, selected.line));
 /** Worked out once for each view, since it takes a while on thousands of files. */
 const order = computed(() => orderOf(view.value, review, route.value?.id));
+/** The files of the open step's route. */
+const onRoute = computed(
+	() =>
+		new Set(step.value === undefined ? [] : route.value?.stops.map(({ fileId: stopAt }) => stopAt)),
+);
 /** The unreviewed files in the order that `Mark & next` opens them. */
-const following = () => upcoming(order.value, work.marked, fileId.value);
+const following = () => upcoming(order.value, work.marked, fileId.value, onRoute.value);
 
 /** The open group, which the reader shows while no file is open. */
 const group = computed(() =>
@@ -167,6 +174,11 @@ async function showReader(): Promise<void> {
 	if (navigator.value?.offsetParent === null) {
 		reader.value?.focus({ preventScroll: true });
 	}
+}
+/** Goes to the reader from a link above it, and brings it into view on a page that scrolls. */
+async function land(): Promise<void> {
+	await showReader();
+	columns.value?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 async function open(change: Partial<Selection>): Promise<void> {
 	hasStepped.value = false;
@@ -387,6 +399,8 @@ const filesText = (count: number): string => `${count} ${count === 1 ? "file" : 
 
 const reviewed = computed(() => files.filter((changed) => work.marked.has(changed.fileId)).length);
 const isDone = computed(() => reviewed.value === files.length);
+
+defineExpose({ land });
 </script>
 
 <template>
@@ -524,8 +538,8 @@ const isDone = computed(() => reviewed.value === files.length);
 			</p>
 			<!-- On a narrow page the alert that says this can be scrolled away. Its reader heard it. -->
 			<p v-if="work.problem" class="review-problem" aria-hidden="true">{{ work.problem }}</p>
-			<div v-if="decided || decisionStanding" class="review-decision">
-				<p v-if="decided">{{ decided }}</p>
+			<div v-if="decided || decideAgain || decisionStanding" class="review-decision">
+				<p v-if="decided || decideAgain">{{ decided ?? decideAgain }}</p>
 				<SyncStatus v-if="decisionStanding" :standing="decisionStanding" />
 			</div>
 			<template v-if="!readOnly">

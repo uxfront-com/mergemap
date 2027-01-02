@@ -254,16 +254,25 @@ export function orderOf(
 	return [...new Set([...listed.filter((fileId) => isChanged.has(fileId)), ...changed])];
 }
 
-/** The files with no mark, in the order they come after a file and around to the start. */
+/**
+ * The files with no mark, in the order they come after a file and around to the start.
+ *
+ * @param route The files of the open route, which all come before the others.
+ */
 export function upcoming(
 	order: Array<string>,
 	marked: ReadonlySet<string>,
 	from: string | undefined,
+	route: ReadonlySet<string> = new Set(),
 ): Array<string> {
 	const start = from === undefined ? 0 : order.indexOf(from) + 1;
-	return [...order.slice(start), ...order.slice(0, start)].filter(
+	const around = [...order.slice(start), ...order.slice(0, start)].filter(
 		(fileId) => fileId !== from && !marked.has(fileId),
 	);
+	return [
+		...around.filter((fileId) => route.has(fileId)),
+		...around.filter((fileId) => !route.has(fileId)),
+	];
 }
 
 /** The next file with no mark, from a file on and around to the start. */

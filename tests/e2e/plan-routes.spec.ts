@@ -280,6 +280,20 @@ test("plan: C9 a finished route says what's left outside it, and a shared file c
 	await expect(page.locator("body")).not.toContainText(/review is (done|finished|complete)/i);
 });
 
+test("earlier: C12 an earlier step of the open route comes before another route", async ({
+	page,
+}) => {
+	await serve(page, await linkedReview());
+	await open(page, `${live}&path=route_${linked.first}&file=${files.changed}`);
+	await expectStep(page, 2, 3, files.changed);
+	await button(page, "Mark & next").click();
+	await expectStep(page, 1, 3, linked.first);
+	expect(parameter(page, "path")).toBe(`route_${linked.first}`);
+	// With the whole route reviewed, another one opens.
+	await button(page, "Mark & next").click();
+	await expectStep(page, 1, 3, linked.second);
+});
+
 test("plan: C11 the chosen route stays, and a shared file opens at its line", async ({ page }) => {
 	await serve(page, await linkedReview());
 	await open(page, `${live}&path=route_${linked.first}&file=${files.changed}`);

@@ -311,12 +311,59 @@ test("C7: once the review has moved on, nothing more is saved from this page", a
 	await expect(work.mark(review, files.changed, digest)).rejects.toThrow(movedText);
 	expect(provider.problem.value).toBe(movedText);
 	expect((await work.read(review)).marks).toEqual([]);
-	// A draft goes to the review's current comparison too, so this one isn't saved either.
 	const place = await provider.anchor(review, files.changed, line);
-	await expect(work.keepDraft(review, place, "Why 3?")).rejects.toThrow(movedText);
-	expect(command.drafts()).toEqual([]);
+	await expect(work.addComment(review, place, "Why 3?")).rejects.toThrow(movedText);
+	// A draft stays with the comparison it was typed on, so its text isn't lost.
+	await work.keepDraft(review, place, "Why 3?");
+	expect(command.drafts()).toEqual([{ anchor: place, body: "Why 3?" }]);
 	// What was open can still be read.
 	expect(await provider.patch(review, files.changed)).toEqual(made.patches[0]);
+});
+
+test("earlier: C11 a draft is listed once the review has moved on, until it's discarded", async () => {
+	const made = await madeUpReview();
+	const command = await madeUpCommand(made);
+	const { provider: before, review, work } = await pageOn(command);
+	await work.keepDraft(review, await before.anchor(review, files.changed, line), "Why 3?");
+	expect(before.sync?.oldDrafts?.value).toEqual([]);
+	command.host.move("rev_1", movedOn(made));
+
+	const { provider, review: later, set } = await pageOn(command);
+	expect((await provider.work.read(later)).notes.drafts).toEqual([]);
+	const listed = [{ spot: { fileId: files.changed, line }, body: "Why 3?" }];
+	expect(provider.sync?.oldDrafts?.value).toMatchObject(listed);
+	const id = provider.sync?.oldDrafts?.value[0]?.id ?? "";
+
+	// One that isn't thrown away for good stays, and the page says why.
+	set("down");
+	await provider.sync?.discard?.(id);
+	expect(provider.sync?.oldDrafts?.value).toMatchObject(listed);
+	expect(provider.problem.value).toBe(stopped);
+	set("up");
+	await provider.sync?.discard?.(id);
+	expect(provider.sync?.oldDrafts?.value).toEqual([]);
+	expect(provider.problem.value).toBeUndefined();
+	expect(command.drafts()).toEqual([]);
+});
+
+test("earlier: the command says what was done before, and nothing when it has no such route", async () => {
+	const made = await madeUpReview();
+	const command = await madeUpCommand(made);
+	const { review, work } = await pageOn(command);
+	await work.mark(review, files.changed, digest);
+	command.host.move("rev_1", await pushedOn(made));
+	const { provider, review: later, set } = await pageOn(command);
+	expect(await provider.earlier?.(later)).toMatchObject({
+		comparisonId: "cmp_2",
+		reopened: [{ fileId: files.changed, reason: "patch", on: { comparisonId: "cmp_1" } }],
+	});
+	set("down");
+	await expect(provider.earlier?.(later)).rejects.toThrow();
+
+	const older = liveReviews(async () =>
+		Response.json({ code: "not_found", message: "Nothing was found here." }, { status: 404 }),
+	);
+	expect(await older.earlier?.(later)).toBeUndefined();
 });
 
 test("C14: any other refusal says what the server said", async () => {
